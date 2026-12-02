@@ -1,0 +1,636 @@
+=== test_template_macro
+--- main.n
+macro swap(a:ident, b:ident) -> quote {
+    var tmp = $a
+    $a = $b
+    $b = tmp
+}
+
+macro unless(cond:expr, body:block) -> quote {
+    if !($cond) {
+        $body
+    }
+}
+
+macro max(a:expr, b:expr) -> quote {
+    var x = $a
+    var y = $b
+    x > y ? x : y
+}
+
+macro swap_twice(a:ident, b:ident) -> quote {
+    @swap($a, $b)
+    @swap($a, $b)
+}
+
+fn main() {
+    int a = 1
+    int b = 2
+    int tmp = 100
+    @swap(a, b)
+    println(a, b, tmp)
+
+    @swap_twice(a, b)
+    println(a, b)
+
+    @unless(a > 5, {
+        println('a is small')
+    })
+
+    int x = 10
+    int m = @max(x, 7)
+    println(m, x)
+}
+--- output.txt
+2 1 100
+2 1
+a is small
+10 10
+
+
+=== test_comptime_macro
+--- main.n
+macro println_all(xs:expr, ...) -> {
+    [syntax_t] lines = []
+    for x in xs {
+        lines.push(quote {
+            println($x)
+        })
+    }
+    return lines
+}
+
+macro repeat(n:imm, body:block) -> {
+    [syntax_t] lines = []
+    for int i = 0; i < n.val; i += 1 {
+        lines.push(body)
+    }
+    return lines
+}
+
+macro sum_to(n:imm) -> {
+    int total = 0
+    for int i = 1; i <= n.val; i += 1 {
+        total += i
+    }
+    return quote {
+        $total
+    }
+}
+
+macro count_args {
+    () -> quote {
+        0
+    }
+    (xs:expr, ...) -> {
+        return quote {
+            $(xs.len())
+        }
+    }
+}
+
+fn main() {
+    int a = 1
+    int b = 2
+    @println_all('one', 'two', a + b)
+
+    int count = 0
+    @repeat(3, {
+        count += 1
+    })
+    println(count)
+
+    println(@sum_to(10))
+    println(@count_args(), @count_args(a, b, count))
+}
+--- output.txt
+one
+two
+3
+3
+55
+0 3
+
+
+=== test_undefined_macro
+--- main.n
+fn main() {
+    @nope(1)
+}
+--- output.txt
+nax-test/main.n:2:9: macro 'nope' not defined
+
+
+=== test_no_matching_branch
+--- main.n
+macro swap(a:ident, b:ident) -> quote {
+    var tmp = $a
+    $a = $b
+    $b = tmp
+}
+
+fn main() {
+    @swap(1, 2)
+}
+--- output.txt
+nax-test/main.n:8:9: no branch of macro 'swap' matches the arguments
+
+
+=== test_imported_macro
+--- package.toml
+name = "modtest"
+version = "1.0.0"
+type = "bin"
+
+--- main.n
+import modtest.util
+
+fn main() {
+    int a = 1
+    int b = 2
+    util.@swap(a, b)
+    println(a, b)
+    println(util.@double(21))
+}
+
+--- util/util.n
+mod util
+
+pub macro swap(a:ident, b:ident) -> quote {
+    var tmp = $a
+    $a = $b
+    $b = tmp
+}
+
+pub macro double(x:expr) -> quote {
+    $x * 2
+}
+
+--- output.txt
+2 1
+42
+
+
+=== test_imported_macro_not_pub
+--- package.toml
+name = "modtest"
+version = "1.0.0"
+type = "bin"
+
+--- main.n
+import modtest.util
+
+fn main() {
+    util.@hidden(1)
+}
+
+--- util/util.n
+mod util
+
+macro hidden(x:expr) -> quote {
+    $x
+}
+
+--- output.txt
+nax-test/main.n:4:8: macro 'util.hidden' is not pub
+
+
+=== test_rust_style_macros
+--- main.n
+errdef ZERO_DIVISOR
+errdef NEGATIVE
+
+macro vec_of(first:expr, rest:expr, ...) -> {
+    [syntax_t] pushes = []
+    for x in rest {
+        pushes.push(quote {
+            v.push($x)
+        })
+    }
+    return quote {
+        var v = [$first]
+        $pushes
+        v
+    }
+}
+
+macro map_of(pairs:expr, ...) -> {
+    @assert(pairs.len() > 0 && pairs.len() % 2 == 0, 'map_of needs key value pairs')
+    [syntax_t] sets = []
+    for int i = 2; i < pairs.len(); i += 2 {
+        sets.push(quote {
+            m[$(pairs[i])] = $(pairs[i + 1])
+        })
+    }
+    return quote {
+        var m = {$(pairs[0]): $(pairs[1])}
+        $sets
+        m
+    }
+}
+
+macro min_of(first:expr, rest:expr, ...) -> {
+    [syntax_t] steps = []
+    for x in rest {
+        steps.push(quote {
+            if $x < m {
+                m = $x
+            }
+        })
+    }
+    return quote {
+        var m = $first
+        $steps
+        m
+    }
+}
+
+macro matches(value:expr, pattern:pat) -> quote {
+    match $value {
+        $pattern -> true
+        _ -> false
+    }
+}
+
+macro assert_eq(left:expr, right:expr) -> quote {
+    var l = $left
+    var r = $right
+    if l != r {
+        panic('assert_eq failed')
+    }
+}
+
+macro ensure(cond:expr, err:expr) -> quote {
+    if !($cond) {
+        throw $err
+    }
+}
+
+macro unwrap_or(value:expr, fallback:expr) -> quote {
+    $value catch e {
+        $fallback
+    }
+}
+
+fn div(int a, int b):int! {
+    @ensure(b != 0, ZERO_DIVISOR)
+    @ensure(a >= 0, NEGATIVE)
+    return a / b
+}
+
+fn main() {
+    var list = @vec_of(3, 1, 2)
+    println(list.len(), list[0], list[2])
+
+    var ages = @map_of('tom', 18, 'amy', 20)
+    println(ages['tom'], ages['amy'])
+
+    int m = 5
+    println(@min_of(7, m, 9))
+
+    int n = 2
+    println(@matches(n, 1 | 2 | 3), @matches(n, 4 | 5))
+
+    @assert_eq(list.len(), 3)
+    @assert_eq(@min_of(4, 2), 2)
+
+    println(@unwrap_or(div(10, 2), -1), @unwrap_or(div(1, 0), -1), @unwrap_or(div(-4, 2), -2))
+}
+--- output.txt
+3 3 2
+18 20
+5
+true false
+5 -1 -2
+
+
+=== test_stringify
+--- main.n
+macro dbg(x:expr) -> quote {
+    println($(@stringify(x)), '=', $x)
+}
+
+macro check(cond:expr) -> quote {
+    if !($cond) {
+        panic('check failed: ' + $(@stringify(cond)))
+    }
+    println('ok:', $(@stringify(cond)))
+}
+
+fn main() {
+    int a = 1
+    int b = 2
+    @dbg(a + b)
+    @dbg(a+b*2)
+
+    var list = [1, 2, 3]
+    @dbg(list.len())
+    @dbg('hi')
+    @check(list[0] == 1 && b > a)
+}
+--- output.txt
+a + b = 3
+a+b*2 = 5
+list.len() = 3
+'hi' = hi
+ok: list[0] == 1 && b > a
+
+
+=== test_macro_contexts
+--- main.n
+type point_t = struct {
+    int x
+    int y
+}
+
+macro sum_to(n:imm) -> {
+    int total = 0
+    for int i = 1; i <= n.val; i += 1 {
+        total += i
+    }
+    return quote {
+        $total
+    }
+}
+
+macro max(a:expr, b:expr) -> quote {
+    var x = $a
+    var y = $b
+    x > y ? x : y
+}
+
+macro double(x:expr) -> quote {
+    $x * 2
+}
+
+macro make(v:expr) -> quote {
+    var x = $v
+    point_t{x: x, y: x + 1}
+}
+
+macro plus(value:expr, extra:expr) -> quote {
+    match $value {
+        is int v -> v + $extra
+        _ -> 0
+    }
+}
+
+macro kind {
+    (body:block) -> quote {
+        'block'
+    }
+    (value:expr) -> quote {
+        'expr'
+    }
+}
+
+fn one():int {
+    return 1
+}
+
+macro calc() -> quote {
+    var a = one()
+    var one = 2
+    a + one
+}
+
+macro adder(n:expr) -> quote {
+    var base = $n
+    var f = fn(int x):int {
+        return x + base
+    }
+    f(10)
+}
+
+macro shadow(xs:expr, ...) -> {
+    int x = 100
+    [syntax_t] lines = []
+    for x in xs {
+        lines.push(quote {
+            println($x)
+        })
+    }
+    if true {
+        int x = 7
+    }
+    return quote {
+        $lines
+        println($x)
+    }
+}
+
+macro println_all(xs:expr, ...) -> {
+    [syntax_t] lines = []
+    for x in xs {
+        lines.push(quote {
+            println($x)
+        })
+    }
+    return lines
+}
+
+const N = @sum_to(10)
+
+fn main() {
+    defer println(@max(1, 2))
+    defer println(@double(4))
+
+    println(N)
+
+    var p = @make(3)
+    println(p.x, p.y)
+
+    println(@double(1 + 2), @double(-3))
+
+    int? u = 1
+    int v = 100
+    println(@plus(u, v))
+
+    println(@kind({
+        println('never')
+    }), @kind({1} + {2}))
+
+    int base = 1000
+    println(@calc(), @adder(base))
+
+    @shadow(1, 2)
+    @println_all('a', 'b',)
+    println('body')
+}
+--- output.txt
+55
+3 4
+6 -6
+101
+block expr
+3 1010
+1
+2
+100
+a
+b
+body
+8
+2
+
+
+=== test_imported_nested_macro
+--- package.toml
+name = "modtest"
+version = "1.0.0"
+type = "bin"
+
+--- main.n
+import modtest.util
+
+macro inc(x:expr) -> quote {
+    $x + 1
+}
+
+fn main() {
+    println(util.@twice(5))
+    println(util.@twice(@inc(1)))
+}
+
+--- util/util.n
+mod util
+
+macro double(x:expr) -> quote {
+    $x * 2
+}
+
+pub macro twice(x:expr) -> quote {
+    @double($x)
+}
+
+--- output.txt
+10
+4
+
+
+=== test_imported_macro_assert
+--- package.toml
+name = "modtest"
+version = "1.0.0"
+type = "bin"
+
+--- main.n
+import modtest.util
+
+fn main() {
+    util.@need_positive(0)
+}
+
+--- util/util.n
+mod util
+
+pub macro need_positive(n:imm) -> {
+    @assert(n.val > 0, 'n must be positive')
+    return quote {
+        println($n)
+    }
+}
+
+--- output.txt
+nax-test/main.n:4:8: n must be positive
+
+
+=== test_imported_macro_error
+--- package.toml
+name = "modtest"
+version = "1.0.0"
+type = "bin"
+
+--- main.n
+import modtest.util
+
+fn main() {
+    util.@oops()
+}
+
+--- util/util.n
+mod util
+
+pub macro oops() -> {
+    return quote {
+        $missing
+    }
+}
+
+--- output.txt
+nax-test/util/util.n:5:9: 'missing' is not defined in macro code
+
+
+=== test_macro_loop_limit
+--- main.n
+macro spin() -> {
+    for true {
+    }
+    return quote {
+        0
+    }
+}
+
+fn main() {
+    println(@spin())
+}
+--- output.txt
+nax-test/main.n:2:12: macro code runs more than 100000 steps
+
+
+=== test_macro_recursion_limit
+--- main.n
+macro twice(x:expr) -> quote {
+    @twice($x)
+    @twice($x)
+}
+
+fn main() {
+    @twice(1)
+}
+--- output.txt
+nax-test/main.n:2:10: macro 'twice' expands too deep, more than 64 levels
+
+
+=== test_macro_int_overflow
+--- main.n
+macro big() -> {
+    int x = 9223372036854775807
+    return quote {
+        $(x + 1)
+    }
+}
+
+fn main() {
+    println(@big())
+}
+--- output.txt
+nax-test/main.n:4:13: integer overflow in macro code
+
+
+=== test_macro_shift_range
+--- main.n
+macro bit(n:imm) -> quote {
+    $(1 << n.val)
+}
+
+fn main() {
+    println(@bit(64))
+}
+--- output.txt
+nax-test/main.n:2:10: shift count 64 out of range in macro code
+
+
+=== test_macro_hygiene_error
+--- main.n
+macro calc() -> quote {
+    var a = 1
+    a + missing
+}
+
+fn main() {
+    var missing = 2
+    println(@calc())
+}
+--- output.txt
+nax-test/main.n:3:15: identifier 'missing' undeclared (in macro 'calc')

@@ -6,6 +6,18 @@ jmp_buf test_compiler_jmp_buf = {0};
 int test_has_compiler_error = 0;
 char test_error_msg[2048] = {0};
 
+// An error in code made by a macro expansion names the macro at the end, as Rust's "this error
+// originates in the macro": while the expansion is parsed, or at the position of a node it made.
+static char *error_macro(module_t *m, int line, int column) {
+    if (m->parser_macro) {
+        return m->parser_macro;
+    }
+    if (m->current_macro && line == m->current_macro_line && column == m->current_macro_column) {
+        return m->current_macro;
+    }
+    return NULL;
+}
+
 void push_errorf(module_t *m, ct_stage stage, int line, int column, char *format, ...) {
     ct_error_t *error = NEW(ct_error_t);
 
@@ -33,7 +45,12 @@ void dump_errorf(module_t *m, ct_stage stage, int line, int column, char *format
     va_end(args);
 
     char *display = module_keys_display(error->msg);
-    snprintf(error->msg, sizeof(error->msg), "%s", display);
+    char *macro = error_macro(m, line, column);
+    if (macro) {
+        snprintf(error->msg, sizeof(error->msg), "%s (in macro '%s')", display, macro);
+    } else {
+        snprintf(error->msg, sizeof(error->msg), "%s", display);
+    }
 
 
     error->stage = stage;

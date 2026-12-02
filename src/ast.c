@@ -624,6 +624,13 @@ ast_expr_t *ast_expr_copy(module_t *m, ast_expr_t *temp) {
             expr->value = ast_match_copy(m, temp->value);
             break;
         }
+        case AST_EXPR_BLOCK: {
+            ast_block_expr_t *temp_block = temp->value;
+            ast_block_expr_t *block = NEW(ast_block_expr_t);
+            block->body = ast_body_copy(m, temp_block->body);
+            expr->value = block;
+            break;
+        }
         case AST_MACRO_EXPR_SIZEOF: {
             expr->value = ast_sizeof_expr_copy(m, temp->value);
             break;

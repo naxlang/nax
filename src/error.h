@@ -20,6 +20,9 @@ extern char test_error_msg[2048];
 #define SET_LINE_COLUMN(src) { \
     m->current_line = src->line;\
     m->current_column = src->column;\
+    m->current_macro = src->macro;\
+    m->current_macro_line = src->line;\
+    m->current_macro_column = src->column;\
 }
 
 #define LINEAR_ASSERTF(cond, fmt, ...) { \

@@ -137,6 +137,12 @@ typedef struct {
     string unique_ident; // 唯一名称
     int depth; // 变量声明的深度，如果变量的 depth == depth 则说明同一作用域下重复声明
     bool is_capture; // 是否被捕获(是否被下级引用)
+
+    // Macro hygiene as in Rust: a variable is seen only by names written in the same macro
+    // expansion (mark), the caller's own code has mark 0. Constants, types and functions are seen
+    // by every name.
+    bool hygienic;
+    uint32_t mark;
 } local_ident_t;
 
 /**
@@ -183,6 +189,8 @@ typedef struct {
     table_t *selective_import_table; // ast_import_select_t
 
     slice_t *fn_list; // top-level fndefs in this file, bodies analyzed after declaration collection
+
+    struct module_t *module; // the module this file is a part of
 } source_file_t;
 
 /**
@@ -236,6 +244,12 @@ struct module_t {
     bool parser_match_cond;
     bool parser_match_subject; // 是否包含 subject
 
+    // macro: definitions of this module and every user macro call found while parsing
+    table_t *macro_table; // ident -> ast_macrodef_t*
+    slice_t *macro_calls; // ast_macro_call_t*
+    bool parser_in_macro; // parsing a macro body, where quote and compile-time @ calls are allowed
+    char *parser_macro; // the macro whose expansion is being parsed, the new nodes remember it
+
     // analyzer defer 语义检查，>0 表示当前位于 defer block 内
     int64_t in_defer_block_depth;
 
@@ -253,6 +267,12 @@ struct module_t {
     // 编译器前端统一使用
     int current_line;
     int current_column;
+
+    // the macro of the node set by SET_LINE_COLUMN, and that node's position: an error reported at
+    // this position names the macro, other sites move current_line without clearing it
+    char *current_macro;
+    int current_macro_line;
+    int current_macro_column;
 
     // infer
     ast_fndef_t *current_fn; // 当前正在 infer 都 fn, return 时需要基于改值判断 return type

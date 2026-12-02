@@ -70,6 +70,7 @@ static source_file_t *module_source_new(module_t *m, char *source_path) {
     sf->import_table = table_new();
     sf->selective_import_table = table_new();
     sf->fn_list = slice_new();
+    sf->module = m;
 
     return sf;
 }
@@ -275,6 +276,8 @@ module_t *module_build_sources(ast_import_t *import, slice_t *source_paths, modu
     m->asm_global_symbols = slice_new(); // 文件全局符号以及 operations 编译过程中产生的局部符号
     m->asm_operations = slice_new();
     m->asm_temp_var_decl_count = 0;
+    m->macro_table = table_new();
+    m->macro_calls = slice_new();
     m->type = type;
 
     // primary source, used as the label_prefix fallback and in diagnostics

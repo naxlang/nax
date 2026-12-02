@@ -57,6 +57,7 @@ typedef enum {
     AST_EXPR_TUPLE_DESTR, // (var_a, var_b, (var_c, var_d))
     AST_EXPR_STRUCT_NEW, // person {a = 1; b = 2}
     AST_EXPR_BLOCK,
+    AST_EXPR_QUOTE, // quote { ... } inside a macro body, evaluated at compile time only
 
     // 抽象复合类型
     AST_EXPR_ACCESS,
@@ -159,6 +160,7 @@ struct ast_stmt_t {
     int line;
     int column;
     bool error;
+    char *macro; // the macro whose expansion produced the node, named at the end of its errors
 
     ast_type_t assert_type; // 声明语句类型
     void *value;
@@ -167,6 +169,7 @@ struct ast_stmt_t {
 typedef struct {
     int line;
     int column;
+    char *macro; // the macro whose expansion produced the node, named at the end of its errors
     ast_type_t assert_type; // 表达式断言
     type_t type; // 表达式自身的类型
     type_t target_type; // 表达式赋值的目标的 type
@@ -182,6 +185,7 @@ typedef struct {
 typedef struct {
     char *literal;
     char *display_literal; // original spelling retained for diagnostics
+    uint32_t mark; // the macro expansion the name was written in, 0 outside macros, see local_ident_t
 } ast_ident;
 
 typedef struct {
@@ -264,6 +268,56 @@ typedef struct {
     slice_t *body;
 } ast_block_expr_t;
 
+// One piece of a quote template: a raw token, `$name`, or `$(expr)`
+typedef struct {
+    // token_t*, raw token, NULL for an escape. Kept untyped because ast.h is included next to
+    // system headers that define their own token_t
+    void *token;
+    char *ident; // $name
+    ast_expr_t *expr; // $(expr)
+    int line;
+    int column;
+} ast_quote_item_t;
+
+typedef struct {
+    slice_t *items; // ast_quote_item_t*
+} ast_quote_expr_t;
+
+typedef struct {
+    char *ident;
+    char *constraint; // expr, pat, ident, ty, stmt, block, imm
+    bool is_rest; // (xs:expr, ...)
+} ast_macro_param_t;
+
+typedef struct {
+    slice_t *params; // ast_macro_param_t*
+    ast_expr_t *quote; // -> quote { ... }
+    slice_t *body; // -> { ... }, compile-time statements
+} ast_macro_arm_t;
+
+typedef struct {
+    char *ident;
+    bool is_pub;
+    void *source; // source_file_t* that defines the macro
+    slice_t *arms; // ast_macro_arm_t*
+} ast_macrodef_t;
+
+// A user macro call recorded by the parser and expanded by the macro expand pass
+typedef struct {
+    char *ident;
+    char *qualifier; // alias in alias.@name(...), NULL for a macro of the same module
+    slice_t *args; // each arg is a slice_t* of token_t*
+    int line;
+    int column;
+    void *source; // source_file_t* of the module being parsed, errors at the call are reported in it
+    void *scope; // source_file_t* where the call was written, its module and imports resolve the name
+    ast_block_expr_t *block; // expression position: the expansion becomes this block
+    ast_stmt_t *stmt; // statement position: the expression statement holding the call
+    slice_t *stmt_list; // statement position: the list holding stmt, the expansion is spliced into it
+    int depth; // nesting depth of expansions, guards against unbounded recursion
+    bool expanded;
+} ast_macro_call_t;
+
 // 二元表达式
 typedef struct {
     ast_expr_op_t op; // +/-/*// 等 二元表达式
@@ -313,6 +367,7 @@ typedef struct {
     // 当前版本只进行了粗糙的实现，将被 closure child fn 引用的所有变量默认进行了 heap_ident 赋值，让其在堆中分配，从而避免可能发生的协程
     // 变量引用问题。
     char *heap_ident;
+    uint32_t mark; // the macro expansion the name was written in, 0 outside macros, see local_ident_t
 } ast_var_decl_t;
 
 typedef struct {

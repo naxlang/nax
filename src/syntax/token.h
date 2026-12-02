@@ -64,6 +64,7 @@ typedef enum {
     // LITERALS.
     TOKEN_IDENT,
     TOKEN_POUND,      // #
+    TOKEN_DOLLAR,     // $, only valid inside a macro quote
     TOKEN_MACRO_IDENT,// @sizeof/@default/@async
     TOKEN_LABEL,      // #linkid
     TOKEN_LITERAL_STRING,
@@ -134,6 +135,8 @@ typedef enum {
     TOKEN_RETURN,
     TOKEN_DEFER,
     TOKEN_GO,
+    TOKEN_MACRO,
+    TOKEN_QUOTE,
     TOKEN_STMT_EOF, // ;
     TOKEN_EOF,// TOKEN_EOF 一定要在最后一个，否则会索引溢出
 } token_type_t;
@@ -254,6 +257,9 @@ static string token_str[] = {
         [TOKEN_AS] = "as",
         [TOKEN_IS] = "is",
         [TOKEN_GO] = "go",
+        [TOKEN_MACRO] = "macro",
+        [TOKEN_QUOTE] = "quote",
+        [TOKEN_DOLLAR] = "$",
         [TOKEN_LABEL] = "fn_label",
         [TOKEN_MACRO_IDENT] = "macro_ident",
 
@@ -267,6 +273,8 @@ typedef struct {
     int line;
     int column;// token 的起始字符
     int length;// token 占用的总字符长度
+    uint32_t mark; // hygiene mark of the macro expansion that produced the token, 0 for source tokens
+    void *source; // source_file_t* the token was scanned from, NULL for a token the compiler made
 } token_t;
 
 static inline bool token_complex_assign(token_type_t t) {
@@ -283,6 +291,8 @@ static inline token_t *token_new_with_len(uint8_t token, char *literal, uint64_t
     t->line = line;
     t->column = column;
     t->length = len;
+    t->mark = 0;
+    t->source = NULL;
 
 #ifdef DEBUG_SCANNER
     debug_scanner(t);
@@ -297,6 +307,8 @@ static inline token_t *token_new(uint8_t token, char *literal, int line, int col
     t->line = line;
     t->column = column;
     t->length = strlen(literal);
+    t->mark = 0;
+    t->source = NULL;
 
 #ifdef DEBUG_SCANNER
     debug_scanner(t);
