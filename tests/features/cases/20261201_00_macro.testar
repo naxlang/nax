@@ -112,6 +112,76 @@ two
 0 3
 
 
+=== test_multi_arm_macro
+--- main.n
+macro describe {
+    (name:ident) -> quote {
+        'ident'
+    }
+    (value:expr) -> quote {
+        'expr'
+    }
+}
+
+macro expr_first {
+    (value:expr) -> quote {
+        'expr'
+    }
+    (name:ident) -> quote {
+        'ident'
+    }
+}
+
+macro bits {
+    (n:imm) -> {
+        return quote {
+            $(n.val * 8)
+        }
+    }
+    (value:expr) -> quote {
+        $value.len() * 8
+    }
+}
+
+macro sum {
+    () -> quote {
+        0
+    }
+    (a:expr) -> quote {
+        $a
+    }
+    (a:expr, b:expr) -> quote {
+        $a + $b
+    }
+    (first:expr, rest:expr, ...) -> {
+        [syntax_t] adds = []
+        for x in rest {
+            adds.push(quote {
+                total += $x
+            })
+        }
+        return quote {
+            var total = $first
+            $adds
+            total
+        }
+    }
+}
+
+fn main() {
+    int a = 1
+    println(@describe(a), @describe(a + 1), @describe(1))
+    println(@expr_first(a), @expr_first(a + 1))
+    println(@bits(4), @bits(-2), @bits([1, 2, 3]))
+    println(@sum(), @sum(5), @sum(a, 2), @sum(1, 2, 3, 4))
+}
+--- output.txt
+ident expr expr
+expr expr
+32 -16 24
+0 5 3 10
+
+
 === test_undefined_macro
 --- main.n
 fn main() {
