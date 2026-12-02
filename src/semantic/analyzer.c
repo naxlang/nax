@@ -693,6 +693,12 @@ local_ident_t *local_ident_new(module_t *m, symbol_type_t type, void *decl, stri
     local->decl = decl;
     local->type = type;
 
+    // every SYMBOL_VAR declared here comes from an ast_var_decl_t
+    if (type == SYMBOL_VAR) {
+        local->hygienic = true;
+        local->mark = ((ast_var_decl_t *) decl)->mark;
+    }
+
     // 添加 locals
     slice_push(m->analyzer_current->locals, local);
 
@@ -760,6 +766,7 @@ static ast_stmt_t *auto_as_stmt(module_t *m, int line, ast_expr_t *source_expr, 
         ast_ident *ident = binding->value;
 
         vardef->var_decl.ident = ident->literal;
+        vardef->var_decl.mark = ident->mark;
         vardef->var_decl.type = type_copy(m, target_type);
         if (vardef->var_decl.type.kind == 0) {
             vardef->var_decl.type.kind = TYPE_UNKNOWN;
@@ -977,12 +984,17 @@ static void analyzer_async_expr(module_t *m, ast_macro_async_t *async) {
     analyzer_end_scope(m);
 }
 
+// A name written in a macro expansion sees only the variables of that expansion, see local_ident_t
+static bool local_ident_match(local_ident_t *local, char *ident, uint32_t mark) {
+    return str_equal(local->ident, ident) && (!local->hygienic || local->mark == mark);
+}
+
 /**
  * 检查当前作用域及当前 scope 是否重复定义了 ident
  * @param ident
  * @return
  */
-static bool analyzer_redeclare_check(module_t *m, char *ident) {
+static bool analyzer_redeclare_check(module_t *m, char *ident, uint32_t mark) {
     if (m->analyzer_current->scope_depth == 0) {
         return true;
     }
@@ -997,7 +1009,7 @@ static bool analyzer_redeclare_check(module_t *m, char *ident) {
             break;
         }
 
-        if (str_equal(local->ident, ident)) {
+        if (local_ident_match(local, ident, mark)) {
             ANALYZER_ASSERTF(false, "redeclare ident '%s'", ident);
         }
     }
@@ -1015,7 +1027,7 @@ static void analyzer_expr_fake(module_t *m, ast_expr_fake_stmt_t *stmt) {
  */
 static void analyzer_var_decl(module_t *m, ast_var_decl_t *var_decl, bool redeclare_check) {
     if (redeclare_check) {
-        analyzer_redeclare_check(m, var_decl->ident);
+        analyzer_redeclare_check(m, var_decl->ident, var_decl->mark);
     }
 
     analyzer_type(m, &var_decl->type);
@@ -1039,7 +1051,7 @@ static void analyzer_constdef(module_t *m, ast_constdef_stmt_t *constdef) {
 static void analyzer_vardef(module_t *m, ast_vardef_stmt_t *vardef) {
     assert(vardef->right);
     analyzer_expr(m, vardef->right);
-    analyzer_redeclare_check(m, vardef->var_decl.ident);
+    analyzer_redeclare_check(m, vardef->var_decl.ident, vardef->var_decl.mark);
     analyzer_type(m, &vardef->var_decl.type);
 
     local_ident_t *local = local_ident_new(m, SYMBOL_VAR, &vardef->var_decl, vardef->var_decl.ident);
@@ -1286,7 +1298,7 @@ static void analyzer_local_fndef(module_t *m, ast_fndef_t *fndef) {
         fndef->fn_name = ANONYMOUS_FN_NAME;
         fndef->fn_name_with_pkg = ident_with_prefix(m->ident, ANONYMOUS_FN_NAME);
     } else {
-        analyzer_redeclare_check(m, fndef->symbol_name);
+        analyzer_redeclare_check(m, fndef->symbol_name, 0);
     }
 
     // 当前 fn 内部作用域中注册当前 fn 的 symbol_name 主要用于递归调用, 由于不确定符号的具体类型，所以暂时不注册到符号表中
@@ -1437,7 +1449,7 @@ static int analyzer_push_free(analyzer_fndef_t *current, bool is_local, int inde
  * @param ident
  * @return
  */
-static int8_t analyzer_resolve_free(analyzer_fndef_t *current, char **ident, symbol_type_t *type) {
+static int8_t analyzer_resolve_free(analyzer_fndef_t *current, char **ident, uint32_t mark, symbol_type_t *type) {
     if (current->parent == NULL) {
         return -1;
     }
@@ -1447,7 +1459,7 @@ static int8_t analyzer_resolve_free(analyzer_fndef_t *current, char **ident, sym
         local_ident_t *local = locals->take[i];
 
         // 在父级作用域找到对应的 ident
-        if (strcmp(*ident, local->ident) == 0) {
+        if (local_ident_match(local, *ident, mark)) {
             local->is_capture = true;
             *ident = local->unique_ident;
             *type = local->type;
@@ -1461,7 +1473,7 @@ static int8_t analyzer_resolve_free(analyzer_fndef_t *current, char **ident, sym
     }
 
     // 一级 parent 没有找到，则继续向上 parent 递归查询
-    int8_t parent_free_index = analyzer_resolve_free(current->parent, ident, type);
+    int8_t parent_free_index = analyzer_resolve_free(current->parent, ident, mark, type);
     if (parent_free_index >= 0) {
         // 在更高级的某个 parent 中找到了符号，则在 current 中添加对逃逸变量的引用处理
         return (int8_t) analyzer_push_free(current, false, parent_free_index, *ident, *type);
@@ -1474,6 +1486,7 @@ static bool analyzer_local_ident(module_t *m, ast_expr_t *expr) {
     ast_ident *temp = expr->value;
     // 避免如果存在两个位置引用了同一 ident 清空下造成同时改写两个地方的异常
     ast_ident *ident = ast_new_ident(temp->literal);
+    ident->mark = temp->mark;
     expr->value = ident;
 
 
@@ -1487,7 +1500,7 @@ static bool analyzer_local_ident(module_t *m, ast_expr_t *expr) {
     slice_t *locals = m->analyzer_current->locals;
     for (int i = locals->count - 1; i >= 0; --i) {
         local_ident_t *local = locals->take[i];
-        if (str_equal(local->ident, ident->literal)) {
+        if (local_ident_match(local, ident->literal, ident->mark)) {
             ident->literal = local->unique_ident;
             return true;
         }
@@ -1496,7 +1509,7 @@ static bool analyzer_local_ident(module_t *m, ast_expr_t *expr) {
 
     // - 非本地作用域变量则查找父仅查找, 如果是自由变量则使用 env[free_var_index] 进行改写
     symbol_type_t type = SYMBOL_VAR;
-    int8_t free_var_index = analyzer_resolve_free(m->analyzer_current, &ident->literal, &type);
+    int8_t free_var_index = analyzer_resolve_free(m->analyzer_current, &ident->literal, ident->mark, &type);
     if (type == SYMBOL_FN) {
         return true;
     } else if (free_var_index >= 0) {
@@ -1644,7 +1657,7 @@ static void rewrite_select_expr(module_t *m, ast_expr_t *expr) {
             // 检测 import ident 是否存在
             symbol_t *member = symbol_table_get(unique_ident);
             if (!member) {
-                ANALYZER_ASSERTF(false, "identifier '%s' undeclared \n", unique_ident);
+                ANALYZER_ASSERTF(false, "identifier '%s' undeclared", unique_ident);
             }
 
             // module.member 访问, 检查被访问符号的可见性
@@ -1661,7 +1674,7 @@ static void rewrite_select_expr(module_t *m, ast_expr_t *expr) {
         }
 
 
-        ANALYZER_ASSERTF(false, "identifier '%s' undeclared \n", ident->literal);
+        ANALYZER_ASSERTF(false, "identifier '%s' undeclared", ident->literal);
     }
 
     // foo['car'].bar analyzer ident 会再次处理 left
@@ -2057,7 +2070,7 @@ static void analyzer_typedef_stmt(module_t *m, ast_typedef_stmt_t *stmt) {
         ANALYZER_ASSERTF(false, "local typedef cannot with impls");
     }
 
-    analyzer_redeclare_check(m, stmt->ident);
+    analyzer_redeclare_check(m, stmt->ident, 0);
 
     analyzer_type(m, &stmt->type_expr);
 
@@ -2097,8 +2110,7 @@ static void analyzer_constant_propagation(module_t *m, ast_expr_t *expr) {
 }
 
 static void analyzer_expr(module_t *m, ast_expr_t *expr) {
-    m->current_line = expr->line;
-    m->current_column = expr->column;
+    SET_LINE_COLUMN(expr);
 
     switch (expr->assert_type) {
         case AST_EXPR_BINARY: {
@@ -2112,6 +2124,31 @@ static void analyzer_expr(module_t *m, ast_expr_t *expr) {
         }
         case AST_CATCH: {
             return analyzer_catch(m, expr->value);
+        }
+        case AST_EXPR_BLOCK: {
+            // a macro expansion in expression position
+            ast_block_expr_t *block = expr->value;
+            ast_stmt_t *last = block->body->take[block->body->count - 1];
+
+            // a single value needs no block: it is the expression itself, and so can stand in a
+            // const or a global initializer
+            if (block->body->count == 1 && last->assert_type == AST_STMT_RET) {
+                ast_ret_stmt_t *ret = last->value;
+                *expr = ret->expr;
+                return analyzer_expr(m, expr);
+            }
+
+            ANALYZER_ASSERTF(m->analyzer_current, "a macro here must expand to a single expression");
+
+            // its names stay inside the block; the last ret gives the block's value and does not
+            // leave an enclosing defer, so it is not checked as a statement
+            analyzer_begin_scope(m);
+            for (int i = 0; i < block->body->count - 1; ++i) {
+                analyzer_stmt(m, block->body->take[i]);
+            }
+            analyzer_expr_fake(m, last->value);
+            analyzer_end_scope(m);
+            return;
         }
         case AST_EXPR_AS: {
             return analyzer_as_expr(m, expr->value);
@@ -2195,7 +2232,7 @@ static void analyzer_expr(module_t *m, ast_expr_t *expr) {
             // ident unique 改写并注册到符号表中
             bool result = analyzer_ident(m, expr);
             if (!result) {
-                ANALYZER_ASSERTF(false, "identifier '%s' undeclared \n", ((ast_ident *) expr->value)->literal);
+                ANALYZER_ASSERTF(false, "identifier '%s' undeclared", ((ast_ident *) expr->value)->literal);
             }
 
             // Constant Propagation, ident may be rewritten as env access when analyzer
@@ -2264,8 +2301,7 @@ static void analyzer_expr(module_t *m, ast_expr_t *expr) {
  * @param stmt
  */
 static void analyzer_stmt(module_t *m, ast_stmt_t *stmt) {
-    m->current_line = stmt->line;
-    m->current_column = stmt->column;
+    SET_LINE_COLUMN(stmt);
 
     if (m->in_defer_block_depth > 0) {
         if (stmt->assert_type == AST_STMT_RETURN ||
@@ -2354,8 +2390,7 @@ static void analyzer_module_decls(module_t *m, slice_t *stmt_list, slice_t *fn_l
     for (int i = 0; i < stmt_list->count; ++i) {
         ast_stmt_t *stmt = stmt_list->take[i];
 
-        m->current_line = stmt->line;
-        m->current_column = stmt->column;
+        SET_LINE_COLUMN(stmt);
 
         if (stmt->assert_type == AST_STMT_IMPORT) {
             continue;

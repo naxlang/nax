@@ -34,6 +34,7 @@
 #include "src/peephole/arm64.h"
 #include "src/register/linearscan.h"
 #include "src/schedule.h"
+#include "src/macro/expand.h"
 #include "src/semantic/analyzer.h"
 #include "src/semantic/generics.h"
 #include "src/semantic/global_eval.h"
@@ -1561,6 +1562,11 @@ static slice_t *build_modules(toml_table_t *package_conf) {
 
     if (BUILD_TEST) {
         test_inject_main(main_package);
+    }
+
+    // every module is parsed now, so a macro call can find a macro defined in any module
+    for (int i = 0; i < modules->count; ++i) {
+        macro_expand(modules->take[i], module_table);
     }
 
     // modules contains, 倒叙遍历处理依赖关系

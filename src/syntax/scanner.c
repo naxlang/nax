@@ -255,6 +255,8 @@ static token_type_t scanner_special_char(module_t *m) {
             return TOKEN_OR;
         case '~':
             return TOKEN_TILDE;
+        case '$':
+            return TOKEN_DOLLAR;
         case '^':
             return scanner_match(m, '=') ? TOKEN_XOR_EQUAL : TOKEN_XOR;
         default:
@@ -632,12 +634,15 @@ linked_t *scanner(module_t *m) {
             if (scanner_need_stmt_end(m, prev_token, next_token)) {
                 token_t *stmt_end = token_new(TOKEN_STMT_EOF, ";", prev_token->line,
                                               prev_token->column + prev_token->length + 1);
+                stmt_end->source = m->current_source;
 
                 // push token_t TOKEN_STMT_EOF
                 linked_push(list, stmt_end);
             }
         }
 
+        // a macro template carries its tokens into other files, they remember where they were written
+        next_token->source = m->current_source;
         linked_push(list, next_token);
     }
 
@@ -906,9 +911,15 @@ static token_type_t scanner_ident(char *word, int length) {
                             //                            return scanner_rest(word, length, 3, 0, "", TOKEN_MAP);
                         case 't':
                             return scanner_rest(word, length, 3, 2, "ch", TOKEN_MATCH);
+                        case 'c':
+                            return scanner_rest(word, length, 3, 2, "ro", TOKEN_MACRO);
                     }
                 }
             }
+            break;
+        }
+        case 'q': {
+            return scanner_rest(word, length, 1, 4, "uote", TOKEN_QUOTE);
         }
         case 'r': {
             return scanner_rest(word, length, 1, 5, "eturn", TOKEN_RETURN);

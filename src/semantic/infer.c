@@ -3708,6 +3708,14 @@ static type_t infer_expr(module_t *m, ast_expr_t *expr, type_t target_type, type
         case AST_MATCH: {
             return infer_match(m, expr->value, target_type);
         }
+        case AST_EXPR_BLOCK: {
+            // a macro expansion in expression position, its last ret statement gives the value
+            ast_block_expr_t *block = expr->value;
+            stack_push(m->current_fn->ret_target_types, &target_type);
+            infer_body(m, block->body);
+            stack_pop(m->current_fn->ret_target_types);
+            return target_type;
+        }
         case AST_EXPR_IS: {
             return infer_is_expr(m, expr->value);
         }

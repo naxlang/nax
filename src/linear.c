@@ -4313,8 +4313,7 @@ static void linear_throw(module_t *m, ast_throw_stmt_t *stmt) {
 }
 
 static void linear_stmt(module_t *m, ast_stmt_t *stmt) {
-    m->current_line = stmt->line;
-    m->current_column = stmt->column;
+    SET_LINE_COLUMN(stmt);
 
     switch (stmt->assert_type) {
         case AST_STMT_EXPR_FAKE: {
@@ -4498,8 +4497,7 @@ linear_expr_fn expr_fn_table[] = {
 };
 
 static lir_operand_t *linear_expr(module_t *m, ast_expr_t expr, lir_operand_t *target) {
-    m->current_line = expr.line;
-    m->current_column = expr.column;
+    SET_LINE_COLUMN((&expr));
 
     // 特殊处理
     linear_expr_fn fn = expr_fn_table[expr.assert_type];

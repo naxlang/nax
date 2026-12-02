@@ -519,6 +519,11 @@ static void generics_expr(module_t *m, ast_expr_t *expr) {
             generics_body(m, catch_expr->catch_body);
             break;
         }
+        case AST_EXPR_BLOCK: {
+            ast_block_expr_t *block = expr->value;
+            generics_body(m, block->body);
+            break;
+        }
         case AST_MATCH: {
             ast_match_t *match = expr->value;
             if (match->subject) {
