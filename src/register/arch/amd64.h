@@ -165,6 +165,8 @@ extern reg_t *zmm15;
 #define AMD64_ALLOC_REG_COUNT 13 + 15;
 #define AMD64_STACK_ALIGN_SIZE 16
 
+reg_t *amd64_reg_asm(char *name, type_kind kind);
+
 void amd64_reg_init();
 
 #endif //NAX_AMD64_H

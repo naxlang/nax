@@ -90,6 +90,8 @@ typedef enum {
     R_FMSUB,
     R_FNMSUB,
     R_NOP,
+    R_RAW, // the machine code of an encoding macro, inst->raw is the RAW_ASM op
+    R_MOVI,
 } arm64_asm_raw_opcode_t;
 
 static char *arm64_raw_op_names[] = {
@@ -175,6 +177,8 @@ static char *arm64_raw_op_names[] = {
         [R_FMSUB] = "fmsub",
         [R_FNMSUB] = "fnmsub",
         [R_NOP] = "nop",
+        [R_RAW] = "raw",
+        [R_MOVI] = "movi",
 };
 
 typedef enum {
@@ -272,6 +276,22 @@ typedef enum {
     FMSUB,
     FNMSUB,
     NOP,
+
+    // NEON on the whole 128 bit register (Q = 1), the lane width comes from the first operand
+    ADD_V,
+    SUB_V,
+    MUL_V,
+    AND_V,
+    ORR_V,
+    EOR_V,
+    FADD_V,
+    FSUB_V,
+    FMUL_V,
+    FDIV_V,
+    MOV_V,
+    MOVI_V,
+    LDR_Q,
+    STR_Q,
 } arm64_asm_opcode_t;
 
 typedef enum {
@@ -336,6 +356,7 @@ typedef struct {
 typedef struct {
     arm64_asm_operand_type type;
     uint8_t size;
+    uint8_t lane; // a vector register: the lane width in bytes, 0 when the 16 bytes are one value
 
     union {
         reg_t reg; // 包括 freg 和 reg
@@ -377,6 +398,7 @@ typedef struct {
     arm64_asm_opcode_t opcode;
     uint8_t count;
     arm64_asm_operand_t *operands[4];
+    void *raw; // lir_op_t* of R_RAW
 } arm64_asm_inst_t;
 
 #define R32 (1 << 0)
@@ -392,6 +414,7 @@ typedef struct {
 #define CND (1 << 10)
 #define SFT (1 << 11) // lsl #nn
 #define EXT (1 << 12) // UXTB, UXTH, UXTW, UXTX, SXTB, SXTH, SXTW, SXTX, LSL, LSR, ASR
+#define V128 (1 << 13) // a whole 128 bit vector register
 
 #define ZERO 31
 #define SP 31
@@ -620,6 +643,7 @@ typedef struct {
 
 #define FMOV_Z(sz, rd, rn) (0x1e270000U | ((sz) << 31) | (sz << 22) | ((rn) << 5) | (rd))
 #define FMOV(sz, rd, rn) (0x1e204000U | ((sz) << 22) | ((rn) << 5) | (rd))
+#define FMOV_G(sz, rd, rn) (0x1e260000U | ((sz) << 31) | ((sz) << 22) | ((rn) << 5) | (rd)) // fmov wd, sn / xd, dn
 #define FMOV_I(sz, rd, imm8) (0x1e201000U | ((sz) << 22) | (((imm8) & 0xFF) << 13) | (rd))
 #define FADD(sz, rd, rn, rm) (0x1e202800U | ((sz) << 22) | ((rm) << 16) | ((rn) << 5) | (rd))
 #define FSUB(sz, rd, rn, rm) (0x1e203800U | ((sz) << 22) | ((rm) << 16) | ((rn) << 5) | (rd))

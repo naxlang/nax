@@ -338,6 +338,11 @@ static bool peephole_fma_recognition(closure_t *c, basic_block_t *block, slice_t
         return false;
     }
 
+    // a register an asm body names keeps its own instruction
+    if (mul_op->first->assert_type != LIR_OPERAND_VAR || mul_op->second->assert_type != LIR_OPERAND_VAR) {
+        return false;
+    }
+
     // 检查下一条是否是 ADD 或 SUB
     if (next_op->code != LIR_OPCODE_ADD && next_op->code != LIR_OPCODE_SUB) {
         return false;

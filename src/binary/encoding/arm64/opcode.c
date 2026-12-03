@@ -683,6 +683,9 @@ static uint32_t asm_f_2r(arm64_asm_inst_t *inst) {
 
     switch (inst->opcode) {
         case FMOV:
+            if (opr1->type == ARM64_ASM_OPERAND_REG) {
+                return FMOV_G(dsz, opr1->reg.index, opr2->reg.index);
+            }
             if (opr2->type == ARM64_ASM_OPERAND_REG) {
                 return FMOV_Z(dsz, opr1->reg.index, opr2->reg.index);
             }
@@ -727,18 +730,102 @@ static uint32_t asm_mvn(arm64_asm_inst_t *inst) {
     return W_ORN_S(sz, opr1->reg.index, wzr->index, opr2->reg.index, 0);
 }
 
+// the size field of an integer lane: 8, 16, 32 or 64 bits
+static uint32_t asm_vector_size(arm64_asm_operand_t *operand) {
+    return operand->lane == 1 ? 0 : (operand->lane == 2 ? 1 : (operand->lane == 4 ? 2 : 3));
+}
+
+/**
+ * The three register NEON ops on the whole 128 bits (Q = 1), such as add vd.4s, vn.4s, vm.4s
+ */
+static uint32_t asm_vector_3r(arm64_asm_inst_t *inst) {
+    arm64_asm_operand_t *rd = inst->operands[0];
+    uint32_t rn = inst->operands[1]->reg.index;
+    uint32_t rm = inst->operands[2]->reg.index;
+    uint32_t size = asm_vector_size(rd);
+    uint32_t sz = rd->lane == QWORD ? 1 : 0; // a float lane: 32 or 64 bits
+
+    uint32_t word;
+    switch (inst->opcode) {
+        case ADD_V:
+            word = 0x0e208400 | (size << 22);
+            break;
+        case SUB_V:
+            word = 0x2e208400 | (size << 22);
+            break;
+        case MUL_V:
+            assert(rd->lane != QWORD);
+            word = 0x0e209c00 | (size << 22);
+            break;
+        case AND_V:
+            word = 0x0e201c00;
+            break;
+        case ORR_V:
+            word = 0x0ea01c00;
+            break;
+        case EOR_V:
+            word = 0x2e201c00;
+            break;
+        case FADD_V:
+            word = 0x0e20d400 | (sz << 22);
+            break;
+        case FSUB_V:
+            word = 0x0ea0d400 | (sz << 22);
+            break;
+        case FMUL_V:
+            word = 0x2e20dc00 | (sz << 22);
+            break;
+        case FDIV_V:
+            word = 0x2e20fc00 | (sz << 22);
+            break;
+        default:
+            assert(false);
+            return 0;
+    }
+    return word | 0x40000000 | (rm << 16) | (rn << 5) | rd->reg.index;
+}
+
+// mov vd.16b, vn.16b is orr vd.16b, vn.16b, vn.16b
+static uint32_t asm_vector_mov(arm64_asm_inst_t *inst) {
+    uint32_t rn = inst->operands[1]->reg.index;
+    return 0x4ea01c00 | (rn << 16) | (rn << 5) | inst->operands[0]->reg.index;
+}
+
+// movi vd.2d, #0, the only immediate the asm mode needs
+static uint32_t asm_vector_movi(arm64_asm_inst_t *inst) {
+    assert(inst->operands[1]->immediate == 0);
+    return 0x6f00e400 | inst->operands[0]->reg.index;
+}
+
+// ldr/str qt, [xn, #imm] scaled by 16, or ldur/stur for an offset in -256..255
+static uint32_t asm_q_ldrstr(arm64_asm_inst_t *inst) {
+    arm64_asm_operand_t *mem = inst->operands[1];
+    assert(mem->indirect.prepost == 0);
+    int64_t offset = mem->indirect.offset;
+    uint32_t rt = inst->operands[0]->reg.index;
+    uint32_t rn = mem->indirect.reg->index;
+    bool is_load = inst->opcode == LDR_Q;
+
+    if (offset >= 0 && offset % 16 == 0 && offset / 16 < 4096) {
+        return (is_load ? 0x3dc00000 : 0x3d800000) | ((uint32_t) (offset / 16) << 10) | (rn << 5) | rt;
+    }
+    assert(offset >= -256 && offset <= 255);
+    return (is_load ? 0x3cc00000 : 0x3c800000) | (((uint32_t) offset & 0x1ff) << 12) | (rn << 5) | rt;
+}
+
 // raw_opcode to opcode
 arm64_opr_flags_list arm64_opcode_map[] = {
         [R_MOV] = {
-                3, (arm64_opr_flags *[]) {
+                4, (arm64_opr_flags *[]) {
                            &(arm64_opr_flags) {MOV, {R32, R32}},
                            &(arm64_opr_flags) {MOV, {R64 | RSP, R64 | RSP}},
                            &(arm64_opr_flags) {MOV, {R32 | R64, IMM}},
+                           &(arm64_opr_flags) {MOV_V, {V128, V128}},
                    }},
         [R_MOVK] = {1, (arm64_opr_flags *[]) {
                                &(arm64_opr_flags) {MOVK, {R32 | R64, IMM, SFT}},
                        }},
-        [R_ADD] = {9, (arm64_opr_flags *[]) {
+        [R_ADD] = {10, (arm64_opr_flags *[]) {
                               &(arm64_opr_flags) {ADD_R, {R32, R32, R32}}, // 三个操作数
                               &(arm64_opr_flags) {ADD_R, {R32, R32, R32, EXT}},
                               &(arm64_opr_flags) {ADD_I, {R32, R32, IMM}},
@@ -748,8 +835,9 @@ arm64_opr_flags_list arm64_opcode_map[] = {
                               &(arm64_opr_flags) {ADD_R, {R64 | RSP, R64 | RSP, R64}},
                               &(arm64_opr_flags) {ADD_I, {R64 | RSP, R64 | RSP, IMM}},
                               &(arm64_opr_flags) {ADD_I, {R64 | RSP, R64 | RSP, SYM}},
+                              &(arm64_opr_flags) {ADD_V, {V128, V128, V128}},
                       }},
-        [R_SUB] = {9, (arm64_opr_flags *[]) {
+        [R_SUB] = {10, (arm64_opr_flags *[]) {
                               &(arm64_opr_flags) {SUB_R, {R32, R32, R32}},
                               &(arm64_opr_flags) {SUB_R, {R32, R32, R32, EXT}},
                               &(arm64_opr_flags) {SUB_I, {R32, R32, IMM}},
@@ -759,15 +847,16 @@ arm64_opr_flags_list arm64_opcode_map[] = {
                               &(arm64_opr_flags) {SUB_R, {R64 | RSP, R64 | RSP, R64}},
                               &(arm64_opr_flags) {SUB_I, {R64 | RSP, R64 | RSP, IMM}},
                               &(arm64_opr_flags) {SUB_I, {R64 | RSP, R64 | RSP, SYM}},
+                              &(arm64_opr_flags) {SUB_V, {V128, V128, V128}},
                       }},
-        [R_MUL] = {2, (arm64_opr_flags *[]) {&(arm64_opr_flags) {MUL, {R32, R32, R32}}, &(arm64_opr_flags) {MUL, {R64, R64, R64}}}},
+        [R_MUL] = {3, (arm64_opr_flags *[]) {&(arm64_opr_flags) {MUL, {R32, R32, R32}}, &(arm64_opr_flags) {MUL, {R64, R64, R64}}, &(arm64_opr_flags) {MUL_V, {V128, V128, V128}}}},
         [R_SDIV] = {2, (arm64_opr_flags *[]) {&(arm64_opr_flags) {SDIV, {R32, R32, R32}}, &(arm64_opr_flags) {SDIV, {R64, R64, R64}}}},
         [R_UDIV] = {2, (arm64_opr_flags *[]) {&(arm64_opr_flags) {UDIV, {R32, R32, R32}}, &(arm64_opr_flags) {UDIV, {R64, R64, R64}}}},
         [R_MADD] = {2, (arm64_opr_flags *[]) {&(arm64_opr_flags) {MADD, {R32, R32, R32, R32}}, &(arm64_opr_flags) {MADD, {R64, R64, R64, R64}}}},
         [R_MSUB] = {2, (arm64_opr_flags *[]) {&(arm64_opr_flags) {MSUB, {R32, R32, R32, R32}}, &(arm64_opr_flags) {MSUB, {R64, R64, R64, R64}}}},
-        [R_AND] = {2, (arm64_opr_flags *[]) {&(arm64_opr_flags) {AND, {R32, R32, R32}}, &(arm64_opr_flags) {AND, {R64, R64, R64}}}},
-        [R_ORR] = {2, (arm64_opr_flags *[]) {&(arm64_opr_flags) {ORR, {R32, R32, R32}}, &(arm64_opr_flags) {ORR, {R64, R64, R64}}}},
-        [R_EOR] = {2, (arm64_opr_flags *[]) {&(arm64_opr_flags) {EOR, {R32, R32, R32}}, &(arm64_opr_flags) {EOR, {R64, R64, R64}}}},
+        [R_AND] = {3, (arm64_opr_flags *[]) {&(arm64_opr_flags) {AND, {R32, R32, R32}}, &(arm64_opr_flags) {AND, {R64, R64, R64}}, &(arm64_opr_flags) {AND_V, {V128, V128, V128}}}},
+        [R_ORR] = {3, (arm64_opr_flags *[]) {&(arm64_opr_flags) {ORR, {R32, R32, R32}}, &(arm64_opr_flags) {ORR, {R64, R64, R64}}, &(arm64_opr_flags) {ORR_V, {V128, V128, V128}}}},
+        [R_EOR] = {3, (arm64_opr_flags *[]) {&(arm64_opr_flags) {EOR, {R32, R32, R32}}, &(arm64_opr_flags) {EOR, {R64, R64, R64}}, &(arm64_opr_flags) {EOR_V, {V128, V128, V128}}}},
         [R_EON] = {2, (arm64_opr_flags *[]) {&(arm64_opr_flags) {EON, {R32, R32, R32}}, &(arm64_opr_flags) {EON, {R64, R64, R64}}}},
         [R_CMP] = {3, (arm64_opr_flags *[]) {
                               &(arm64_opr_flags) {CMP_R, {R32, R32}},
@@ -805,17 +894,19 @@ arm64_opr_flags_list arm64_opcode_map[] = {
         [R_UXTW] = {1, (arm64_opr_flags *[]) {&(arm64_opr_flags) {UXTW, {R64, R32}}}},
         [R_LDRB] = {1, (arm64_opr_flags *[]) {&(arm64_opr_flags) {LDRB, {R32 | R64, IND | ROI}}}},
         [R_LDRH] = {1, (arm64_opr_flags *[]) {&(arm64_opr_flags) {LDRH, {R32 | R64, IND | ROI}}}},
-        [R_LDR] = {2, (arm64_opr_flags *[]) {
+        [R_LDR] = {3, (arm64_opr_flags *[]) {
                               &(arm64_opr_flags) {LDR, {R32 | R64, IND | ROI}},
                               &(arm64_opr_flags) {F_LDR, {F32 | F64, IND | ROI}},
+                              &(arm64_opr_flags) {LDR_Q, {V128, IND}},
                       }},
         [R_LDRSB] = {1, (arm64_opr_flags *[]) {&(arm64_opr_flags) {LDRSB, {R32 | R64, IND | ROI}}}},
         [R_LDRSH] = {1, (arm64_opr_flags *[]) {&(arm64_opr_flags) {LDRSH, {R32 | R64, IND | ROI}}}},
         [R_STRB] = {1, (arm64_opr_flags *[]) {&(arm64_opr_flags) {STRB, {R32, IND | ROI}}}},
         [R_STRH] = {1, (arm64_opr_flags *[]) {&(arm64_opr_flags) {STRH, {R32, IND | ROI}}}},
-        [R_STR] = {2, (arm64_opr_flags *[]) {
+        [R_STR] = {3, (arm64_opr_flags *[]) {
                               &(arm64_opr_flags) {STR, {R32 | R64, IND | ROI}},
                               &(arm64_opr_flags) {F_STR, {F32 | F64, IND | ROI}},
+                              &(arm64_opr_flags) {STR_Q, {V128, IND}},
                       }},
         [R_LDP] = {4, (arm64_opr_flags *[]) {
                               &(arm64_opr_flags) {LDP, {R32, R32, IND}},
@@ -864,27 +955,33 @@ arm64_opr_flags_list arm64_opcode_map[] = {
         [R_MRS] = {1, (arm64_opr_flags *[]) {
                               &(arm64_opr_flags) {MRS, {R64, IMM}},
                       }}, // MRS 指令需要一个64位寄存器和一个立即数(系统寄存器编号)
-        [R_FMOV] = {4, (arm64_opr_flags *[]) {
+        [R_FMOV] = {6, (arm64_opr_flags *[]) {
                                &(arm64_opr_flags) {FMOV, {F32, F32 | R32}},
                                &(arm64_opr_flags) {FMOV, {F64, F64 | R64}},
+                               &(arm64_opr_flags) {FMOV, {R32, F32}},
+                               &(arm64_opr_flags) {FMOV, {R64, F64}},
                                &(arm64_opr_flags) {FMOV_I, {F32, IMM}},
                                &(arm64_opr_flags) {FMOV_I, {F64, IMM}},
                        }},
-        [R_FADD] = {2, (arm64_opr_flags *[]) {
+        [R_FADD] = {3, (arm64_opr_flags *[]) {
                                &(arm64_opr_flags) {FADD, {F32, F32, F32}},
                                &(arm64_opr_flags) {FADD, {F64, F64, F64}},
+                               &(arm64_opr_flags) {FADD_V, {V128, V128, V128}},
                        }},
-        [R_FSUB] = {2, (arm64_opr_flags *[]) {
+        [R_FSUB] = {3, (arm64_opr_flags *[]) {
                                &(arm64_opr_flags) {FSUB, {F32, F32, F32}},
                                &(arm64_opr_flags) {FSUB, {F64, F64, F64}},
+                               &(arm64_opr_flags) {FSUB_V, {V128, V128, V128}},
                        }},
-        [R_FMUL] = {2, (arm64_opr_flags *[]) {
+        [R_FMUL] = {3, (arm64_opr_flags *[]) {
                                &(arm64_opr_flags) {FMUL, {F32, F32, F32}},
                                &(arm64_opr_flags) {FMUL, {F64, F64, F64}},
+                               &(arm64_opr_flags) {FMUL_V, {V128, V128, V128}},
                        }},
-        [R_FDIV] = {2, (arm64_opr_flags *[]) {
+        [R_FDIV] = {3, (arm64_opr_flags *[]) {
                                &(arm64_opr_flags) {FDIV, {F32, F32, F32}},
                                &(arm64_opr_flags) {FDIV, {F64, F64, F64}},
+                               &(arm64_opr_flags) {FDIV_V, {V128, V128, V128}},
                        }},
         [R_FCMP] = {2, (arm64_opr_flags *[]) {
                                &(arm64_opr_flags) {FCMP, {F32, F32}},
@@ -923,6 +1020,7 @@ arm64_opr_flags_list arm64_opcode_map[] = {
                                  &(arm64_opr_flags) {FNMSUB, {F64, F64, F64, F64}},
                          }},
         [R_NOP] = {1, (arm64_opr_flags *[]) {&(arm64_opr_flags) {NOP}}},
+        [R_MOVI] = {1, (arm64_opr_flags *[]) {&(arm64_opr_flags) {MOVI_V, {V128, IMM}}}},
 };
 
 static bool match_operand_flags(arm64_asm_operand_t *operand, int flag) {
@@ -950,6 +1048,8 @@ static bool match_operand_flags(arm64_asm_operand_t *operand, int flag) {
                     return flag & F32;
                 case QWORD: // 64-bit floating point register
                     return flag & F64;
+                case OWORD:
+                    return flag & V128;
                 default:
                     assertf(false, "unknown reg width %d", size);
                     return false; // 不支持的浮点寄存器大小
@@ -1023,6 +1123,20 @@ void arm64_match_opcode(arm64_asm_inst_t *inst) {
 typedef uint32_t (*arm64_opcode_handle_fn)(arm64_asm_inst_t *inst);
 
 static arm64_opcode_handle_fn arm64_opcode_handle_table[] = {
+        [ADD_V] = asm_vector_3r,
+        [SUB_V] = asm_vector_3r,
+        [MUL_V] = asm_vector_3r,
+        [AND_V] = asm_vector_3r,
+        [ORR_V] = asm_vector_3r,
+        [EOR_V] = asm_vector_3r,
+        [FADD_V] = asm_vector_3r,
+        [FSUB_V] = asm_vector_3r,
+        [FMUL_V] = asm_vector_3r,
+        [FDIV_V] = asm_vector_3r,
+        [MOV_V] = asm_vector_mov,
+        [MOVI_V] = asm_vector_movi,
+        [LDR_Q] = asm_q_ldrstr,
+        [STR_Q] = asm_q_ldrstr,
         [NOOP] = asm_noop,
         [MOV] = asm_mov,
         [MOVK] = asm_movk,

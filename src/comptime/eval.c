@@ -28,16 +28,74 @@ ct_value_t *ct_value_new(ct_kind_t kind) {
     return value;
 }
 
-static ct_value_t *ct_int(int64_t i) {
-    ct_value_t *value = ct_value_new(CT_INT);
-    value->int_value = i;
-    return value;
+// int and uint are the 64 bit types
+static type_kind ct_width_normal(type_kind width) {
+    if (width == TYPE_INT) {
+        return TYPE_INT64;
+    }
+    if (width == TYPE_UINT) {
+        return TYPE_UINT64;
+    }
+    return width;
+}
+
+// the bits of a width, an untyped integer has 64
+static int ct_bits(type_kind width) {
+    return width ? (int) type_kind_sizeof(width) * 8 : 64;
+}
+
+static bool ct_is_signed(type_kind width) {
+    return !width || is_signed(width);
+}
+
+// i cut to the bits of the width, sign extended for a signed width
+static int64_t ct_wrap(int64_t i, type_kind width) {
+    int bits = ct_bits(width);
+    if (bits == 64) {
+        return i;
+    }
+
+    uint64_t mask = (1ULL << bits) - 1;
+    uint64_t u = (uint64_t) i & mask;
+    if (ct_is_signed(width) && ((u >> (bits - 1)) & 1)) {
+        u |= ~mask;
+    }
+    return (int64_t) u;
+}
+
+// the number a value stands for
+static __int128 ct_math(ct_value_t *value) {
+    if (value->width && !is_signed(value->width)) {
+        return (__int128) (uint64_t) value->int_value;
+    }
+    return (__int128) value->int_value;
+}
+
+static bool ct_fits(__int128 n, type_kind width) {
+    int bits = ct_bits(width);
+    if (ct_is_signed(width)) {
+        __int128 max = ((__int128) 1 << (bits - 1)) - 1;
+        return n >= -max - 1 && n <= max;
+    }
+    __int128 max = ((__int128) 1 << bits) - 1;
+    return n >= 0 && n <= max;
 }
 
 static ct_value_t *ct_bool(bool b) {
     ct_value_t *value = ct_value_new(CT_BOOL);
     value->int_value = b;
     return value;
+}
+
+ct_value_t *ct_int_of(int64_t i, type_kind width) {
+    ct_value_t *value = ct_value_new(CT_INT);
+    value->width = ct_width_normal(width);
+    value->int_value = ct_wrap(i, value->width);
+    return value;
+}
+
+static ct_value_t *ct_int(int64_t i) {
+    return ct_int_of(i, 0);
 }
 
 static int64_t ct_must_int(ct_ctx_t *ctx, ct_value_t *value, ast_expr_t *expr) {
@@ -105,47 +163,70 @@ static ct_value_t *ct_eval_binary(ct_ctx_t *ctx, ast_expr_t *expr) {
         return ct_bool(binary->op == AST_OP_EE ? equal : !equal);
     }
 
-    int64_t a = ct_must_int(ctx, left, &binary->left);
-    int64_t b = ct_must_int(ctx, right, &binary->right);
+    ct_must_int(ctx, left, &binary->left);
+    ct_must_int(ctx, right, &binary->right);
 
-    // a result that does not fit in int64 is an error, as in Rust's compile-time evaluation
-    int64_t result;
+    // a shift keeps the width of its value, the count may have any
+    if (binary->op == AST_OP_LSHIFT || binary->op == AST_OP_RSHIFT) {
+        int bits = ct_bits(left->width);
+        __int128 count = ct_math(right);
+        CT_ASSERTF(count >= 0 && count < bits, expr->line, expr->column, "shift count %ld out of range in macro code",
+                   (int64_t) count);
+
+        // the bits shifted out on the left are dropped
+        if (binary->op == AST_OP_LSHIFT) {
+            return ct_int_of((int64_t) ((uint64_t) left->int_value << (int) count), left->width);
+        }
+        if (ct_is_signed(left->width)) {
+            return ct_int_of(left->int_value >> (int) count, left->width);
+        }
+        return ct_int_of((int64_t) ((uint64_t) left->int_value >> (int) count), left->width);
+    }
+
+    // an untyped integer takes the width of the other side, two widths must be the same
+    type_kind width = left->width ? left->width : right->width;
+    CT_ASSERTF(!left->width || !right->width || left->width == right->width, expr->line, expr->column,
+               "type inconsistency in macro code, expect=%s, actual=%s", type_kind_str[left->width],
+               type_kind_str[right->width]);
+    ct_value_t *untyped = left->width ? right : left;
+    CT_ASSERTF(!width || untyped->width || ct_fits(ct_math(untyped), width), expr->line, expr->column,
+               "literal %ld out of range for type '%s' in macro code", untyped->int_value, type_kind_str[width]);
+
+    __int128 a = ct_math(left);
+    __int128 b = ct_math(right);
+    if (!left->width) {
+        a = ct_is_signed(width) ? (__int128) left->int_value : (__int128) (uint64_t) left->int_value;
+    }
+    if (!right->width) {
+        b = ct_is_signed(width) ? (__int128) right->int_value : (__int128) (uint64_t) right->int_value;
+    }
+
+    // a result that does not fit the width is an error, as in Rust's compile-time evaluation
+    __int128 result;
     switch (binary->op) {
         case AST_OP_ADD:
-            CT_ASSERTF(!__builtin_add_overflow(a, b, &result), expr->line, expr->column,
-                       "integer overflow in macro code");
-            return ct_int(result);
+            result = a + b;
+            break;
         case AST_OP_SUB:
-            CT_ASSERTF(!__builtin_sub_overflow(a, b, &result), expr->line, expr->column,
-                       "integer overflow in macro code");
-            return ct_int(result);
+            result = a - b;
+            break;
         case AST_OP_MUL:
-            CT_ASSERTF(!__builtin_mul_overflow(a, b, &result), expr->line, expr->column,
-                       "integer overflow in macro code");
-            return ct_int(result);
+            result = a * b;
+            break;
         case AST_OP_DIV:
             CT_ASSERTF(b != 0, expr->line, expr->column, "division by zero in macro code");
-            CT_ASSERTF(!(a == INT64_MIN && b == -1), expr->line, expr->column, "integer overflow in macro code");
-            return ct_int(a / b);
+            result = a / b;
+            break;
         case AST_OP_REM:
             CT_ASSERTF(b != 0, expr->line, expr->column, "division by zero in macro code");
-            // INT64_MIN % -1 traps on amd64, the remainder of any division by -1 is 0
-            if (b == -1) {
-                return ct_int(0);
-            }
-            return ct_int(a % b);
+            result = a % b;
+            break;
         case AST_OP_AND:
-            return ct_int(a & b);
+            return ct_int_of(left->int_value & right->int_value, width);
         case AST_OP_OR:
-            return ct_int(a | b);
+            return ct_int_of(left->int_value | right->int_value, width);
         case AST_OP_XOR:
-            return ct_int(a ^ b);
-        case AST_OP_LSHIFT:
-            CT_ASSERTF(b >= 0 && b < 64, expr->line, expr->column, "shift count %ld out of range in macro code", b);
-            return ct_int((int64_t) ((uint64_t) a << b));
-        case AST_OP_RSHIFT:
-            CT_ASSERTF(b >= 0 && b < 64, expr->line, expr->column, "shift count %ld out of range in macro code", b);
-            return ct_int(a >> b);
+            return ct_int_of(left->int_value ^ right->int_value, width);
         case AST_OP_LT:
             return ct_bool(a < b);
         case AST_OP_LE:
@@ -161,9 +242,11 @@ static ct_value_t *ct_eval_binary(ct_ctx_t *ctx, ast_expr_t *expr) {
         default:
             CT_ASSERTF(false, expr->line, expr->column, "operator '%s' is not supported in macro code",
                        ast_expr_op_str[binary->op]);
+            return NULL;
     }
 
-    return NULL;
+    CT_ASSERTF(ct_fits(result, width), expr->line, expr->column, "integer overflow in macro code");
+    return ct_int_of((int64_t) (uint64_t) result, width);
 }
 
 static ct_value_t *ct_eval_unary(ct_ctx_t *ctx, ast_expr_t *expr) {
@@ -174,18 +257,53 @@ static ct_value_t *ct_eval_unary(ct_ctx_t *ctx, ast_expr_t *expr) {
         case AST_OP_NOT:
             return ct_bool(!ct_must_bool(ctx, operand, &unary->operand));
         case AST_OP_NEG: {
-            int64_t i = ct_must_int(ctx, operand, &unary->operand);
-            CT_ASSERTF(i != INT64_MIN, expr->line, expr->column, "integer overflow in macro code");
-            return ct_int(-i);
+            ct_must_int(ctx, operand, &unary->operand);
+            __int128 n = -ct_math(operand);
+            CT_ASSERTF(ct_fits(n, operand->width), expr->line, expr->column, "integer overflow in macro code");
+            return ct_int_of((int64_t) (uint64_t) n, operand->width);
         }
         case AST_OP_BNOT:
-            return ct_int(~ct_must_int(ctx, operand, &unary->operand));
+            // only the bits of the width flip
+            ct_must_int(ctx, operand, &unary->operand);
+            return ct_int_of(~operand->int_value, operand->width);
         default:
             CT_ASSERTF(false, expr->line, expr->column, "operator '%s' is not supported in macro code",
                        ast_expr_op_str[unary->op]);
     }
 
     return NULL;
+}
+
+/**
+ * A value stored in a variable, a parameter or a return of type t: an untyped integer takes the width when
+ * it fits, two different widths do not mix
+ */
+static ct_value_t *ct_convert(ct_ctx_t *ctx, ct_value_t *value, type_t t, int line, int column) {
+    if (value->kind != CT_INT || !is_integer(t.kind)) {
+        return value;
+    }
+
+    type_kind width = ct_width_normal(t.kind);
+    if (value->width) {
+        CT_ASSERTF(value->width == width, line, column, "type inconsistency in macro code, expect=%s, actual=%s",
+                   type_kind_str[width], type_kind_str[value->width]);
+        return value;
+    }
+
+    CT_ASSERTF(ct_fits(ct_math(value), width), line, column, "literal %ld out of range for type '%s' in macro code",
+               value->int_value, type_kind_str[width]);
+    return ct_int_of(value->int_value, width);
+}
+
+/**
+ * x as T keeps the low bits of x in the width of T, as in Rust
+ */
+static ct_value_t *ct_eval_as(ct_ctx_t *ctx, ast_expr_t *expr) {
+    ast_as_expr_t *as = expr->value;
+    ct_value_t *value = ct_eval_expr(ctx, &as->src);
+    CT_ASSERTF(is_integer(as->target_type.kind) && value->kind == CT_INT, expr->line, expr->column,
+               "'as' converts between integers in macro code");
+    return ct_int_of((int64_t) (uint64_t) ct_math(value), as->target_type.kind);
 }
 
 // The innermost block that declares ident, as in nax an inner declaration hides an outer one
@@ -213,10 +331,17 @@ static ct_value_t *ct_eval_select(ct_ctx_t *ctx, ast_expr_t *expr) {
     ast_expr_select_t *select = expr->value;
     ct_value_t *left = ct_eval_expr(ctx, &select->left);
 
-    if (str_equal(select->key, "val")) {
+    // the read-only properties of an encoding macro operand, such as rd.id
+    if (left->kind == CT_OBJECT) {
+        ct_value_t *prop = table_get(left->props, select->key);
+        CT_ASSERTF(prop, expr->line, expr->column, "operand has no property '%s'", select->key);
+        return prop;
+    }
+
+    if (str_equal(select->key, "val") || str_equal(select->key, "uval")) {
         CT_ASSERTF(left->kind == CT_SYNTAX && left->has_val, expr->line, expr->column,
-                   "'.val' needs an integer literal argument");
-        return ct_int(left->val);
+                   "'.%s' needs an integer literal argument", select->key);
+        return ct_int_of(left->val, str_equal(select->key, "val") ? TYPE_INT64 : TYPE_UINT64);
     }
 
     CT_ASSERTF(false, expr->line, expr->column, "property '%s' is not supported in macro code", select->key);
@@ -309,6 +434,122 @@ static ct_value_t *ct_stringify(slice_t *tokens) {
     return value;
 }
 
+/**
+ * A const fn runs in a scope of its own, its arguments and results take the declared types
+ */
+static ct_value_t *ct_call_const_fn(ct_ctx_t *ctx, ast_fndef_t *fn, ast_call_t *call, ast_expr_t *expr) {
+    int arg_count = call->args ? call->args->length : 0;
+    CT_ASSERTF(arg_count == fn->params->length, expr->line, expr->column, "const fn '%s' takes %ld arguments",
+               fn->fn_name, fn->params->length);
+
+    table_t *scope = table_new();
+    for (int i = 0; i < arg_count; ++i) {
+        ast_var_decl_t *param = ct_list_value(fn->params, i);
+        ast_expr_t *arg = ct_list_value(call->args, i);
+        table_set(scope, param->ident, ct_convert(ctx, ct_eval_expr(ctx, arg), param->type, arg->line, arg->column));
+    }
+
+    slice_t *scopes = ctx->scopes;
+    ct_value_t *ret = ctx->ret;
+    bool returned = ctx->returned;
+    ctx->scopes = slice_new();
+    slice_push(ctx->scopes, scope);
+    ctx->ret = NULL;
+    ctx->returned = false;
+
+    ct_value_t *result = ct_eval_body(ctx, fn->body);
+
+    ctx->scopes = scopes;
+    ctx->ret = ret;
+    ctx->returned = returned;
+    CT_ASSERTF(result, expr->line, expr->column, "const fn '%s' returns no value", fn->fn_name);
+
+    if (fn->return_type.kind == TYPE_TUPLE && result->kind == CT_ARRAY) {
+        list_t *types = fn->return_type.tuple->elements;
+        for (int i = 0; i < types->length && i < result->items->count; ++i) {
+            result->items->take[i] = ct_convert(ctx, result->items->take[i], *(type_t *) ct_list_value(types, i),
+                                                expr->line, expr->column);
+        }
+        return result;
+    }
+    return ct_convert(ctx, result, fn->return_type, expr->line, expr->column);
+}
+
+static ct_value_t *ct_arg_int(ct_ctx_t *ctx, ast_call_t *call, int i) {
+    ast_expr_t *arg = ct_list_value(call->args, i);
+    ct_value_t *value = ct_eval_expr(ctx, arg);
+    ct_must_int(ctx, value, arg);
+    return value;
+}
+
+/**
+ * @popcnt, @clz, @ctz, @bits, @rotr, @fits_signed and @fits_unsigned work on the bits of a value's width,
+ * NULL for another name
+ */
+static ct_value_t *ct_eval_bit_builtin(ct_ctx_t *ctx, ast_expr_t *expr, char *name, ast_call_t *call) {
+    int arg_count = call->args ? call->args->length : 0;
+
+    if (str_equal(name, "@popcnt") || str_equal(name, "@clz") || str_equal(name, "@ctz")) {
+        CT_ASSERTF(arg_count == 1, expr->line, expr->column, "%s takes one argument", name);
+        ct_value_t *v = ct_arg_int(ctx, call, 0);
+        int bits = ct_bits(v->width);
+        uint64_t u = bits == 64 ? (uint64_t) v->int_value : (uint64_t) v->int_value & ((1ULL << bits) - 1);
+
+        int64_t result;
+        if (str_equal(name, "@popcnt")) {
+            result = __builtin_popcountll(u);
+        } else if (str_equal(name, "@clz")) {
+            result = u == 0 ? bits : __builtin_clzll(u) - (64 - bits);
+        } else {
+            result = u == 0 ? bits : __builtin_ctzll(u);
+        }
+        return ct_int_of(result, TYPE_UINT32);
+    }
+
+    if (str_equal(name, "@bits")) {
+        CT_ASSERTF(arg_count == 3, expr->line, expr->column, "@bits takes a value, a high bit and a low bit");
+        ct_value_t *v = ct_arg_int(ctx, call, 0);
+        int64_t hi = ct_arg_int(ctx, call, 1)->int_value;
+        int64_t lo = ct_arg_int(ctx, call, 2)->int_value;
+        CT_ASSERTF(lo >= 0 && lo <= hi && hi < ct_bits(v->width), expr->line, expr->column,
+                   "@bits(%ld, %ld) out of range in macro code", hi, lo);
+
+        int width = (int) (hi - lo + 1);
+        uint64_t mask = width == 64 ? ~0ULL : (1ULL << width) - 1;
+        return ct_int_of((int64_t) (((uint64_t) v->int_value >> lo) & mask), v->width);
+    }
+
+    if (str_equal(name, "@rotr")) {
+        CT_ASSERTF(arg_count == 3, expr->line, expr->column, "@rotr takes a value, a count and a width");
+        ct_value_t *v = ct_arg_int(ctx, call, 0);
+        int64_t n = ct_arg_int(ctx, call, 1)->int_value;
+        int64_t w = ct_arg_int(ctx, call, 2)->int_value;
+        CT_ASSERTF(w > 0 && w <= ct_bits(v->width) && n >= 0, expr->line, expr->column,
+                   "@rotr width %ld out of range in macro code", w);
+
+        uint64_t mask = w == 64 ? ~0ULL : (1ULL << w) - 1;
+        uint64_t x = (uint64_t) v->int_value & mask;
+        n %= w;
+        uint64_t result = n == 0 ? x : ((x >> n) | (x << (w - n))) & mask;
+        return ct_int_of((int64_t) result, v->width);
+    }
+
+    if (str_equal(name, "@fits_signed") || str_equal(name, "@fits_unsigned")) {
+        CT_ASSERTF(arg_count == 2, expr->line, expr->column, "%s takes a value and a bit count", name);
+        __int128 v = ct_math(ct_arg_int(ctx, call, 0));
+        int64_t n = ct_arg_int(ctx, call, 1)->int_value;
+        CT_ASSERTF(n > 0 && n <= 64, expr->line, expr->column, "%s bit count %ld out of range", name, n);
+
+        if (str_equal(name, "@fits_signed")) {
+            __int128 max = ((__int128) 1 << (n - 1)) - 1;
+            return ct_bool(v >= -max - 1 && v <= max);
+        }
+        return ct_bool(v >= 0 && v <= ((__int128) 1 << n) - 1);
+    }
+
+    return NULL;
+}
+
 static ct_value_t *ct_eval_call(ct_ctx_t *ctx, ast_expr_t *expr) {
     ast_call_t *call = expr->value;
     int arg_count = call->args ? call->args->length : 0;
@@ -337,6 +578,16 @@ static ct_value_t *ct_eval_call(ct_ctx_t *ctx, ast_expr_t *expr) {
                 dump_errorf(ctx->m, CT_STAGE_ANALYZER, ctx->call_line, ctx->call_column, "%s", msg->str_value);
             }
             return ct_value_new(CT_VOID);
+        }
+
+        ct_value_t *bit_result = ct_eval_bit_builtin(ctx, expr, ident->literal, call);
+        if (bit_result) {
+            return bit_result;
+        }
+
+        ast_fndef_t *const_fn = ctx->const_fns ? table_get(ctx->const_fns, ident->literal) : NULL;
+        if (const_fn) {
+            return ct_call_const_fn(ctx, const_fn, call, expr);
         }
 
         CT_ASSERTF(false, expr->line, expr->column, "'%s' cannot be called in macro code", ident->literal);
@@ -411,6 +662,18 @@ static ct_value_t *ct_eval_expr(ct_ctx_t *ctx, ast_expr_t *expr) {
             return ct_eval_vec_new(ctx, expr);
         case AST_EXPR_QUOTE:
             return ct_eval_quote(ctx, expr->value);
+        case AST_EXPR_AS:
+            return ct_eval_as(ctx, expr);
+        case AST_EXPR_TUPLE_NEW: {
+            // a tuple is an array of values
+            ast_tuple_new_t *tuple = expr->value;
+            ct_value_t *value = ct_value_new(CT_ARRAY);
+            value->items = slice_new();
+            for (int i = 0; i < tuple->elements->length; ++i) {
+                slice_push(value->items, ct_eval_expr(ctx, ct_list_value(tuple->elements, i)));
+            }
+            return value;
+        }
         default:
             CT_ASSERTF(false, expr->line, expr->column, "expression is not supported in macro code");
     }
@@ -421,7 +684,10 @@ static ct_value_t *ct_eval_expr(ct_ctx_t *ctx, ast_expr_t *expr) {
 static void ct_assign(ct_ctx_t *ctx, ast_expr_t *left, ct_value_t *value) {
     if (left->assert_type == AST_EXPR_IDENT) {
         ast_ident *ident = left->value;
-        ct_lookup(ctx, ident->literal, left->line, left->column);
+        ct_value_t *old = ct_lookup(ctx, ident->literal, left->line, left->column);
+        if (old->kind == CT_INT && old->width) {
+            value = ct_convert(ctx, value, type_kind_new(old->width), left->line, left->column);
+        }
         table_set(ct_scope_of(ctx, ident->literal), ident->literal, value);
         return;
     }
@@ -523,7 +789,26 @@ static void ct_eval_stmt(ct_ctx_t *ctx, ast_stmt_t *stmt) {
         case AST_STMT_VARDEF: {
             ast_vardef_stmt_t *vardef = stmt->value;
             ct_value_t *value = vardef->right ? ct_eval_expr(ctx, vardef->right) : ct_int(0);
+            if (vardef->right) {
+                value = ct_convert(ctx, value, vardef->var_decl.type, vardef->right->line, vardef->right->column);
+            }
             ct_define(ctx, vardef->var_decl.ident, value);
+            return;
+        }
+        case AST_STMT_VAR_TUPLE_DESTR: {
+            // var (a, b) = f(), the values of a tuple
+            ast_var_tuple_def_stmt_t *def = stmt->value;
+            ct_value_t *value = ct_eval_expr(ctx, &def->right);
+            list_t *elements = def->tuple_destr->elements;
+            CT_ASSERTF(value->kind == CT_ARRAY && value->items->count == elements->length, stmt->line, stmt->column,
+                       "tuple destructuring needs a tuple of %ld values in macro code", elements->length);
+            for (int i = 0; i < elements->length; ++i) {
+                ast_expr_t *element = ct_list_value(elements, i);
+                CT_ASSERTF(element->assert_type == AST_VAR_DECL, element->line, element->column,
+                           "only variables can be declared by a tuple in macro code");
+                ast_var_decl_t *decl = element->value;
+                ct_define(ctx, decl->ident, value->items->take[i]);
+            }
             return;
         }
         case AST_STMT_ASSIGN: {
@@ -592,6 +877,9 @@ static void ct_eval_stmt(ct_ctx_t *ctx, ast_stmt_t *stmt) {
             ast_return_stmt_t *return_stmt = stmt->value;
             ctx->ret = return_stmt->expr ? ct_eval_expr(ctx, return_stmt->expr) : ct_value_new(CT_VOID);
             ctx->returned = true;
+            ast_expr_t *at = return_stmt->expr;
+            ctx->ret_line = at ? at->line : stmt->line;
+            ctx->ret_column = at ? at->column : stmt->column;
             return;
         }
         default:
@@ -645,12 +933,17 @@ void ct_value_tokens(ct_value_t *value, int line, int column, slice_t *out) {
             return;
         }
         case CT_INT: {
-            if (value->int_value < 0) {
+            if (value->int_value < 0 && ct_is_signed(value->width)) {
                 slice_push(out, token_new(TOKEN_LEFT_PAREN, "(", line, column));
                 slice_push(out, token_new(TOKEN_MINUS, "-", line, column));
                 slice_push(out, token_new(TOKEN_LITERAL_INT, dsprintf("%lu", (uint64_t) -value->int_value), line,
                                           column));
                 slice_push(out, token_new(TOKEN_RIGHT_PAREN, ")", line, column));
+                return;
+            }
+            if (value->width && !is_signed(value->width)) {
+                slice_push(out, token_new(TOKEN_LITERAL_INT, dsprintf("%lu", (uint64_t) value->int_value), line,
+                                          column));
                 return;
             }
             slice_push(out, token_new(TOKEN_LITERAL_INT, dsprintf("%ld", value->int_value), line, column));
@@ -665,6 +958,8 @@ void ct_value_tokens(ct_value_t *value, int line, int column, slice_t *out) {
             slice_push(out, token_new_with_len(TOKEN_LITERAL_STRING, value->str_value, value->str_len, line, column));
             return;
         }
+        case CT_OBJECT:
+            return;
     }
 }
 

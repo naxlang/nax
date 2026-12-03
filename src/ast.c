@@ -24,6 +24,106 @@ ast_ident *ast_new_ident(char *literal) {
     return ident;
 }
 
+// the built-in instructions of an asm body, each maps to one lir opcode
+static asm_inst_t asm_insts[] = {
+        {"MOV", ASM_MOV, LIR_OPCODE_MOVE, false},
+        {"LD", ASM_LD, LIR_OPCODE_MOVE, false},
+        {"ST", ASM_ST, LIR_OPCODE_MOVE, false},
+        {"LEA", ASM_LEA, LIR_OPCODE_LEA, false},
+
+        {"ADD", ASM_BINARY, LIR_OPCODE_ADD, false},
+        {"SUB", ASM_BINARY, LIR_OPCODE_SUB, false},
+        {"MUL", ASM_BINARY, LIR_OPCODE_MUL, false},
+        {"SDIV", ASM_BINARY, LIR_OPCODE_SDIV, false},
+        {"UDIV", ASM_BINARY, LIR_OPCODE_UDIV, false},
+        {"SREM", ASM_BINARY, LIR_OPCODE_SREM, false},
+        {"UREM", ASM_BINARY, LIR_OPCODE_UREM, false},
+        {"NEG", ASM_UNARY, LIR_OPCODE_NEG, false},
+
+        {"FADD", ASM_BINARY, LIR_OPCODE_ADD, true},
+        {"FSUB", ASM_BINARY, LIR_OPCODE_SUB, true},
+        {"FMUL", ASM_BINARY, LIR_OPCODE_MUL, true},
+        {"FDIV", ASM_BINARY, LIR_OPCODE_SDIV, true},
+        {"FNEG", ASM_UNARY, LIR_OPCODE_NEG, true},
+
+        {"VLD", ASM_LD, LIR_OPCODE_VLOAD, false, true},
+        {"VST", ASM_ST, LIR_OPCODE_VSTORE, false, true},
+        {"VADD", ASM_BINARY, LIR_OPCODE_VADD, false, true},
+        {"VSUB", ASM_BINARY, LIR_OPCODE_VSUB, false, true},
+        {"VMUL", ASM_BINARY, LIR_OPCODE_VMUL, false, true},
+        {"VDIV", ASM_BINARY, LIR_OPCODE_VDIV, false, true},
+        {"VAND", ASM_BINARY, LIR_OPCODE_VAND, false, true},
+        {"VOR", ASM_BINARY, LIR_OPCODE_VOR, false, true},
+        {"VXOR", ASM_BINARY, LIR_OPCODE_VXOR, false, true},
+
+        {"AND", ASM_BINARY, LIR_OPCODE_AND, false},
+        {"OR", ASM_BINARY, LIR_OPCODE_OR, false},
+        {"XOR", ASM_BINARY, LIR_OPCODE_XOR, false},
+        {"NOT", ASM_UNARY, LIR_OPCODE_NOT, false},
+        {"SHL", ASM_BINARY, LIR_OPCODE_USHL, false},
+        {"SHR", ASM_BINARY, LIR_OPCODE_USHR, false},
+        {"SAR", ASM_BINARY, LIR_OPCODE_SSHR, false},
+
+        {"SEXT", ASM_CONVERT, LIR_OPCODE_SEXT, false},
+        {"UEXT", ASM_CONVERT, LIR_OPCODE_UEXT, false},
+        {"TRUNC", ASM_CONVERT, LIR_OPCODE_TRUNC, false},
+        {"FEXT", ASM_CONVERT, LIR_OPCODE_FEXT, false},
+        {"FTRUNC", ASM_CONVERT, LIR_OPCODE_FTRUNC, false},
+        {"FTOSI", ASM_CONVERT, LIR_OPCODE_FTOSI, false},
+        {"FTOUI", ASM_CONVERT, LIR_OPCODE_FTOUI, false},
+        {"SITOF", ASM_CONVERT, LIR_OPCODE_SITOF, false},
+        {"UITOF", ASM_CONVERT, LIR_OPCODE_UITOF, false},
+        {"BITCAST", ASM_BITCAST, LIR_OPCODE_BITCAST, false},
+
+        {"SEQ", ASM_SET, LIR_OPCODE_SEE, false},
+        {"SNE", ASM_SET, LIR_OPCODE_SNE, false},
+        {"SLT", ASM_SET, LIR_OPCODE_SLT, false},
+        {"SLE", ASM_SET, LIR_OPCODE_SLE, false},
+        {"SGT", ASM_SET, LIR_OPCODE_SGT, false},
+        {"SGE", ASM_SET, LIR_OPCODE_SGE, false},
+        {"ULT", ASM_SET, LIR_OPCODE_USLT, false},
+        {"ULE", ASM_SET, LIR_OPCODE_USLE, false},
+        {"UGT", ASM_SET, LIR_OPCODE_USGT, false},
+        {"UGE", ASM_SET, LIR_OPCODE_USGE, false},
+        {"FSEQ", ASM_SET, LIR_OPCODE_SEE, true},
+        {"FSNE", ASM_SET, LIR_OPCODE_SNE, true},
+        {"FSLT", ASM_SET, LIR_OPCODE_SLT, true},
+        {"FSLE", ASM_SET, LIR_OPCODE_SLE, true},
+        {"FSGT", ASM_SET, LIR_OPCODE_SGT, true},
+        {"FSGE", ASM_SET, LIR_OPCODE_SGE, true},
+
+        {"JMP", ASM_JMP, LIR_OPCODE_BAL, false},
+        {"BEQ", ASM_BRANCH, LIR_OPCODE_BEE, false},
+        {"BNE", ASM_BRANCH, LIR_OPCODE_BNE, false},
+        {"BLT", ASM_BRANCH, LIR_OPCODE_BLT, false},
+        {"BLE", ASM_BRANCH, LIR_OPCODE_BLE, false},
+        {"BGT", ASM_BRANCH, LIR_OPCODE_BGT, false},
+        {"BGE", ASM_BRANCH, LIR_OPCODE_BGE, false},
+        {"BULT", ASM_BRANCH, LIR_OPCODE_BULT, false},
+        {"BULE", ASM_BRANCH, LIR_OPCODE_BULE, false},
+        {"BUGT", ASM_BRANCH, LIR_OPCODE_BUGT, false},
+        {"BUGE", ASM_BRANCH, LIR_OPCODE_BUGE, false},
+        {"FBEQ", ASM_BRANCH, LIR_OPCODE_BEE, true},
+        {"FBNE", ASM_BRANCH, LIR_OPCODE_BNE, true},
+        {"FBLT", ASM_BRANCH, LIR_OPCODE_BLT, true},
+        {"FBLE", ASM_BRANCH, LIR_OPCODE_BLE, true},
+        {"FBGT", ASM_BRANCH, LIR_OPCODE_BGT, true},
+        {"FBGE", ASM_BRANCH, LIR_OPCODE_BGE, true},
+
+        {"CALL", ASM_CALL, LIR_OPCODE_CALL, false},
+        {"RET", ASM_RET, LIR_OPCODE_RETURN, false},
+        {"NOP", ASM_NOP, LIR_OPCODE_NOP, false},
+};
+
+asm_inst_t *asm_inst_find(char *name) {
+    for (int i = 0; i < sizeof(asm_insts) / sizeof(asm_insts[0]); ++i) {
+        if (str_equal(asm_insts[i].name, name)) {
+            return &asm_insts[i];
+        }
+    }
+    return NULL;
+}
+
 static list_t *ct_list_type_copy(module_t *m, list_t *temp_list) {
     if (!temp_list) {
         return NULL;

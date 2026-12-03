@@ -6,12 +6,38 @@
 #include "utils/stack.h"
 
 
+static bool interval_has_use_pos(interval_t *i, int op_id) {
+    LINKED_FOR(i->use_pos_list) {
+        use_pos_t *pos = LINKED_VALUE();
+        if (pos->value == op_id) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static interval_t *_interval_child_at(interval_t *i, int op_id, bool is_input);
+
+/**
+ * The part of a split var an op writes. A split at an op moves the value after that op and keeps the
+ * op's use positions in the first part, so an op that reads and writes the var, such as a two address
+ * add, writes the part it reads
+ */
+static interval_t *interval_def_child_at(interval_t *i, int op_id) {
+    interval_t *reader = _interval_child_at(i, op_id, true);
+    if (reader && !interval_covered(reader, op_id, false) && interval_has_use_pos(reader, op_id)) {
+        return reader;
+    }
+    return _interval_child_at(i, op_id, false);
+}
+
 static interval_t *_interval_child_at(interval_t *i, int op_id, bool is_input) {
     assert(op_id >= 0 && "invalid op_id (method can not be called for spill moves)");
 
     if (linked_empty(i->children)) {
         return i;
     }
+
 
     if (interval_covered(i, op_id, is_input)) {
         return i;
@@ -40,6 +66,21 @@ static interval_t *_interval_child_at(interval_t *i, int op_id, bool is_input) {
  * @param i
  * @return
  */
+static bool interval_raw_early_out(lir_op_t *op, lir_operand_t *operand) {
+    if (op->code != LIR_OPCODE_RAW_ASM) {
+        return false;
+    }
+
+    ast_macro_arm_t *arm = ((lir_raw_asm_t *) op->raw)->arm;
+    slice_t *outputs = op->second->value;
+    for (int i = 0; i < arm->outputs->count; ++i) {
+        if (outputs->take[i] == operand) {
+            return ((ast_macro_param_t *) arm->outputs->take[i])->is_early_out;
+        }
+    }
+    return false;
+}
+
 static alloc_kind_e alloc_kind_of_def(closure_t *c, lir_op_t *op, lir_var_t *var) {
     if (lir_op_contain_cmp(op)) {
         if ((BUILD_ARCH == ARCH_ARM64 || BUILD_ARCH == ARCH_RISCV64) && lir_op_scc(op)) {
@@ -103,6 +144,12 @@ static alloc_kind_e alloc_kind_of_use(closure_t *c, lir_op_t *op, lir_var_t *var
         return ALLOC_KIND_MUST;
     }
 
+    // an encoding macro and a vector op are given registers only
+    if (op->code == LIR_OPCODE_RAW_ASM || lir_op_vector(op) || op->code == LIR_OPCODE_BITCAST ||
+        op->code == LIR_OPCODE_VLOAD || op->code == LIR_OPCODE_VSTORE) {
+        return ALLOC_KIND_MUST;
+    }
+
     // lea 指令的 use 一定是 first, 所以不需要重复判断
     if (op->code == LIR_OPCODE_LEA) {
         return ALLOC_KIND_STACK;
@@ -123,7 +170,8 @@ static alloc_kind_e alloc_kind_of_use(closure_t *c, lir_op_t *op, lir_var_t *var
     }
 
     if (lir_op_term(op)) {
-        assertf(op->first->assert_type == LIR_OPERAND_VAR, "arithmetic op first operand must var for assign reg");
+        // a register an asm body names is already in a register
+        assertf(lir_operand_in_reg(op->first), "arithmetic op first operand must var for assign reg");
         if (var->flag & FLAG(LIR_FLAG_FIRST)) {
             return ALLOC_KIND_MUST;
         }
@@ -492,8 +540,9 @@ static interval_t *operand_interval(closure_t *c, lir_operand_t *operand) {
         return interval;
     }
     if (operand->assert_type == LIR_OPERAND_REG) {
+        // fp and sp are never allocated, some of them are not even in the register table
         reg_t *reg = covert_alloc_reg(operand->value);
-        if (!reg->alloc_id) {
+        if (!reg || !reg->alloc_id) {
             return NULL;
         }
 
@@ -705,16 +754,19 @@ void interval_build(closure_t *c) {
                     continue;
                 }
 
+                // an early_out output of an encoding macro is live while the op reads its inputs
+                int def_from = interval_raw_early_out(op, operand) ? op->id - 1 : op->id;
+
                 // first range 为 null,表示仅定义，后续并未使用(倒叙遍历，所以应该先遇到使用)
                 if (interval->first_range == NULL) {
-                    interval_add_range(c, interval, op->id, op->id + 1);
+                    interval_add_range(c, interval, def_from, op->id + 1);
                 } else {
                     // 范围缩写
                     if (interval->first_range->from < op->id) {
-                        interval->first_range->from = op->id;
+                        interval->first_range->from = def_from;
                     } else {
                         // 同样是仅定义未使用，或者重复定义(reg 情况)
-                        interval_add_range(c, interval, op->id, op->id + 1); // 进
+                        interval_add_range(c, interval, def_from, op->id + 1); // 进
                     }
                 }
 
@@ -781,6 +833,20 @@ void interval_build(closure_t *c) {
             }
         }
         block->alloc_live_in = lives;
+    }
+
+    // a register named by an asm body keeps its value between any two lines, nothing else gets it
+    if (c->asm_regs->count > 0) {
+        basic_block_t *first = c->blocks->take[0];
+        basic_block_t *last = c->blocks->take[c->blocks->count - 1];
+        int from = OP(linked_first(first->operations))->id;
+        int to = OP(last->last_op)->id + 2;
+        for (int i = 0; i < c->asm_regs->count; ++i) {
+            reg_t *reg = c->asm_regs->take[i];
+            interval_t *fixed_interval = table_get(c->interval_table, reg->name);
+            assert(fixed_interval);
+            interval_add_range(c, fixed_interval, from, to);
+        }
     }
 }
 
@@ -1362,7 +1428,7 @@ void interval_spill_slot(closure_t *c, interval_t *i) {
     // struct 和 array 在 var 栈只真用 8byte 指针
     // 由于栈是从高向低增长的，所以需要先预留 size
     uint64_t size = type_value_size(i->var->type);
-    assertf(size <= POINTER_SIZE && size > 0, "type %s size %d exception", type_format(i->var->type), size);
+    assertf(size <= OWORD && size > 0, "type %s size %d exception", type_format(i->var->type), size);
     uint64_t align = size;
 
     c->stack_offset += size;
@@ -1964,7 +2030,10 @@ void replace_virtual_register(closure_t *c) {
                 }
                 assert(parent);
 
-                interval_t *interval = _interval_child_at(parent, op->id, var->flag & FLAG(LIR_FLAG_USE));
+                // a move the allocator inserted at the split position writes the second part
+                bool is_use = var->flag & FLAG(LIR_FLAG_USE);
+                interval_t *interval = is_use || op->resolve_char ? _interval_child_at(parent, op->id, is_use)
+                                                                  : interval_def_child_at(parent, op->id);
                 assert(interval);
                 if (parent->is_const_float && op->code == LIR_OPCODE_MOVE &&
                     (var->flag & FLAG(LIR_FLAG_DEF) && interval->spilled)) {

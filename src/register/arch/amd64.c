@@ -178,6 +178,36 @@ static void amd64_mark_xmm_callee_saved(reg_t *canonical, reg_t *scalar32, reg_t
     }
 }
 
+
+/**
+ * The register of a generic asm register: R0..R3 are r8..r11, R4 and R5 are rsi and rdi, S0..S3 are
+ * r12..r15 and F0..F11 or V0..V11 are xmm0..xmm11. NULL outside this table.
+ */
+reg_t *amd64_reg_asm(char *name, type_kind kind) {
+    if (str_equal(name, "SP")) {
+        return rsp;
+    }
+    if (str_equal(name, "FP")) {
+        return rbp;
+    }
+
+    static int8_t r_table[] = {8, 9, 10, 11, 6, 7};
+    int n = atoi(name + 1);
+    int index = -1;
+    if (name[0] == 'R' && n < 6) {
+        index = r_table[n];
+    } else if (name[0] == 'S' && n < 4) {
+        index = 12 + n;
+    } else if ((name[0] == 'F' || name[0] == 'V') && n < 12) {
+        index = n;
+    }
+
+    if (index < 0) {
+        return NULL;
+    }
+    return reg_select(index, kind);
+}
+
 void amd64_reg_init() {
     rax = reg_new("rax", 0, LIR_FLAG_ALLOC_INT, QWORD, 1);
     rcx = reg_new("rcx", 1, LIR_FLAG_ALLOC_INT, QWORD, 2);

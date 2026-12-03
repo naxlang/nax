@@ -2,6 +2,7 @@
 #include "arch/amd64.h"
 #include "utils/helper.h"
 #include <assert.h>
+#include <ctype.h>
 
 table_t *reg_table; // 根据 index 和 size 定位具体的寄存器
 slice_t *regs;
@@ -49,6 +50,30 @@ reg_t *reg_find(lir_flag_t alloc_type, uint8_t index, size_t size) {
     return table_get(reg_table, reg_table_key(alloc_type, index, size));
 }
 
+/**
+ * The register of the build arch named by an asm arch register such as RAX or X9, NULL when there is none
+ */
+reg_t *reg_find_asm(char *name) {
+    char *lower = strdup(name);
+    for (char *c = lower; *c; ++c) {
+        *c = (char) tolower(*c);
+    }
+
+    if (BUILD_ARCH == ARCH_ARM64 && str_equal(lower, "lr")) {
+        lower = "x30";
+    } else if (BUILD_ARCH == ARCH_ARM64 && str_equal(lower, "fp")) {
+        lower = "x29";
+    }
+
+    for (int i = 0; i < regs->count; ++i) {
+        reg_t *reg = regs->take[i];
+        if (str_equal(reg->name, lower)) {
+            return reg;
+        }
+    }
+    return NULL;
+}
+
 reg_t *reg_new(char *name, uint8_t index, lir_flag_t alloc_type, uint8_t size, uint8_t reg_id) {
     reg_t *reg = NEW(reg_t);
     reg->name = name;
@@ -67,7 +92,7 @@ reg_t *reg_new(char *name, uint8_t index, lir_flag_t alloc_type, uint8_t size, u
 }
 
 lir_flag_t type_kind_trans_alloc(type_kind kind) {
-    if (is_float(kind)) {
+    if (is_float(kind) || is_vector(kind)) {
         return LIR_FLAG_ALLOC_FLOAT;
     }
 

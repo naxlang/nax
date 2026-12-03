@@ -7,6 +7,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "ct_list.h"
 #include "slice.h"
@@ -129,6 +130,19 @@ typedef enum {
     TYPE_GC_ENV,
     TYPE_GC_ENV_VALUE,
     TYPE_GC_ENV_VALUES,
+
+    // 128 bit vectors of the asm mode, by lane type, and v128 for raw bits
+    TYPE_I8X16,
+    TYPE_U8X16,
+    TYPE_I16X8,
+    TYPE_U16X8,
+    TYPE_I32X4,
+    TYPE_U32X4,
+    TYPE_I64X2,
+    TYPE_U64X2,
+    TYPE_F32X4,
+    TYPE_F64X2,
+    TYPE_V128,
 } type_kind;
 
 typedef enum {
@@ -198,6 +212,18 @@ static string type_kind_str[] = {
     [TYPE_ANYPTR] = "anyptr", // anyptr
     [TYPE_NULL] = "null",
     [TYPE_ENUM] = "enum",
+
+    [TYPE_I8X16] = "i8x16",
+    [TYPE_U8X16] = "u8x16",
+    [TYPE_I16X8] = "i16x8",
+    [TYPE_U16X8] = "u16x8",
+    [TYPE_I32X4] = "i32x4",
+    [TYPE_U32X4] = "u32x4",
+    [TYPE_I64X2] = "i64x2",
+    [TYPE_U64X2] = "u64x2",
+    [TYPE_F32X4] = "f32x4",
+    [TYPE_F64X2] = "f64x2",
+    [TYPE_V128] = "v128",
 };
 
 typedef struct {
@@ -814,9 +840,35 @@ static inline bool is_number(type_kind kind) {
     return is_float(kind) || is_integer(kind);
 }
 
+static inline bool is_vector(type_kind kind) {
+    return kind >= TYPE_I8X16 && kind <= TYPE_V128;
+}
+
+// the type of one lane of a vector, 0 for v128
+static inline type_kind vector_lane_kind(type_kind kind) {
+    static type_kind lanes[] = {
+            [TYPE_I8X16] = TYPE_INT8, [TYPE_U8X16] = TYPE_UINT8, [TYPE_I16X8] = TYPE_INT16,
+            [TYPE_U16X8] = TYPE_UINT16, [TYPE_I32X4] = TYPE_INT32, [TYPE_U32X4] = TYPE_UINT32,
+            [TYPE_I64X2] = TYPE_INT64, [TYPE_U64X2] = TYPE_UINT64, [TYPE_F32X4] = TYPE_FLOAT32,
+            [TYPE_F64X2] = TYPE_FLOAT64, [TYPE_V128] = 0,
+    };
+    assert(is_vector(kind));
+    return lanes[kind];
+}
+
+// a vector type by its name such as f32x4, 0 for any other name
+static inline type_kind vector_kind_of(char *name) {
+    for (type_kind kind = TYPE_I8X16; kind <= TYPE_V128; ++kind) {
+        if (strcmp(name, type_kind_str[kind]) == 0) {
+            return kind;
+        }
+    }
+    return 0;
+}
+
 static inline storage_kind_t type_storage_kind(type_t t) {
-    if (is_number(t.kind) || t.kind == TYPE_BOOL || t.kind == TYPE_ANYPTR || t.kind == TYPE_ENUM || t.kind ==
-        TYPE_VOID) {
+    if (is_number(t.kind) || is_vector(t.kind) || t.kind == TYPE_BOOL || t.kind == TYPE_ANYPTR ||
+        t.kind == TYPE_ENUM || t.kind == TYPE_VOID) {
         return STORAGE_KIND_DIR;
     }
 
@@ -834,7 +886,8 @@ static inline storage_kind_t type_storage_kind(type_t t) {
 
 // byte
 static inline int64_t type_storage_size(type_t t) {
-    if (is_number(t.kind) || t.kind == TYPE_BOOL || t.kind == TYPE_ANYPTR || t.kind == TYPE_VOID) {
+    if (is_number(t.kind) || is_vector(t.kind) || t.kind == TYPE_BOOL || t.kind == TYPE_ANYPTR ||
+        t.kind == TYPE_VOID) {
         return type_kind_sizeof(t.kind);
     }
 
@@ -1007,7 +1060,7 @@ static inline list_t *type_abi_struct(type_t t) {
 }
 
 static inline type_kind type_map_imm_kind(type_t t) {
-    if (is_number(t.kind)) {
+    if (is_number(t.kind) || is_vector(t.kind)) {
         return t.kind;
     }
 
@@ -1068,7 +1121,7 @@ static inline bool is_gc_alloc(type_kind kind) {
  * @return
  */
 static inline bool is_origin_kind(type_kind kind) {
-    return is_integer(kind) || is_float(kind) || kind == TYPE_ANYPTR || kind == TYPE_VOID ||
+    return is_integer(kind) || is_float(kind) || is_vector(kind) || kind == TYPE_ANYPTR || kind == TYPE_VOID ||
            kind == TYPE_NULL || kind == TYPE_BOOL || kind == TYPE_ANY ||
            kind == TYPE_STRING || kind == TYPE_FN_T || kind == TYPE_ALL_T;
 }

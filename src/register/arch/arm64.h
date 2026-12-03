@@ -46,6 +46,8 @@ extern reg_t *s24, *s25, *s26, *s27, *s28, *s29, *s30, *s31;
 
 #define ARM64_STACK_ALIGN_SIZE 16
 
+reg_t *arm64_reg_asm(char *name, type_kind kind);
+
 void arm64_reg_init();
 
 #endif //NAX_ARM64_H

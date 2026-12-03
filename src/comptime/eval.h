@@ -8,14 +8,17 @@ typedef enum {
     CT_INT,
     CT_BOOL,
     CT_STRING,
-    CT_ARRAY,
+    CT_ARRAY, // also a tuple, which a const fn returns
     CT_SYNTAX,
+    CT_OBJECT, // an operand of an encoding macro, with read-only properties such as .id
 } ct_kind_t;
 
 // A value of the macro interpreter, it exists only at compile time
 typedef struct {
     ct_kind_t kind;
-    int64_t int_value; // CT_INT, CT_BOOL
+    int64_t int_value; // CT_INT, CT_BOOL; the bits of an unsigned value
+    type_kind width; // CT_INT: the fixed-width type such as TYPE_UINT32, 0 for an untyped integer
+    table_t *props; // CT_OBJECT: name -> ct_value_t*
     char *str_value; // CT_STRING
     int64_t str_len;
     slice_t *items; // CT_ARRAY: ct_value_t*
@@ -33,6 +36,7 @@ typedef struct {
 typedef struct {
     module_t *m;
     slice_t *scopes; // table_t* (ident -> ct_value_t*) per block, the innermost last
+    table_t *const_fns; // ident -> ast_fndef_t*, the const fns of the module that defines the macro
     uint32_t mark; // hygiene mark given to the template tokens of this expansion
 
     // the macro call, where a failed @assert is reported: it rejects the caller's arguments
@@ -44,9 +48,14 @@ typedef struct {
     bool breaking;
     bool continuing;
     ct_value_t *ret;
+    int ret_line; // the value of the last return, an encoding macro reports a wrong result there
+    int ret_column;
 } ct_ctx_t;
 
 ct_value_t *ct_value_new(ct_kind_t kind);
+
+// an integer of a fixed width, width 0 is an untyped one
+ct_value_t *ct_int_of(int64_t i, type_kind width);
 
 ct_value_t *ct_eval_body(ct_ctx_t *ctx, slice_t *body);
 

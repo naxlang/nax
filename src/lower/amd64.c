@@ -135,6 +135,16 @@ static linked_t *amd64_lower_ternary(closure_t *c, lir_op_t *op) {
 static linked_t *amd64_lower_shift(closure_t *c, lir_op_t *op) {
     linked_t *list = linked_new();
 
+    // an immediate count is encoded in the instruction, rcx stays untouched
+    if (op->second->assert_type == LIR_OPERAND_IMM) {
+        type_t t = lir_operand_type(op->output);
+        lir_operand_t *temp = temp_var_operand(c->module, type_kind_new(t.map_imm_kind));
+        linked_push(list, lir_op_move(temp, op->first));
+        linked_push(list, lir_op_new(op->code, temp, op->second, temp));
+        linked_push(list, lir_op_move(op->output, temp));
+        return list;
+    }
+
     // second to cl/rcx
     lir_operand_t *fit_cx_operand = lir_reg_operand(cl->index, lir_operand_type(op->second));
     linked_push(list, lir_op_move(fit_cx_operand, op->second));
@@ -341,6 +351,11 @@ static void amd64_lower_block(closure_t *c, basic_block_t *block) {
     LINKED_FOR(block->operations) {
         lir_op_t *op = LINKED_VALUE();
 
+        if (op->code == LIR_OPCODE_RAW_ASM) {
+            lower_raw_asm(c, operations, op);
+            continue;
+        }
+
         amd64_prepare_neg_float(op);
 
         linked_t *symbol_operations = linked_new();
@@ -481,7 +496,7 @@ static void amd64_lower_block(closure_t *c, basic_block_t *block) {
         }
 
         // 所有都三元运算都是不兼容 amd64 的，所以这里尽可能的进行三元转换为二元的处理
-        if (lir_op_ternary(op)) {
+        if (lir_op_ternary(op) || lir_op_vector(op)) {
             linked_concat(operations, amd64_lower_ternary(c, op));
             continue;
         }

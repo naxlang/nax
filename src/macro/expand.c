@@ -2,6 +2,7 @@
 
 #include "src/comptime/eval.h"
 #include "src/error.h"
+#include "src/lir.h"
 #include "src/module.h"
 #include "src/syntax/parser.h"
 #include "utils/helper.h"
@@ -94,9 +95,27 @@ static bool macro_arg_matches(module_t *m, ast_macro_call_t *call, char *constra
         return false;
     }
 
-    if (str_equal(constraint, "imm")) {
-        int64_t value;
-        return single_ident || macro_arg_int(tokens, &value);
+    // asm operands: [...] is memory, an identifier names a register, a variable or a label
+    int64_t value;
+    bool is_imm = single_ident || macro_arg_int(tokens, &value);
+    bool is_mem = first->type == TOKEN_LEFT_SQUARE;
+    bool is_reg = single_ident || (tokens->count == 3 && first->type == TOKEN_IDENT &&
+                                   macro_token_is(tokens, 1, TOKEN_DOT) && macro_token_is(tokens, 2, TOKEN_IDENT));
+    if (str_equal(constraint, "imm") || str_equal(constraint, "imm12") || str_equal(constraint, "imm64")) {
+        return is_imm;
+    }
+    if (str_equal(constraint, "reg") || str_equal(constraint, "reg32") || str_equal(constraint, "reg64") ||
+        str_equal(constraint, "freg") || str_equal(constraint, "vreg")) {
+        return is_reg;
+    }
+    if (str_equal(constraint, "label") || str_equal(constraint, "sym")) {
+        return single_ident;
+    }
+    if (str_equal(constraint, "mem")) {
+        return is_mem;
+    }
+    if (str_equal(constraint, "rm")) {
+        return is_reg || is_mem;
     }
 
     MACRO_ASSERTF(false, call, "unknown macro constraint '%s'", constraint);
@@ -185,6 +204,7 @@ static slice_t *macro_eval(module_t *m, ast_macro_call_t *call, ast_macrodef_t *
     ct_ctx_t ctx = {
             .m = m,
             .scopes = scopes,
+            .const_fns = ((source_file_t *) def->source)->module->const_fn_table,
             .mark = mark,
             .call_rel_path = m->rel_path,
             .call_line = call->line,
@@ -307,6 +327,25 @@ static void macro_place(module_t *m, ast_macro_call_t *call, slice_t *stmts, int
     call->block->body = stmts;
 }
 
+/**
+ * An encoding macro is not expanded: the call becomes an asm instruction, its arguments asm operands.
+ * The assembler runs the macro once the registers are allocated, see macro_encode
+ */
+static void macro_encoding_call(module_t *m, ast_macro_call_t *call, ast_macrodef_t *def) {
+    ast_asm_inst_t *inst = NEW(ast_asm_inst_t);
+    inst->macro = def;
+    inst->line = call->line;
+    inst->column = call->column;
+    inst->dsts = call->dsts ? call->dsts : slice_new();
+    inst->srcs = slice_new();
+    for (int i = 0; i < call->args->count; ++i) {
+        slice_push(inst->srcs, parser_macro_asm_operand(m, macro_token_list(call->args->take[i], call)));
+    }
+
+    call->stmt->assert_type = AST_STMT_ASM;
+    call->stmt->value = inst;
+}
+
 static void macro_expand_call(module_t *m, table_t *module_table, ast_macro_call_t *call) {
     call->expanded = true;
     module_set_current_source(m, call->source);
@@ -319,6 +358,12 @@ static void macro_expand_call(module_t *m, table_t *module_table, ast_macro_call
     ast_macrodef_t *def = macro_lookup(m, module_table, call);
     MACRO_ASSERTF(def, call, "macro '%s' not defined", call->ident);
 
+    if (def->is_encoding) {
+        MACRO_ASSERTF(call->in_asm, call, "encoding macro '%s' can only be used in asm", call->ident);
+        return macro_encoding_call(m, call, def);
+    }
+    MACRO_ASSERTF(!call->dsts, call, "macro '%s' is not an encoding macro", call->ident);
+
     uint32_t mark = ++macro_mark_seq;
     // hygiene: the template tokens carry the mark, the analyzer resolves variables by it
     slice_t *tokens = macro_eval(m, call, def, mark);
@@ -326,7 +371,7 @@ static void macro_expand_call(module_t *m, table_t *module_table, ast_macro_call
     // calls inside the expansion are recorded behind the current one
     int first_nested = m->macro_calls->count;
     char *name = call->qualifier ? dsprintf("%s.%s", call->qualifier, call->ident) : call->ident;
-    slice_t *stmts = parser_macro_expansion(m, macro_token_list(tokens, call), name);
+    slice_t *stmts = parser_macro_expansion(m, macro_token_list(tokens, call), name, call->in_asm);
     int end_nested = m->macro_calls->count;
     for (int i = first_nested; i < end_nested; ++i) {
         ast_macro_call_t *nested = m->macro_calls->take[i];
@@ -358,4 +403,183 @@ void macro_expand(module_t *m, table_t *module_table) {
     if (m->sources->count > 0) {
         module_set_current_source(m, m->sources->take[0]);
     }
+}
+
+static ct_value_t *macro_object(void) {
+    ct_value_t *object = ct_value_new(CT_OBJECT);
+    object->props = table_new();
+    return object;
+}
+
+static ct_value_t *macro_bool(bool b) {
+    ct_value_t *value = ct_value_new(CT_BOOL);
+    value->int_value = b;
+    return value;
+}
+
+// .id is the hardware number, .size the width in bytes, .is_sp tells sp from the zero register
+static ct_value_t *macro_reg_object(reg_t *reg) {
+    reg_t *sp = reg_asm_generic("SP", TYPE_UINT64);
+    ct_value_t *object = macro_object();
+    table_set(object->props, "id", ct_int_of(reg->index, TYPE_UINT32));
+    table_set(object->props, "size", ct_int_of(reg->size, TYPE_UINT32));
+    table_set(object->props, "is_sp", macro_bool(sp && str_equal(reg->name, sp->name)));
+    return object;
+}
+
+static ct_value_t *macro_operand_object(lir_operand_t *operand) {
+    if (operand->assert_type == LIR_OPERAND_REG) {
+        return macro_reg_object(operand->value);
+    }
+
+    if (operand->assert_type == LIR_OPERAND_IMM) {
+        lir_imm_t *imm = operand->value;
+        ct_value_t *object = macro_object();
+        table_set(object->props, "val", ct_int_of(imm->int_value, TYPE_INT64));
+        table_set(object->props, "uval", ct_int_of(imm->int_value, TYPE_UINT64));
+        return object;
+    }
+
+    assert(operand->assert_type == LIR_OPERAND_INDIRECT_ADDR);
+    lir_indirect_addr_t *addr = operand->value;
+    assert(addr->base->assert_type == LIR_OPERAND_REG);
+    ct_value_t *object = macro_object();
+    table_set(object->props, "base", macro_reg_object(addr->base->value));
+    bool has_index = addr->index && addr->index->assert_type == LIR_OPERAND_REG;
+    table_set(object->props, "has_index", macro_bool(has_index));
+    if (has_index) {
+        table_set(object->props, "index", macro_reg_object(addr->index->value));
+    } else {
+        ct_value_t *none = macro_object();
+        table_set(none->props, "id", ct_int_of(0, TYPE_UINT32));
+        table_set(object->props, "index", none);
+    }
+    table_set(object->props, "scale", ct_int_of(addr->scale ? addr->scale : 1, TYPE_UINT32));
+    table_set(object->props, "disp", ct_int_of(addr->offset, TYPE_INT64));
+    return object;
+}
+
+static uint64_t macro_width_bytes(type_kind width) {
+    switch (width) {
+        case TYPE_UINT8:
+        case TYPE_INT8:
+            return 1;
+        case TYPE_UINT16:
+        case TYPE_INT16:
+            return 2;
+        case TYPE_UINT32:
+        case TYPE_INT32:
+            return 4;
+        default:
+            return 8;
+    }
+}
+
+static void macro_put_bytes(uint8_t *out, uint64_t *count, uint64_t value, uint64_t n) {
+    for (uint64_t i = 0; i < n; ++i) {
+        if (out) {
+            out[*count] = (uint8_t) (value >> (i * 8));
+        }
+        *count += 1;
+    }
+}
+
+/**
+ * Lays the result out little endian: an integer by its width, an untyped array item as one byte
+ */
+static void macro_code_bytes(module_t *m, ct_ctx_t *ctx, ast_macrodef_t *def, ct_value_t *result, uint8_t *out,
+                             uint64_t *count) {
+    if (result->kind == CT_INT) {
+        if (result->width == 0) {
+            dump_errorf(m, CT_STAGE_ANALYZER, ctx->ret_line, ctx->ret_column,
+                        "encoding macro '%s' returns untyped integer, expect u8, u16, u32 or u64", def->ident);
+        }
+        macro_put_bytes(out, count, (uint64_t) result->int_value, macro_width_bytes(result->width));
+        return;
+    }
+
+    if (result->kind != CT_ARRAY) {
+        dump_errorf(m, CT_STAGE_ANALYZER, ctx->ret_line, ctx->ret_column, "encoding macro '%s' returns no machine code",
+                    def->ident);
+    }
+
+    for (int i = 0; i < result->items->count; ++i) {
+        ct_value_t *item = result->items->take[i];
+        if (item->kind != CT_INT) {
+            dump_errorf(m, CT_STAGE_ANALYZER, ctx->ret_line, ctx->ret_column,
+                        "encoding macro '%s' returns no machine code", def->ident);
+        }
+
+        if (item->width == 0) {
+            if (item->int_value < 0 || item->int_value > 255) {
+                dump_errorf(m, CT_STAGE_ANALYZER, ctx->ret_line, ctx->ret_column,
+                            "literal %ld out of range for type 'u8' in macro code", item->int_value);
+            }
+            macro_put_bytes(out, count, (uint64_t) item->int_value, 1);
+            continue;
+        }
+        macro_put_bytes(out, count, (uint64_t) item->int_value, macro_width_bytes(item->width));
+    }
+}
+
+uint8_t *macro_encode(lir_op_t *op, int64_t label_offset, uint64_t *count) {
+    lir_raw_asm_t *raw = op->raw;
+    ast_macrodef_t *def = raw->def;
+    ast_macro_arm_t *arm = raw->arm;
+    module_t *m = raw->m;
+    slice_t *inputs = op->first->value;
+    slice_t *outputs = op->second->value;
+
+    table_t *env = table_new();
+    for (int i = 0; i < arm->params->count; ++i) {
+        ast_macro_param_t *param = arm->params->take[i];
+        if (str_equal(param->constraint, "label")) {
+            ct_value_t *object = macro_object();
+            table_set(object->props, "offset", ct_int_of(label_offset, TYPE_INT64));
+            table_set(env, param->ident, object);
+            continue;
+        }
+        table_set(env, param->ident, macro_operand_object(inputs->take[i]));
+    }
+    for (int i = 0; i < arm->outputs->count; ++i) {
+        ast_macro_param_t *param = arm->outputs->take[i];
+        if (!str_equal(param->ident, "_")) {
+            table_set(env, param->ident, macro_operand_object(outputs->take[i]));
+        }
+    }
+
+    slice_t *scopes = slice_new();
+    slice_push(scopes, env);
+    source_file_t *def_source = def->source;
+    ct_ctx_t ctx = {
+            .m = m,
+            .scopes = scopes,
+            .const_fns = def_source->module->const_fn_table,
+            .call_rel_path = raw->rel_path,
+            .call_line = raw->line,
+            .call_column = raw->column,
+    };
+
+    // a mistake in the macro body is reported in the file that defines the macro
+    m->rel_path = def_source->rel_path;
+    ct_value_t *result = ct_eval_body(&ctx, arm->body);
+    if (!result) {
+        result = ct_value_new(CT_VOID);
+    }
+
+    uint64_t n = 0;
+    macro_code_bytes(m, &ctx, def, result, NULL, &n);
+    uint8_t *bytes = mallocz(n > 0 ? n : 1);
+    uint64_t written = 0;
+    macro_code_bytes(m, &ctx, def, result, bytes, &written);
+
+    // the length is fixed by the first pass, the label offsets depend on it
+    m->rel_path = raw->rel_path;
+    if (*count > 0 && *count != n) {
+        dump_errorf(m, CT_STAGE_ANALYZER, raw->line, raw->column, "encoding macro '%s' length changed between passes",
+                    def->ident);
+    }
+
+    *count = n;
+    return bytes;
 }

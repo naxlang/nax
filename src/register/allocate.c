@@ -581,7 +581,9 @@ bool allocate_block_reg(closure_t *c, allocate_t *a) {
             if (a->current->first_range->from - select->first_range->from <= 1) {
                 pos = 0;
             } else {
-                pos = interval_next_use_position(select, first_from);
+                // a use at first_from counts: the op that defines current reads select there, and select
+                // is still active, so it lives on past the op and cannot give its register to current
+                pos = interval_next_use_position(select, first_from - 1);
             }
 
 

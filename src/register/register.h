@@ -32,6 +32,20 @@ static inline void reg_init() {
     assertf(false, "not support arch %d", BUILD_ARCH);
 }
 
+/**
+ * The register a generic asm register such as R0 names on the build arch, NULL outside its table
+ */
+static inline reg_t *reg_asm_generic(char *name, type_kind kind) {
+    if (BUILD_ARCH == ARCH_AMD64) {
+        return amd64_reg_asm(name, kind);
+    } else if (BUILD_ARCH == ARCH_ARM64) {
+        return arm64_reg_asm(name, kind);
+    } else if (BUILD_ARCH == ARCH_RISCV64) {
+        return riscv64_reg_asm(name, kind);
+    }
+    return NULL;
+}
+
 static inline uint8_t alloc_reg_count() {
     if (BUILD_ARCH == ARCH_AMD64) {
         return AMD64_ALLOC_REG_COUNT;
@@ -56,6 +70,8 @@ reg_t *reg_select(uint8_t index, type_kind imm_kind);
 reg_t *reg_select2(uint8_t index, lir_flag_t alloc_type, uint8_t size);
 
 reg_t *reg_find(lir_flag_t alloc_type, uint8_t index, size_t size);
+
+reg_t *reg_find_asm(char *name);
 
 reg_t *covert_alloc_reg(reg_t *reg);
 

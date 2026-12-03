@@ -4,6 +4,7 @@
 #include "src/binary/encoding/arm64/asm.h"
 #include "src/binary/encoding/arm64/opcode.h"
 #include "src/binary/linker.h"
+#include "src/macro/expand.h"
 
 #include <stdlib.h>
 
@@ -19,7 +20,22 @@ typedef struct {
     arm64_asm_operand_t *rel_operand; // 引用自 asm_operations
     uint64_t sym_index; // 指令引用的符号在符号表的索引，如果指令发生了 slot 变更，则相应的符号的 value 同样需要变更
     void *rel; // elf_rela, mach relacate_info
+    uint8_t *raw_bytes; // the machine code of an encoding macro, R_RAW
+    uint64_t raw_count;
 } arm64_build_temp_t;
+
+/**
+ * The first pass runs an encoding macro with label offset 0, which fixes its length. One that takes a
+ * label is run again with the real offset once every label is placed
+ */
+static inline void arm64_raw_first_pass(arm64_build_temp_t *temp) {
+    lir_op_t *op = temp->operation->raw;
+    temp->raw_count = 0;
+    temp->raw_bytes = macro_encode(op, 0, &temp->raw_count);
+    if (lir_op_raw_branch(op)) {
+        temp->rel_symbol = ((lir_symbol_label_t *) op->output->value)->ident;
+    }
+}
 
 static inline uint64_t arm64_create_plt_entry(elf_context_t *ctx, uint64_t got_offset, sym_attr_t *attr) {
     section_t *plt = ctx->plt;
@@ -352,6 +368,13 @@ static inline void elf_arm64_operation_encodings(elf_context_t *ctx, module_t *m
 
             *temp->offset = section_offset;
 
+            if (operation->raw_opcode == R_RAW) {
+                arm64_raw_first_pass(temp);
+                section_offset += temp->raw_count;
+                fn_offset += temp->raw_count;
+                continue;
+            }
+
             // 处理标签符号定义
             if (operation->raw_opcode == R_LABEL) {
                 arm64_asm_operand_t *operand = operation->operands[0];
@@ -496,6 +519,14 @@ static inline void elf_arm64_operation_encodings(elf_context_t *ctx, module_t *m
         }
 
         uint64_t sym_index = (uint64_t) table_get(ctx->symtab_hash, temp->rel_symbol);
+        if (temp->raw_bytes) {
+            assert(sym_index > 0);
+            Elf64_Sym *label = &((Elf64_Sym *) ctx->symtab_section->data)[sym_index];
+            int64_t offset = (int64_t) label->st_value - (int64_t) *temp->offset;
+            temp->raw_bytes = macro_encode(temp->operation->raw, offset, &temp->raw_count);
+            continue;
+        }
+
         if (sym_index == 0) {
             // 添加未定义符号
             Elf64_Sym sym = {
@@ -544,6 +575,12 @@ static inline void elf_arm64_operation_encodings(elf_context_t *ctx, module_t *m
         c->text_count = 0;
         for (int j = 0; j < c->asm_build_temps->count; ++j) {
             arm64_build_temp_t *temp = c->asm_build_temps->take[j];
+            if (temp->raw_bytes) {
+                elf_put_data(ctx->text_section, temp->raw_bytes, temp->raw_count);
+                c->text_count += temp->raw_count;
+                continue;
+            }
+
             if (temp->data_count == 0) {
                 continue;
             }
@@ -582,6 +619,13 @@ static void mach_arm64_operation_encodings(mach_context_t *ctx, slice_t *closure
             slice_push(c->asm_build_temps, temp);
 
             *temp->offset = section_offset;
+
+            if (operation->raw_opcode == R_RAW) {
+                arm64_raw_first_pass(temp);
+                section_offset += temp->raw_count;
+                fn_offset += temp->raw_count;
+                continue;
+            }
 
             // 处理标签符号定义
             if (operation->raw_opcode == R_LABEL) {
@@ -702,6 +746,14 @@ static void mach_arm64_operation_encodings(mach_context_t *ctx, slice_t *closure
         }
 
         uint64_t sym_index = (uint64_t) table_get(symtab_hash, temp->rel_symbol);
+        if (temp->raw_bytes) {
+            assert(sym_index > 0);
+            struct nlist_64 *label = &((struct nlist_64 *) ctx->symtab_command->symbols->data)[sym_index];
+            int64_t offset = (int64_t) label->n_value - (int64_t) *temp->offset;
+            temp->raw_bytes = macro_encode(temp->operation->raw, offset, &temp->raw_count);
+            continue;
+        }
+
         if (sym_index == 0) {
             // 添加未定义符号
             sym_index = mach_put_sym(ctx->symtab_command, &(struct nlist_64) {
@@ -732,6 +784,12 @@ static void mach_arm64_operation_encodings(mach_context_t *ctx, slice_t *closure
         c->text_count = 0;
         for (int j = 0; j < c->asm_build_temps->count; ++j) {
             arm64_build_temp_t *temp = c->asm_build_temps->take[j];
+            if (temp->raw_bytes) {
+                mach_put_data(ctx->text_section, temp->raw_bytes, temp->raw_count);
+                c->text_count += temp->raw_count;
+                continue;
+            }
+
             if (temp->data_count == 0) {
                 continue;
             }

@@ -1,4 +1,5 @@
 #include "ssa.h"
+#include "src/error.h"
 
 #include <assert.h>
 #include <stdio.h>
@@ -65,10 +66,131 @@ static basic_block_t *calc_imm_domer(slice_t *doms, basic_block_t *self) {
     exit(1);
 }
 
+// the name a variable was written with, main.b_3 is b
+static char *ssa_var_display(char *ident) {
+    char *dot = strrchr(ident, '.');
+    char *name = strdup(dot ? dot + 1 : ident);
+    char *underscore = strrchr(name, '_');
+    if (underscore && underscore[1] != '\0' && strspn(underscore + 1, "0123456789") == strlen(underscore + 1)) {
+        *underscore = '\0';
+    }
+    return name;
+}
+
+/**
+ * The variables assigned on every path into block, NULL while no path into it is known yet
+ */
+static bool *ssa_assign_in(basic_block_t *block, bool **outs, int count) {
+    if (block->preds->count == 0) {
+        return mallocz(count * sizeof(bool));
+    }
+
+    bool *in = NULL;
+    for (int i = 0; i < block->preds->count; ++i) {
+        basic_block_t *pred = block->preds->take[i];
+        if (!outs[pred->id]) {
+            continue;
+        }
+
+        if (!in) {
+            in = mallocz(count * sizeof(bool));
+            memcpy(in, outs[pred->id], count * sizeof(bool));
+            continue;
+        }
+
+        for (int j = 0; j < count; ++j) {
+            in[j] = in[j] && outs[pred->id][j];
+        }
+    }
+    return in;
+}
+
+/**
+ * An asm body can read a variable on a path that never assigned it, which the renaming below cannot
+ * handle. Every use is checked against the variables assigned on all paths that reach it.
+ */
+static void ssa_asm_assign_check(closure_t *c) {
+    table_t *index_table = table_new();
+    int count = 0;
+    for (int i = 0; i < c->blocks->count; ++i) {
+        basic_block_t *block = c->blocks->take[i];
+        LINKED_FOR(block->operations) {
+            slice_t *vars = extract_var_operands(LINKED_VALUE(), FLAG(LIR_FLAG_USE) | FLAG(LIR_FLAG_DEF));
+            for (int j = 0; j < vars->count; ++j) {
+                lir_var_t *var = vars->take[j];
+                if (!table_exist(index_table, var->ident)) {
+                    table_set(index_table, var->ident, (void *) (int64_t) (count++ + 1));
+                }
+            }
+        }
+    }
+
+    if (count == 0) {
+        return;
+    }
+
+    bool **outs = mallocz(c->blocks->count * sizeof(bool *));
+    bool changed = true;
+    while (changed) {
+        changed = false;
+        for (int i = 0; i < c->blocks->count; ++i) {
+            basic_block_t *block = c->blocks->take[i];
+            bool *set = ssa_assign_in(block, outs, count);
+            if (!set) {
+                continue;
+            }
+
+            LINKED_FOR(block->operations) {
+                slice_t *defs = extract_var_operands(LINKED_VALUE(), FLAG(LIR_FLAG_DEF));
+                for (int j = 0; j < defs->count; ++j) {
+                    lir_var_t *var = defs->take[j];
+                    set[(int64_t) table_get(index_table, var->ident) - 1] = true;
+                }
+            }
+
+            if (!outs[block->id] || memcmp(outs[block->id], set, count * sizeof(bool)) != 0) {
+                outs[block->id] = set;
+                changed = true;
+            }
+        }
+    }
+
+    for (int i = 0; i < c->blocks->count; ++i) {
+        basic_block_t *block = c->blocks->take[i];
+        bool *set = ssa_assign_in(block, outs, count);
+        if (!set) {
+            continue;
+        }
+
+        LINKED_FOR(block->operations) {
+            lir_op_t *op = LINKED_VALUE();
+            slice_t *uses = extract_var_operands(op, FLAG(LIR_FLAG_USE));
+            for (int j = 0; j < uses->count; ++j) {
+                lir_var_t *var = uses->take[j];
+                if (!set[(int64_t) table_get(index_table, var->ident) - 1]) {
+                    c->module->rel_path = c->fndef->rel_path;
+                    dump_errorf(c->module, CT_STAGE_SSA, op->line, op->column, "variable '%s' used before assignment",
+                                ssa_var_display(var->ident));
+                }
+            }
+
+            slice_t *defs = extract_var_operands(op, FLAG(LIR_FLAG_DEF));
+            for (int j = 0; j < defs->count; ++j) {
+                lir_var_t *var = defs->take[j];
+                set[(int64_t) table_get(index_table, var->ident) - 1] = true;
+            }
+        }
+    }
+}
+
 /**
  * @param c
  */
 void ssa(closure_t *c) {
+    if (c->fndef && c->fndef->is_asm) {
+        ssa_asm_assign_check(c);
+    }
+
     // 计算每个 basic_block 支配者，一个基本块可以被多个父级基本块支配
     ssa_domers(c);
 
@@ -542,7 +664,7 @@ void ssa_rename_block(closure_t *c, basic_block_t *block, struct sc_map_s64 *var
         var_number_stack *stack = sc_map_get_sv(stack_table, var->old);
         assert(stack);
         if (stack->count > 0) {
-            uint8_t number = stack->numbers[stack->count - 1];
+            uint32_t number = stack->numbers[stack->count - 1];
             ssa_rename_var(var, number);
         }
     }
@@ -570,7 +692,7 @@ void ssa_rename_block(closure_t *c, basic_block_t *block, struct sc_map_s64 *var
 
             var_number_stack *stack = sc_map_get_sv(stack_table, var->old);
             assert(stack);
-            uint8_t number = stack->numbers[stack->count - 1];
+            uint32_t number = stack->numbers[stack->count - 1];
             ssa_rename_var(var, number);
         }
 
@@ -578,7 +700,7 @@ void ssa_rename_block(closure_t *c, basic_block_t *block, struct sc_map_s64 *var
         for (int i = 0; i < vars->count; ++i) {
             lir_var_t *var = vars->take[i];
 
-            uint8_t number = ssa_new_var_number(var, var_number_table, stack_table); // 新增定义
+            uint32_t number = ssa_new_var_number(var, var_number_table, stack_table); // 新增定义
             ssa_rename_var(var, number);
         }
 
@@ -591,7 +713,7 @@ void ssa_rename_block(closure_t *c, basic_block_t *block, struct sc_map_s64 *var
         var_number_stack *stack = sc_map_get_sv(stack_table, var->old);
         assert(stack);
         if (stack->count > 0) {
-            uint8_t number = stack->numbers[stack->count - 1];
+            uint32_t number = stack->numbers[stack->count - 1];
             ssa_rename_var(var, number);
         }
     }
@@ -619,7 +741,7 @@ void ssa_rename_block(closure_t *c, basic_block_t *block, struct sc_map_s64 *var
             assert(stack);
             assert(stack->count > 0);
 
-            uint8_t number = stack->numbers[stack->count - 1];
+            uint32_t number = stack->numbers[stack->count - 1];
             ssa_rename_var(var, number);
 
             op_node = op_node->succ;
@@ -673,13 +795,17 @@ uint64_t ssa_new_var_number(lir_var_t *var, struct sc_map_s64 *var_number_table,
     value += 1;
 
     sc_map_put_s64(var_number_table, var->old, value + 1);
+    if (stack->count == stack->cap) {
+        stack->cap = stack->cap ? stack->cap * 2 : 8;
+        stack->numbers = realloc(stack->numbers, sizeof(uint32_t) * stack->cap);
+    }
     stack->numbers[stack->count++] = result;
 
     return result;
 }
 
 void ssa_rename_var(lir_var_t *var, uint64_t number) {
-    assert(number < UINT8_MAX);
+    assert(number < UINT32_MAX);
     // 1: '\0'
     // 2: '_12'
     int64_t size = strlen(var->ident) + 10 + 3;

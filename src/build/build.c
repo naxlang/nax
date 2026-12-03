@@ -1733,11 +1733,14 @@ static void build_compiler(slice_t *modules) {
             cross_lower(c);
             debug_block_lir(c, "lower");
 
-            cross_peephole(c);
-            debug_block_lir(c, "peephole");
+            // #naked asm runs exactly in the order it is written
+            if (!c->fndef->is_naked) {
+                cross_peephole(c);
+                debug_block_lir(c, "peephole");
 
-            schedule(c);
-            debug_block_lir(c, "schedule");
+                schedule(c);
+                debug_block_lir(c, "schedule");
+            }
 
             // 线性扫描寄存器分配
             reg_alloc(c);

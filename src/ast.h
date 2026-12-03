@@ -30,6 +30,7 @@ typedef enum {
 
     // marco
     AST_MACRO_EXPR_SIZEOF,
+    AST_MACRO_EXPR_OFFSETOF, // @offsetof(T, field)
     AST_MACRO_EXPR_REFLECT_HASH,
     AST_MACRO_EXPR_TYPE_EQ,
     AST_MACRO_EXPR_DEFAULT,
@@ -58,6 +59,8 @@ typedef enum {
     AST_EXPR_STRUCT_NEW, // person {a = 1; b = 2}
     AST_EXPR_BLOCK,
     AST_EXPR_QUOTE, // quote { ... } inside a macro body, evaluated at compile time only
+    AST_EXPR_ASM_REG, // R0, SP or amd64.RAX inside an asm body
+    AST_EXPR_ASM_MEM, // [base + index * scale + disp] inside an asm body
 
     // 抽象复合类型
     AST_EXPR_ACCESS,
@@ -92,6 +95,9 @@ typedef enum {
     AST_MATCH,
     AST_FNDEF, // fn def (其包含 body)
     AST_STMT_ENV_CLOSURE, // closure def
+    AST_STMT_ASM, // one instruction of an asm body
+    AST_STMT_ASM_LABEL, // name: inside an asm body
+    AST_STMT_ASM_STACK, // stack [T;N] name inside an asm body
 
     AST_MACRO_CALL,
 } ast_type_t;
@@ -228,6 +234,11 @@ typedef struct {
 } ast_macro_sizeof_expr_t;
 
 typedef struct {
+    type_t target_type;
+    char *field;
+} ast_macro_offsetof_expr_t;
+
+typedef struct {
     type_t left_type;
     type_t right_type;
 } ast_macro_type_eq_expr_t;
@@ -284,15 +295,19 @@ typedef struct {
 } ast_quote_expr_t;
 
 typedef struct {
-    char *ident;
-    char *constraint; // expr, pat, ident, ty, stmt, block, imm
+    char *ident; // _ for a register an encoding macro clobbers
+    char *constraint; // expr, pat, ident, ty, stmt, block, imm, reg, label..., or a fixed register such as amd64.RAX
     bool is_rest; // (xs:expr, ...)
+    bool is_inout; // inout dst:reg, read and written in the same register
+    bool is_early_out; // early_out dst:reg, written before the inputs are all read
 } ast_macro_param_t;
 
 typedef struct {
     slice_t *params; // ast_macro_param_t*
+    slice_t *outputs; // ast_macro_param_t*, the results of an encoding macro: `: (rd:reg)`
     ast_expr_t *quote; // -> quote { ... }
     slice_t *body; // -> { ... }, compile-time statements
+    bool is_encoding; // the body makes no code, its return value is machine code
 } ast_macro_arm_t;
 
 typedef struct {
@@ -300,7 +315,59 @@ typedef struct {
     bool is_pub;
     void *source; // source_file_t* that defines the macro
     slice_t *arms; // ast_macro_arm_t*
+    uint8_t target_arch; // the arch every #target alternative names, 0 when not locked to one
+    bool is_encoding; // every arm returns machine code, it becomes an instruction of an asm body
+    int line;
+    int column;
 } ast_macrodef_t;
+
+typedef enum {
+    ASM_MOV = 1, // dst = MOV src, `dst = src` is the same
+    ASM_LD, // dst = LD [mem]
+    ASM_ST, // [mem] = ST src
+    ASM_LEA, // dst = LEA [mem], a stack slot or a global symbol
+    ASM_BINARY, // dst = OP a, b
+    ASM_UNARY, // dst = OP a
+    ASM_CONVERT, // dst = OP a, between two widths or between int and float
+    ASM_BITCAST, // dst = BITCAST a, the same bits in a type of the same width
+    ASM_SET, // bool = OP a, b
+    ASM_BRANCH, // OP a, b, label
+    ASM_JMP, // JMP label
+    ASM_CALL, // dst = CALL fn(args) or CALL fn(args)
+    ASM_RET, // RET or RET a
+    ASM_NOP,
+} asm_kind_t;
+
+typedef struct {
+    char *name;
+    asm_kind_t kind;
+    lir_opcode_t code;
+    bool is_float; // the F instructions take float operands
+    bool is_vector; // the V instructions take 128 bit vectors
+} asm_inst_t;
+
+asm_inst_t *asm_inst_find(char *name);
+
+// a register inside an asm body, a generic one such as R0 and SP, or an arch one such as amd64.RAX
+typedef struct {
+    char *name; // R0, SP, RAX
+    char *arch; // amd64, arm64 or riscv64 for an arch register, NULL for a generic one
+} ast_asm_reg_t;
+
+// [base + index * scale + disp]: the parser keeps the terms after the base, the analyzer sorts them
+typedef struct {
+    ast_expr_t *base;
+    slice_t *terms; // ast_expr_t*, a term after '-' is a negation
+    ast_expr_t *index; // a variable or a register, NULL without one
+    uint8_t scale;
+    int64_t disp;
+} ast_asm_mem_t;
+
+typedef struct {
+    char *ident;
+    uint32_t mark;
+    char *unique; // the label in the lir, set by the analyzer
+} ast_asm_label_t;
 
 // A user macro call recorded by the parser and expanded by the macro expand pass
 typedef struct {
@@ -311,6 +378,8 @@ typedef struct {
     int column;
     void *source; // source_file_t* of the module being parsed, errors at the call are reported in it
     void *scope; // source_file_t* where the call was written, its module and imports resolve the name
+    bool in_asm; // written in an asm body, the expansion is parsed as asm statements
+    slice_t *dsts; // ast_asm_dst_t*, the results in `lo, hi = @UMUL(a, b)`, NULL without them
     ast_block_expr_t *block; // expression position: the expansion becomes this block
     ast_stmt_t *stmt; // statement position: the expression statement holding the call
     slice_t *stmt_list; // statement position: the list holding stmt, the expansion is spliced into it
@@ -368,7 +437,27 @@ typedef struct {
     // 变量引用问题。
     char *heap_ident;
     uint32_t mark; // the macro expansion the name was written in, 0 outside macros, see local_ident_t
+    ast_expr_t *asm_reg; // the register an asm variable is bound to by `T name:REG`, NULL otherwise
 } ast_var_decl_t;
+
+typedef struct {
+    ast_expr_t *expr; // where the result goes: a variable, a register or memory
+    ast_var_decl_t *decl; // set when the line declares the variable, `T name =` or `name =` the first time
+} ast_asm_dst_t;
+
+typedef struct {
+    asm_inst_t *inst;
+    int line; // where the instruction name is, errors about the instruction point there
+    int column;
+    slice_t *dsts; // ast_asm_dst_t*
+    slice_t *srcs; // ast_expr_t*, the label of a branch is an ident, CALL has a single call expression
+    type_t type; // the type the instruction works on, set by infer
+
+    // an encoding macro call, inst is NULL
+    ast_macrodef_t *macro;
+    ast_macro_arm_t *arm; // the arm infer picks for the operands
+    uint32_t label_mask; // the srcs that are labels, set by the analyzer
+} ast_asm_inst_t;
 
 typedef struct {
     char *ident;
@@ -800,6 +889,9 @@ struct ast_fndef_t {
     // impl fn without self receiver
     bool is_static;
     bool is_x; // the fn belongs to an .x module (x mode)
+    bool is_asm; // declared with asm, the body is asm statements
+    bool is_naked; // #naked asm: no prologue, no epilogue and no abi moves
+    uint8_t target_arch; // the arch every #target alternative names, 0 when not locked to one
 
     bool is_errable;
 
