@@ -911,6 +911,53 @@ fn main() {
 --- output.txt
 nax-test/main.x:3:19: encoding macro 'HINT' returns untyped integer, expect u8, u16, u32 or u64
 
+=== test_encoding_macro_no_return[arch=arm64]
+--- main.x
+#target arm64
+macro HINT(n:imm) -> {
+    if n.val == 0 {
+        return 0xd503201f as u32
+    }
+}
+
+asm f() {
+    @HINT(1)
+    RET
+}
+
+fn main() {
+    f()
+}
+--- output.txt
+nax-test/main.x:2:10: encoding macro 'HINT' returns no machine code
+
+=== test_encoding_macro_mem[arch=arm64]
+--- main.x
+// ldr rd, [base, #disp] or ldr rd, [base, index, lsl #3]
+#target arm64
+macro LDX(m:mem): (rd:reg64) -> {
+    if m.has_index {
+        @assert(m.scale == 8, 'scale must be 8')
+        return 0xf8607800 | (m.index.id << 16) | (m.base.id << 5) | rd.id
+    }
+    @assert(m.disp >= 0 && (m.disp & 7) == 0, 'disp must be a multiple of 8')
+    return 0xf9400000 | (((m.disp / 8) as u32) << 10) | (m.base.id << 5) | rd.id
+}
+
+asm load(ptr<[u64;4]> a, u64 i): u64 {
+    u64 x = @LDX([a + 16])
+    u64 y = @LDX([a + i * 8])
+    r = ADD x, y
+    RET r
+}
+
+fn main() {
+    [u64;4] a = [10, 20, 30, 40]
+    println(load(&a, 1), load(&a, 3))
+}
+--- output.txt
+50 70
+
 === test_encoding_macro_assert
 --- main.x
 #target arm64

@@ -1237,6 +1237,11 @@ static inline bool lir_op_raw_branch(lir_op_t *op) {
     return op->code == LIR_OPCODE_RAW_ASM && op->output && op->output->assert_type == LIR_OPERAND_SYMBOL_LABEL;
 }
 
+// the label an encoding macro jumps to, NULL for one without
+static inline char *lir_op_raw_label(lir_op_t *op) {
+    return lir_op_raw_branch(op) ? ((lir_symbol_label_t *) op->output->value)->ident : NULL;
+}
+
 static inline bool lir_op_branch(lir_op_t *op) {
     return op->code == LIR_OPCODE_BAL || lir_op_branch_cmp(op) || lir_op_raw_branch(op);
 }
@@ -1319,6 +1324,15 @@ static inline bool lir_op_like_move(lir_op_t *op) {
 
 static inline bool lir_op_contain_cmp(lir_op_t *op) {
     return (lir_op_branch_cmp(op) || lir_op_scc(op));
+}
+
+// a 128 bit vector register, xmm or v seen as a whole
+static inline bool lir_operand_vector_reg(lir_operand_t *operand) {
+    if (operand->assert_type != LIR_OPERAND_REG) {
+        return false;
+    }
+    reg_t *reg = operand->value;
+    return (reg->flag & FLAG(LIR_FLAG_ALLOC_FLOAT)) && reg->size == OWORD;
 }
 
 // the lane wise and the bitwise ops of 128 bit vectors

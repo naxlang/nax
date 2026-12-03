@@ -4952,18 +4952,12 @@ static bool infer_asm_is_imm(ast_expr_t *expr) {
     }
 }
 
-// the register of a fixed register constraint such as amd64.RAX, NULL for the other constraints
-static reg_t *infer_asm_fixed_reg(char *constraint) {
-    char *dot = strchr(constraint, '.');
-    return dot ? reg_find_asm(dot + 1) : NULL;
-}
-
 /**
  * Whether a value of type t in a register suits the constraint, also for a destination
  */
 static bool infer_asm_reg_matches(char *constraint, type_t t) {
     if (strchr(constraint, '.')) {
-        reg_t *hw = infer_asm_fixed_reg(constraint);
+        reg_t *hw = reg_find_fixed(constraint);
         if (!hw) {
             return false;
         }
@@ -5019,7 +5013,7 @@ static bool infer_asm_param_matches(ast_macro_param_t *param, ast_expr_t *expr, 
 
 // a destination without a type of its own gets the type of its constraint
 static type_t infer_asm_constraint_type(char *constraint) {
-    reg_t *hw = infer_asm_fixed_reg(constraint);
+    reg_t *hw = reg_find_fixed(constraint);
     if (hw) {
         return infer_asm_hw_type(hw);
     }

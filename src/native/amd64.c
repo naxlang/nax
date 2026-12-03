@@ -240,13 +240,6 @@ static amd64_asm_operand_t *lir_operand_trans_amd64(closure_t *c, lir_op_t *op, 
 }
 
 /**
- * op->result must reg
- * @param c
- * @param op
- * @param count
- * @return
- */
-/**
  * BITCAST: movd or movq between the register files, a plain move inside one
  */
 static slice_t *amd64_native_bitcast(closure_t *c, lir_op_t *op) {
@@ -259,24 +252,6 @@ static slice_t *amd64_native_bitcast(closure_t *c, lir_op_t *op) {
     }
 
     slice_push(operations, AMD64_INST(result->size == QWORD ? "movq" : "movd", result, first));
-    return operations;
-}
-
-// a 128 bit vector register, xmm0..xmm15 seen as a whole
-static bool amd64_is_vector_reg(lir_operand_t *operand) {
-    if (operand->assert_type != LIR_OPERAND_REG) {
-        return false;
-    }
-    reg_t *reg = operand->value;
-    return (reg->flag & FLAG(LIR_FLAG_ALLOC_FLOAT)) && reg->size == OWORD;
-}
-
-// VLD and VST, an unaligned 128 bit load or store
-static slice_t *amd64_native_vector_load_store(closure_t *c, lir_op_t *op) {
-    slice_t *operations = slice_new();
-    amd64_asm_operand_t *first = lir_operand_trans_amd64(c, op, op->first);
-    amd64_asm_operand_t *output = lir_operand_trans_amd64(c, op, op->output);
-    slice_push(operations, AMD64_INST("movups", output, first));
     return operations;
 }
 
@@ -322,6 +297,13 @@ static slice_t *amd64_native_vector(closure_t *c, lir_op_t *op) {
     return operations;
 }
 
+/**
+ * op->result must reg
+ * @param c
+ * @param op
+ * @param count
+ * @return
+ */
 static slice_t *amd64_native_mov(closure_t *c, lir_op_t *op) {
     assert(op->output->assert_type != LIR_OPERAND_VAR && op->first->assert_type != LIR_OPERAND_VAR);
     //    assert(op->output->assert_type == LIR_OPERAND_REG || op->first->assert_type == LIR_OPERAND_REG);
@@ -329,8 +311,8 @@ static slice_t *amd64_native_mov(closure_t *c, lir_op_t *op) {
     amd64_asm_operand_t *first = lir_operand_trans_amd64(c, op, op->first);
     amd64_asm_operand_t *output = lir_operand_trans_amd64(c, op, op->output);
 
-    // the 16 bytes of a vector, unaligned
-    if (amd64_is_vector_reg(op->first) || amd64_is_vector_reg(op->output)) {
+    // the 16 bytes of a vector, unaligned, also VLD and VST
+    if (lir_operand_vector_reg(op->first) || lir_operand_vector_reg(op->output)) {
         slice_push(operations, AMD64_INST("movups", output, first));
         return operations;
     }
@@ -467,7 +449,7 @@ static slice_t *amd64_native_clr(closure_t *c, lir_op_t *op) {
 
     // 参数转换
     amd64_asm_operand_t *result = lir_operand_trans_amd64(c, op, op->output);
-    if (amd64_is_vector_reg(op->output)) {
+    if (lir_operand_vector_reg(op->output)) {
         slice_push(operations, AMD64_INST("pxor", result, result));
         return operations;
     }
@@ -1621,8 +1603,8 @@ static slice_t *amd64_native_safepoint(closure_t *c, lir_op_t *op) {
 
 amd64_native_fn amd64_native_table[] = {
     [LIR_OPCODE_CLR] = amd64_native_clr,
-    [LIR_OPCODE_VLOAD] = amd64_native_vector_load_store,
-    [LIR_OPCODE_VSTORE] = amd64_native_vector_load_store,
+    [LIR_OPCODE_VLOAD] = amd64_native_mov,
+    [LIR_OPCODE_VSTORE] = amd64_native_mov,
     [LIR_OPCODE_VADD] = amd64_native_vector,
     [LIR_OPCODE_VSUB] = amd64_native_vector,
     [LIR_OPCODE_VMUL] = amd64_native_vector,

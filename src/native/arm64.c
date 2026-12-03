@@ -183,13 +183,14 @@ lir_operand_trans_arm64(closure_t *c, lir_op_t *op, lir_operand_t *operand, slic
     if (operand->assert_type == LIR_OPERAND_REG) {
         reg_t *reg = operand->value;
 
-        // register 31 is sp only as a base or as the first operand of add/sub with an immediate, an asm body
-        // that reads sp anywhere else gets it through x16
+        // register 31 is sp only as a base, as the first operand of add/sub and in a move between registers,
+        // an asm body that reads sp anywhere else gets it through x16
         bool sp_value = c->fndef->is_asm && reg->index == sp->index && (reg->flag & FLAG(LIR_FLAG_ALLOC_INT)) &&
                         operand->pos != LIR_FLAG_OUTPUT;
-        bool add_imm = (op->code == LIR_OPCODE_ADD || op->code == LIR_OPCODE_SUB) && operand->pos == LIR_FLAG_FIRST &&
-                       op->second && op->second->assert_type == LIR_OPERAND_IMM;
-        if (sp_value && !add_imm) {
+        bool add_sub = op->code == LIR_OPCODE_ADD || op->code == LIR_OPCODE_SUB;
+        bool sp_encodable = (add_sub && operand->pos == LIR_FLAG_FIRST) ||
+                            (op->code == LIR_OPCODE_MOVE && op->output->assert_type == LIR_OPERAND_REG);
+        if (sp_value && !sp_encodable) {
             slice_push(operations, ARM64_INST(R_ADD, ARM64_REG(x16), ARM64_REG(sp), ARM64_IMM(0)));
             return ARM64_REG(x16);
         }
@@ -508,13 +509,6 @@ static slice_t *arm64_native_uitof(closure_t *c, lir_op_t *op) {
 
 
 /**
- * op->result must reg
- * @param c
- * @param op
- * @param count
- * @return
- */
-/**
  * BITCAST: fmov between the register files, a plain move inside one
  */
 static slice_t *arm64_native_bitcast(closure_t *c, lir_op_t *op) {
@@ -525,15 +519,6 @@ static slice_t *arm64_native_bitcast(closure_t *c, lir_op_t *op) {
     bool to_int = arm64_is_integer_operand(op->output);
     slice_push(operations, ARM64_INST(from_int && to_int ? R_MOV : R_FMOV, result, source));
     return operations;
-}
-
-// a 128 bit vector register, v0..v31 seen as a whole
-static bool arm64_is_vector_reg(lir_operand_t *operand) {
-    if (operand->assert_type != LIR_OPERAND_REG) {
-        return false;
-    }
-    reg_t *reg = operand->value;
-    return (reg->flag & FLAG(LIR_FLAG_ALLOC_FLOAT)) && reg->size == OWORD;
 }
 
 // the lane width the encoder needs for a vector register, 0 for v128
@@ -559,11 +544,6 @@ static slice_t *arm64_native_vector_mov(closure_t *c, lir_op_t *op, slice_t *ope
         slice_push(operations, ARM64_INST(R_STR, source, result));
     }
     return operations;
-}
-
-// VLD and VST, an unaligned 128 bit load or store
-static slice_t *arm64_native_vector_load_store(closure_t *c, lir_op_t *op) {
-    return arm64_native_vector_mov(c, op, slice_new());
 }
 
 /**
@@ -607,10 +587,18 @@ static slice_t *arm64_native_vector(closure_t *c, lir_op_t *op) {
     return operations;
 }
 
+/**
+ * op->result must reg
+ * @param c
+ * @param op
+ * @param count
+ * @return
+ */
 static slice_t *arm64_native_mov(closure_t *c, lir_op_t *op) {
     slice_t *operations = slice_new();
 
-    if (arm64_is_vector_reg(op->first) || arm64_is_vector_reg(op->output)) {
+    // a vector, also VLD and VST
+    if (lir_operand_vector_reg(op->first) || lir_operand_vector_reg(op->output)) {
         return arm64_native_vector_mov(c, op, operations);
     }
 
@@ -691,6 +679,21 @@ static slice_t *arm64_native_mov(closure_t *c, lir_op_t *op) {
 }
 
 /**
+ * The slot of the i-th callee-saved register: above the outgoing stack arguments at sp, which a call
+ * would overwrite, and below the locals. x16 reaches a slot beyond the reach of an immediate offset
+ */
+static arm64_asm_operand_t *arm64_callee_saved_slot(closure_t *c, lir_op_t *op, slice_t *operations, int i) {
+    int64_t offset = c->call_stack_max_offset + (c->callee_saved->count - 1 - i) * QWORD;
+    if (offset <= 255) {
+        return ARM64_INDIRECT(sp, offset, 0, QWORD);
+    }
+
+    arm64_asm_operand_t *offset_operand = arm64_imm_operand(op, operations, offset);
+    slice_push(operations, ARM64_INST(R_ADD, ARM64_REG(x16), ARM64_REG(sp), offset_operand));
+    return ARM64_INDIRECT(x16, 0, 0, QWORD);
+}
+
+/**
  * 核心问题是: 在结构体作为返回值时，当外部调用将函数的返回地址作为参数 rdi 传递给函数时，
  * 根据 ABI 规定，函数操作的第一步就是对 rdi 入栈，但是当 native return 时,我并不知道 rdi 被存储在了栈的什么位置？
  * 但是实际上是能够知道的，包括初始化时 sub rbp,n 的 n 也是可以在寄存器分配阶段就确定下来的。
@@ -701,8 +704,6 @@ static slice_t *arm64_native_mov(closure_t *c, lir_op_t *op) {
  * @param ast
  * @return
  */
-static arm64_asm_operand_t *arm64_callee_saved_slot(closure_t *c, lir_op_t *op, slice_t *operations, int i);
-
 static slice_t *arm64_native_return(closure_t *c, lir_op_t *op) {
     slice_t *operations = slice_new();
 
@@ -851,7 +852,7 @@ static slice_t *arm64_native_clr(closure_t *c, lir_op_t *op) {
     slice_t *operations = slice_new();
 
     // movi vd.2d, #0
-    if (arm64_is_vector_reg(op->output)) {
+    if (lir_operand_vector_reg(op->output)) {
         arm64_asm_operand_t *result = lir_operand_trans_arm64(c, op, op->output, operations);
         slice_push(operations, ARM64_INST(R_MOVI, result, ARM64_IMM(0)));
         return operations;
@@ -1219,21 +1220,6 @@ static slice_t *arm64_native_safepoint(closure_t *c, lir_op_t *op) {
     return operations;
 }
 
-/**
- * The slot of the i-th callee-saved register: above the outgoing stack arguments at sp, which a call
- * would overwrite, and below the locals. x16 reaches a slot beyond the reach of an immediate offset
- */
-static arm64_asm_operand_t *arm64_callee_saved_slot(closure_t *c, lir_op_t *op, slice_t *operations, int i) {
-    int64_t offset = c->call_stack_max_offset + (c->callee_saved->count - 1 - i) * QWORD;
-    if (offset <= 255) {
-        return ARM64_INDIRECT(sp, offset, 0, QWORD);
-    }
-
-    arm64_asm_operand_t *offset_operand = arm64_imm_operand(op, operations, offset);
-    slice_push(operations, ARM64_INST(R_ADD, ARM64_REG(x16), ARM64_REG(sp), offset_operand));
-    return ARM64_INDIRECT(x16, 0, 0, QWORD);
-}
-
 static slice_t *arm64_native_fn_begin(closure_t *c, lir_op_t *op) {
     slice_t *operations = slice_new();
     if (c->fndef->is_naked) {
@@ -1442,8 +1428,8 @@ static slice_t *arm64_native_bcc(closure_t *c, lir_op_t *op) {
 
 arm64_native_fn arm64_native_table[] = {
     [LIR_OPCODE_CLR] = arm64_native_clr,
-    [LIR_OPCODE_VLOAD] = arm64_native_vector_load_store,
-    [LIR_OPCODE_VSTORE] = arm64_native_vector_load_store,
+    [LIR_OPCODE_VLOAD] = arm64_native_mov,
+    [LIR_OPCODE_VSTORE] = arm64_native_mov,
     [LIR_OPCODE_VADD] = arm64_native_vector,
     [LIR_OPCODE_VSUB] = arm64_native_vector,
     [LIR_OPCODE_VMUL] = arm64_native_vector,

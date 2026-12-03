@@ -447,32 +447,14 @@ static ct_value_t *macro_operand_object(lir_operand_t *operand) {
     table_set(object->props, "base", macro_reg_object(addr->base->value));
     bool has_index = addr->index && addr->index->assert_type == LIR_OPERAND_REG;
     table_set(object->props, "has_index", macro_bool(has_index));
+    table_set(object->props, "disp", ct_int_of(addr->offset, TYPE_INT64));
+
+    // .index and .scale exist only with an index, the macro checks .has_index first
     if (has_index) {
         table_set(object->props, "index", macro_reg_object(addr->index->value));
-    } else {
-        ct_value_t *none = macro_object();
-        table_set(none->props, "id", ct_int_of(0, TYPE_UINT32));
-        table_set(object->props, "index", none);
+        table_set(object->props, "scale", ct_int_of(addr->scale, TYPE_UINT32));
     }
-    table_set(object->props, "scale", ct_int_of(addr->scale ? addr->scale : 1, TYPE_UINT32));
-    table_set(object->props, "disp", ct_int_of(addr->offset, TYPE_INT64));
     return object;
-}
-
-static uint64_t macro_width_bytes(type_kind width) {
-    switch (width) {
-        case TYPE_UINT8:
-        case TYPE_INT8:
-            return 1;
-        case TYPE_UINT16:
-        case TYPE_INT16:
-            return 2;
-        case TYPE_UINT32:
-        case TYPE_INT32:
-            return 4;
-        default:
-            return 8;
-    }
 }
 
 static void macro_put_bytes(uint8_t *out, uint64_t *count, uint64_t value, uint64_t n) {
@@ -489,16 +471,16 @@ static void macro_put_bytes(uint8_t *out, uint64_t *count, uint64_t value, uint6
  */
 static void macro_code_bytes(module_t *m, ct_ctx_t *ctx, ast_macrodef_t *def, ct_value_t *result, uint8_t *out,
                              uint64_t *count) {
-    if (result->kind == CT_INT) {
+    if (result && result->kind == CT_INT) {
         if (result->width == 0) {
             dump_errorf(m, CT_STAGE_ANALYZER, ctx->ret_line, ctx->ret_column,
                         "encoding macro '%s' returns untyped integer, expect u8, u16, u32 or u64", def->ident);
         }
-        macro_put_bytes(out, count, (uint64_t) result->int_value, macro_width_bytes(result->width));
+        macro_put_bytes(out, count, (uint64_t) result->int_value, type_kind_sizeof(result->width));
         return;
     }
 
-    if (result->kind != CT_ARRAY) {
+    if (!result || result->kind != CT_ARRAY || result->items->count == 0) {
         dump_errorf(m, CT_STAGE_ANALYZER, ctx->ret_line, ctx->ret_column, "encoding macro '%s' returns no machine code",
                     def->ident);
     }
@@ -518,7 +500,7 @@ static void macro_code_bytes(module_t *m, ct_ctx_t *ctx, ast_macrodef_t *def, ct
             macro_put_bytes(out, count, (uint64_t) item->int_value, 1);
             continue;
         }
-        macro_put_bytes(out, count, (uint64_t) item->int_value, macro_width_bytes(item->width));
+        macro_put_bytes(out, count, (uint64_t) item->int_value, type_kind_sizeof(item->width));
     }
 }
 
@@ -558,18 +540,18 @@ uint8_t *macro_encode(lir_op_t *op, int64_t label_offset, uint64_t *count) {
             .call_rel_path = raw->rel_path,
             .call_line = raw->line,
             .call_column = raw->column,
+            // a body that returns nothing is reported at the macro name
+            .ret_line = def->line,
+            .ret_column = def->column,
     };
 
     // a mistake in the macro body is reported in the file that defines the macro
     m->rel_path = def_source->rel_path;
     ct_value_t *result = ct_eval_body(&ctx, arm->body);
-    if (!result) {
-        result = ct_value_new(CT_VOID);
-    }
 
     uint64_t n = 0;
     macro_code_bytes(m, &ctx, def, result, NULL, &n);
-    uint8_t *bytes = mallocz(n > 0 ? n : 1);
+    uint8_t *bytes = mallocz(n);
     uint64_t written = 0;
     macro_code_bytes(m, &ctx, def, result, bytes, &written);
 

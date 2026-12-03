@@ -74,6 +74,11 @@ reg_t *reg_find_asm(char *name) {
     return NULL;
 }
 
+reg_t *reg_find_fixed(char *constraint) {
+    char *dot = strchr(constraint, '.');
+    return dot ? reg_find_asm(dot + 1) : NULL;
+}
+
 reg_t *reg_new(char *name, uint8_t index, lir_flag_t alloc_type, uint8_t size, uint8_t reg_id) {
     reg_t *reg = NEW(reg_t);
     reg->name = name;

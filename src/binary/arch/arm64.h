@@ -24,18 +24,6 @@ typedef struct {
     uint64_t raw_count;
 } arm64_build_temp_t;
 
-/**
- * The first pass runs an encoding macro with label offset 0, which fixes its length. One that takes a
- * label is run again with the real offset once every label is placed
- */
-static inline void arm64_raw_first_pass(arm64_build_temp_t *temp) {
-    lir_op_t *op = temp->operation->raw;
-    temp->raw_count = 0;
-    temp->raw_bytes = macro_encode(op, 0, &temp->raw_count);
-    if (lir_op_raw_branch(op)) {
-        temp->rel_symbol = ((lir_symbol_label_t *) op->output->value)->ident;
-    }
-}
 
 static inline uint64_t arm64_create_plt_entry(elf_context_t *ctx, uint64_t got_offset, sym_attr_t *attr) {
     section_t *plt = ctx->plt;
@@ -369,7 +357,9 @@ static inline void elf_arm64_operation_encodings(elf_context_t *ctx, module_t *m
             *temp->offset = section_offset;
 
             if (operation->raw_opcode == R_RAW) {
-                arm64_raw_first_pass(temp);
+                // label offset 0 fixes the length, one that takes a label is encoded again below
+                temp->raw_bytes = macro_encode(operation->raw, 0, &temp->raw_count);
+                temp->rel_symbol = lir_op_raw_label(operation->raw);
                 section_offset += temp->raw_count;
                 fn_offset += temp->raw_count;
                 continue;
@@ -621,7 +611,9 @@ static void mach_arm64_operation_encodings(mach_context_t *ctx, slice_t *closure
             *temp->offset = section_offset;
 
             if (operation->raw_opcode == R_RAW) {
-                arm64_raw_first_pass(temp);
+                // label offset 0 fixes the length, one that takes a label is encoded again below
+                temp->raw_bytes = macro_encode(operation->raw, 0, &temp->raw_count);
+                temp->rel_symbol = lir_op_raw_label(operation->raw);
                 section_offset += temp->raw_count;
                 fn_offset += temp->raw_count;
                 continue;

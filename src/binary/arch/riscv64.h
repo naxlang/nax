@@ -474,14 +474,10 @@ static inline void elf_riscv64_operation_encodings(elf_context_t *ctx, module_t 
 
             *temp->offset = section_offset;
 
-            // label offset 0 fixes the length, one that takes a label is encoded again below
             if (operation->raw_opcode == RV_RAW) {
-                lir_op_t *op = operation->raw;
-                temp->raw_count = 0;
-                temp->raw_bytes = macro_encode(op, 0, &temp->raw_count);
-                if (lir_op_raw_branch(op)) {
-                    temp->rel_symbol = ((lir_symbol_label_t *) op->output->value)->ident;
-                }
+                // label offset 0 fixes the length, one that takes a label is encoded again below
+                temp->raw_bytes = macro_encode(operation->raw, 0, &temp->raw_count);
+                temp->rel_symbol = lir_op_raw_label(operation->raw);
                 section_offset += temp->raw_count;
                 fn_offset += temp->raw_count;
                 continue;

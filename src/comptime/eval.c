@@ -464,9 +464,11 @@ static ct_value_t *ct_call_const_fn(ct_ctx_t *ctx, ast_fndef_t *fn, ast_call_t *
     ctx->returned = returned;
     CT_ASSERTF(result, expr->line, expr->column, "const fn '%s' returns no value", fn->fn_name);
 
-    if (fn->return_type.kind == TYPE_TUPLE && result->kind == CT_ARRAY) {
+    if (fn->return_type.kind == TYPE_TUPLE) {
         list_t *types = fn->return_type.tuple->elements;
-        for (int i = 0; i < types->length && i < result->items->count; ++i) {
+        CT_ASSERTF(result->kind == CT_ARRAY && result->items->count == types->length, expr->line, expr->column,
+                   "const fn '%s' must return a tuple of %ld values", fn->fn_name, types->length);
+        for (int i = 0; i < types->length; ++i) {
             result->items->take[i] = ct_convert(ctx, result->items->take[i], *(type_t *) ct_list_value(types, i),
                                                 expr->line, expr->column);
         }
@@ -492,6 +494,7 @@ static ct_value_t *ct_eval_bit_builtin(ct_ctx_t *ctx, ast_expr_t *expr, char *na
     if (str_equal(name, "@popcnt") || str_equal(name, "@clz") || str_equal(name, "@ctz")) {
         CT_ASSERTF(arg_count == 1, expr->line, expr->column, "%s takes one argument", name);
         ct_value_t *v = ct_arg_int(ctx, call, 0);
+        CT_ASSERTF(v->width, expr->line, expr->column, "%s expects a fixed-width integer in macro code", name);
         int bits = ct_bits(v->width);
         uint64_t u = bits == 64 ? (uint64_t) v->int_value : (uint64_t) v->int_value & ((1ULL << bits) - 1);
 

@@ -178,7 +178,6 @@ static void amd64_mark_xmm_callee_saved(reg_t *canonical, reg_t *scalar32, reg_t
     }
 }
 
-
 /**
  * The register of a generic asm register: R0..R3 are r8..r11, R4 and R5 are rsi and rdi, S0..S3 are
  * r12..r15 and F0..F11 or V0..V11 are xmm0..xmm11. NULL outside this table.

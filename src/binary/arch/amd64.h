@@ -27,18 +27,6 @@ typedef struct {
     uint64_t raw_count;
 } amd64_build_temp_t;
 
-/**
- * The first pass runs an encoding macro with label offset 0, which fixes its length. One that takes a
- * label is run again with the real offset once every label is placed
- */
-static inline void amd64_raw_first_pass(amd64_build_temp_t *temp) {
-    lir_op_t *op = temp->operation->raw;
-    temp->raw_count = 0;
-    temp->raw_bytes = macro_encode(op, 0, &temp->raw_count);
-    if (lir_op_raw_branch(op)) {
-        temp->rel_symbol = ((lir_symbol_label_t *) op->output->value)->ident;
-    }
-}
 
 
 static inline bool is_imm_operand(amd64_asm_operand_t *operand) {
@@ -509,7 +497,9 @@ static inline void elf_amd64_operation_encodings(elf_context_t *ctx, module_t *m
             *temp->offset = section_offset;
 
             if (operation->raw) {
-                amd64_raw_first_pass(temp);
+                // label offset 0 fixes the length, one that takes a label is encoded again below
+                temp->raw_bytes = macro_encode(operation->raw, 0, &temp->raw_count);
+                temp->rel_symbol = lir_op_raw_label(operation->raw);
                 section_offset += temp->raw_count;
                 fn_offset += temp->raw_count;
                 continue;
@@ -741,7 +731,9 @@ static void mach_amd64_operation_encodings(mach_context_t *ctx, slice_t *closure
             *temp->offset = section_offset;
 
             if (operation->raw) {
-                amd64_raw_first_pass(temp);
+                // label offset 0 fixes the length, one that takes a label is encoded again below
+                temp->raw_bytes = macro_encode(operation->raw, 0, &temp->raw_count);
+                temp->rel_symbol = lir_op_raw_label(operation->raw);
                 section_offset += temp->raw_count;
                 fn_offset += temp->raw_count;
                 continue;

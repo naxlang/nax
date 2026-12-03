@@ -73,6 +73,9 @@ reg_t *reg_find(lir_flag_t alloc_type, uint8_t index, size_t size);
 
 reg_t *reg_find_asm(char *name);
 
+// the register of a fixed register constraint such as amd64.RAX, NULL for the other constraints
+reg_t *reg_find_fixed(char *constraint);
+
 reg_t *covert_alloc_reg(reg_t *reg);
 
 reg_t *reg_new(char *name, uint8_t index, lir_flag_t alloc_type, uint8_t size, uint8_t reg_id);

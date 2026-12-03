@@ -38,7 +38,6 @@ static interval_t *_interval_child_at(interval_t *i, int op_id, bool is_input) {
         return i;
     }
 
-
     if (interval_covered(i, op_id, is_input)) {
         return i;
     }

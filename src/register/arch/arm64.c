@@ -42,8 +42,6 @@ reg_t *s8, *s9, *s10, *s11, *s12, *s13, *s14, *s15;
 reg_t *s16, *s17, *s18, *s19, *s20, *s21, *s22, *s23;
 reg_t *s24, *s25, *s26, *s27, *s28, *s29, *s30, *s31;
 
-
-
 /**
  * The register of a generic asm register: R0..R12 are x0..x12, S0..S8 are x19..x27, F0..F7 or V0..V7
  * are v0..v7 and F8..F22 or V8..V22 are v17..v31. NULL outside this table.

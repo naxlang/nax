@@ -1106,9 +1106,6 @@ static slice_t *riscv64_native_clv(closure_t *c, lir_op_t *op) {
 }
 
 /**
- * 实现函数开始指令(FN_BEGIN)
- */
-/**
  * The slot of the i-th callee-saved register: above the outgoing stack arguments at sp, which a call
  * would overwrite, and below the locals. t6 reaches a slot beyond the 12 bit offset
  */
@@ -1123,6 +1120,9 @@ static riscv64_asm_operand_t *riscv64_callee_saved_slot(closure_t *c, lir_op_t *
     return RO_INDIRECT(T6, 0, QWORD);
 }
 
+/**
+ * 实现函数开始指令(FN_BEGIN)
+ */
 static slice_t *riscv64_native_fn_begin(closure_t *c, lir_op_t *op) {
     slice_t *operations = slice_new();
     if (c->fndef->is_naked) {
@@ -1523,9 +1523,6 @@ static slice_t *riscv64_native_sitof(closure_t *c, lir_op_t *op) {
 }
 
 /**
- * 实现无符号整数转浮点数指令(UITOF)
- */
-/**
  * BITCAST: fmv.x.w, fmv.x.d, fmv.w.x or fmv.d.x between the register files, a plain move inside one
  */
 static slice_t *riscv64_native_bitcast(closure_t *c, lir_op_t *op) {
@@ -1550,6 +1547,9 @@ static slice_t *riscv64_native_bitcast(closure_t *c, lir_op_t *op) {
     return operations;
 }
 
+/**
+ * 实现无符号整数转浮点数指令(UITOF)
+ */
 static slice_t *riscv64_native_uitof(closure_t *c, lir_op_t *op) {
     slice_t *operations = slice_new();
 

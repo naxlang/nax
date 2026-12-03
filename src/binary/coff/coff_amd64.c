@@ -1321,7 +1321,7 @@ static coff_writer_status_t coff_amd64_emit_raw(
     if (status != COFF_WRITER_OK) return coff_amd64_writer_status(context, status);
     *closure_size += count;
 
-    if (lir_op_raw_branch(op)) {
+    if (lir_op_raw_label(op)) {
         coff_amd64_raw_fixup_t *fixup = NEW(coff_amd64_raw_fixup_t);
         fixup->op = op;
         fixup->offset = offset;
@@ -1369,8 +1369,7 @@ static coff_writer_status_t coff_amd64_emit_text(
 
     for (int i = 0; i < raw_fixups->count; i++) {
         coff_amd64_raw_fixup_t *fixup = raw_fixups->take[i];
-        char *label = ((lir_symbol_label_t *) fixup->op->output->value)->ident;
-        uint64_t *label_offset = table_get(label_offsets, label);
+        uint64_t *label_offset = table_get(label_offsets, lir_op_raw_label(fixup->op));
         assert(label_offset);
         uint8_t *bytes = macro_encode(fixup->op, (int64_t) *label_offset - (int64_t) fixup->offset, &fixup->count);
         coff_writer_status_t status = coff_section_write(context->text, fixup->offset, bytes, fixup->count);

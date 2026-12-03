@@ -4468,10 +4468,6 @@ static lir_operand_t *linear_ternary(module_t *m, ast_expr_t expr, lir_operand_t
 }
 
 /**
- * A register named by an asm body, the type of its line rides in ref_var. A register the allocator
- * could hand out is kept away from it for the whole function.
- */
-/**
  * A register operand that carries the type of its value
  */
 static lir_operand_t *linear_asm_hw_operand(reg_t *reg, type_t t) {
@@ -4689,12 +4685,6 @@ static void linear_asm_inst(module_t *m, ast_asm_inst_t *inst) {
     }
 }
 
-// the register of a fixed register constraint such as amd64.RAX, NULL for the other constraints
-static reg_t *linear_asm_fixed_reg(char *constraint) {
-    char *dot = strchr(constraint, '.');
-    return dot ? reg_find_asm(dot + 1) : NULL;
-}
-
 static bool linear_asm_same_reg(lir_operand_t *a, lir_operand_t *b) {
     return a->assert_type == LIR_OPERAND_REG && b->assert_type == LIR_OPERAND_REG && reg_equals(a->value, b->value);
 }
@@ -4714,7 +4704,7 @@ static void linear_asm_macro(module_t *m, ast_asm_inst_t *inst) {
     raw->def = inst->macro;
     raw->arm = arm;
     raw->m = m;
-    raw->rel_path = c->fndef->rel_path ? c->fndef->rel_path : m->rel_path;
+    raw->rel_path = c->fndef->rel_path;
     raw->line = inst->line;
     raw->column = inst->column;
     raw->inouts = slice_new();
@@ -4735,7 +4725,7 @@ static void linear_asm_macro(module_t *m, ast_asm_inst_t *inst) {
         }
 
         lir_operand_t *value = linear_asm_operand(m, src);
-        reg_t *fixed = linear_asm_fixed_reg(param->constraint);
+        reg_t *fixed = reg_find_fixed(param->constraint);
         if (fixed) {
             // a register source is copied first, so no load reads a register another load wrote
             lir_operand_t *source = value;
@@ -4771,7 +4761,7 @@ static void linear_asm_macro(module_t *m, ast_asm_inst_t *inst) {
     int dst_index = 0;
     for (int i = 0; i < arm->outputs->count; ++i) {
         ast_macro_param_t *output = arm->outputs->take[i];
-        reg_t *fixed = linear_asm_fixed_reg(output->constraint);
+        reg_t *fixed = reg_find_fixed(output->constraint);
         // a clobbered register is an output nobody reads, a short fixed interval at the op
         if (str_equal(output->ident, "_")) {
             slice_push(outputs, linear_asm_hw_operand(fixed, type_kind_new(TYPE_UINT64)));
