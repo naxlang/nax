@@ -1,0 +1,270 @@
+=== test_simd_float[exclude_arch=riscv64]
+--- main.x
+asm vec_f32(ptr<[f32;8]> a, ptr<[f32;8]> b, ptr<[f32;16]> out) {
+    f32x4 x = VLD [a]
+    f32x4 y = VLD [b]
+    f32x4 s = VADD x, y
+    [out] = VST s
+    s = VSUB x, y
+    [out + 16] = VST s
+    f32x4 p = VMUL x, y
+    s = VDIV p, y
+    [out + 32] = VST s
+
+    // an unaligned load, one float in
+    f32x4 u = VLD [a + 4]
+    f32x4 z = 0.0
+    z = VADD z, u
+    [out + 48] = VST z
+    RET
+}
+
+asm vec_f64(ptr<[f64;4]> a, ptr<[f64;2]> out) {
+    f64x2 x = VLD [a]
+    f64x2 y = VLD [a + 16]
+    f64x2 q = VDIV x, y
+    [out] = VST q
+    RET
+}
+
+// lo and hi are pinned to V0 and V1, the horizontal sum goes through a stack slot
+asm hsum(ptr<[f32;8]> a): f32 {
+    f32x4 lo:V0 = VLD [a]
+    f32x4 hi:V1 = VLD [a + 16]
+    f32x4 s = VADD lo, hi
+    stack [f32;4] tmp
+    anyptr t = LEA tmp
+    [t] = VST s
+    f32 e0 = LD [t]
+    f32 e1 = LD [t + 4]
+    f32 e2 = LD [t + 8]
+    f32 e3 = LD [t + 12]
+    r = FADD e0, e1
+    r = FADD r, e2
+    r = FADD r, e3
+    RET r
+}
+
+fn main() {
+    [f32;8] a = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]
+    [f32;8] b = [0.5, 0.5, 2.0, 4.0, 1.0, 1.0, 1.0, 1.0]
+    [f32;16] out = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    vec_f32(&a, &b, &out)
+    println(out[0], out[1], out[2], out[3])
+    println(out[4], out[5], out[6], out[7])
+    println(out[8], out[9], out[10], out[11])
+    println(out[12], out[13], out[14], out[15])
+
+    [f64;4] c = [9.0, 1.0, 3.0, 4.0]
+    [f64;2] q = [0.0, 0.0]
+    vec_f64(&c, &q)
+    println(q[0], q[1], hsum(&a))
+}
+--- output.txt
+1.500000 2.500000 5.000000 8.000000
+0.500000 1.500000 1.000000 0.000000
+1.000000 2.000000 3.000000 4.000000
+2.000000 3.000000 4.000000 5.000000
+3.000000 0.250000 36.000000
+
+=== test_simd_int[exclude_arch=riscv64]
+--- main.x
+asm vec_i32(ptr<[i32;4]> a, ptr<[i32;4]> b, ptr<[i32;12]> out) {
+    i32x4 x = VLD [a]
+    i32x4 y = VLD [b]
+    i32x4 s = VADD x, y
+    [out] = VST s
+    s = VSUB x, y
+    [out + 16] = VST s
+    s = VMUL x, y
+    [out + 32] = VST s
+    RET
+}
+
+// the u8 lanes wrap around
+asm vec_u8(ptr<[u8;16]> a, ptr<[u8;16]> b) {
+    u8x16 x = VLD [a]
+    u8x16 y = VLD [b]
+    x = VADD x, y
+    [a] = VST x
+    RET
+}
+
+asm vec_bits(ptr<[u64;2]> a, ptr<[u64;2]> b, ptr<[u64;6]> out) {
+    v128 x = VLD [a]
+    v128 y = VLD [b]
+    v128 r = VAND x, y
+    [out] = VST r
+    r = VOR x, y
+    [out + 16] = VST r
+    r = VXOR x, y
+    [out + 32] = VST r
+    RET
+}
+
+fn main() {
+    [i32;4] a = [1, -2, 3, 100000]
+    [i32;4] b = [10, 20, -30, 3]
+    [i32;12] out = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    vec_i32(&a, &b, &out)
+    println(out[0], out[1], out[2], out[3])
+    println(out[4], out[5], out[6], out[7])
+    println(out[8], out[9], out[10], out[11])
+
+    [u8;16] bytes = [255, 254, 253, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+    [u8;16] twos = [2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2]
+    vec_u8(&bytes, &twos)
+    println(bytes[0], bytes[1], bytes[2], bytes[3], bytes[15])
+
+    [u64;2] m = [0xff00, 12]
+    [u64;2] n = [0x0ff0, 10]
+    [u64;6] bits = [0, 0, 0, 0, 0, 0]
+    vec_bits(&m, &n, &bits)
+    println(bits[0], bits[1], bits[2], bits[3], bits[4], bits[5])
+}
+--- output.txt
+11 18 -27 100003
+-9 -22 33 99997
+10 -40 -90 300000
+1 0 255 2 14
+3840 8 65520 14 61680 6
+
+=== test_simd_spill[exclude_arch=riscv64]
+--- main.x
+fn churn(f64 x): f64 {
+    f64 total = 0.0
+    for int i = 0; i < 10; i += 1 {
+        total += x * (i as f64)
+    }
+    return total
+}
+
+// 32 vectors stay live across a call that uses the float registers, they all go to 16 byte spill slots.
+// arm64 keeps only the low 64 bits of v8..v15 across a call, a whole vector cannot rely on them
+asm spill(ptr<[f32;36]> data, ptr<[f32;4]> out): f64 {
+    f32x4 v0 = VLD [data]
+    f32x4 v1 = VLD [data + 4]
+    f32x4 v2 = VLD [data + 8]
+    f32x4 v3 = VLD [data + 12]
+    f32x4 v4 = VLD [data + 16]
+    f32x4 v5 = VLD [data + 20]
+    f32x4 v6 = VLD [data + 24]
+    f32x4 v7 = VLD [data + 28]
+    f32x4 v8 = VLD [data + 32]
+    f32x4 v9 = VLD [data + 36]
+    f32x4 v10 = VLD [data + 40]
+    f32x4 v11 = VLD [data + 44]
+    f32x4 v12 = VLD [data + 48]
+    f32x4 v13 = VLD [data + 52]
+    f32x4 v14 = VLD [data + 56]
+    f32x4 v15 = VLD [data + 60]
+    f32x4 v16 = VLD [data + 64]
+    f32x4 v17 = VLD [data + 68]
+    f32x4 v18 = VLD [data + 72]
+    f32x4 v19 = VLD [data + 76]
+    f32x4 v20 = VLD [data + 80]
+    f32x4 v21 = VLD [data + 84]
+    f32x4 v22 = VLD [data + 88]
+    f32x4 v23 = VLD [data + 92]
+    f32x4 v24 = VLD [data + 96]
+    f32x4 v25 = VLD [data + 100]
+    f32x4 v26 = VLD [data + 104]
+    f32x4 v27 = VLD [data + 108]
+    f32x4 v28 = VLD [data + 112]
+    f32x4 v29 = VLD [data + 116]
+    f32x4 v30 = VLD [data + 120]
+    f32x4 v31 = VLD [data + 124]
+    f64 t = CALL churn(2.0)
+    f32x4 s = VADD v0, v1
+    s = VADD s, v2
+    s = VADD s, v3
+    s = VADD s, v4
+    s = VADD s, v5
+    s = VADD s, v6
+    s = VADD s, v7
+    s = VADD s, v8
+    s = VADD s, v9
+    s = VADD s, v10
+    s = VADD s, v11
+    s = VADD s, v12
+    s = VADD s, v13
+    s = VADD s, v14
+    s = VADD s, v15
+    s = VADD s, v16
+    s = VADD s, v17
+    s = VADD s, v18
+    s = VADD s, v19
+    s = VADD s, v20
+    s = VADD s, v21
+    s = VADD s, v22
+    s = VADD s, v23
+    s = VADD s, v24
+    s = VADD s, v25
+    s = VADD s, v26
+    s = VADD s, v27
+    s = VADD s, v28
+    s = VADD s, v29
+    s = VADD s, v30
+    s = VADD s, v31
+    [out] = VST s
+    RET t
+}
+
+fn main() {
+    [f32;36] data = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0, 16.0, 17.0, 18.0, 19.0, 20.0, 21.0, 22.0, 23.0, 24.0, 25.0, 26.0, 27.0, 28.0, 29.0, 30.0, 31.0, 32.0, 33.0, 34.0, 35.0]
+    [f32;4] out = [0.0, 0.0, 0.0, 0.0]
+    var t = spill(&data, &out)
+    println(out[0], out[1], out[2], out[3], t)
+}
+--- output.txt
+496.000000 528.000000 560.000000 592.000000 90.000000
+
+=== test_simd_rotate[arch=arm64]
+--- main.x
+// the 32 bit lane rotation of chacha20, 16 is one rev32, the other counts a shl and a usra
+#target arm64
+macro VROTL32(src:vreg, n:imm): (early_out dst:vreg) -> {
+    if n.val == 16 {
+        // rev32 dst.8h, src.8h
+        return 0x6e600800 | (src.id << 5) | dst.id
+    }
+    // shl dst.4s, src.4s, #n; usra dst.4s, src.4s, #(32 - n)
+    u32 shl = 0x4f005400 | (((32 + n.val) as u32) << 16) | (src.id << 5) | dst.id
+    u32 usra = 0x6f001400 | (((32 + n.val) as u32) << 16) | (src.id << 5) | dst.id
+    return [shl, usra]
+}
+
+// 16 + 12 + 8 + 7 = 43, every lane ends up rotated left by 11
+asm rotate(ptr<[u32;4]> v) {
+    u32x4 x = VLD [v]
+    u32x4 a = @VROTL32(x, 16)
+    u32x4 b = @VROTL32(a, 12)
+    u32x4 c = @VROTL32(b, 8)
+    u32x4 d = @VROTL32(c, 7)
+    [v] = VST d
+    RET
+}
+
+fn main() {
+    [u32;4] v = [1, 0x80000000, 0x12345678, 0xffffffff]
+    rotate(&v)
+    println(v[0], v[1], v[2], v[3])
+}
+--- output.txt
+2048 1024 2729689233 4294967295
+
+=== test_simd_int_div[exclude_arch=riscv64]
+--- main.x
+asm f(ptr<[i32;4]> a) {
+    i32x4 x = VLD [a]
+    i32x4 q = VDIV x, x
+    [a] = VST q
+    RET
+}
+
+fn main() {
+    [i32;4] a = [1, 2, 3, 4]
+    f(&a)
+}
+--- output.txt
+nax-test/main.x:3:18: VDIV does not support i32x4

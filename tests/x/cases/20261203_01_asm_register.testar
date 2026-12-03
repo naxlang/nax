@@ -1,0 +1,415 @@
+=== test_generic_registers
+--- main.x
+fn churn(i64 n): i64 {
+    i64 total = 0
+    for int i = 0; i < 10; i += 1 {
+        total += n * i
+    }
+    return total
+}
+
+// generic registers, the same source runs on every target
+asm dot_f32(ptr<[f32;4]> a, ptr<[f32;4]> b, u64 n): f32 {
+    f32 acc:F0 = 0.0
+    R0 = 0
+
+loop:
+    BUGE R0, n, done
+    f32 va:F1 = LD [a + R0 * 4]
+    f32 vb:F2 = LD [b + R0 * 4]
+    F3 = FMUL va, vb
+    acc = FADD acc, F3
+    R0 = ADD R0, 1
+    JMP loop
+
+done:
+    RET acc
+}
+
+// S registers keep their values across a call
+asm keep(i64 x): i64 {
+    i64 a:S0 = ADD x, 100
+    i64 b:S1 = ADD x, 200
+    i64 t = CALL churn(x)
+    r = ADD a, b
+    r = ADD r, t
+    RET r
+}
+
+// a multiply that reads a register is not fused with the add after it
+asm mul_add(i64 a, i64 b, i64 c): i64 {
+    R0 = MOV a
+    t = MUL R0, b
+    r = ADD t, c
+    RET r
+}
+
+fn main() {
+    [f32;4] a = [1.0, 2.0, 3.0, 4.0]
+    [f32;4] b = [0.5, 0.5, 2.0, 1.0]
+    println(dot_f32(&a, &b, 4), keep(2), mul_add(6, 7, 8))
+}
+--- output.txt
+11.500000 394 50
+
+=== test_register_pressure
+--- main.x
+fn churn(i64 n): i64 {
+    i64 total = 0
+    for int i = 0; i < 10; i += 1 {
+        total += n * i
+    }
+    return total
+}
+
+// R20, S20 and F30 are outside the register table of every target, they become virtual registers.
+// twenty values stay live across the call, more than any target has callee-saved registers
+asm pressure(i64 seed): i64 {
+    i64 x:R20 = ADD seed, 21
+    i64 s:S20 = ADD seed, 22
+    f64 f:F30 = SITOF seed
+    i64 v1 = ADD seed, 1
+    i64 v2 = ADD seed, 2
+    i64 v3 = ADD seed, 3
+    i64 v4 = ADD seed, 4
+    i64 v5 = ADD seed, 5
+    i64 v6 = ADD seed, 6
+    i64 v7 = ADD seed, 7
+    i64 v8 = ADD seed, 8
+    i64 v9 = ADD seed, 9
+    i64 v10 = ADD seed, 10
+    i64 v11 = ADD seed, 11
+    i64 v12 = ADD seed, 12
+    i64 v13 = ADD seed, 13
+    i64 v14 = ADD seed, 14
+    i64 v15 = ADD seed, 15
+    i64 v16 = ADD seed, 16
+    i64 v17 = ADD seed, 17
+    i64 v18 = ADD seed, 18
+    i64 v19 = ADD seed, 19
+    i64 v20 = ADD seed, 20
+    i64 t = CALL churn(seed)
+    i64 r = ADD v1, v2
+    r = ADD r, v3
+    r = ADD r, v4
+    r = ADD r, v5
+    r = ADD r, v6
+    r = ADD r, v7
+    r = ADD r, v8
+    r = ADD r, v9
+    r = ADD r, v10
+    r = ADD r, v11
+    r = ADD r, v12
+    r = ADD r, v13
+    r = ADD r, v14
+    r = ADD r, v15
+    r = ADD r, v16
+    r = ADD r, v17
+    r = ADD r, v18
+    r = ADD r, v19
+    r = ADD r, v20
+    r = ADD r, x
+    r = ADD r, s
+    r = ADD r, t
+    i64 g = FTOSI f
+    r = ADD r, g
+    RET r
+}
+
+fn main() {
+    println(pressure(1))
+}
+--- output.txt
+321
+
+=== test_register_call_args
+--- main.x
+fn pair(u64 x, u64 y): u64 {
+    return x * 10 + y
+}
+
+// arguments in pinned registers are all read before any argument register is written:
+// R0 and R1 are x0 and x1 on arm64, R4 and R5 are rsi and rdi on amd64, R5 is a0 on riscv64
+asm args_order(): u64 {
+    R0 = 1
+    R1 = 2
+    u64 p = CALL pair(R1, R0)
+    u64 a = 3
+    R0 = 4
+    u64 q = CALL pair(a, R0)
+    R4 = 5
+    R5 = 6
+    u64 r = CALL pair(R4, R5)
+    s = MUL p, 10000
+    t = MUL q, 100
+    s = ADD s, t
+    s = ADD s, r
+    RET s
+}
+
+fn main() {
+    println(args_order())
+}
+--- output.txt
+213456
+
+=== test_register_callee_saved
+--- main.n
+import "regs.x"
+import runtime
+import co
+
+fn twice(i64 x): i64 {
+    return x * 2
+}
+
+fn main() {
+    // twice starts with a safepoint, which reads the coroutine register the asm bodies wrote
+    var total = twice(regs.use_saved(3))
+    var narrow = twice(regs.use_saved32(3) as i64)
+
+    // the .n code after the call reads the coroutine register again
+    string s = ''
+    for int i = 0; i < 1000; i += 1 {
+        s += 'x'
+    }
+    runtime.gc()
+    co.sleep(1)
+    println(total, narrow, s.len())
+}
+--- regs.x
+// S0..S10 cover r14 on amd64, x27 on arm64 and s11 on riscv64, the coroutine registers of .n code
+pub asm use_saved(i64 x): i64 {
+    i64 s0:S0 = ADD x, 0
+    i64 s1:S1 = ADD x, 1
+    i64 s2:S2 = ADD x, 2
+    i64 s3:S3 = ADD x, 3
+    i64 s4:S4 = ADD x, 4
+    i64 s5:S5 = ADD x, 5
+    i64 s6:S6 = ADD x, 6
+    i64 s7:S7 = ADD x, 7
+    i64 s8:S8 = ADD x, 8
+    i64 s9:S9 = ADD x, 9
+    i64 s10:S10 = ADD x, 10
+    r = ADD s0, s1
+    r = ADD r, s2
+    r = ADD r, s3
+    r = ADD r, s4
+    r = ADD r, s5
+    r = ADD r, s6
+    r = ADD r, s7
+    r = ADD r, s8
+    r = ADD r, s9
+    r = ADD r, s10
+    RET r
+}
+
+// the narrow views w19..w27, r12d..r15d and the s registers save their whole registers as well
+pub asm use_saved32(u32 x): u32 {
+    u32 s0:S0 = ADD x, 0
+    u32 s1:S1 = ADD x, 1
+    u32 s2:S2 = ADD x, 2
+    u32 s3:S3 = ADD x, 3
+    u32 s4:S4 = ADD x, 4
+    u32 s5:S5 = ADD x, 5
+    u32 s6:S6 = ADD x, 6
+    u32 s7:S7 = ADD x, 7
+    u32 s8:S8 = ADD x, 8
+    u32 s9:S9 = ADD x, 9
+    u32 s10:S10 = ADD x, 10
+    r = ADD s0, s1
+    r = ADD r, s2
+    r = ADD r, s3
+    r = ADD r, s4
+    r = ADD r, s5
+    r = ADD r, s6
+    r = ADD r, s7
+    r = ADD r, s8
+    r = ADD r, s9
+    r = ADD r, s10
+    RET r
+}
+--- output.txt
+176 176 1000
+
+=== test_register_sp
+--- main.x
+fn churn(i64 n): i64 {
+    i64 total = 0
+    for int i = 0; i < 10; i += 1 {
+        total += n * i
+    }
+    return total
+}
+
+// SP moves inside the function while v1..v12 sit in spill slots, which are addressed through FP
+asm sp_ops(i64 a, i64 b): i64 {
+    i64 v1 = ADD a, 1
+    i64 v2 = ADD a, 2
+    i64 v3 = ADD a, 3
+    i64 v4 = ADD a, 4
+    i64 v5 = ADD a, 5
+    i64 v6 = ADD a, 6
+    i64 v7 = ADD a, 7
+    i64 v8 = ADD a, 8
+    i64 v9 = ADD a, 9
+    i64 v10 = ADD a, 10
+    i64 v11 = ADD a, 11
+    i64 v12 = ADD a, 12
+    SP = SUB SP, 16
+    [SP] = ST a
+    [SP + 8] = ST b
+    i64 t = CALL churn(a)
+    i64 low = AND SP, 15
+    stack [u64;1] slot
+    anyptr p = LEA slot
+    [p] = ST SP
+    u64 saved = LD [p]
+    bool same = SEQ saved, SP
+    i64 x = LD [SP]
+    i64 y = LD [SP + 8]
+    SP = ADD SP, 16
+    r = SUB x, y
+    r = ADD r, t
+    r = ADD r, low
+    i64 one = UEXT same
+    r = ADD r, one
+    r = ADD r, v1
+    r = ADD r, v2
+    r = ADD r, v3
+    r = ADD r, v4
+    r = ADD r, v5
+    r = ADD r, v6
+    r = ADD r, v7
+    r = ADD r, v8
+    r = ADD r, v9
+    r = ADD r, v10
+    r = ADD r, v11
+    r = ADD r, v12
+    RET r
+}
+
+fn main() {
+    println(sp_ops(50, 8))
+}
+--- output.txt
+2971
+
+=== test_naked
+--- main.x
+import arch.amd64
+import arch.arm64
+import arch.riscv64
+
+// no prologue and no epilogue, the arguments are still in the abi registers and FP can be written
+#target arm64
+#naked
+asm add2(i64 a, i64 b): i64 {
+    arm64.X9 = FP
+    FP = arm64.X9
+    arm64.X0 = ADD arm64.X0, arm64.X1
+    RET
+}
+
+#target linux_amd64, darwin_amd64
+#naked
+asm add2(i64 a, i64 b): i64 {
+    amd64.R11 = FP
+    FP = amd64.R11
+    amd64.RAX = ADD amd64.RDI, amd64.RSI
+    RET
+}
+
+#target windows_amd64
+#naked
+asm add2(i64 a, i64 b): i64 {
+    amd64.R11 = FP
+    FP = amd64.R11
+    amd64.RAX = ADD amd64.RCX, amd64.RDX
+    RET
+}
+
+#target riscv64
+#naked
+asm add2(i64 a, i64 b): i64 {
+    riscv64.T0 = FP
+    FP = riscv64.T0
+    riscv64.A0 = ADD riscv64.A0, riscv64.A1
+    RET
+}
+
+fn main() {
+    println(add2(40, 2))
+}
+--- output.txt
+42
+
+=== test_fp_read_only
+--- main.x
+asm f(): u64 {
+    FP = SP
+    u64 r = 0
+    RET r
+}
+
+fn main() {
+    println(f())
+}
+--- output.txt
+nax-test/main.x:2:6: FP is read-only outside #naked asm
+
+=== test_naked_variable
+--- main.x
+#naked
+asm f(i64 a): i64 {
+    i64 x = 1
+    RET
+}
+
+fn main() {
+    println(f(1))
+}
+--- output.txt
+nax-test/main.x:3:9: #naked asm cannot use variable 'x'
+
+=== test_naked_stack
+--- main.x
+#naked
+asm f() {
+    stack [u8;16] buf
+    RET
+}
+
+fn main() {
+    f()
+}
+--- output.txt
+nax-test/main.x:3:9: #naked asm cannot use stack slot 'buf'
+
+=== test_naked_register_outside_table
+--- main.x
+#naked
+asm f() {
+    R20 = 1
+    RET
+}
+
+fn main() {
+    f()
+}
+--- output.txt
+nax-test/main.x:3:7: register 'R20' is outside the register table, not allowed in #naked asm
+
+=== test_sp_index[arch=amd64]
+--- main.x
+asm f(ptr<[i64;2]> p): i64 {
+    i64 v = LD [p + SP * 8]
+    RET v
+}
+
+fn main() {
+    [i64;2] list = [1, 2]
+    println(f(&list))
+}
+--- output.txt
+nax-test/main.x:2:22: SP cannot be an index register on amd64
