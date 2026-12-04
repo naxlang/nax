@@ -510,6 +510,12 @@ static void amd64_lower_block(closure_t *c, basic_block_t *block) {
             continue;
         }
 
+        // VEX takes three operands, a vector op keeps them from x86-64-v3 on
+        if (lir_op_vector(op) && BUILD_CPU >= 3) {
+            linked_push(operations, op);
+            continue;
+        }
+
         // 所有都三元运算都是不兼容 amd64 的，所以这里尽可能的进行三元转换为二元的处理
         if (lir_op_ternary(op) || lir_op_vector(op)) {
             linked_concat(operations, amd64_lower_ternary(c, op));

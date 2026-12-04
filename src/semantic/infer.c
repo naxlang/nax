@@ -4798,19 +4798,21 @@ static void infer_asm_mem_check(module_t *m, ast_asm_inst_t *inst) {
 }
 
 /**
- * The lanes a vector instruction works on: VMUL has no 8 or 64 bit integer lanes and VDIV only float
- * lanes, which neither NEON nor SSE have. The other instructions besides MOV take no vectors
+ * The lanes a vector instruction works on, the same at every width: VMUL has no 8 or 64 bit integer
+ * lanes and VDIV only float lanes, which neither NEON nor SSE have. The other instructions besides MOV
+ * take no vectors
  */
 static bool infer_asm_vector_supports(asm_inst_t *inst, type_kind kind) {
+    type_kind lane = vector_lane_kind(kind);
     switch (inst->code) {
         case LIR_OPCODE_VADD:
         case LIR_OPCODE_VSUB:
-            return kind != TYPE_V128;
+            return lane != 0;
         case LIR_OPCODE_VMUL:
-            return kind == TYPE_F32X4 || kind == TYPE_F64X2 || kind == TYPE_I16X8 || kind == TYPE_U16X8 ||
-                   kind == TYPE_I32X4 || kind == TYPE_U32X4;
+            return is_float(lane) || lane == TYPE_INT16 || lane == TYPE_UINT16 || lane == TYPE_INT32 ||
+                   lane == TYPE_UINT32;
         case LIR_OPCODE_VDIV:
-            return kind == TYPE_F32X4 || kind == TYPE_F64X2;
+            return is_float(lane);
         default:
             return inst->is_vector || inst->kind == ASM_MOV;
     }

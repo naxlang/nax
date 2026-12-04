@@ -1444,8 +1444,9 @@ void interval_spill_slot(closure_t *c, interval_t *i) {
     // struct 和 array 在 var 栈只真用 8byte 指针
     // 由于栈是从高向低增长的，所以需要先预留 size
     uint64_t size = type_value_size(i->var->type);
-    assertf(size <= OWORD && size > 0, "type %s size %d exception", type_format(i->var->type), size);
-    uint64_t align = size;
+    assertf(size <= ZWORD && size > 0, "type %s size %d exception", type_format(i->var->type), size);
+    // a ymm or zmm slot is read and written unaligned, 16 bytes is enough
+    uint64_t align = size > OWORD ? OWORD : size;
 
     c->stack_offset += size;
     c->stack_offset = align_up(c->stack_offset, align);

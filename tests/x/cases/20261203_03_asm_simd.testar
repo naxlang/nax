@@ -268,3 +268,191 @@ fn main() {
 }
 --- output.txt
 nax-test/main.x:3:18: VDIV does not support i32x4
+
+=== test_simd_wide[exclude_arch=riscv64]
+--- main.x
+fn churn(f64 x): f64 {
+    f64 total = 0.0
+    for int i = 0; i < 10; i += 1 {
+        total += x * (i as f64)
+    }
+    return total
+}
+
+// a vector wider than a hardware register is one instruction per register wide part
+asm vec_f64(ptr<[f64;16]> a, ptr<[f64;16]> out) {
+    f64x8 x = VLD [a]
+    f64x8 y = VLD [a + 64]
+    f64x8 s = VADD x, y
+    s = VMUL s, y
+    s = VDIV s, x
+    [out] = VST s
+    f64x8 z = 0.0
+    z = VSUB z, y
+    [out + 64] = VST z
+    RET
+}
+
+asm vec_int(ptr<[i32;16]> a, ptr<[i32;16]> out) {
+    i32x8 x = VLD [a]
+    i32x8 y = VLD [a + 32]
+    i32x8 s = VMUL x, y
+    s = VADD s, x
+    [out] = VST s
+    v256 b = VLD [a]
+    v256 c = VLD [a + 32]
+    b = VXOR b, c
+    [out + 32] = VST b
+    RET
+}
+
+// 128 bit lines next to 256 bit ones, the u8 lanes wrap around
+asm vec_mixed(ptr<[u8;64]> a, ptr<[u8;64]> out) {
+    u8x16 x = VLD [a]
+    u8x16 y = VLD [a + 16]
+    x = VADD x, y
+    [out] = VST x
+    u8x32 w = VLD [a + 32]
+    u8x32 v = VLD [a]
+    w = VSUB w, v
+    [out + 16] = VST w
+    i16x16 h = VLD [a]
+    h = VMUL h, h
+    [out + 48] = VST h
+    RET
+}
+
+// V0 holds an f32x16 where a hardware register is that wide, elsewhere it becomes a variable. V12..V27 are
+// zmm16..zmm31 on x86-64-v4, R1 and R2 the base and the index
+asm vec_registers(ptr<[f64;40]> a, ptr<[f64;16]> out) {
+    f32x16 f:V0 = VLD [a]
+    f = VADD f, f
+    anyptr q:R1 = LEA [a]
+    i64 k:R2 = 2
+    f64x8 x:V12 = VLD [q]
+    f64x8 y:V27 = VLD [q + k * 8 + 48]
+    f64x8 z:V20 = VADD x, y
+    z = VMUL z, x
+    [out] = VST z
+    f64x2 p:V16 = VLD [q + k * 8 + 128]
+    f64x2 r:V3 = VLD [q + 144]
+    p = VSUB p, r
+    [out + 64] = VST p
+    f64x4 w:V9 = VLD [q + k * 8 + 112]
+    w = VADD w, w
+    [out + 80] = VST w
+    [out + 112] = VST f
+    RET
+}
+
+// twelve vectors stay live across a call, each part goes to a spill slot
+asm vec_spill(ptr<[f64;96]> data, ptr<[f64;8]> out): f64 {
+    f64x8 v0 = VLD [data]
+    f64x8 v1 = VLD [data + 64]
+    f64x8 v2 = VLD [data + 128]
+    f64x8 v3 = VLD [data + 192]
+    f64x8 v4 = VLD [data + 256]
+    f64x8 v5 = VLD [data + 320]
+    f64x8 v6 = VLD [data + 384]
+    f64x8 v7 = VLD [data + 448]
+    f64x8 v8 = VLD [data + 512]
+    f64x8 v9 = VLD [data + 576]
+    f64x8 v10 = VLD [data + 640]
+    f64x8 v11 = VLD [data + 704]
+    f64 t = CALL churn(2.0)
+    f64x8 s = VADD v0, v1
+    s = VADD s, v2
+    s = VADD s, v3
+    s = VADD s, v4
+    s = VADD s, v5
+    s = VADD s, v6
+    s = VADD s, v7
+    s = VADD s, v8
+    s = VADD s, v9
+    s = VADD s, v10
+    s = VADD s, v11
+    [out] = VST s
+    RET t
+}
+
+fn main() {
+    [f64;16] a = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 2.0, 2.0, 2.0, 2.0, 4.0, 4.0, 4.0, 4.0]
+    [f64;16] out = [0.0; 16]
+    vec_f64(&a, &out)
+    println(out[0], out[3], out[4], out[7], out[8], out[15])
+
+    [i32;16] b = [1, 2, 3, 4, 5, 6, 7, 8, 10, 10, 10, 10, -1, -1, -1, 3]
+    [i32;16] r = [0; 16]
+    vec_int(&b, &r)
+    println(r[0], r[3], r[4], r[7], r[8], r[15])
+
+    [u8;64] bytes = [0; 64]
+    for int i = 0; i < 64; i += 1 {
+        bytes[i] = (i * 7) as u8
+    }
+    [u8;64] c = [0; 64]
+    vec_mixed(&bytes, &c)
+    println(c[0], c[15], c[16], c[47], c[48], c[49], c[63])
+
+    [f64;40] d = [0.0; 40]
+    for int i = 0; i < 40; i += 1 {
+        d[i] = (i + 1) as f64
+    }
+    [f64;16] o = [0.0; 16]
+    vec_registers(&d, &o)
+    println(o[0], o[1], o[7], o[8], o[9], o[10], o[13])
+
+    [f64;96] data = [0.0; 96]
+    for int i = 0; i < 96; i += 1 {
+        data[i] = i as f64
+    }
+    [f64;8] sum = [0.0; 8]
+    var t = vec_spill(&data, &sum)
+    println(sum[0], sum[1], sum[7], t)
+}
+--- output.txt
+6.000000 3.000000 7.200000 6.000000 -2.000000 -4.000000
+11 44 0 32 11 11
+112 66 224 224 0 0 137
+10.000000 24.000000 192.000000 0.000000 0.000000 34.000000 40.000000
+528.000000 540.000000 612.000000 90.000000
+
+=== test_simd_wide_register[arch=arm64]
+--- main.x
+import arch.arm64
+
+#target arm64
+asm f(ptr<[f64;4]> p) {
+    f64x4 x:arm64.V0 = VLD [p]
+    [p] = VST x
+    RET
+}
+
+fn main() {
+    [f64;4] a = [1.0, 2.0, 3.0, 4.0]
+    f(&a)
+}
+--- output.txt
+nax-test/main.x:5:18: f64x4 does not fit register 'V0'
+
+=== test_simd_wide_macro[arch=arm64]
+--- main.x
+// fneg dst.2d, src.2d
+#target arm64
+macro VNEG(src:vreg): (dst:vreg) -> {
+    return 0x6ee0f800 | (src.id << 5) | dst.id
+}
+
+asm f(ptr<[f64;4]> p) {
+    f64x4 x = VLD [p]
+    f64x4 y = @VNEG(x)
+    [p] = VST y
+    RET
+}
+
+fn main() {
+    [f64;4] a = [1.0, 2.0, 3.0, 4.0]
+    f(&a)
+}
+--- output.txt
+nax-test/main.x:9:21: f64x4 does not fit one register

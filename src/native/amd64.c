@@ -256,10 +256,12 @@ static slice_t *amd64_native_bitcast(closure_t *c, lir_op_t *op) {
 }
 
 /**
- * The SSE instruction of a vector op by its lanes. The lower made it two address: output == first
+ * The SSE instruction of a vector op by its lanes, the lower made it two address: output == first. From
+ * x86-64-v3 on it is the VEX form with three operands, such as vaddpd ymm0, ymm1, ymm2
  */
 static slice_t *amd64_native_vector(closure_t *c, lir_op_t *op) {
     slice_t *operations = slice_new();
+    amd64_asm_operand_t *first = lir_operand_trans_amd64(c, op, op->first);
     amd64_asm_operand_t *second = lir_operand_trans_amd64(c, op, op->second);
     amd64_asm_operand_t *result = lir_operand_trans_amd64(c, op, op->output);
 
@@ -293,6 +295,10 @@ static slice_t *amd64_native_vector(closure_t *c, lir_op_t *op) {
             break;
     }
 
+    if (BUILD_CPU >= 3) {
+        slice_push(operations, AMD64_INST(dsprintf("v%s", name), result, first, second));
+        return operations;
+    }
     slice_push(operations, AMD64_INST(name, result, second));
     return operations;
 }
@@ -311,9 +317,9 @@ static slice_t *amd64_native_mov(closure_t *c, lir_op_t *op) {
     amd64_asm_operand_t *first = lir_operand_trans_amd64(c, op, op->first);
     amd64_asm_operand_t *output = lir_operand_trans_amd64(c, op, op->output);
 
-    // the 16 bytes of a vector, unaligned, also VLD and VST
+    // the bytes of a vector, unaligned, also VLD and VST
     if (lir_operand_vector_reg(op->first) || lir_operand_vector_reg(op->output)) {
-        slice_push(operations, AMD64_INST("movups", output, first));
+        slice_push(operations, AMD64_INST(BUILD_CPU >= 3 ? "vmovups" : "movups", output, first));
         return operations;
     }
 
@@ -450,6 +456,10 @@ static slice_t *amd64_native_clr(closure_t *c, lir_op_t *op) {
     // 参数转换
     amd64_asm_operand_t *result = lir_operand_trans_amd64(c, op, op->output);
     if (lir_operand_vector_reg(op->output)) {
+        if (BUILD_CPU >= 3) {
+            slice_push(operations, AMD64_INST("vpxor", result, result, result));
+            return operations;
+        }
         slice_push(operations, AMD64_INST("pxor", result, result));
         return operations;
     }
@@ -789,6 +799,11 @@ static slice_t *amd64_native_call(closure_t *c, lir_op_t *op) {
     slice_t *operations = slice_new();
 
     amd64_asm_operand_t *first = lir_operand_trans_amd64(c, op, op->first);
+
+    // the callee may run SSE code, the upper halves a ymm or zmm left are cleared first
+    if (c->asm_wide_vector) {
+        slice_push(operations, AMD64_INST("vzeroupper"));
+    }
 
     slice_push(operations, AMD64_INST("call", first));
 
@@ -1130,7 +1145,10 @@ static void amd64_windows_collect_callee_saved(closure_t *c) {
             for (int j = 0; j < operands->count; ++j) {
                 lir_operand_t *operand = operands->take[j];
                 reg_t *reg = operand->value;
-                assert(reg->index < 16);
+                // zmm16..zmm31 of x86-64-v4 are volatile
+                if (reg->index > 15) {
+                    continue;
+                }
 
                 if (amd64_reg_is_float(reg)) {
                     if (reg->index >= xmm6->index && reg->index <= xmm14->index &&
@@ -1437,6 +1455,11 @@ static slice_t *amd64_native_fn_begin(closure_t *c, lir_op_t *op) {
  */
 slice_t *amd64_native_return(closure_t *c, lir_op_t *op) {
     slice_t *operations = slice_new();
+
+    // the caller may run SSE code, the upper halves a ymm or zmm left are cleared first
+    if (c->asm_wide_vector) {
+        slice_push(operations, AMD64_INST("vzeroupper"));
+    }
 
     // #naked asm has no frame to take down
     if (c->fndef->is_naked) {

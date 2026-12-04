@@ -37,6 +37,7 @@ void print_help() {
     printf("  -o <name>     Specify output filename (default: main)\n");
     printf("  --archive     Generate static library (output: lib<name>.a)\n");
     printf("  --target      Specify target platform for cross-compilation\n");
+    printf("  --cpu <level> Specify the amd64 cpu level: x86-64-v3, x86-64-v4\n");
     printf("  --ld <path>   Specify the path to the linker\n");
     printf("  --ldflags <flags> Specify linker flags\n");
     printf("  --verbose     Enable verbose mode (show debug logs and keep temp dir)\n\n");

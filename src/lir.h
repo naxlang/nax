@@ -1332,10 +1332,10 @@ static inline bool lir_operand_vector_reg(lir_operand_t *operand) {
         return false;
     }
     reg_t *reg = operand->value;
-    return (reg->flag & FLAG(LIR_FLAG_ALLOC_FLOAT)) && reg->size == OWORD;
+    return (reg->flag & FLAG(LIR_FLAG_ALLOC_FLOAT)) && reg->size >= OWORD;
 }
 
-// the lane wise and the bitwise ops of 128 bit vectors
+// the lane wise and the bitwise ops of vectors
 static inline bool lir_op_vector(lir_op_t *op) {
     return op->code == LIR_OPCODE_VADD || op->code == LIR_OPCODE_VSUB || op->code == LIR_OPCODE_VMUL ||
            op->code == LIR_OPCODE_VDIV || op->code == LIR_OPCODE_VAND || op->code == LIR_OPCODE_VOR ||

@@ -131,7 +131,8 @@ typedef enum {
     TYPE_GC_ENV_VALUE,
     TYPE_GC_ENV_VALUES,
 
-    // 128 bit vectors of the asm mode, by lane type, and v128 for raw bits
+    // the vectors of the asm mode by lane type, and v128 for raw bits. The 256 and 512 bit vectors
+    // list the same lanes in the same order, VECTOR_KINDS apart
     TYPE_I8X16,
     TYPE_U8X16,
     TYPE_I16X8,
@@ -143,7 +144,31 @@ typedef enum {
     TYPE_F32X4,
     TYPE_F64X2,
     TYPE_V128,
+    TYPE_I8X32,
+    TYPE_U8X32,
+    TYPE_I16X16,
+    TYPE_U16X16,
+    TYPE_I32X8,
+    TYPE_U32X8,
+    TYPE_I64X4,
+    TYPE_U64X4,
+    TYPE_F32X8,
+    TYPE_F64X4,
+    TYPE_V256,
+    TYPE_I8X64,
+    TYPE_U8X64,
+    TYPE_I16X32,
+    TYPE_U16X32,
+    TYPE_I32X16,
+    TYPE_U32X16,
+    TYPE_I64X8,
+    TYPE_U64X8,
+    TYPE_F32X16,
+    TYPE_F64X8,
+    TYPE_V512,
 } type_kind;
+
+#define VECTOR_KINDS (TYPE_V128 - TYPE_I8X16 + 1)
 
 typedef enum {
     STORAGE_KIND_IND = 1, // indirect: ptr -> stack/heap, struct/array/union
@@ -224,6 +249,28 @@ static string type_kind_str[] = {
     [TYPE_F32X4] = "f32x4",
     [TYPE_F64X2] = "f64x2",
     [TYPE_V128] = "v128",
+    [TYPE_I8X32] = "i8x32",
+    [TYPE_U8X32] = "u8x32",
+    [TYPE_I16X16] = "i16x16",
+    [TYPE_U16X16] = "u16x16",
+    [TYPE_I32X8] = "i32x8",
+    [TYPE_U32X8] = "u32x8",
+    [TYPE_I64X4] = "i64x4",
+    [TYPE_U64X4] = "u64x4",
+    [TYPE_F32X8] = "f32x8",
+    [TYPE_F64X4] = "f64x4",
+    [TYPE_V256] = "v256",
+    [TYPE_I8X64] = "i8x64",
+    [TYPE_U8X64] = "u8x64",
+    [TYPE_I16X32] = "i16x32",
+    [TYPE_U16X32] = "u16x32",
+    [TYPE_I32X16] = "i32x16",
+    [TYPE_U32X16] = "u32x16",
+    [TYPE_I64X8] = "i64x8",
+    [TYPE_U64X8] = "u64x8",
+    [TYPE_F32X16] = "f32x16",
+    [TYPE_F64X8] = "f64x8",
+    [TYPE_V512] = "v512",
 };
 
 typedef struct {
@@ -841,10 +888,10 @@ static inline bool is_number(type_kind kind) {
 }
 
 static inline bool is_vector(type_kind kind) {
-    return kind >= TYPE_I8X16 && kind <= TYPE_V128;
+    return kind >= TYPE_I8X16 && kind <= TYPE_V512;
 }
 
-// the type of one lane of a vector, 0 for v128
+// the type of one lane of a vector, 0 for v128, v256 and v512
 static inline type_kind vector_lane_kind(type_kind kind) {
     static type_kind lanes[] = {
             [TYPE_I8X16] = TYPE_INT8, [TYPE_U8X16] = TYPE_UINT8, [TYPE_I16X8] = TYPE_INT16,
@@ -853,12 +900,25 @@ static inline type_kind vector_lane_kind(type_kind kind) {
             [TYPE_F64X2] = TYPE_FLOAT64, [TYPE_V128] = 0,
     };
     assert(is_vector(kind));
-    return lanes[kind];
+    return lanes[TYPE_I8X16 + (kind - TYPE_I8X16) % VECTOR_KINDS];
+}
+
+// 16, 32 or 64 bytes
+static inline int64_t vector_bytes(type_kind kind) {
+    assert(is_vector(kind));
+    return OWORD << ((kind - TYPE_I8X16) / VECTOR_KINDS);
+}
+
+// the vector of the same lanes that is bytes wide, f64x8 at 16 bytes is f64x2
+static inline type_kind vector_kind_resize(type_kind kind, int64_t bytes) {
+    assert(is_vector(kind) && (bytes == OWORD || bytes == YWORD || bytes == ZWORD));
+    int64_t group = bytes == OWORD ? 0 : bytes == YWORD ? 1 : 2;
+    return TYPE_I8X16 + (kind - TYPE_I8X16) % VECTOR_KINDS + group * VECTOR_KINDS;
 }
 
 // a vector type by its name such as f32x4, 0 for any other name
 static inline type_kind vector_kind_of(char *name) {
-    for (type_kind kind = TYPE_I8X16; kind <= TYPE_V128; ++kind) {
+    for (type_kind kind = TYPE_I8X16; kind <= TYPE_V512; ++kind) {
         if (strcmp(name, type_kind_str[kind]) == 0) {
             return kind;
         }

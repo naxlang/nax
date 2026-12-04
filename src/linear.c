@@ -4583,6 +4583,13 @@ static lir_operand_t *linear_asm_reg(module_t *m, ast_expr_t *expr, type_t t) {
     if (reg->arch) {
         reg_t *hw = reg_find_asm(reg->name);
         LINEAR_ASSERTF(hw, "unknown register '%s.%s'", reg->arch, reg->name);
+
+        // a vector register is the view of the vector's width, xmm0 holds an f64x4 as ymm0
+        if (is_vector(t.kind) && (hw->flag & FLAG(LIR_FLAG_ALLOC_FLOAT))) {
+            SET_LINE_COLUMN(expr);
+            LINEAR_ASSERTF(reg_vector_parts(t.kind) == 1, "%s does not fit register '%s'", type_format(t), reg->name);
+            hw = reg_select(hw->index, t.kind);
+        }
         return linear_asm_reg_operand(m, hw, t);
     }
 
@@ -4673,6 +4680,106 @@ static char *linear_asm_label(ast_expr_t *expr) {
 }
 
 /**
+ * Part k of a vector that takes several hardware registers: the k-th variable of a variable, the
+ * memory k registers further on. A generic register cannot hold the whole vector, it becomes a variable
+ * of the function like a register outside the table. whole is the type of the vector
+ */
+static lir_operand_t *linear_asm_vector_part(module_t *m, ast_expr_t *expr, type_t whole, type_t part, int64_t k) {
+    SET_LINE_COLUMN(expr);
+    int64_t bytes = reg_vector_bytes();
+    char *ident = NULL;
+    switch (expr->assert_type) {
+        case AST_EXPR_ASM_MEM: {
+            ast_asm_mem_t *mem = expr->value;
+            lir_operand_t *base = linear_asm_operand(m, mem->base);
+            lir_operand_t *result = indirect_addr_operand(m, part, base, mem->disp + k * bytes);
+            if (mem->index) {
+                lir_indirect_addr_t *addr = result->value;
+                addr->index = linear_asm_operand(m, mem->index);
+                addr->scale = mem->scale;
+            }
+            return result;
+        }
+        case AST_EXPR_IDENT: {
+            symbol_t *s = symbol_table_get(((ast_ident *) expr->value)->literal);
+            assert(s && s->type == SYMBOL_VAR);
+            ast_var_decl_t *decl = s->ast_value;
+            if (decl->asm_reg) {
+                return linear_asm_vector_part(m, decl->asm_reg, whole, part, k);
+            }
+            ident = decl->ident;
+            break;
+        }
+        case AST_EXPR_ASM_REG: {
+            ast_asm_reg_t *reg = expr->value;
+            LINEAR_ASSERTF(!reg->arch, "%s does not fit register '%s'", type_format(whole), reg->name);
+            ident = dsprintf("%s.asm.%s", m->current_closure->linkident, reg->name);
+            break;
+        }
+        default:
+            assert(false);
+    }
+
+    char *part_ident = dsprintf("%s.part%d", ident, (int) k);
+    if (!symbol_table_get(part_ident)) {
+        symbol_table_set_var(part_ident, part, m);
+    }
+    return lir_var_operand(m, part_ident);
+}
+
+/**
+ * A vector wider than a hardware register is one op per register wide part, every part works on its own
+ * lanes
+ */
+static void linear_asm_vector_parts(module_t *m, ast_asm_inst_t *inst) {
+    asm_inst_t *def = inst->inst;
+    slice_t *srcs = inst->srcs;
+    int64_t count = reg_vector_parts(inst->type.kind);
+    ast_expr_t *dst = inst->dsts->count > 0 ? ((ast_asm_dst_t *) inst->dsts->take[0])->expr : NULL;
+
+    // BITCAST has a source type of its own, every other line has one type
+    ast_expr_t *src = srcs->take[0];
+    type_t whole = def->kind == ASM_BITCAST ? src->type : inst->type;
+    type_t out_part = type_kind_new(vector_kind_resize(inst->type.kind, reg_vector_bytes()));
+    type_t part = type_kind_new(vector_kind_resize(whole.kind, reg_vector_bytes()));
+
+    for (int64_t k = 0; k < count; ++k) {
+        lir_operand_t *out = dst ? linear_asm_vector_part(m, dst, inst->type, out_part, k) : NULL;
+
+        switch (def->kind) {
+            case ASM_MOV:
+            case ASM_LD:
+            case ASM_ST: {
+                // `v = 0` clears every part
+                if (src->assert_type == AST_EXPR_LITERAL) {
+                    OP_PUSH(lir_op_new(LIR_OPCODE_CLR, NULL, NULL, out));
+                    break;
+                }
+
+                lir_operand_t *a = linear_asm_vector_part(m, src, whole, part, k);
+                if (def->code != LIR_OPCODE_MOVE) {
+                    OP_PUSH(lir_op_new(def->code, a, NULL, out));
+                } else {
+                    OP_PUSH(lir_op_move(out, a));
+                }
+                break;
+            }
+            case ASM_BITCAST:
+                OP_PUSH(lir_op_new(LIR_OPCODE_BITCAST, linear_asm_vector_part(m, src, whole, part, k), NULL, out));
+                break;
+            case ASM_BINARY: {
+                lir_operand_t *a = linear_asm_vector_part(m, src, whole, part, k);
+                lir_operand_t *b = linear_asm_vector_part(m, srcs->take[1], whole, part, k);
+                OP_PUSH(lir_op_new(def->code, a, b, out));
+                break;
+            }
+            default:
+                assert(false);
+        }
+    }
+}
+
+/**
  * One asm line is one lir op
  */
 static void linear_asm_inst(module_t *m, ast_asm_inst_t *inst) {
@@ -4681,6 +4788,15 @@ static void linear_asm_inst(module_t *m, ast_asm_inst_t *inst) {
     closure_t *c = m->current_closure;
     asm_inst_t *def = inst->inst;
     slice_t *srcs = inst->srcs;
+
+    if (is_vector(inst->type.kind) && vector_bytes(inst->type.kind) > OWORD && reg_vector_bytes() > OWORD) {
+        c->asm_wide_vector = true;
+    }
+
+    if (is_vector(inst->type.kind) && reg_vector_parts(inst->type.kind) > 1) {
+        linear_asm_vector_parts(m, inst);
+        return;
+    }
 
     lir_operand_t *out = NULL;
     if (inst->dsts->count > 0) {
@@ -4826,6 +4942,10 @@ static void linear_asm_macro(module_t *m, ast_asm_inst_t *inst) {
             continue;
         }
 
+        // a macro operand is one register
+        SET_LINE_COLUMN(src);
+        LINEAR_ASSERTF(reg_vector_parts(src->type.kind) == 1, "%s does not fit one register", type_format(src->type));
+
         lir_operand_t *value = linear_asm_operand(m, src);
         reg_t *fixed = reg_find_fixed(param->constraint);
         if (fixed) {
@@ -4871,6 +4991,9 @@ static void linear_asm_macro(module_t *m, ast_asm_inst_t *inst) {
         }
 
         ast_asm_dst_t *dst = inst->dsts->take[dst_index++];
+        SET_LINE_COLUMN(dst->expr);
+        LINEAR_ASSERTF(reg_vector_parts(dst->expr->type.kind) == 1, "%s does not fit one register",
+                       type_format(dst->expr->type));
         lir_operand_t *target = linear_asm_operand(m, dst->expr);
         if (fixed) {
             lir_operand_t *reg = linear_asm_hw_operand(fixed, dst->expr->type);
