@@ -76,6 +76,12 @@ reg_t *reg_find_asm(char *name);
 // the register of a fixed register constraint such as amd64.RAX, NULL for the other constraints
 reg_t *reg_find_fixed(char *constraint);
 
+/**
+ * The register a parameter of kind arrives in by the abi of the build target, ints and floats parameters
+ * of each kind come before it. NULL when it arrives on the stack
+ */
+reg_t *reg_abi_param(type_kind kind, int ints, int floats);
+
 reg_t *covert_alloc_reg(reg_t *reg);
 
 reg_t *reg_new(char *name, uint8_t index, lir_flag_t alloc_type, uint8_t size, uint8_t reg_id);

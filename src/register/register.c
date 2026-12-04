@@ -74,6 +74,37 @@ reg_t *reg_find_asm(char *name) {
     return NULL;
 }
 
+reg_t *reg_abi_param(type_kind kind, int ints, int floats) {
+    bool fp = is_float(kind);
+    if (BUILD_ARCH == ARCH_ARM64) {
+        int n = fp ? floats : ints;
+        return n < 8 ? reg_select(n, kind) : NULL;
+    }
+
+    // a0..a7 and fa0..fa7 are x10..x17 and f10..f17
+    if (BUILD_ARCH == ARCH_RISCV64) {
+        int n = fp ? floats : ints;
+        return n < 8 ? reg_select(10 + n, kind) : NULL;
+    }
+
+    // windows counts the parameters of both kinds together: rcx, rdx, r8, r9 or xmm0..xmm3 by position
+    if (BUILD_OS == OS_WINDOWS) {
+        static uint8_t win_ints[] = {1, 2, 8, 9};
+        int position = ints + floats;
+        if (position >= 4) {
+            return NULL;
+        }
+        return reg_select(fp ? position : win_ints[position], kind);
+    }
+
+    // rdi, rsi, rdx, rcx, r8, r9 and xmm0..xmm7
+    static uint8_t sysv_ints[] = {7, 6, 2, 1, 8, 9};
+    if (fp) {
+        return floats < 8 ? reg_select(floats, kind) : NULL;
+    }
+    return ints < 6 ? reg_select(sysv_ints[ints], kind) : NULL;
+}
+
 reg_t *reg_find_fixed(char *constraint) {
     char *dot = strchr(constraint, '.');
     return dot ? reg_find_asm(dot + 1) : NULL;

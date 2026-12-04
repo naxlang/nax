@@ -45,6 +45,17 @@ static inline char *var_ident_with_index(module_t *m, char *ident) {
     return result;
 }
 
+// the name a variable was written with: pkg.main.b_3 is b
+static inline char *var_display_ident(char *unique) {
+    char *dot = strrchr(unique, '.');
+    char *name = strdup(dot ? dot + 1 : unique);
+    char *underscore = strrchr(name, '_');
+    if (underscore && underscore[1] != '\0' && strspn(underscore + 1, "0123456789") == strlen(underscore + 1)) {
+        *underscore = '\0';
+    }
+    return name;
+}
+
 static inline char *var_unique_ident(module_t *m, char *ident) {
     size_t size = strlen(ident) + 32;
     char *result = mallocz(size);

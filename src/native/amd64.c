@@ -130,8 +130,8 @@ static amd64_asm_operand_t *lir_operand_trans_amd64(closure_t *c, lir_op_t *op, 
     if (operand->assert_type == LIR_OPERAND_STACK) {
         lir_stack_t *stack = operand->value;
 
-        // an asm body may move rsp, its slots are reached through rbp
-        if (c->fndef->is_asm) {
+        // an asm body that moves rsp reaches its slots through rbp
+        if (c->asm_moves_sp) {
             return DISP_REG(rbp, stack->slot, stack->size);
         }
 
@@ -1444,8 +1444,8 @@ slice_t *amd64_native_return(closure_t *c, lir_op_t *op) {
         return operations;
     }
 
-    // an asm body may have moved rsp, put it back where the prologue left it
-    if (c->fndef->is_asm) {
+    // an asm body that moved rsp puts it back where the prologue left it
+    if (c->asm_moves_sp) {
         slice_push(operations, AMD64_INST("lea", AMD64_REG(rsp), DISP_REG(rbp, -c->stack_offset, QWORD)));
     }
 

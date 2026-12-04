@@ -66,17 +66,6 @@ static basic_block_t *calc_imm_domer(slice_t *doms, basic_block_t *self) {
     exit(1);
 }
 
-// the name a variable was written with, main.b_3 is b
-static char *ssa_var_display(char *ident) {
-    char *dot = strrchr(ident, '.');
-    char *name = strdup(dot ? dot + 1 : ident);
-    char *underscore = strrchr(name, '_');
-    if (underscore && underscore[1] != '\0' && strspn(underscore + 1, "0123456789") == strlen(underscore + 1)) {
-        *underscore = '\0';
-    }
-    return name;
-}
-
 /**
  * The variables assigned on every path into block, NULL while no path into it is known yet
  */
@@ -170,7 +159,7 @@ static void ssa_asm_assign_check(closure_t *c) {
                 if (!set[(int64_t) table_get(index_table, var->ident) - 1]) {
                     c->module->rel_path = c->fndef->rel_path;
                     dump_errorf(c->module, CT_STAGE_SSA, op->line, op->column, "variable '%s' used before assignment",
-                                ssa_var_display(var->ident));
+                                var_display_ident(var->ident));
                 }
             }
 

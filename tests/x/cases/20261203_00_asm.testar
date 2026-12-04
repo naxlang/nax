@@ -374,6 +374,20 @@ done:
     RET total
 }
 
+// a guard in front of a loop that tests at the bottom, the loop is entered from the guard and from itself
+asm count_down(u64 n): u64 {
+    u64 total = 0
+    BEQ n, 0, done
+
+loop:
+    total = ADD total, n
+    n = SUB n, 1
+    BNE n, 0, loop
+
+done:
+    RET total
+}
+
 fn main() {
     [f32;4] a = [1.0, 2.0, 3.0, 4.0]
     [f32;4] b = [0.5, 0.5, 2.0, 1.0]
@@ -381,11 +395,11 @@ fn main() {
 
     [u64;2] pair = [0, 0]
     store_pair(&pair, 7, 9)
-    println(pair[0], pair[1], count(10))
+    println(pair[0], pair[1], count(10), count_down(0), count_down(10))
 }
 --- output.txt
 11.500000
-7 9 55
+7 9 55 0 55
 
 === test_asm_stack
 --- main.x

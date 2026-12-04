@@ -1,6 +1,7 @@
 #include "interval.h"
 #include "assert.h"
 #include "src/debug/debug.h"
+#include "src/error.h"
 #include "src/lir.h"
 #include "src/ssa.h"
 #include "utils/stack.h"
@@ -81,6 +82,11 @@ static bool interval_raw_early_out(lir_op_t *op, lir_operand_t *operand) {
 }
 
 static alloc_kind_e alloc_kind_of_def(closure_t *c, lir_op_t *op, lir_var_t *var) {
+    // #naked asm has no frame, every value the compiler adds lives in a register
+    if (c->fndef->is_naked) {
+        return ALLOC_KIND_MUST;
+    }
+
     if (lir_op_contain_cmp(op)) {
         if ((BUILD_ARCH == ARCH_ARM64 || BUILD_ARCH == ARCH_RISCV64) && lir_op_scc(op)) {
             return ALLOC_KIND_MUST;
@@ -138,6 +144,10 @@ static alloc_kind_e alloc_kind_of_def(closure_t *c, lir_op_t *op, lir_var_t *var
  * @return
  */
 static alloc_kind_e alloc_kind_of_use(closure_t *c, lir_op_t *op, lir_var_t *var) {
+    if (c->fndef->is_naked) {
+        return ALLOC_KIND_MUST;
+    }
+
     // var 是 indirect addr 的 base 部分， native indirect addr 则必须借助寄存器
     if (var->flag & FLAG(LIR_FLAG_INDIRECT_ADDR_BASE)) {
         return ALLOC_KIND_MUST;
@@ -1422,6 +1432,13 @@ void interval_spill_slot(closure_t *c, interval_t *i) {
     if (*i->stack_slot != 0) {
         // 已经分配了 slot 了
         return;
+    }
+
+    // a slot of #naked asm would be addressed through the frame of its caller
+    if (c->fndef->is_naked) {
+        c->module->rel_path = c->fndef->rel_path;
+        dump_errorf(c->module, CT_STAGE_REG_ALLOC, c->fndef->line, c->fndef->column,
+                    "#naked asm '%s' runs out of registers", c->fndef->fn_name);
     }
 
     // struct 和 array 在 var 栈只真用 8byte 指针

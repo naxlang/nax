@@ -117,10 +117,21 @@ static bool amd64_ternary_support_imm(lir_op_t *op) {
  * @param op
  * @return
  */
+// an asm line such as a = ADD a, b names one register as output and first, it is two address already
+static bool amd64_asm_in_place(closure_t *c, lir_op_t *op) {
+    return c->fndef->is_asm && op->output->assert_type == LIR_OPERAND_REG &&
+           op->first->assert_type == LIR_OPERAND_REG && reg_equals(op->output->value, op->first->value);
+}
+
 static linked_t *amd64_lower_ternary(closure_t *c, lir_op_t *op) {
     assert(op->first && op->second && op->output);
 
     linked_t *list = linked_new();
+    if (amd64_asm_in_place(c, op)) {
+        linked_push(list, op);
+        return list;
+    }
+
     // 通过一个临时 var, 让 first = output = reg, 从而将三元转换成二元表达式
     type_t t = lir_operand_type(op->output);
     lir_operand_t *temp = temp_var_operand(c->module, t);
@@ -136,6 +147,10 @@ static linked_t *amd64_lower_shift(closure_t *c, lir_op_t *op) {
     linked_t *list = linked_new();
 
     // an immediate count is encoded in the instruction, rcx stays untouched
+    if (op->second->assert_type == LIR_OPERAND_IMM && amd64_asm_in_place(c, op)) {
+        linked_push(list, op);
+        return list;
+    }
     if (op->second->assert_type == LIR_OPERAND_IMM) {
         type_t t = lir_operand_type(op->output);
         lir_operand_t *temp = temp_var_operand(c->module, type_kind_new(t.map_imm_kind));

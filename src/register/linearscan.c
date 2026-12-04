@@ -4,11 +4,63 @@
 #include "src/debug/debug.h"
 
 
+// the label a block jumps to when it holds nothing but its label and that jump, NULL otherwise
+static char *block_jump_only(basic_block_t *block) {
+    linked_node *jump = linked_first(block->operations)->succ;
+    if (!jump->value || OP(jump)->code != LIR_OPCODE_BAL || jump->succ->value) {
+        return NULL;
+    }
+    return ((lir_symbol_label_t *) OP(jump)->output->value)->ident;
+}
+
+/**
+ * The bottom-tested loops and shared labels of an asm body leave blocks that broke a critical edge and
+ * got no moves. A branch to such a block goes straight to where it jumps, and the block is dropped
+ */
+static void asm_thread_jumps(closure_t *c) {
+    table_t *forward = table_new(); // label of a jump-only block -> the label it jumps to
+    for (int i = 0; i < c->blocks->count; ++i) {
+        basic_block_t *block = c->blocks->take[i];
+        char *target = block_jump_only(block);
+        if (target && !str_equal(target, block->name)) {
+            table_set(forward, block->name, target);
+        }
+    }
+
+    for (int i = 0; i < c->blocks->count; ++i) {
+        basic_block_t *block = c->blocks->take[i];
+        LINKED_FOR(block->operations) {
+            lir_op_t *op = LINKED_VALUE();
+            if (!lir_op_branch(op)) {
+                continue;
+            }
+
+            // a chain of jump-only blocks ends at the first block that does something
+            lir_symbol_label_t *label = op->output->value;
+            for (int n = 0; n < c->blocks->count && table_exist(forward, label->ident); ++n) {
+                label->ident = table_get(forward, label->ident);
+            }
+        }
+    }
+
+    slice_t *blocks = slice_new();
+    for (int i = 0; i < c->blocks->count; ++i) {
+        basic_block_t *block = c->blocks->take[i];
+        if (!table_exist(forward, block->name)) {
+            slice_push(blocks, block);
+        }
+    }
+    c->blocks = blocks;
+}
+
 /**
  * @param c
  */
 static void linear_posthandle(closure_t *c, slice_t *origin_blocks) {
     c->blocks = origin_blocks;
+    if (c->fndef->is_asm) {
+        asm_thread_jumps(c);
+    }
 
     for (int i = 0; i < c->blocks->count; ++i) {
         basic_block_t *block = c->blocks->take[i];

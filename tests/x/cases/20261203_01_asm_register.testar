@@ -128,6 +128,27 @@ fn pair(u64 x, u64 y): u64 {
     return x * 10 + y
 }
 
+type triple_t = struct {
+    i64 a
+    i64 b
+    i64 c
+}
+
+var seen = 0
+
+fn record(i64 v): triple_t {
+    seen = v
+    return triple_t{a: v, b: v, c: v}
+}
+
+// a struct result goes through a hidden pointer, in rdi on amd64 and in a0 on riscv64, and R5 is that register
+// there: the argument is still read before the pointer is written
+asm call_record() {
+    R5 = 41
+    CALL record(R5)
+    RET
+}
+
 // arguments in pinned registers are all read before any argument register is written:
 // R0 and R1 are x0 and x1 on arm64, R4 and R5 are rsi and rdi on amd64, R5 is a0 on riscv64
 asm args_order(): u64 {
@@ -148,10 +169,11 @@ asm args_order(): u64 {
 }
 
 fn main() {
-    println(args_order())
+    call_record()
+    println(args_order(), seen)
 }
 --- output.txt
-213456
+213456 41
 
 === test_register_callee_saved
 --- main.n
@@ -343,6 +365,189 @@ fn main() {
 }
 --- output.txt
 42
+
+=== test_naked_call[exclude_arch=riscv64,exclude_os=windows]
+--- main.x
+import arch.amd64
+import arch.arm64
+
+// stp a, b, [sp, #-16]! and ldp a, b, [sp], #16
+#target arm64
+macro PUSH2(a:reg64, b:reg64) -> {
+    return 0xa9bf03e0 | (b.id << 10) | a.id
+}
+
+#target arm64
+macro POP2(a:reg64, b:reg64) -> {
+    return 0xa8c103e0 | (b.id << 10) | a.id
+}
+
+// a recursive #naked fn passes arch registers to CALL, nothing it adds may live in a frame it does not have
+#target arm64
+#naked
+asm fib(i64 n): i64 {
+    BLE arm64.X0, 1, leaf
+    @PUSH2(arm64.LR, arm64.X19)
+    arm64.X19 = SUB arm64.X0, 2
+    arm64.X0 = SUB arm64.X0, 1
+    arm64.X0 = CALL fib(arm64.X0)
+    arm64.X1 = arm64.X19
+    arm64.X19 = arm64.X0
+    arm64.X0 = CALL fib(arm64.X1)
+    arm64.X0 = ADD arm64.X0, arm64.X19
+    @POP2(arm64.LR, arm64.X19)
+leaf:
+    RET
+}
+
+// push r and pop r
+#target linux_amd64, darwin_amd64
+macro PUSH(r:reg64) -> {
+    @assert(r.id < 8, 'only rax..rdi')
+    return (0x50 + r.id) as u8
+}
+
+#target linux_amd64, darwin_amd64
+macro POP(r:reg64) -> {
+    @assert(r.id < 8, 'only rax..rdi')
+    return (0x58 + r.id) as u8
+}
+
+#target linux_amd64, darwin_amd64
+#naked
+asm fib(i64 n): i64 {
+    BLE amd64.RDI, 1, leaf
+    @PUSH(amd64.RBX)
+    amd64.RBX = SUB amd64.RDI, 2
+    amd64.RDI = SUB amd64.RDI, 1
+    amd64.RAX = CALL fib(amd64.RDI)
+    amd64.RDI = amd64.RBX
+    amd64.RBX = amd64.RAX
+    amd64.RAX = CALL fib(amd64.RDI)
+    amd64.RAX = ADD amd64.RAX, amd64.RBX
+    @POP(amd64.RBX)
+    RET
+leaf:
+    amd64.RAX = amd64.RDI
+    RET
+}
+
+fn double(i64 v): i64 {
+    return v * 2
+}
+
+// a parameter goes to a CALL and takes its result
+#target arm64
+#naked
+asm double_next(i64 n): i64 {
+    @PUSH2(arm64.LR, arm64.XZR)
+    n = ADD n, 1
+    n = CALL double(n)
+    @POP2(arm64.LR, arm64.XZR)
+    RET n
+}
+
+// rsp is 8 off a 16 byte boundary on entry
+#target linux_amd64, darwin_amd64
+#naked
+asm double_next(i64 n): i64 {
+    SP = SUB SP, 8
+    n = ADD n, 1
+    n = CALL double(n)
+    SP = ADD SP, 8
+    RET n
+}
+
+// the values this frame keeps across the call must come back as they were
+asm around(i64 n): i64 {
+    i64 a = ADD n, 100
+    i64 b = ADD n, 1000
+    i64 f = CALL fib(n)
+    r = ADD a, b
+    r = ADD r, f
+    RET r
+}
+
+fn main() {
+    println(fib(20), around(20), double_next(20))
+}
+--- output.txt
+6765 7905 42
+
+=== test_naked_params
+--- main.x
+// the parameters of #naked asm are the registers they arrive in and RET x puts x in the return register,
+// so these compile on every target as they are
+#naked
+asm add2(i64 a, i64 b): i64 {
+    a = ADD a, b
+    RET a
+}
+
+#naked
+asm madd(f64 x, f64 y, f64 z): f64 {
+    x = FMUL x, y
+    x = FADD x, z
+    RET x
+}
+
+// windows counts the two kinds together, b is the third parameter there
+#naked
+asm pick(i64 a, f64 x, i64 b): i64 {
+    a = SUB a, b
+    RET a
+}
+
+#naked
+asm pickf(i64 a, f64 x, f64 y): f64 {
+    x = FSUB x, y
+    RET x
+}
+
+#naked
+asm second(i64 a, i64 b): i64 {
+    RET b
+}
+
+#naked
+asm narrow(u8 a, i32 b): i32 {
+    RET b
+}
+
+fn main() {
+    println(add2(40, 2), madd(2.0, 3.0, 0.5), pick(10, 1.5, 3), pickf(7, 2.5, 0.5), second(1, 2), narrow(1, -5))
+}
+--- output.txt
+42 6.500000 7 2.000000 2 -5
+
+=== test_naked_param_register[arch=arm64]
+--- main.x
+// R1 is x1, the register of b on arm64
+#naked
+asm f(i64 a, i64 b): i64 {
+    R1 = ADD a, 1
+    RET R1
+}
+
+fn main() {
+    println(f(1, 2))
+}
+--- output.txt
+nax-test/main.x:4:6: register 'R1' is parameter 'b' in #naked asm
+
+=== test_naked_param_stack[arch=arm64]
+--- main.x
+#naked
+asm f(i64 a0, i64 a1, i64 a2, i64 a3, i64 a4, i64 a5, i64 a6, i64 a7, i64 a8): i64 {
+    a0 = ADD a0, a8
+    RET a0
+}
+
+fn main() {
+    println(f(1, 2, 3, 4, 5, 6, 7, 8, 9))
+}
+--- output.txt
+nax-test/main.x:3:19: #naked asm parameter 'a8' is passed on the stack
 
 === test_fp_read_only
 --- main.x

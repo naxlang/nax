@@ -1181,6 +1181,18 @@ static bool analyzer_asm_is_fp(ast_expr_t *expr) {
 
 static void analyzer_asm_operand(module_t *m, ast_fndef_t *fndef, ast_expr_t *expr);
 
+// in #naked asm a parameter is the register it arrives in, see linear_naked_param
+static bool analyzer_naked_param(ast_fndef_t *fndef, ast_expr_t *expr) {
+    char *ident = ((ast_ident *) expr->value)->literal;
+    for (int i = 0; i < fndef->params->length; ++i) {
+        ast_var_decl_t *param = ct_list_value(fndef->params, i);
+        if (str_equal(param->ident, ident)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /**
  * [base + index * scale + disp]: the constant terms add up to disp, one other term is the index
  */
@@ -1238,8 +1250,19 @@ static void analyzer_asm_operand(module_t *m, ast_fndef_t *fndef, ast_expr_t *ex
                 return;
             }
             break;
+        case AST_CALL: {
+            // an arch register passed to a fn, CALL f(arm64.X0), the generic ones the parser already found
+            ast_call_t *call = expr->value;
+            for (int i = 0; i < call->args->length; ++i) {
+                ast_expr_t *arg = ct_list_value(call->args, i);
+                if (arg->assert_type == AST_EXPR_SELECT) {
+                    analyzer_asm_arch_reg(m, arg, fndef->target_arch);
+                }
+            }
+            break;
+        }
         case AST_EXPR_IDENT:
-            if (fndef->is_naked && analyzer_local_ident(m, expr)) {
+            if (fndef->is_naked && analyzer_local_ident(m, expr) && !analyzer_naked_param(fndef, expr)) {
                 ANALYZER_ASSERTF(false, "#naked asm cannot use variable '%s'",
                                  ((ast_ident *) expr->value)->display_literal);
             }
@@ -1324,7 +1347,8 @@ static void analyzer_asm_stmt(module_t *m, ast_fndef_t *fndef, ast_stmt_t *stmt,
 
         if (dst->expr->assert_type == AST_EXPR_IDENT) {
             if (analyzer_local_ident(m, dst->expr)) {
-                ANALYZER_ASSERTF(!fndef->is_naked, "#naked asm cannot use variable '%s'",
+                ANALYZER_ASSERTF(!fndef->is_naked || analyzer_naked_param(fndef, dst->expr),
+                                 "#naked asm cannot use variable '%s'",
                                  ((ast_ident *) dst->expr->value)->literal);
                 continue;
             }

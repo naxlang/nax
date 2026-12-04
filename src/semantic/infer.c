@@ -42,6 +42,8 @@ static void infer_fndef(module_t *m, ast_fndef_t *fn);
 
 static type_t infer_asm_reg_type(module_t *m, ast_expr_t *expr);
 
+static bool infer_asm_int_like(type_t t);
+
 static type_t infer_impl_fn_decl(module_t *m, ast_fndef_t *fndef);
 
 static bool union_type_contains(type_union_t *union_type, type_t sub);
@@ -3702,12 +3704,17 @@ static type_t infer_expr(module_t *m, ast_expr_t *expr, type_t target_type, type
     }
     switch (expr->assert_type) {
         case AST_EXPR_ASM_REG: {
-            // a generic register passed to a CALL takes the type of the parameter
+            // a register passed to a CALL: a generic one takes the type of the parameter, an arch one keeps its
+            // width, and as everywhere in asm the signedness of an integer lives in the instruction
             type_t reg_type = infer_asm_reg_type(m, expr);
-            if (reg_type.kind != TYPE_UNKNOWN) {
-                return reg_type;
+            if (reg_type.kind == TYPE_UNKNOWN) {
+                return target_type.kind != TYPE_UNKNOWN ? target_type : type_kind_new(TYPE_UINT64);
             }
-            return target_type.kind != TYPE_UNKNOWN ? target_type : type_kind_new(TYPE_UINT64);
+            if (infer_asm_int_like(reg_type) && infer_asm_int_like(target_type) &&
+                type_sizeof(reg_type) == type_sizeof(target_type)) {
+                return target_type;
+            }
+            return reg_type;
         }
         case AST_EXPR_AS: {
             return infer_as_expr(m, expr);
@@ -4845,7 +4852,8 @@ static void infer_asm_inst(module_t *m, ast_fndef_t *fn, ast_asm_inst_t *inst) {
             return;
         }
         case ASM_CALL: {
-            type_t ret = infer_right_expr(m, inst->srcs->take[0], dst_type);
+            // the destination takes the result like any asm line, an integer register of the same width fits
+            type_t ret = infer_right_expr(m, inst->srcs->take[0], asm_unknown_type());
             if (dst) {
                 infer_asm_dst(m, dst, ret);
             }
