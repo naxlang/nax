@@ -1,4 +1,5 @@
 #include "allocate.h"
+#include "src/error.h"
 #include <assert.h>
 
 /**
@@ -275,6 +276,14 @@ static void set_pos(int *list, uint8_t index, int position) {
 }
 
 
+// an asm function that pins most of the registers can leave a value no register to live in
+static void allocate_out_of_registers(closure_t *c) {
+    if (c->fndef->is_asm) {
+        dump_errorf(c->module, CT_STAGE_REG_ALLOC, c->fndef->line, c->fndef->column,
+                    "%s is out of registers, too many are pinned", c->fndef->fn_name);
+    }
+}
+
 /**
  * 在 before_pos 之前需要将 i 在一个合适的位置 split 一个 child，并将 child spilt spill 到内存中
  * 由于 spill 的部分后续不会在 handle，所以如果包含 use_position kind 则需要再次 spilt 丢出去
@@ -304,6 +313,9 @@ static void spill_interval(closure_t *c, allocate_t *a, interval_t *i, int befor
     if (must_pos) {
         split_pos = interval_find_optimal_split_pos(c, child, must_pos->value);
         assert(split_pos < must_pos->value);
+        if (split_pos <= child->first_range->from) {
+            allocate_out_of_registers(c);
+        }
         interval_t *unhandled = interval_split_at(c, child, split_pos);
         sort_to_unhandled(a->unhandled, unhandled);
     }
@@ -651,6 +663,7 @@ bool allocate_block_reg(closure_t *c, allocate_t *a) {
         //  则不可能出现，所有的 use_pos min <  first_use + 1, 必定是 use pos min(下一条指令) > first_use + 1, 即使 id = 6 指令是 call, 同样如此
         //  并不影响 id = 4 的位置拿一个寄存器来用。 call 指令并不会添加 use_pos, 只是添加了 range, 此时所有的物理寄存器被 block，
         if (first_use->kind == ALLOC_KIND_MUST && first_use->value == first_from) {
+            allocate_out_of_registers(c);
             assert(false && "cannot spill and spilt current, use_pos collect exception");
         }
 

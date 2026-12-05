@@ -260,15 +260,25 @@ asm half(f32 x): f32 {
     RET y
 }
 
+// a float mul and add stay two instructions, 0.1 * 10.0 rounds to 1.0 and the sum is exactly 0, a fused one keeps the
+// error of the product
+asm mul_add(f64 a, f64 b, f64 c): f64 {
+    p = FMUL a, b
+    s = FADD p, c
+    RET s
+}
+
 fn main() {
     [f64;5] out = [0.0, 0.0, 0.0, 0.0, 0.0]
     float_ops(&out, 7.5, 2.5)
     println(out[0], out[1], out[2], out[3], out[4])
     println(half(3.0))
+    println(mul_add(0.1, 10.0, -1.0) == 0.0)
 }
 --- output.txt
 10.000000 5.000000 18.750000 3.000000 -7.500000
 1.500000
+true
 
 === test_asm_compare_branch
 --- main.x
@@ -703,6 +713,19 @@ fn main() {
 }
 --- output.txt
 nax-test/main.x:2:12: FADD expects float operands, actual=i64
+
+=== test_asm_integer_instruction_on_float
+--- main.x
+asm add(f64 a, f64 b): f64 {
+    c = ADD a, b
+    RET c
+}
+
+fn main() {
+    println(add(1.0, 2.0))
+}
+--- output.txt
+nax-test/main.x:2:11: ADD expects integer operands, actual=f64
 
 === test_asm_memory_needs_ld
 --- main.x

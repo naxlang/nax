@@ -4940,8 +4940,15 @@ static void infer_asm_inst(module_t *m, ast_fndef_t *fn, ast_asm_inst_t *inst) {
     if (inst->inst->is_vector) {
         INFER_ASSERTF(is_vector(t.kind), "%s expects vector operands, actual=%s", inst->inst->name, type_format(t));
     }
+    INFER_ASSERTF(!is_vector(t.kind) || BUILD_ARCH != ARCH_RISCV64, "%s is not supported on riscv64", type_format(t));
     INFER_ASSERTF(!is_vector(t.kind) || infer_asm_vector_supports(inst->inst, t.kind), "%s does not support %s",
                   inst->inst->name, type_format(t));
+
+    // the integer instructions take integer operands, as the F instructions take float ones
+    bool integer_kind = kind == ASM_BINARY || kind == ASM_UNARY || kind == ASM_SET || kind == ASM_BRANCH;
+    if (integer_kind && !inst->inst->is_float && !inst->inst->is_vector) {
+        INFER_ASSERTF(!is_float(t.kind), "%s expects integer operands, actual=%s", inst->inst->name, type_format(t));
+    }
 
     // a vector is set to zero by the literal 0
     if (kind == ASM_MOV && is_vector(t.kind) && ((ast_expr_t *) inst->srcs->take[0])->assert_type == AST_EXPR_LITERAL) {

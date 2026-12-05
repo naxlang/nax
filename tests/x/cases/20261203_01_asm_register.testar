@@ -618,3 +618,31 @@ fn main() {
 }
 --- output.txt
 nax-test/main.x:2:22: SP cannot be an index register on amd64
+
+=== test_out_of_registers[arch=amd64]
+--- main.x
+import libc
+
+asm f(anyptr mem, i64 idx) {
+    i64 x0:R2 = MOV idx
+    anyptr b1:S3 = ADD mem, 28464
+    i16 v0:R3 = LD [b1]
+    anyptr b0:S1 = ADD mem, 7605
+    i16 v1:R4 = LD [b0 + x0 * 1 - 549]
+    i64 v2:R1 = LD [b0 + 2047]
+    i8 v3 = LD [b0 + 87]
+    u64 v4:R0 = LD [b0 + x0 * 4 - 224]
+    u16 v5:S0 = LD [b0 + 238]
+    u8 v6:R5 = LD [b1 + x0 * 4 - 73084]
+    v4 = SHL v4, v4
+    v3 = MUL v3, v3
+    b1 = ADD mem, 49390
+    RET
+}
+
+fn main() {
+    anyptr p = libc.malloc(8)
+    f(p, 1)
+}
+--- output.txt
+nax-test/main.x:3:3: f is out of registers, too many are pinned
