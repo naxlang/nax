@@ -554,6 +554,9 @@ bool allocate_block_reg(closure_t *c, allocate_t *a) {
     }
 
     int first_from = a->current->first_range->from;
+    // registers of the intervals that have no use left behind current, they live around a loop and are used again
+    // by the next iteration
+    bool carried[UINT8_MAX] = {false};
     // 遍历固定寄存器(active) TODO 固定间隔也进不来呀？
     LINKED_FOR(a->active) {
         interval_t *select = LINKED_VALUE();
@@ -570,7 +573,9 @@ bool allocate_block_reg(closure_t *c, allocate_t *a) {
         } else {
             // 找一个大于 current first use_position 的位置(可以为0，0 表示没找到)
             // 查找 active interval 的下一个使用位置,用来判断其空闲时长
-            assert(a->current->first_range->from > select->first_range->from);
+            // two children split at the same position start together, such as the operands of one instruction that
+            // were both spilled, the one assigned first is still active when the other is allocated
+            assert(a->current->first_range->from >= select->first_range->from);
 
             int pos = 0;
             // 如果 select->first_from 和 first from 的差值 < 1, 则后续 split 分配会异常, 无法在 first_from 之前讲 select 进行 split
@@ -584,6 +589,7 @@ bool allocate_block_reg(closure_t *c, allocate_t *a) {
                 // a use at first_from counts: the op that defines current reads select there, and select
                 // is still active, so it lives on past the op and cannot give its register to current
                 pos = interval_next_use_position(select, first_from - 1);
+                carried[select->assigned] = pos == 0;
             }
 
 
@@ -622,6 +628,20 @@ bool allocate_block_reg(closure_t *c, allocate_t *a) {
     // 经过多次 split，如果 first_use 是 must，其一定会小于所有 use_pos 和 block_pos, 从而分配到可用寄存器,然后在瞬间溢出
     use_pos_t *first_use = first_use_pos(a->current, 0);
     assert(first_use);
+
+    // every register is held by a value that is used right away or by one that lives around a loop with no use
+    // left in this pass, such as the constants of a vector kernel with more vectors than registers. A must use
+    // cannot give up its register, so one of the loop values is spilled and the resolver loads it again at the
+    // back edge
+    if (!reg_id && first_use->kind == ALLOC_KIND_MUST) {
+        for (int i = 1; i < alloc_reg_count(); ++i) {
+            if (carried[i]) {
+                reg_id = i;
+                use_pos[i] = INT32_MAX;
+                break;
+            }
+        }
+    }
 
     if (!reg_id || use_pos[reg_id] < first_use->value) {
         // 此处最典型的应用就是 current 被 call fixed interval 阻塞，需要溢出自身

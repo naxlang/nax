@@ -375,6 +375,35 @@ asm vec_spill(ptr<[f64;96]> data, ptr<[f64;8]> out): f64 {
     RET t
 }
 
+// four f32x16 coefficients stay live around the loop next to the four loaded ones, 32 parts of 128 bits. amd64 has
+// 15 registers for them, so the loop spills some coefficients and loads them again at the back edge
+asm vec_loop(anyptr dst, anyptr src, i64 chunks, anyptr k) {
+    BEQ chunks, 0, done
+    f32x16 k0 = VLD [k]
+    f32x16 k1 = VLD [k + 64]
+    f32x16 k2 = VLD [k + 128]
+    f32x16 k3 = VLD [k + 192]
+loop:
+    f32x16 x0 = VLD [src]
+    f32x16 x1 = VLD [src + 4]
+    f32x16 x2 = VLD [src + 8]
+    f32x16 x3 = VLD [src + 12]
+    x0 = VMUL x0, k0
+    x1 = VMUL x1, k1
+    x2 = VMUL x2, k2
+    x3 = VMUL x3, k3
+    x0 = VADD x0, x1
+    x0 = VADD x0, x2
+    x0 = VADD x0, x3
+    [dst] = VST x0
+    src = ADD src, 64
+    dst = ADD dst, 64
+    chunks = SUB chunks, 1
+    BNE chunks, 0, loop
+done:
+    RET
+}
+
 fn main() {
     [f64;16] a = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 2.0, 2.0, 2.0, 2.0, 4.0, 4.0, 4.0, 4.0]
     [f64;16] out = [0.0; 16]
@@ -409,6 +438,18 @@ fn main() {
     [f64;8] sum = [0.0; 8]
     var t = vec_spill(&data, &sum)
     println(sum[0], sum[1], sum[7], t)
+
+    [f32;64] k = [0.0; 64]
+    for int i = 0; i < 64; i += 1 {
+        k[i] = (i / 16 + 1) as f32
+    }
+    [f32;40] src = [0.0; 40]
+    for int i = 0; i < 40; i += 1 {
+        src[i] = i as f32
+    }
+    [f32;32] dst = [0.0; 32]
+    vec_loop(&dst as anyptr, &src as anyptr, 2, &k as anyptr)
+    println(dst[0], dst[1], dst[15], dst[16], dst[31])
 }
 --- output.txt
 6.000000 3.000000 7.200000 6.000000 -2.000000 -4.000000
@@ -416,6 +457,7 @@ fn main() {
 112 66 224 224 0 0 137
 10.000000 24.000000 192.000000 0.000000 0.000000 34.000000 40.000000
 528.000000 540.000000 612.000000 90.000000
+20.000000 30.000000 170.000000 180.000000 330.000000
 
 === test_simd_wide_register[arch=arm64]
 --- main.x
