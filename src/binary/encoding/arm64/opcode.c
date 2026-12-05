@@ -249,6 +249,23 @@ static uint32_t asm_4r(arm64_asm_inst_t *inst) {
     }
 }
 
+// the unsigned immediate of ldr and str is scaled by the access size, an offset that is not a multiple of it, as asm mode
+// allows, takes the unscaled ldur and stur
+static int64_t arm64_ldst_unit(int opcode, uint32_t sz) {
+    switch (opcode) {
+        case LDRB:
+        case LDRSB:
+        case STRB:
+            return 1;
+        case LDRH:
+        case LDRSH:
+        case STRH:
+            return 2;
+        default:
+            return sz ? 8 : 4;
+    }
+}
+
 static uint32_t asm_ldrstr(arm64_asm_inst_t *inst) {
     arm64_asm_operand_t *opr1 = inst->operands[0];
     uint32_t sz = opr1->reg.size == QWORD ? 1 : 0;
@@ -292,7 +309,7 @@ static uint32_t asm_ldrstr(arm64_asm_inst_t *inst) {
                 }
                 b |= sz;
                 if (opr2->indirect.prepost == 0) {
-                    if (offset >= 0) {
+                    if (offset >= 0 && offset % arm64_ldst_unit(inst->opcode, sz) == 0) {
                         if (inst->opcode == LDR) {
                             offset = offset >> (2 + sz);
                         } else if (inst->opcode == LDRH || inst->opcode == LDRSH) {
@@ -301,6 +318,7 @@ static uint32_t asm_ldrstr(arm64_asm_inst_t *inst) {
 
                         return W_LDR_UIMM(b, s, opr1->reg.index, offset, base);
                     } else {
+                        assert(offset >= -256 && offset <= 255);
                         return W_LDUR(b, s, opr1->reg.index, offset, base);
                     }
                 } else {
@@ -311,7 +329,7 @@ static uint32_t asm_ldrstr(arm64_asm_inst_t *inst) {
             case STRH:
             case STR:
                 if (opr2->indirect.prepost == 0) {
-                    if (offset >= 0) {
+                    if (offset >= 0 && offset % arm64_ldst_unit(inst->opcode, sz) == 0) {
                         if (inst->opcode == STR) {
                             offset = offset >> (2 + sz);
                         } else if (inst->opcode == STRH) {
@@ -320,6 +338,7 @@ static uint32_t asm_ldrstr(arm64_asm_inst_t *inst) {
 
                         return W_STR_UIMM((inst->opcode - STRB) | sz, opr1->reg.index, offset, base);
                     } else {
+                        assert(offset >= -256 && offset <= 255);
                         return W_STUR((inst->opcode - STRB) | sz, opr1->reg.index, offset, base);
                     }
                 } else {
@@ -570,7 +589,7 @@ static uint32_t asm_f_ldrstr(arm64_asm_inst_t *inst) {
             case F_LDR: {
                 uint32_t s = 0;
                 if (opr2->indirect.prepost == 0) {
-                    if (offset >= 0)
+                    if (offset >= 0 && offset % (4 << sz) == 0)
                         return F_LDR_UIMM(sz, s, opr1->reg.index, offset >> (2 + sz), base);
                     else
                         return F_LDUR(sz, s, opr1->reg.index, offset, base);
@@ -580,7 +599,7 @@ static uint32_t asm_f_ldrstr(arm64_asm_inst_t *inst) {
             } break;
             case F_STR:
                 if (opr2->indirect.prepost == 0) {
-                    if (offset >= 0)
+                    if (offset >= 0 && offset % (4 << sz) == 0)
                         return F_STR_UIMM(sz, opr1->reg.index, offset >> (2 + sz), base);
                     else
                         return F_STUR(sz, opr1->reg.index, offset, base);

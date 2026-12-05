@@ -324,7 +324,7 @@ asm vec_mixed(ptr<[u8;64]> a, ptr<[u8;64]> out) {
 
 // V0 holds an f32x16 where a hardware register is that wide, elsewhere it becomes a variable. V12..V27 are
 // zmm16..zmm31 on x86-64-v4, R1 and R2 the base and the index
-asm vec_registers(ptr<[f64;40]> a, ptr<[f64;16]> out) {
+asm vec_registers(ptr<[f64;40]> a, ptr<[f64;24]> out) {
     f32x16 f:V0 = VLD [a]
     f = VADD f, f
     anyptr q:R1 = LEA [a]
@@ -342,6 +342,9 @@ asm vec_registers(ptr<[f64;40]> a, ptr<[f64;16]> out) {
     w = VADD w, w
     [out + 80] = VST w
     [out + 112] = VST f
+    f64x2 u:V22 = VLD [q + 160]
+    u = VADD u, u
+    [out + 176] = VST u
     RET
 }
 
@@ -427,9 +430,9 @@ fn main() {
     for int i = 0; i < 40; i += 1 {
         d[i] = (i + 1) as f64
     }
-    [f64;16] o = [0.0; 16]
+    [f64;24] o = [0.0; 24]
     vec_registers(&d, &o)
-    println(o[0], o[1], o[7], o[8], o[9], o[10], o[13])
+    println(o[0], o[1], o[7], o[8], o[9], o[10], o[13], o[22], o[23])
 
     [f64;96] data = [0.0; 96]
     for int i = 0; i < 96; i += 1 {
@@ -455,7 +458,7 @@ fn main() {
 6.000000 3.000000 7.200000 6.000000 -2.000000 -4.000000
 11 44 0 32 11 11
 112 66 224 224 0 0 137
-10.000000 24.000000 192.000000 0.000000 0.000000 34.000000 40.000000
+10.000000 24.000000 192.000000 0.000000 0.000000 34.000000 40.000000 42.000000 44.000000
 528.000000 540.000000 612.000000 90.000000
 20.000000 30.000000 170.000000 180.000000 330.000000
 

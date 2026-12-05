@@ -73,6 +73,24 @@ static bool arm64_is_integer_operand(lir_operand_t *operand) {
     return !is_float(lir_operand_type(operand).map_imm_kind);
 }
 
+// arm64 has no 8 and 16 bit arithmetic. The 32 bit operation leaves its carry or its inverted bits above the width of a
+// narrow result, and a right shift, a division or a comparison reads them, so the result is extended from its own
+// width in place. A narrow value in a register is always extended: loads and constants are, and so is every result.
+static void arm64_extend_narrow(lir_op_t *op, slice_t *operations, arm64_asm_operand_t *result) {
+    if (result->type != ARM64_ASM_OPERAND_REG || !arm64_is_integer_operand(op->output)) {
+        return;
+    }
+
+    int64_t size = op->output->size;
+    if (size != BYTE && size != WORD) {
+        return;
+    }
+
+    bool sign = is_signed(lir_operand_type(op->output).map_imm_kind);
+    arm64_asm_raw_opcode_t extend = size == BYTE ? (sign ? R_SXTB : R_UXTB) : (sign ? R_SXTH : R_UXTH);
+    slice_push(operations, ARM64_INST(extend, result, result));
+}
+
 static void arm64_gen_cmp(lir_op_t *op, slice_t *operations, arm64_asm_operand_t *source, arm64_asm_operand_t *dest,
                           bool is_int) {
     if (is_int) {
@@ -240,13 +258,23 @@ lir_operand_trans_arm64(closure_t *c, lir_op_t *op, lir_operand_t *operand, slic
             assert(indirect->index->assert_type == LIR_OPERAND_REG);
             reg_t *index_reg = reg_select(((reg_t *) indirect->index->value)->index, TYPE_UINT64);
             arm64_asm_operand_t *index_operand = ARM64_REG(index_reg);
-            if (indirect->scale > 1) {
-                int64_t shift = indirect->scale == 2 ? 1 : (indirect->scale == 4 ? 2 : 3);
-                slice_push(operations, ARM64_INST(R_LSL, ARM64_REG(x16), index_operand, ARM64_IMM(shift)));
-                index_operand = ARM64_REG(x16);
+            int64_t shift = indirect->scale == 2 ? 1 : (indirect->scale == 4 ? 2 : (indirect->scale == 8 ? 3 : 0));
+            if (indirect->offset < -4095 || indirect->offset > 4095) {
+                // a displacement that does not fit an add takes x16 itself, so it goes in first and the shifted index
+                // is added last
+                arm64_mov_imm(op, operations, ARM64_REG(x16), indirect->offset);
+                slice_push(operations, ARM64_INST(R_ADD, ARM64_REG(x16), ARM64_REG(reg), ARM64_REG(x16)));
+                slice_push(operations, ARM64_INST(R_ADD, ARM64_REG(x16), ARM64_REG(x16), index_operand,
+                                                  ARM64_EXTEND(8, shift)));
+                result = ARM64_INDIRECT(x16, 0, 0, mem_size);
+            } else {
+                if (indirect->scale > 1) {
+                    slice_push(operations, ARM64_INST(R_LSL, ARM64_REG(x16), index_operand, ARM64_IMM(shift)));
+                    index_operand = ARM64_REG(x16);
+                }
+                slice_push(operations, ARM64_INST(R_ADD, ARM64_REG(x16), ARM64_REG(reg), index_operand));
+                result = ARM64_INDIRECT(x16, indirect->offset, 0, mem_size);
             }
-            slice_push(operations, ARM64_INST(R_ADD, ARM64_REG(x16), ARM64_REG(reg), index_operand));
-            result = ARM64_INDIRECT(x16, indirect->offset, 0, mem_size);
         }
     }
 
@@ -299,7 +327,9 @@ lir_operand_trans_arm64(closure_t *c, lir_op_t *op, lir_operand_t *operand, slic
         result->size = type_kind_sizeof(v->kind);
 
         // 三元运算符的 second 如果是 imm，imm 有数字大小限制不能超过 4095, 如果超过 4095 则需要使用 x16 寄存器进行中转
-        if (operand->pos == LIR_FLAG_SECOND && lir_op_ternary(op) && result->immediate > 4095) {
+        // a negative immediate below -4095 does not fit either, add and sub take its magnitude and flip the opcode
+        if (operand->pos == LIR_FLAG_SECOND && lir_op_ternary(op) &&
+            (result->immediate > 4095 || result->immediate < -4095)) {
             // 使用 x16 进行中转，然后再进行比较
             arm64_asm_operand_t *free_reg;
             if (result->size <= 4) {
@@ -364,6 +394,11 @@ static slice_t *arm64_native_trunc(closure_t *c, lir_op_t *op) {
         // 截断到8位：使用AND掩码
         slice_push(operations, ARM64_INST(R_MOV, temp_reg, ARM64_IMM(0xFF)));
         slice_push(operations, ARM64_INST(R_AND, w_result, w_source, temp_reg));
+    }
+
+    // the mask zero extends, a signed result is extended from its own width
+    if (result_size < DWORD && is_signed(lir_operand_type(op->output).map_imm_kind)) {
+        arm64_extend_narrow(op, operations, w_result);
     }
 
     return operations;
@@ -909,6 +944,7 @@ static slice_t *arm64_native_mul(closure_t *c, lir_op_t *op) {
     if (arm64_is_integer_operand(op->output)) {
         // 使用 MUL 指令进行整数乘法
         slice_push(operations, ARM64_INST(R_MUL, result, first, second));
+        arm64_extend_narrow(op, operations, result);
     } else {
         // 使用 FMUL 指令进行浮点数乘法
         slice_push(operations, ARM64_INST(R_FMUL, result, first, second));
@@ -965,6 +1001,7 @@ static slice_t *arm64_native_neg(closure_t *c, lir_op_t *op) {
 
         // 使用 SUB 指令实现整数取负：result = 0 - source
         slice_push(operations, ARM64_INST(R_SUB, result, zero_reg, source));
+        arm64_extend_narrow(op, operations, result);
     } else {
         // 使用 FNEG 指令进行浮点数取负
         slice_push(operations, ARM64_INST(R_FNEG, result, source));
@@ -1034,6 +1071,7 @@ static slice_t *arm64_native_shift(closure_t *c, lir_op_t *op) {
     switch (op->code) {
         case LIR_OPCODE_USHL:
             slice_push(operations, ARM64_INST(R_LSL, result, source, shift_amount));
+            arm64_extend_narrow(op, operations, result);
             break;
         case LIR_OPCODE_USHR:
             slice_push(operations, ARM64_INST(R_LSR, result, source, shift_amount));
@@ -1056,6 +1094,7 @@ static slice_t *arm64_native_not(closure_t *c, lir_op_t *op) {
 
     // 使用 EOR 指令实现 NOT 操作
     slice_push(operations, ARM64_INST(R_MVN, result, source));
+    arm64_extend_narrow(op, operations, result);
 
     return operations;
 }
@@ -1070,6 +1109,7 @@ static slice_t *arm64_native_add(closure_t *c, lir_op_t *op) {
     // 使用 ADD 指令进行加法
     if (arm64_is_integer_operand(op->output)) {
         slice_push(operations, ARM64_INST(R_ADD, result, left, right));
+        arm64_extend_narrow(op, operations, result);
     } else {
         slice_push(operations, ARM64_INST(R_FADD, result, left, right));
     }
@@ -1087,6 +1127,7 @@ static slice_t *arm64_native_sub(closure_t *c, lir_op_t *op) {
     // 使用 SUB 指令进行减法
     if (arm64_is_integer_operand(op->output)) {
         slice_push(operations, ARM64_INST(R_SUB, result, left, right));
+        arm64_extend_narrow(op, operations, result);
     } else {
         slice_push(operations, ARM64_INST(R_FSUB, result, left, right));
     }
