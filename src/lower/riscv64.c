@@ -116,18 +116,18 @@ static linked_t *riscv64_lower_cmp(closure_t *c, lir_op_t *op) {
     linked_t *list = linked_new();
 
     // RISC-V中比较操作的两个操作数都需要在寄存器中
-    if (op->first->assert_type != LIR_OPERAND_VAR) {
+    if (!lir_operand_in_reg(op->first)) {
         op->first = riscv64_convert_use_var(c, list, op->first);
     }
 
-    if (op->second->assert_type != LIR_OPERAND_VAR && op->second->assert_type != LIR_OPERAND_IMM) {
+    if (!lir_operand_in_reg(op->second) && op->second->assert_type != LIR_OPERAND_IMM) {
         op->second = riscv64_convert_use_var(c, list, op->second);
     }
 
     linked_push(list, op);
 
     // 处理需要设置条件码的情况
-    if (lir_op_scc(op) && op->output->assert_type != LIR_OPERAND_VAR) {
+    if (lir_op_scc(op) && !lir_operand_in_reg(op->output)) {
         lir_operand_t *temp = temp_var_operand_with_alloc(c->module, lir_operand_type(op->output));
         assert(temp);
 
@@ -149,7 +149,7 @@ static linked_t *riscv64_lower_ternary(closure_t *c, lir_op_t *op) {
     linked_t *list = linked_new();
 
     // 确保操作数在寄存器中
-    if (op->first->assert_type != LIR_OPERAND_VAR) {
+    if (!lir_operand_in_reg(op->first)) {
         op->first = riscv64_convert_use_var(c, list, op->first);
     }
 
@@ -168,7 +168,7 @@ static linked_t *riscv64_lower_ternary(closure_t *c, lir_op_t *op) {
     linked_push(list, op);
 
     // 确保输出操作数是变量（可分配到寄存器）
-    if (op->output->assert_type != LIR_OPERAND_VAR) {
+    if (!lir_operand_in_reg(op->output)) {
         lir_operand_t *temp = temp_var_operand_with_alloc(c->module, lir_operand_type(op->output));
         assert(temp);
 
@@ -201,7 +201,7 @@ static linked_t *riscv64_lower_lea(closure_t *c, lir_op_t *op) {
     linked_push(list, op);
 
     // 确保输出是变量（可分配到寄存器）
-    if (op->output->assert_type != LIR_OPERAND_VAR) {
+    if (!lir_operand_in_reg(op->output)) {
         lir_operand_t *temp = temp_var_operand_with_alloc(c->module, lir_operand_type(op->output));
         assert(temp);
 
@@ -224,6 +224,11 @@ static void riscv64_lower_block(closure_t *c, basic_block_t *block) {
     linked_t *operations = linked_new();
     LINKED_FOR(block->operations) {
         lir_op_t *op = LINKED_VALUE();
+
+        if (op->code == LIR_OPCODE_RAW_ASM) {
+            lower_raw_asm(c, operations, op);
+            continue;
+        }
 
         linked_t *symbol_operations = linked_new();
         linked_concat(operations, riscv64_lower_imm(c, op, symbol_operations));

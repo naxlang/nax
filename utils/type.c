@@ -7,6 +7,9 @@
 #include "helper.h"
 
 int64_t type_kind_sizeof(type_kind t) {
+    if (is_vector(t)) {
+        return vector_bytes(t);
+    }
     assert(is_number(t) || t == TYPE_BOOL || t == TYPE_ANYPTR || t == TYPE_VOID);
 
     switch (t) {

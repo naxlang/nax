@@ -704,3 +704,25 @@ fn main() {
 }
 --- output.txt
 nax-test/main.n:3:15: identifier 'missing' undeclared (in macro 'calc')
+
+
+=== test_macro_many_bounds_checks
+--- main.n
+macro fill(values:ident, count:imm) -> {
+    [syntax_t] stores = []
+    for int i = 0; i < count.val; i += 1 {
+        stores.push(quote {
+            $values[$i] = $i
+        })
+    }
+    return stores
+}
+
+fn main() {
+    // The generated stores branch to the same bounds-error handler.
+    [int; 260] values = [0; 260]
+    @fill(values, 260)
+    println(values[0], values[255], values[259])
+}
+--- output.txt
+0 255 259

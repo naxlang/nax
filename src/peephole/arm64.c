@@ -338,6 +338,17 @@ static bool peephole_fma_recognition(closure_t *c, basic_block_t *block, slice_t
         return false;
     }
 
+    // a register an asm body names keeps its own instruction
+    if (mul_op->first->assert_type != LIR_OPERAND_VAR || mul_op->second->assert_type != LIR_OPERAND_VAR) {
+        return false;
+    }
+
+    // a float mul and add of an asm body stay two instructions, fusing them rounds once and the result would differ
+    // from the other targets. The fused one is written with an encoding macro
+    if (c->fndef->is_asm && is_float_operand(mul_op->first)) {
+        return false;
+    }
+
     // 检查下一条是否是 ADD 或 SUB
     if (next_op->code != LIR_OPCODE_ADD && next_op->code != LIR_OPCODE_SUB) {
         return false;

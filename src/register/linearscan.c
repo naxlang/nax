@@ -4,11 +4,63 @@
 #include "src/debug/debug.h"
 
 
+// the label a block jumps to when it holds nothing but its label and that jump, NULL otherwise
+static char *block_jump_only(basic_block_t *block) {
+    linked_node *jump = linked_first(block->operations)->succ;
+    if (!jump->value || OP(jump)->code != LIR_OPCODE_BAL || jump->succ->value) {
+        return NULL;
+    }
+    return ((lir_symbol_label_t *) OP(jump)->output->value)->ident;
+}
+
+/**
+ * The bottom-tested loops and shared labels of an asm body leave blocks that broke a critical edge and
+ * got no moves. A branch to such a block goes straight to where it jumps, and the block is dropped
+ */
+static void asm_thread_jumps(closure_t *c) {
+    table_t *forward = table_new(); // label of a jump-only block -> the label it jumps to
+    for (int i = 0; i < c->blocks->count; ++i) {
+        basic_block_t *block = c->blocks->take[i];
+        char *target = block_jump_only(block);
+        if (target && !str_equal(target, block->name)) {
+            table_set(forward, block->name, target);
+        }
+    }
+
+    for (int i = 0; i < c->blocks->count; ++i) {
+        basic_block_t *block = c->blocks->take[i];
+        LINKED_FOR(block->operations) {
+            lir_op_t *op = LINKED_VALUE();
+            if (!lir_op_branch(op)) {
+                continue;
+            }
+
+            // a chain of jump-only blocks ends at the first block that does something
+            lir_symbol_label_t *label = op->output->value;
+            for (int n = 0; n < c->blocks->count && table_exist(forward, label->ident); ++n) {
+                label->ident = table_get(forward, label->ident);
+            }
+        }
+    }
+
+    slice_t *blocks = slice_new();
+    for (int i = 0; i < c->blocks->count; ++i) {
+        basic_block_t *block = c->blocks->take[i];
+        if (!table_exist(forward, block->name)) {
+            slice_push(blocks, block);
+        }
+    }
+    c->blocks = blocks;
+}
+
 /**
  * @param c
  */
 static void linear_posthandle(closure_t *c, slice_t *origin_blocks) {
     c->blocks = origin_blocks;
+    if (c->fndef->is_asm) {
+        asm_thread_jumps(c);
+    }
 
     for (int i = 0; i < c->blocks->count; ++i) {
         basic_block_t *block = c->blocks->take[i];
@@ -46,6 +98,12 @@ static void linear_posthandle(closure_t *c, slice_t *origin_blocks) {
     // 收集函数中使用的 callee-saved 寄存器
     bool seen[UINT8_MAX];
     memset(seen, 0, sizeof(seen));
+
+    // an asm body, by hardware register: a narrow view such as w19 or r14d saves its whole register, and so
+    // does a register the allocator never hands out, such as the coroutine register x27 or r14
+    bool seen_hw[2][UINT8_MAX];
+    memset(seen_hw, 0, sizeof(seen_hw));
+
     for (int i = 0; i < c->blocks->count; ++i) {
         basic_block_t *block = c->blocks->take[i];
         linked_node *current = linked_first(block->operations);
@@ -55,10 +113,30 @@ static void linear_posthandle(closure_t *c, slice_t *origin_blocks) {
             slice_t *regs = extract_op_operands(op, FLAG(LIR_OPERAND_REG), FLAG(LIR_FLAG_DEF), true);
             for (int j = 0; j < regs->count; ++j) {
                 reg_t *reg = regs->take[j];
-                if ((reg->flag & FLAG(LIR_FLAG_CALLEE_SAVED)) && reg->alloc_id > 0 && !seen[reg->alloc_id]) {
-                    seen[reg->alloc_id] = true;
-                    slice_push(c->callee_saved, reg);
+                if (!c->fndef->is_asm) {
+                    if ((reg->flag & FLAG(LIR_FLAG_CALLEE_SAVED)) && reg->alloc_id > 0 && !seen[reg->alloc_id]) {
+                        seen[reg->alloc_id] = true;
+                        slice_push(c->callee_saved, reg);
+                    }
+                    continue;
                 }
+
+                reg_t *whole = covert_alloc_reg(reg);
+                if (!whole || !(whole->flag & FLAG(LIR_FLAG_CALLEE_SAVED))) {
+                    continue;
+                }
+
+                bool is_float = (whole->flag & FLAG(LIR_FLAG_ALLOC_FLOAT)) != 0;
+                if (seen_hw[is_float][whole->index]) {
+                    continue;
+                }
+                seen_hw[is_float][whole->index] = true;
+
+                // arm64 keeps only the low 64 bits of v8..v15 for the caller, d8..d15 are saved
+                if (is_float && BUILD_ARCH == ARCH_ARM64) {
+                    whole = reg_find(LIR_FLAG_ALLOC_FLOAT, whole->index, QWORD);
+                }
+                slice_push(c->callee_saved, whole);
             }
             current = current->succ;
         }

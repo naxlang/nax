@@ -110,6 +110,8 @@ void *rt_string_ref(n_string_t *n_str);
 
 n_string_t rt_string_new(n_anyptr_t raw_string);
 
+n_string_t rt_float_to_string(double value, int64_t precision);
+
 // LIR out-parameter helpers for builtin structs
 void rt_string_concat_out(n_string_t *out, n_string_t *a, n_string_t *b);
 void rt_string_to_vec_out(n_vec_t *out, n_string_t *src);

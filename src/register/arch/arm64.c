@@ -42,6 +42,35 @@ reg_t *s8, *s9, *s10, *s11, *s12, *s13, *s14, *s15;
 reg_t *s16, *s17, *s18, *s19, *s20, *s21, *s22, *s23;
 reg_t *s24, *s25, *s26, *s27, *s28, *s29, *s30, *s31;
 
+/**
+ * The register of a generic asm register: R0..R12 are x0..x12, S0..S8 are x19..x27, F0..F7 or V0..V7
+ * are v0..v7 and F8..F22 or V8..V22 are v17..v31. NULL outside this table.
+ */
+reg_t *arm64_reg_asm(char *name, type_kind kind) {
+    if (str_equal(name, "SP")) {
+        return sp;
+    }
+    if (str_equal(name, "FP")) {
+        return fp;
+    }
+
+    int n = atoi(name + 1);
+    int index = -1;
+    if (name[0] == 'R' && n < 13) {
+        index = n;
+    } else if (name[0] == 'S' && n < 9) {
+        index = 19 + n;
+    } else if ((name[0] == 'F' || name[0] == 'V') && n < 8) {
+        index = n;
+    } else if ((name[0] == 'F' || name[0] == 'V') && n < 23) {
+        index = 17 + n - 8;
+    }
+
+    if (index < 0) {
+        return NULL;
+    }
+    return reg_select(index, kind);
+}
 
 void arm64_reg_init() {
     // 通用寄存器定义

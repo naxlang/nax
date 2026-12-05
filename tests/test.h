@@ -180,6 +180,7 @@ typedef struct {
     char *os; // 操作系统限制 (linux, darwin, windows)
     char *exclude_os; // 不运行该 case 的操作系统
     char *arch; // CPU架构限制 (amd64, arm64, riscv64)
+    char *exclude_arch; // the arch this case does not run on
     int timeout; // 超时时间（秒），0表示无限制
     int repeat; // 重复次数
 } testar_case_attrs_t;
@@ -315,6 +316,7 @@ static inline testar_case_attrs_t *parse_test_attrs(char *name_with_attrs, char 
     attrs->os = NULL;
     attrs->exclude_os = NULL;
     attrs->arch = NULL;
+    attrs->exclude_arch = NULL;
     attrs->timeout = 0;
     attrs->repeat = 0; // 默认只执行一次
 
@@ -366,6 +368,8 @@ static inline testar_case_attrs_t *parse_test_attrs(char *name_with_attrs, char 
                 attrs->exclude_os = strdup(value);
             } else if (strcmp(key, "arch") == 0) {
                 attrs->arch = strdup(value);
+            } else if (strcmp(key, "exclude_arch") == 0) {
+                attrs->exclude_arch = strdup(value);
             } else if (strcmp(key, "timeout") == 0) {
                 attrs->timeout = atoi(value);
             } else if (strcmp(key, "repeat") == 0) {
@@ -416,6 +420,10 @@ static inline bool is_arch_match(const char *required_arch) {
 #else
     return false; // 未知架构
 #endif
+}
+
+static inline bool is_arch_excluded(const char *excluded_arch) {
+    return excluded_arch && is_arch_match(excluded_arch);
 }
 
 /**
@@ -550,11 +558,17 @@ static inline void feature_testar_test(char *custom_target) {
             continue;
         }
 
+        if (is_arch_excluded(test_case->attrs->exclude_arch)) {
+            printf("test case skipped=== %s (arch excluded: %s)\n",
+                   test_case->name, test_case->attrs->exclude_arch);
+            continue;
+        }
+
         printf("test case start=== %s", test_case->name);
         // 收集所有需要显示的属性
         bool has_attrs = test_case->attrs->os || test_case->attrs->exclude_os ||
-                         test_case->attrs->arch || test_case->attrs->timeout > 0 ||
-                         test_case->attrs->repeat > 0;
+                         test_case->attrs->arch || test_case->attrs->exclude_arch ||
+                         test_case->attrs->timeout > 0 || test_case->attrs->repeat > 0;
         if (has_attrs) {
             printf(" [");
             bool first = true;
@@ -573,6 +587,12 @@ static inline void feature_testar_test(char *custom_target) {
             if (test_case->attrs->arch) {
                 if (!first) printf(",");
                 printf("arch=%s", test_case->attrs->arch);
+                first = false;
+            }
+
+            if (test_case->attrs->exclude_arch) {
+                if (!first) printf(",");
+                printf("exclude_arch=%s", test_case->attrs->exclude_arch);
                 first = false;
             }
 

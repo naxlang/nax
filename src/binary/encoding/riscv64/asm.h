@@ -170,6 +170,8 @@ typedef enum {
     RV_FNEG_S,
     RV_FMV_X_D,
     RV_FMV_X_W,
+    RV_FMV_D_X, // the bits of a general register into a float register
+    RV_FMV_W_X,
     RV_FEQ_D,
     RV_FLT_D,
     RV_FLE_D,
@@ -199,6 +201,7 @@ typedef enum {
     RV_FCVT_LU_S,
     RV_FCVT_D_S,
     RV_FCVT_S_D,
+    RV_RAW, // the machine code of an encoding macro, inst->raw is the RAW_ASM op
 } riscv64_asm_raw_opcode_t;
 
 typedef enum {
@@ -333,6 +336,8 @@ static char *riscv64_raw_op_names[] = {
         "fneg.s",
         "fmv.x.d",
         "fmv.x.w",
+        "fmv.d.x",
+        "fmv.w.x",
         "feq.d",
         "flt.d",
         "fle.d",
@@ -361,6 +366,7 @@ static char *riscv64_raw_op_names[] = {
         "fcvt.lu.s",
         "fcvt.d.s",
         "fcvt.s.d",
+        "raw",
         NULL,
 };
 
@@ -468,6 +474,8 @@ typedef enum {
     O_FNEG_S,
     O_FMV_X_D,
     O_FMV_X_W,
+    O_FMV_D_X,
+    O_FMV_W_X,
     O_FEQ_D,
     O_FLT_D,
     O_FLE_D,
@@ -571,6 +579,7 @@ typedef struct {
 
     uint8_t opcode_count;
     uint8_t opcode_data[26];
+    void *raw; // lir_op_t* of RV_RAW
 } riscv64_asm_inst_t;
 
 void riscv64_match_opcode(riscv64_asm_inst_t *inst);

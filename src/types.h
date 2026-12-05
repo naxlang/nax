@@ -246,6 +246,7 @@ struct module_t {
 
     // macro: definitions of this module and every user macro call found while parsing
     table_t *macro_table; // ident -> ast_macrodef_t*
+    table_t *const_fn_table; // ident -> ast_fndef_t*, a const fn runs at compile time only
     slice_t *macro_calls; // ast_macro_call_t*
     bool parser_in_macro; // parsing a macro body, where quote and compile-time @ calls are allowed
     char *parser_macro; // the macro whose expansion is being parsed, the new nodes remember it
@@ -348,7 +349,7 @@ typedef struct basic_block_t {
     slice_t *succs;
     slice_t *forward_succs; // 当前块正向的 succ 列表
     struct basic_block_t *backward_succ; // loop end
-    uint8_t incoming_forward_count; // 正向进入到该节点的节点数量
+    int incoming_forward_count; // number of forward predecessors
     slice_t *loop_ends; // 仅 loop header 有这个值
 
     slice_t *use;
@@ -467,6 +468,7 @@ typedef enum {
     LIR_OPCODE_FTOUI,
     LIR_OPCODE_SITOF,
     LIR_OPCODE_UITOF,
+    LIR_OPCODE_BITCAST, // the same bits in the other register file, int <-> float of one width
 
 
     // 向量运算相关指令
@@ -476,6 +478,9 @@ typedef enum {
     LIR_OPCODE_VSUB,
     LIR_OPCODE_VMUL,
     LIR_OPCODE_VDIV,
+    LIR_OPCODE_VAND,
+    LIR_OPCODE_VOR,
+    LIR_OPCODE_VXOR,
 
     // 位运算
     LIR_OPCODE_SSHR, // >> 有符号右移
@@ -536,6 +541,9 @@ typedef enum {
 
     LIR_OPCODE_NOP, // 空的，不做任何操作的指令，但是将用于 ssa 的完整 use-def
 
+    // an encoding macro call: first holds the inputs, second the outputs, output the label of a branch
+    LIR_OPCODE_RAW_ASM,
+
     // Fused Multiply-Add/Subtract (ARM64)
     ARM64_OPCODE_MADD, // Rd = Ra + Rn * Rm (integer)
     ARM64_OPCODE_MSUB, // Rd = Ra - Rn * Rm (integer)
@@ -569,6 +577,7 @@ typedef struct lir_op_t {
 
     int line;
     int column;
+    void *raw; // lir_raw_asm_t* of a RAW_ASM op
 } lir_op_t;
 
 /**
@@ -653,6 +662,9 @@ typedef struct closure_t {
     bool exists_sp;
 
     slice_t *callee_saved; // 记录函数中使用的 callee-saved 寄存器 (reg_t*)
+    slice_t *asm_regs; // reg_t*, the registers an asm body names, fixed for the whole function
+    bool asm_moves_sp; // the asm body writes SP or runs an encoding macro, its slots are reached through FP
+    bool asm_wide_vector; // the asm body writes a ymm or zmm, vzeroupper goes before RET and CALL
 
     ast_fndef_t *fndef;
 } closure_t;

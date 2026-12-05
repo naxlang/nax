@@ -245,6 +245,12 @@ amd64_opcode_inst_t lea_r64_m = {"lea", "lea", 0, {0x8D}, {OPCODE_EXT_REX_W, OPC
 
 amd64_opcode_inst_t syscall_inst = {"syscall_inst", "syscall_inst", 0, {0x0F, 0x05}, {}, {}};
 
+// sign extend the dividend of idiv into rdx:rax, edx:eax, dx:ax or ax
+amd64_opcode_inst_t cqo = {"cqo", "cqo", 0, {0x99}, {OPCODE_EXT_REX_W}, {}};
+amd64_opcode_inst_t cdq = {"cdq", "cdq", 0, {0x99}, {}, {}};
+amd64_opcode_inst_t cwd = {"cwd", "cwd", 0x66, {0x99}, {}, {}};
+amd64_opcode_inst_t cbw = {"cbw", "cbw", 0x66, {0x98}, {}, {}};
+
 // TODO 什么时候使用 near 什么时候使用 far?
 amd64_opcode_inst_t ret = {"ret", "ret", 0, {0xC3}, {}, {}};
 
@@ -412,6 +418,16 @@ amd64_opcode_inst_t sal_rm16_cl = {"sal", "sal", 0x66, {0xD3}, {OPCODE_EXT_SLASH
 amd64_opcode_inst_t sal_rm32_cl = {"sal", "sal", 0, {0xD3}, {OPCODE_EXT_SLASH4}, {{OPERAND_TYPE_RM32, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_R8, ENCODING_TYPE_MODRM_REG}}};
 amd64_opcode_inst_t sal_rm64_cl = {"sal", "sal", 0, {0xD3}, {OPCODE_EXT_REX_W, OPCODE_EXT_SLASH4}, {{OPERAND_TYPE_RM64, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_R8, ENCODING_TYPE_MODRM_REG}}};
 
+// shifts by an immediate count keep rcx free
+amd64_opcode_inst_t sal_rm8_imm8 = {"sal", "sal", 0, {0xC0}, {OPCODE_EXT_SLASH4, OPCODE_EXT_IMM_BYTE}, {{OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_IMM8, ENCODING_TYPE_IMM}}};
+amd64_opcode_inst_t sal_rm16_imm8 = {"sal", "sal", 0x66, {0xC1}, {OPCODE_EXT_SLASH4, OPCODE_EXT_IMM_BYTE}, {{OPERAND_TYPE_RM16, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_IMM8, ENCODING_TYPE_IMM}}};
+amd64_opcode_inst_t sal_rm32_imm8 = {"sal", "sal", 0, {0xC1}, {OPCODE_EXT_SLASH4, OPCODE_EXT_IMM_BYTE}, {{OPERAND_TYPE_RM32, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_IMM8, ENCODING_TYPE_IMM}}};
+amd64_opcode_inst_t sal_rm64_imm8 = {"sal", "sal", 0, {0xC1}, {OPCODE_EXT_REX_W, OPCODE_EXT_SLASH4, OPCODE_EXT_IMM_BYTE}, {{OPERAND_TYPE_RM64, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_IMM8, ENCODING_TYPE_IMM}}};
+amd64_opcode_inst_t sar_rm8_imm8 = {"sar", "sar", 0, {0xC0}, {OPCODE_EXT_SLASH7, OPCODE_EXT_IMM_BYTE}, {{OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_IMM8, ENCODING_TYPE_IMM}}};
+amd64_opcode_inst_t sar_rm16_imm8 = {"sar", "sar", 0x66, {0xC1}, {OPCODE_EXT_SLASH7, OPCODE_EXT_IMM_BYTE}, {{OPERAND_TYPE_RM16, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_IMM8, ENCODING_TYPE_IMM}}};
+amd64_opcode_inst_t sar_rm32_imm8 = {"sar", "sar", 0, {0xC1}, {OPCODE_EXT_SLASH7, OPCODE_EXT_IMM_BYTE}, {{OPERAND_TYPE_RM32, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_IMM8, ENCODING_TYPE_IMM}}};
+amd64_opcode_inst_t sar_rm64_imm8 = {"sar", "sar", 0, {0xC1}, {OPCODE_EXT_REX_W, OPCODE_EXT_SLASH7, OPCODE_EXT_IMM_BYTE}, {{OPERAND_TYPE_RM64, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_IMM8, ENCODING_TYPE_IMM}}};
+
 amd64_opcode_inst_t sar_rm8_cl = {"sar", "sar", 0, {0xD2}, {OPCODE_EXT_SLASH7}, {{OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_R8, ENCODING_TYPE_MODRM_REG}}};
 amd64_opcode_inst_t sar_rex_rm8_cl = {"sar", "sar", 0, {0xD2}, {OPCODE_EXT_REX, OPCODE_EXT_SLASH7}, {{OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_R8, ENCODING_TYPE_MODRM_REG}}};
 amd64_opcode_inst_t sar_rm16_cl = {"sar", "sar", 0x66, {0xD3}, {OPCODE_EXT_SLASH7}, {{OPERAND_TYPE_RM16, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_R8, ENCODING_TYPE_MODRM_REG}}};
@@ -466,6 +482,41 @@ static amd64_opcode_inst_t movxmm128_store = {
         {OPCODE_EXT_SLASHR},
         {{OPERAND_TYPE_M, ENCODING_TYPE_MODRM_RM},
          {OPERAND_TYPE_XMM1S64, ENCODING_TYPE_MODRM_REG}}};
+
+// movd and movq between a general register and an xmm register, the bits stay as they are
+amd64_opcode_inst_t movd_xmm_rm32 = {"movd", "movd", 0x66, {0x0F, 0x6E}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_XMM1S32, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_RM32, ENCODING_TYPE_MODRM_RM}}};
+amd64_opcode_inst_t movd_rm32_xmm = {"movd", "movd", 0x66, {0x0F, 0x7E}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_RM32, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_XMM1S32, ENCODING_TYPE_MODRM_REG}}};
+amd64_opcode_inst_t movq_xmm_rm64 = {"movq", "movq", 0x66, {0x0F, 0x6E}, {OPCODE_EXT_REX_W, OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_XMM1S64, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_RM64, ENCODING_TYPE_MODRM_RM}}};
+amd64_opcode_inst_t movq_rm64_xmm = {"movq", "movq", 0x66, {0x0F, 0x7E}, {OPCODE_EXT_REX_W, OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_RM64, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_XMM1S64, ENCODING_TYPE_MODRM_REG}}};
+
+// 128 bit vectors of the asm mode: SSE2 lane ops, SSE4.1 pmulld, and unaligned moves
+#define SSE_OP(_var, _name, _prefix, ...)                                                                      \
+    amd64_opcode_inst_t _var = {_name, _name, _prefix, {__VA_ARGS__}, {OPCODE_EXT_SLASHR},                    \
+                                {{OPERAND_TYPE_XMM1, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_XMM2M128, ENCODING_TYPE_MODRM_RM}}}
+SSE_OP(sse_paddb, "paddb", 0x66, 0x0F, 0xFC);
+SSE_OP(sse_paddw, "paddw", 0x66, 0x0F, 0xFD);
+SSE_OP(sse_paddd, "paddd", 0x66, 0x0F, 0xFE);
+SSE_OP(sse_paddq, "paddq", 0x66, 0x0F, 0xD4);
+SSE_OP(sse_psubb, "psubb", 0x66, 0x0F, 0xF8);
+SSE_OP(sse_psubw, "psubw", 0x66, 0x0F, 0xF9);
+SSE_OP(sse_psubd, "psubd", 0x66, 0x0F, 0xFA);
+SSE_OP(sse_psubq, "psubq", 0x66, 0x0F, 0xFB);
+SSE_OP(sse_pmullw, "pmullw", 0x66, 0x0F, 0xD5);
+SSE_OP(sse_pmulld, "pmulld", 0x66, 0x0F, 0x38, 0x40);
+SSE_OP(sse_addps, "addps", 0, 0x0F, 0x58);
+SSE_OP(sse_addpd, "addpd", 0x66, 0x0F, 0x58);
+SSE_OP(sse_subps, "subps", 0, 0x0F, 0x5C);
+SSE_OP(sse_subpd, "subpd", 0x66, 0x0F, 0x5C);
+SSE_OP(sse_mulps, "mulps", 0, 0x0F, 0x59);
+SSE_OP(sse_mulpd, "mulpd", 0x66, 0x0F, 0x59);
+SSE_OP(sse_divps, "divps", 0, 0x0F, 0x5E);
+SSE_OP(sse_divpd, "divpd", 0x66, 0x0F, 0x5E);
+SSE_OP(sse_pand, "pand", 0x66, 0x0F, 0xDB);
+SSE_OP(sse_por, "por", 0x66, 0x0F, 0xEB);
+SSE_OP(sse_pxor, "pxor", 0x66, 0x0F, 0xEF);
+SSE_OP(sse_movups_load, "movups", 0, 0x0F, 0x10);
+amd64_opcode_inst_t sse_movups_store = {"movups", "movups", 0, {0x0F, 0x11}, {OPCODE_EXT_SLASHR},
+                                        {{OPERAND_TYPE_XMM2M128, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_XMM1, ENCODING_TYPE_MODRM_REG}}};
 
 amd64_opcode_inst_t movsd_xmm1_xmm2 = {"mov", "movsd", 0xF2, {0x0F, 0x10}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_XMM1S64, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_XMM2S64, ENCODING_TYPE_MODRM_RM}}};
 amd64_opcode_inst_t movsd_xmm1_m64 = {"mov", "movsd", 0xF2, {0x0F, 0x10}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_XMM1S64, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_M64, ENCODING_TYPE_MODRM_RM}}};
@@ -553,6 +604,10 @@ void amd64_opcode_init() {
     // 收集所有指令，进行注册
     opcode_tree_build(&lea_r64_m);
     opcode_tree_build(&syscall_inst);
+    opcode_tree_build(&cqo);
+    opcode_tree_build(&cdq);
+    opcode_tree_build(&cwd);
+    opcode_tree_build(&cbw);
     opcode_tree_build(&call_rm64);
     opcode_tree_build(&call_rel32);
     opcode_tree_build(&jmp_rel8);
@@ -833,6 +888,14 @@ void amd64_opcode_init() {
     opcode_tree_build(&shr_rm16_imm8);
     opcode_tree_build(&shr_rm32_imm8);
     opcode_tree_build(&shr_rm64_imm8);
+    opcode_tree_build(&sal_rm8_imm8);
+    opcode_tree_build(&sal_rm16_imm8);
+    opcode_tree_build(&sal_rm32_imm8);
+    opcode_tree_build(&sal_rm64_imm8);
+    opcode_tree_build(&sar_rm8_imm8);
+    opcode_tree_build(&sar_rm16_imm8);
+    opcode_tree_build(&sar_rm32_imm8);
+    opcode_tree_build(&sar_rm64_imm8);
 
 
     // movaps - xmm 寄存器之间移动，性能更好
@@ -842,6 +905,20 @@ void amd64_opcode_init() {
     opcode_tree_build(&movaps_xmm2_xmm1_f32);
     opcode_tree_build(&movxmm128_load);
     opcode_tree_build(&movxmm128_store);
+
+    opcode_tree_build(&movd_xmm_rm32);
+    opcode_tree_build(&movd_rm32_xmm);
+    opcode_tree_build(&movq_xmm_rm64);
+    opcode_tree_build(&movq_rm64_xmm);
+
+    amd64_opcode_inst_t *sse_ops[] = {
+            &sse_paddb, &sse_paddw, &sse_paddd, &sse_paddq, &sse_psubb, &sse_psubw, &sse_psubd, &sse_psubq,
+            &sse_pmullw, &sse_pmulld, &sse_addps, &sse_addpd, &sse_subps, &sse_subpd, &sse_mulps, &sse_mulpd,
+            &sse_divps, &sse_divpd, &sse_pand, &sse_por, &sse_pxor, &sse_movups_load, &sse_movups_store,
+    };
+    for (int i = 0; i < sizeof(sse_ops) / sizeof(sse_ops[0]); ++i) {
+        opcode_tree_build(sse_ops[i]);
+    }
 
     opcode_tree_build(&movsd_xmm1_m64); // 内存到 xmm
     opcode_tree_build(&movsd_xmm1_xmm2); // 内存到 xmm
@@ -1108,11 +1185,23 @@ amd64_asm_keys_t operand_low_to_high(inst_operand_type t) {
         return res;
     }
 
-    // 暂时没有支持 M128 的形式，所以必须使用 xmm2 部分
-    if (t == OPERAND_TYPE_XMM2M128) {
+    // a whole xmm register, a 128 bit vector
+    if (t == OPERAND_TYPE_XMM1) {
         res.count = 1;
         uint16_t *highs = malloc(sizeof(uint16_t) * res.count);
         highs[0] = asm_operand_to_key(AMD64_ASM_OPERAND_TYPE_FREG, OWORD);
+        res.list = highs;
+        return res;
+    }
+
+    if (t == OPERAND_TYPE_XMM2M128) {
+        res.count = 5;
+        uint16_t *highs = malloc(sizeof(uint16_t) * res.count);
+        highs[0] = asm_operand_to_key(AMD64_ASM_OPERAND_TYPE_FREG, OWORD);
+        highs[1] = asm_operand_to_key(AMD64_ASM_OPERAND_TYPE_INDIRECT_REG, OWORD);
+        highs[2] = asm_operand_to_key(AMD64_ASM_OPERAND_TYPE_RIP_RELATIVE, OWORD);
+        highs[3] = asm_operand_to_key(AMD64_ASM_OPERAND_TYPE_SIB_REG, OWORD);
+        highs[4] = asm_operand_to_key(AMD64_ASM_OPERAND_TYPE_DISP_REG, OWORD);
         res.list = highs;
         return res;
     }
@@ -1907,8 +1996,9 @@ amd64_binary_format_t *opcode_fill(amd64_opcode_inst_t *inst, amd64_asm_inst_t a
                         set_disp(format, sib_reg->base, temp, 4);
                     }
 
-                    // r13/rbp Special case treatment
-                    if (sib_reg->base->index == 13 || sib_reg->base->index == 5) {
+                    // r13/rbp Special case treatment, mod 00 with base 101 means disp32 without a base, so only a zero
+                    // displacement is written as disp8, any other one keeps the disp8 or disp32 chosen above
+                    if (sib_reg->disp == 0 && (sib_reg->base->index == 13 || sib_reg->base->index == 5)) {
                         format->modrm->mod = MODRM_MOD_INDIRECT_REGISTER_BYTE_DISP;
                         uint8_t temp[1] = {0};
                         set_disp(format, sib_reg->base, temp, 1);
@@ -2098,9 +2188,170 @@ void opcode_format_encoding(amd64_binary_format_t *format, uint8_t *data, uint8_
     }
 }
 
+/**
+ * The vector instructions of x86-64-v3 and v4: opcode map (1 = 0F, 2 = 0F38), pp (1 = 66), the opcode and
+ * EVEX.W. VEX ignores W for all of them. vpand, vpor and vpxor are vpandd, vpord and vpxord in EVEX
+ */
+typedef struct {
+    char *name;
+    uint8_t map;
+    uint8_t pp;
+    uint8_t opcode;
+    uint8_t evex_w;
+} amd64_vector_op_t;
+
+static amd64_vector_op_t amd64_vector_ops[] = {
+        {"vmovups", 1, 0, 0x10, 0}, {"vaddps", 1, 0, 0x58, 0}, {"vaddpd", 1, 1, 0x58, 1},
+        {"vsubps", 1, 0, 0x5C, 0},  {"vsubpd", 1, 1, 0x5C, 1}, {"vmulps", 1, 0, 0x59, 0},
+        {"vmulpd", 1, 1, 0x59, 1},  {"vdivps", 1, 0, 0x5E, 0}, {"vdivpd", 1, 1, 0x5E, 1},
+        {"vpaddb", 1, 1, 0xFC, 0},  {"vpaddw", 1, 1, 0xFD, 0}, {"vpaddd", 1, 1, 0xFE, 0},
+        {"vpaddq", 1, 1, 0xD4, 1},  {"vpsubb", 1, 1, 0xF8, 0}, {"vpsubw", 1, 1, 0xF9, 0},
+        {"vpsubd", 1, 1, 0xFA, 0},  {"vpsubq", 1, 1, 0xFB, 1}, {"vpmullw", 1, 1, 0xD5, 0},
+        {"vpmulld", 2, 1, 0x40, 0}, {"vpand", 1, 1, 0xDB, 0},  {"vpor", 1, 1, 0xEB, 0},
+        {"vpxor", 1, 1, 0xEF, 0},
+};
+
+// what the encoding returns for an instruction of amd64_vector_encoding, it has no opcode tree entry
+static amd64_opcode_inst_t amd64_vector_inst = {"vector", "vector"};
+
+static uint8_t amd64_vector_scale(uint8_t scale) {
+    return scale == 8 ? 3 : scale == 4 ? 2 : scale == 2 ? 1 : 0;
+}
+
+/**
+ * VEX or EVEX for a vector instruction of x86-64-v3 or v4, false for any other instruction. The operands
+ * are dst, src1 (vvvv) and src2 (reg or memory), vmovups has two: a store keeps the register in ModRM.reg.
+ * EVEX is for a zmm or a register above 15, the other ones take the shorter VEX
+ */
+static bool amd64_vector_encoding(amd64_asm_inst_t *inst, uint8_t *data, uint8_t *count) {
+    if (str_equal(inst->name, "vzeroupper")) {
+        data[(*count)++] = 0xC5;
+        data[(*count)++] = 0xF8;
+        data[(*count)++] = 0x77;
+        return true;
+    }
+
+    amd64_vector_op_t *def = NULL;
+    for (int i = 0; i < sizeof(amd64_vector_ops) / sizeof(amd64_vector_ops[0]); ++i) {
+        if (str_equal(inst->name, amd64_vector_ops[i].name)) {
+            def = &amd64_vector_ops[i];
+            break;
+        }
+    }
+    if (!def) {
+        return false;
+    }
+
+    uint8_t opcode = def->opcode;
+    amd64_asm_operand_t *reg_operand = inst->operands[0];
+    amd64_asm_operand_t *rm_operand = inst->operands[inst->count - 1];
+    reg_t *src1 = inst->count == 3 ? inst->operands[1]->value : NULL;
+    if (reg_operand->type != AMD64_ASM_OPERAND_TYPE_FREG) {
+        // vmovups mem, reg
+        assert(inst->count == 2);
+        reg_operand = inst->operands[1];
+        rm_operand = inst->operands[0];
+        opcode = 0x11;
+    }
+    reg_t *reg = reg_operand->value;
+    uint8_t size = reg->size;
+
+    // the rm operand: a register, or [base + index * scale + disp]
+    reg_t *rm_reg = NULL;
+    reg_t *base = NULL;
+    reg_t *index = NULL;
+    uint8_t scale = 0;
+    int64_t disp = 0;
+    switch (rm_operand->type) {
+        case AMD64_ASM_OPERAND_TYPE_FREG:
+            rm_reg = rm_operand->value;
+            break;
+        case AMD64_ASM_OPERAND_TYPE_INDIRECT_REG:
+            base = ((asm_indirect_reg_t *) rm_operand->value)->reg;
+            break;
+        case AMD64_ASM_OPERAND_TYPE_DISP_REG:
+            base = ((asm_disp_reg_t *) rm_operand->value)->reg;
+            disp = ((asm_disp_reg_t *) rm_operand->value)->disp;
+            break;
+        case AMD64_ASM_OPERAND_TYPE_SIB_REG: {
+            asm_sib_reg_t *sib = rm_operand->value;
+            base = sib->base;
+            index = sib->index;
+            scale = sib->scale;
+            disp = sib->disp;
+            break;
+        }
+        default:
+            assertf(false, "%s cannot take operand type %d", inst->name, rm_operand->type);
+    }
+
+    uint8_t rm_index = rm_reg ? rm_reg->index : (base ? base->index : 0);
+    bool evex = size == ZWORD || reg->index > 15 || (src1 && src1->index > 15) || (rm_reg && rm_reg->index > 15);
+
+    // EVEX scales a disp8 by the bytes of the vector
+    int64_t n = evex ? size : 1;
+    uint8_t mod = 3;
+    int disp_bytes = 0;
+    if (!rm_reg) {
+        if (base && disp == 0 && (base->index & 7) != 5) {
+            mod = 0;
+        } else if (base && disp % n == 0 && disp / n >= INT8_MIN && disp / n <= INT8_MAX) {
+            mod = 1;
+            disp_bytes = 1;
+        } else {
+            mod = base ? 2 : 0;
+            disp_bytes = 4;
+        }
+    }
+    bool has_sib = !rm_reg && (index || !base || (base->index & 7) == 4);
+
+    if (evex) {
+        uint8_t ll = size == ZWORD ? 2 : size == YWORD ? 1 : 0;
+        uint8_t x_bit = rm_reg ? (rm_index >> 4) & 1 : (index ? (index->index >> 3) & 1 : 0);
+        uint8_t v = src1 ? src1->index : 0;
+        data[(*count)++] = 0x62;
+        data[(*count)++] = (uint8_t) ((!((reg->index >> 3) & 1) << 7) | (!x_bit << 6) | (!((rm_index >> 3) & 1) << 5) |
+                                      (!((reg->index >> 4) & 1) << 4) | def->map);
+        data[(*count)++] = (uint8_t) ((def->evex_w << 7) | ((~v & 15) << 3) | (1 << 2) | def->pp);
+        data[(*count)++] = (uint8_t) ((ll << 5) | (!((v >> 4) & 1) << 3));
+    } else {
+        uint8_t r = !((reg->index >> 3) & 1);
+        uint8_t x = !(index && ((index->index >> 3) & 1));
+        uint8_t b = !((rm_index >> 3) & 1);
+        uint8_t v = src1 ? (~src1->index & 15) : 15;
+        uint8_t l = size == YWORD;
+        if (def->map == 1 && x && b) {
+            data[(*count)++] = 0xC5;
+            data[(*count)++] = (uint8_t) ((r << 7) | (v << 3) | (l << 2) | def->pp);
+        } else {
+            data[(*count)++] = 0xC4;
+            data[(*count)++] = (uint8_t) ((r << 7) | (x << 6) | (b << 5) | def->map);
+            data[(*count)++] = (uint8_t) ((v << 3) | (l << 2) | def->pp);
+        }
+    }
+
+    data[(*count)++] = opcode;
+    data[(*count)++] = (uint8_t) ((mod << 6) | ((reg->index & 7) << 3) | (has_sib ? 4 : rm_index & 7));
+    if (has_sib) {
+        uint8_t sib_index = index ? index->index & 7 : 4;
+        uint8_t sib_base = base ? base->index & 7 : 5;
+        data[(*count)++] = (uint8_t) ((amd64_vector_scale(scale) << 6) | (sib_index << 3) | sib_base);
+    }
+
+    int64_t value = disp_bytes == 1 ? disp / n : disp;
+    for (int i = 0; i < disp_bytes; ++i) {
+        data[(*count)++] = (uint8_t) (value >> (8 * i));
+    }
+    return true;
+}
+
 amd64_opcode_inst_t *amd64_asm_inst_encoding(amd64_asm_inst_t inst, uint8_t *data, uint8_t *count, closure_t *c) {
     assert(opcode_tree_root);
     *count = 0;
+
+    if (amd64_vector_encoding(&inst, data, count)) {
+        return &amd64_vector_inst;
+    }
 
     amd64_opcode_inst_t *opcode = opcode_select(&inst);
     amd64_binary_format_t *format = opcode_fill(opcode, inst);

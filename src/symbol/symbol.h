@@ -26,8 +26,11 @@
 #define MACRO_LINKID "linkid"
 #define MACRO_RUNTIME_USE "runtime_use"
 #define MACRO_WHERE "where"
+#define MACRO_TARGET "target"
+#define MACRO_NAKED "naked"
 
 #define MACRO_SIZEOF "sizeof"
+#define MACRO_OFFSETOF "offsetof"
 #define MACRO_REFLECT_HASH "reflect_hash"
 #define MACRO_ASYNC "async"
 #define MACRO_DEFAULT "default"

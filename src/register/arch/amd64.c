@@ -178,6 +178,38 @@ static void amd64_mark_xmm_callee_saved(reg_t *canonical, reg_t *scalar32, reg_t
     }
 }
 
+/**
+ * The register of a generic asm register: R0..R3 are r8..r11, R4 and R5 are rsi and rdi, S0..S3 are
+ * r12..r15 and F0..F11 or V0..V11 are xmm0..xmm11, the ymm or zmm view for a wider vector. x86-64-v4
+ * adds V12..V27 as zmm16..zmm31 for vectors. NULL outside this table.
+ */
+reg_t *amd64_reg_asm(char *name, type_kind kind) {
+    if (str_equal(name, "SP")) {
+        return rsp;
+    }
+    if (str_equal(name, "FP")) {
+        return rbp;
+    }
+
+    static int8_t r_table[] = {8, 9, 10, 11, 6, 7};
+    int n = atoi(name + 1);
+    int index = -1;
+    if (name[0] == 'R' && n < 6) {
+        index = r_table[n];
+    } else if (name[0] == 'S' && n < 4) {
+        index = 12 + n;
+    } else if ((name[0] == 'F' || name[0] == 'V') && n < 12) {
+        index = n;
+    } else if (name[0] == 'V' && n < 28 && BUILD_CPU == 4 && is_vector(kind)) {
+        index = n + 4;
+    }
+
+    if (index < 0) {
+        return NULL;
+    }
+    return reg_select(index, kind);
+}
+
 void amd64_reg_init() {
     rax = reg_new("rax", 0, LIR_FLAG_ALLOC_INT, QWORD, 1);
     rcx = reg_new("rcx", 1, LIR_FLAG_ALLOC_INT, QWORD, 2);
@@ -344,6 +376,16 @@ void amd64_reg_init() {
     zmm13 = reg_new("zmm13", 13, LIR_FLAG_ALLOC_FLOAT, ZWORD, 0);
     zmm14 = reg_new("zmm14", 14, LIR_FLAG_ALLOC_FLOAT, ZWORD, 0);
     zmm15 = reg_new("zmm15", 15, LIR_FLAG_ALLOC_FLOAT, ZWORD, 0);
+
+    // x86-64-v4 has 32 vector registers, 16..31 hold vectors of the asm mode only and the allocator
+    // never hands them out: SSE cannot encode them for a float
+    if (BUILD_CPU == 4) {
+        for (uint8_t i = 16; i < 32; ++i) {
+            reg_new(dsprintf("xmm%d", i), i, LIR_FLAG_ALLOC_FLOAT, OWORD, 0);
+            reg_new(dsprintf("ymm%d", i), i, LIR_FLAG_ALLOC_FLOAT, YWORD, 0);
+            reg_new(dsprintf("zmm%d", i), i, LIR_FLAG_ALLOC_FLOAT, ZWORD, 0);
+        }
+    }
 
     // The allocator works with canonical QWORD/OWORD registers but replaces
     // operands with width-specific aliases.  Propagate the canonical id and

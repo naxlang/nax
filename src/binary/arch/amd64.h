@@ -6,6 +6,7 @@
 #include "src/binary/linker.h"
 #include "src/cfg.h"
 #include "src/lir.h"
+#include "src/macro/expand.h"
 
 #include <stdlib.h>
 
@@ -22,7 +23,10 @@ typedef struct {
     amd64_asm_operand_t *rel_operand; // 引用自 asm_operations
     uint64_t sym_index; // 指令引用的符号在符号表的索引，如果指令发生了 slot 变更，则响应的符号的 value 同样需要变更
     void *rel; // elf_rela, mach relacate_info
+    uint8_t *raw_bytes; // the machine code of an encoding macro, a "raw" inst
+    uint64_t raw_count;
 } amd64_build_temp_t;
+
 
 
 static inline bool is_imm_operand(amd64_asm_operand_t *operand) {
@@ -492,6 +496,15 @@ static inline void elf_amd64_operation_encodings(elf_context_t *ctx, module_t *m
 
             *temp->offset = section_offset;
 
+            if (operation->raw) {
+                // label offset 0 fixes the length, one that takes a label is encoded again below
+                temp->raw_bytes = macro_encode(operation->raw, 0, &temp->raw_count);
+                temp->rel_symbol = lir_op_raw_label(operation->raw);
+                section_offset += temp->raw_count;
+                fn_offset += temp->raw_count;
+                continue;
+            }
+
             // 定义符号
             if (str_equal(operation->name, "label")) {
                 // 解析符号值，并添加到符号表
@@ -629,6 +642,14 @@ static inline void elf_amd64_operation_encodings(elf_context_t *ctx, module_t *m
         // 二次扫描时再符号表中找到了符号
         // rel_symbol 仅记录了 label, 数据符号直接使用 rip 寻址
         uint64_t sym_index = (uint64_t) table_get(ctx->symtab_hash, temp->rel_symbol);
+        if (temp->raw_bytes) {
+            assert(sym_index > 0);
+            Elf64_Sym *label = &((Elf64_Sym *) ctx->symtab_section->data)[sym_index];
+            int64_t offset = (int64_t) label->st_value - (int64_t) *temp->offset;
+            temp->raw_bytes = macro_encode(temp->operation->raw, offset, &temp->raw_count);
+            continue;
+        }
+
         if (sym_index == 0) {
             Elf64_Sym sym = {
                     .st_shndx = 0,
@@ -669,6 +690,11 @@ static inline void elf_amd64_operation_encodings(elf_context_t *ctx, module_t *m
         c->text_count = 0;
         for (int j = 0; j < c->asm_build_temps->count; ++j) {
             amd64_build_temp_t *temp = c->asm_build_temps->take[j];
+            if (temp->raw_bytes) {
+                elf_put_data(ctx->text_section, temp->raw_bytes, temp->raw_count);
+                c->text_count += temp->raw_count;
+                continue;
+            }
             elf_put_data(ctx->text_section, temp->data, temp->data_count);
             c->text_count += temp->data_count;
         }
@@ -703,6 +729,15 @@ static void mach_amd64_operation_encodings(mach_context_t *ctx, slice_t *closure
             slice_push(c->asm_build_temps, temp);
 
             *temp->offset = section_offset;
+
+            if (operation->raw) {
+                // label offset 0 fixes the length, one that takes a label is encoded again below
+                temp->raw_bytes = macro_encode(operation->raw, 0, &temp->raw_count);
+                temp->rel_symbol = lir_op_raw_label(operation->raw);
+                section_offset += temp->raw_count;
+                fn_offset += temp->raw_count;
+                continue;
+            }
 
             // 定义符号
             if (str_equal(operation->name, "label")) {
@@ -835,6 +870,14 @@ static void mach_amd64_operation_encodings(mach_context_t *ctx, slice_t *closure
         // 二次扫描时再符号表中找到了符号
         // rel_symbol 仅记录了 label, 数据符号直接使用 rip 寻址
         uint64_t sym_index = (uint64_t) table_get(symtab_hash, temp->rel_symbol);
+        if (temp->raw_bytes) {
+            assert(sym_index > 0);
+            struct nlist_64 *label = &((struct nlist_64 *) ctx->symtab_command->symbols->data)[sym_index];
+            int64_t offset = (int64_t) label->n_value - (int64_t) *temp->offset;
+            temp->raw_bytes = macro_encode(temp->operation->raw, offset, &temp->raw_count);
+            continue;
+        }
+
         if (sym_index == 0) {
             // 如果遍历没有找到符号则会添加一条  UND 符号信息到符号表中
             //  10: 0000000000000000     0 FUNC    GLOBAL DEFAULT  UND string_new
@@ -871,6 +914,11 @@ static void mach_amd64_operation_encodings(mach_context_t *ctx, slice_t *closure
         c->text_count = 0;
         for (int j = 0; j < c->asm_build_temps->count; ++j) {
             amd64_build_temp_t *temp = c->asm_build_temps->take[j];
+            if (temp->raw_bytes) {
+                mach_put_data(ctx->text_section, temp->raw_bytes, temp->raw_count);
+                c->text_count += temp->raw_count;
+                continue;
+            }
 
             mach_put_data(ctx->text_section, temp->data, temp->data_count);
             c->text_count += temp->data_count;

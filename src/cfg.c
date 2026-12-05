@@ -103,6 +103,9 @@ static void broken_critical_edges(closure_t *c) {
                     }
                 }
 
+                // p was at i, the next pred moved there and is checked next
+                i--;
+
                 // 跳转指令调整  p -> b 改成 p -> new_block -> b
                 linked_node *last = linked_last(p->operations);
                 assert(OP(last)->code == LIR_OPCODE_BAL);

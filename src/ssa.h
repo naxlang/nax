@@ -22,9 +22,11 @@
 
 
 
+// the versions of a var on the dominator path, one per definition, a long asm body has hundreds
 typedef struct {
-    uint8_t numbers[UINT8_MAX];
-    uint8_t count;
+    uint32_t *numbers;
+    uint32_t count;
+    uint32_t cap;
 } var_number_stack;
 
 void ssa(closure_t *c);

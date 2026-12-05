@@ -1064,8 +1064,16 @@ static lir_operand_t *linear_var_decl(module_t *m, ast_var_decl_t *var_decl) {
  * @param expr
  * @return
  */
+static lir_operand_t *linear_naked_param(module_t *m, ast_ident *ident);
+
 static lir_operand_t *linear_ident(module_t *m, ast_expr_t expr, lir_operand_t *target) {
     ast_ident *ident = expr.value;
+
+    // a parameter of #naked asm passed to a CALL
+    lir_operand_t *param = linear_naked_param(m, ident);
+    if (param) {
+        return linear_super_move(m, expr.type, target, param);
+    }
     symbol_t *s = symbol_table_get(ident->literal);
     assertf(s, "ident %s not declare");
 
@@ -2241,8 +2249,13 @@ static lir_operand_t *linear_call_impl(module_t *m, ast_expr_t expr, lir_operand
         // 普通情况参数处理
         ast_expr_t *actual_expr = ct_list_value(call->args, i);
         lir_operand_t *actual_operand = linear_expr(m, *actual_expr, NULL);
+
+        // a register an asm body names goes in as it is: the argument moves before a call are one parallel
+        // move, the allocator reads every source before it writes an argument register
+        bool asm_reg = m->current_closure->fndef->is_asm && actual_operand->assert_type == LIR_OPERAND_REG;
+
         // call args 必须是 VAR 类型，避免 lower 阶段产生额外的 LEA 指令打断并行移动编号
-        if (actual_operand->assert_type != LIR_OPERAND_VAR) {
+        if (actual_operand->assert_type != LIR_OPERAND_VAR && !asm_reg) {
             lir_operand_t *temp = temp_var_operand(m, actual_expr->type);
             OP_PUSH(lir_op_move(temp, actual_operand));
             actual_operand = temp;
@@ -3264,6 +3277,12 @@ static lir_operand_t *linear_sizeof_expr(module_t *m, ast_expr_t expr, lir_opera
 
     OP_PUSH(lir_op_move(target, int_operand(size)));
     return target;
+}
+
+static lir_operand_t *linear_offsetof_expr(module_t *m, ast_expr_t expr, lir_operand_t *target) {
+    ast_macro_offsetof_expr_t *ast = expr.value;
+    uint64_t offset = type_struct_offset(ast->target_type.struct_, ast->field);
+    return linear_super_move(m, expr.type, target, int_operand(offset));
 }
 
 static lir_operand_t *linear_macro_async(module_t *m, ast_expr_t expr, lir_operand_t *target) {
@@ -4461,7 +4480,599 @@ static lir_operand_t *linear_ternary(module_t *m, ast_expr_t expr, lir_operand_t
     return target;
 }
 
+/**
+ * A register operand that carries the type of its value
+ */
+static lir_operand_t *linear_asm_hw_operand(reg_t *reg, type_t t) {
+    // fp and lr on arm64, sp and fp on riscv64 carry no register file flag, they hold integers
+    if (!(reg->flag & (FLAG(LIR_FLAG_ALLOC_INT) | FLAG(LIR_FLAG_ALLOC_FLOAT)))) {
+        reg_t *copy = NEW(reg_t);
+        *copy = *reg;
+        copy->flag |= FLAG(LIR_FLAG_ALLOC_INT);
+        reg = copy;
+    }
+
+    lir_var_t *var = NEW(lir_var_t);
+    var->ident = reg->name;
+    var->old = reg->name;
+    var->type = t;
+
+    lir_operand_t *operand = operand_new(LIR_OPERAND_REG, reg);
+    operand->ref_var = var;
+    operand->size = type_value_size(t);
+    return operand;
+}
+
+/**
+ * A register an asm line names keeps its value between any two lines, the allocator gives it to no
+ * variable in the whole function
+ */
+static lir_operand_t *linear_asm_reg_operand(module_t *m, reg_t *reg, type_t t) {
+    lir_operand_t *operand = linear_asm_hw_operand(reg, t);
+    reg_t *alloc_reg = covert_alloc_reg(operand->value);
+    if (alloc_reg && alloc_reg->alloc_id > 0) {
+        slice_push(m->current_closure->asm_regs, alloc_reg);
+    }
+    return operand;
+}
+
+// the register parameter index of #naked asm arrives in, NULL when it arrives on the stack
+static reg_t *linear_naked_param_reg(ast_fndef_t *fndef, int index) {
+    int ints = 0;
+    int floats = 0;
+    for (int i = 0; i < index; ++i) {
+        ast_var_decl_t *param = ct_list_value(fndef->params, i);
+        if (is_float(param->type.map_imm_kind)) {
+            floats++;
+        } else {
+            ints++;
+        }
+    }
+
+    ast_var_decl_t *param = ct_list_value(fndef->params, index);
+    return reg_abi_param(param->type.map_imm_kind, ints, floats);
+}
+
+/**
+ * In #naked asm a parameter is the register it arrives in, nothing moves it. NULL for any other ident
+ */
+static lir_operand_t *linear_naked_param(module_t *m, ast_ident *ident) {
+    ast_fndef_t *fndef = m->current_closure->fndef;
+    if (!fndef->is_naked) {
+        return NULL;
+    }
+
+    for (int i = 0; i < fndef->params->length; ++i) {
+        ast_var_decl_t *param = ct_list_value(fndef->params, i);
+        if (!str_equal(param->ident, ident->literal)) {
+            continue;
+        }
+
+        reg_t *reg = linear_naked_param_reg(fndef, i);
+        LINEAR_ASSERTF(reg, "#naked asm parameter '%s' is passed on the stack", var_display_ident(param->ident));
+        return linear_asm_reg_operand(m, reg, param->type);
+    }
+    return NULL;
+}
+
+/**
+ * A generic register that is also the register of a parameter would overwrite the parameter on some
+ * targets only, #naked asm uses the parameter's name instead
+ */
+static void linear_naked_param_clash(module_t *m, char *name, reg_t *hw) {
+    ast_fndef_t *fndef = m->current_closure->fndef;
+    if (!fndef->is_naked) {
+        return;
+    }
+
+    bool hw_float = (hw->flag & FLAG(LIR_FLAG_ALLOC_FLOAT)) != 0;
+    for (int i = 0; i < fndef->params->length; ++i) {
+        reg_t *reg = linear_naked_param_reg(fndef, i);
+        if (!reg || reg->index != hw->index || ((reg->flag & FLAG(LIR_FLAG_ALLOC_FLOAT)) != 0) != hw_float) {
+            continue;
+        }
+
+        ast_var_decl_t *param = ct_list_value(fndef->params, i);
+        LINEAR_ASSERTF(false, "register '%s' is parameter '%s' in #naked asm", name,
+                       var_display_ident(param->ident));
+    }
+}
+
+static lir_operand_t *linear_asm_reg(module_t *m, ast_expr_t *expr, type_t t) {
+    ast_asm_reg_t *reg = expr->value;
+    if (reg->arch) {
+        reg_t *hw = reg_find_asm(reg->name);
+        LINEAR_ASSERTF(hw, "unknown register '%s.%s'", reg->arch, reg->name);
+
+        // a vector register is the view of the vector's width, xmm0 holds an f64x4 as ymm0
+        if (is_vector(t.kind) && (hw->flag & FLAG(LIR_FLAG_ALLOC_FLOAT))) {
+            SET_LINE_COLUMN(expr);
+            LINEAR_ASSERTF(reg_vector_parts(t.kind) == 1, "%s does not fit register '%s'", type_format(t), reg->name);
+            hw = reg_select(hw->index, t.kind);
+        }
+        return linear_asm_reg_operand(m, hw, t);
+    }
+
+    reg_t *hw = reg_asm_generic(reg->name, t.map_imm_kind);
+    if (hw) {
+        SET_LINE_COLUMN(expr);
+        linear_naked_param_clash(m, reg->name, hw);
+        return linear_asm_reg_operand(m, hw, t);
+    }
+
+    // a generic register outside the table of this arch is a variable of the function
+    SET_LINE_COLUMN(expr);
+    LINEAR_ASSERTF(!m->current_closure->fndef->is_naked,
+                   "register '%s' is outside the register table, not allowed in #naked asm", reg->name);
+    char *ident = dsprintf("%s.asm.%s", m->current_closure->linkident, reg->name);
+    if (!symbol_table_get(ident)) {
+        symbol_table_set_var(ident, t, m);
+    }
+    return lir_var_operand(m, ident);
+}
+
+static lir_operand_t *linear_asm_reg_expr(module_t *m, ast_expr_t expr, lir_operand_t *target) {
+    lir_operand_t *reg = linear_asm_reg(m, &expr, expr.type);
+    return linear_super_move(m, expr.type, target, reg);
+}
+
+static lir_operand_t *linear_asm_operand(module_t *m, ast_expr_t *expr) {
+    SET_LINE_COLUMN(expr);
+
+    switch (expr->assert_type) {
+        case AST_EXPR_ASM_REG:
+            return linear_asm_reg(m, expr, expr->type);
+        case AST_EXPR_ASM_MEM: {
+            ast_asm_mem_t *mem = expr->value;
+            lir_operand_t *base = linear_asm_operand(m, mem->base);
+            lir_operand_t *result = indirect_addr_operand(m, expr->type, base, mem->disp);
+            if (mem->index) {
+                lir_indirect_addr_t *addr = result->value;
+                addr->index = linear_asm_operand(m, mem->index);
+                addr->scale = mem->scale;
+            }
+            return result;
+        }
+        case AST_EXPR_IDENT: {
+            lir_operand_t *param = linear_naked_param(m, expr->value);
+            if (param) {
+                return param;
+            }
+
+            // a variable bound to a register by `T name:REG` is that register
+            symbol_t *s = symbol_table_get(((ast_ident *) expr->value)->literal);
+            if (s && s->type == SYMBOL_VAR && s->is_local) {
+                ast_var_decl_t *decl = s->ast_value;
+                if (decl->asm_reg) {
+                    return linear_asm_reg(m, decl->asm_reg, decl->type);
+                }
+                return lir_var_operand(m, decl->ident);
+            }
+            break;
+        }
+        case AST_MACRO_EXPR_SIZEOF: {
+            ast_macro_sizeof_expr_t *ast = expr->value;
+            return integer_operand((int64_t) ast->target_type.storage_size, expr->type.map_imm_kind);
+        }
+        case AST_MACRO_EXPR_OFFSETOF: {
+            ast_macro_offsetof_expr_t *ast = expr->value;
+            uint64_t offset = type_struct_offset(ast->target_type.struct_, ast->field);
+            return integer_operand((int64_t) offset, expr->type.map_imm_kind);
+        }
+        case AST_EXPR_AS: {
+            // `7 as u8` is an immediate of that width
+            ast_as_expr_t *as = expr->value;
+            if (as->src.assert_type == AST_EXPR_LITERAL && is_integer(expr->type.kind)) {
+                ast_literal_t *literal = as->src.value;
+                return integer_operand((int64_t) strtoull(literal->value, NULL, 10), expr->type.map_imm_kind);
+            }
+            break;
+        }
+        default:
+            break;
+    }
+
+    return linear_expr(m, *expr, NULL);
+}
+
+static char *linear_asm_label(ast_expr_t *expr) {
+    return ((ast_ident *) expr->value)->literal;
+}
+
+/**
+ * Part k of a vector that takes several hardware registers: the k-th variable of a variable, the
+ * memory k registers further on. A generic register cannot hold the whole vector, it becomes a variable
+ * of the function like a register outside the table. whole is the type of the vector
+ */
+static lir_operand_t *linear_asm_vector_part(module_t *m, ast_expr_t *expr, type_t whole, type_t part, int64_t k) {
+    SET_LINE_COLUMN(expr);
+    int64_t bytes = reg_vector_bytes();
+    char *ident = NULL;
+    switch (expr->assert_type) {
+        case AST_EXPR_ASM_MEM: {
+            ast_asm_mem_t *mem = expr->value;
+            lir_operand_t *base = linear_asm_operand(m, mem->base);
+            lir_operand_t *result = indirect_addr_operand(m, part, base, mem->disp + k * bytes);
+            if (mem->index) {
+                lir_indirect_addr_t *addr = result->value;
+                addr->index = linear_asm_operand(m, mem->index);
+                addr->scale = mem->scale;
+            }
+            return result;
+        }
+        case AST_EXPR_IDENT: {
+            symbol_t *s = symbol_table_get(((ast_ident *) expr->value)->literal);
+            assert(s && s->type == SYMBOL_VAR);
+            ast_var_decl_t *decl = s->ast_value;
+            if (decl->asm_reg) {
+                return linear_asm_vector_part(m, decl->asm_reg, whole, part, k);
+            }
+            ident = decl->ident;
+            break;
+        }
+        case AST_EXPR_ASM_REG: {
+            ast_asm_reg_t *reg = expr->value;
+            LINEAR_ASSERTF(!reg->arch, "%s does not fit register '%s'", type_format(whole), reg->name);
+            ident = dsprintf("%s.asm.%s", m->current_closure->linkident, reg->name);
+            break;
+        }
+        default:
+            assert(false);
+    }
+
+    char *part_ident = dsprintf("%s.part%d", ident, (int) k);
+    if (!symbol_table_get(part_ident)) {
+        symbol_table_set_var(part_ident, part, m);
+    }
+    return lir_var_operand(m, part_ident);
+}
+
+/**
+ * A vector wider than a hardware register is one op per register wide part, every part works on its own
+ * lanes
+ */
+static void linear_asm_vector_parts(module_t *m, ast_asm_inst_t *inst) {
+    asm_inst_t *def = inst->inst;
+    slice_t *srcs = inst->srcs;
+    int64_t count = reg_vector_parts(inst->type.kind);
+    ast_expr_t *dst = inst->dsts->count > 0 ? ((ast_asm_dst_t *) inst->dsts->take[0])->expr : NULL;
+
+    // BITCAST has a source type of its own, every other line has one type
+    ast_expr_t *src = srcs->take[0];
+    type_t whole = def->kind == ASM_BITCAST ? src->type : inst->type;
+    type_t out_part = type_kind_new(vector_kind_resize(inst->type.kind, reg_vector_bytes()));
+    type_t part = type_kind_new(vector_kind_resize(whole.kind, reg_vector_bytes()));
+
+    for (int64_t k = 0; k < count; ++k) {
+        lir_operand_t *out = dst ? linear_asm_vector_part(m, dst, inst->type, out_part, k) : NULL;
+
+        switch (def->kind) {
+            case ASM_MOV:
+            case ASM_LD:
+            case ASM_ST: {
+                // `v = 0` clears every part
+                if (src->assert_type == AST_EXPR_LITERAL) {
+                    OP_PUSH(lir_op_new(LIR_OPCODE_CLR, NULL, NULL, out));
+                    break;
+                }
+
+                lir_operand_t *a = linear_asm_vector_part(m, src, whole, part, k);
+                if (def->code != LIR_OPCODE_MOVE) {
+                    OP_PUSH(lir_op_new(def->code, a, NULL, out));
+                } else {
+                    OP_PUSH(lir_op_move(out, a));
+                }
+                break;
+            }
+            case ASM_BITCAST:
+                OP_PUSH(lir_op_new(LIR_OPCODE_BITCAST, linear_asm_vector_part(m, src, whole, part, k), NULL, out));
+                break;
+            case ASM_BINARY: {
+                lir_operand_t *a = linear_asm_vector_part(m, src, whole, part, k);
+                lir_operand_t *b = linear_asm_vector_part(m, srcs->take[1], whole, part, k);
+                OP_PUSH(lir_op_new(def->code, a, b, out));
+                break;
+            }
+            default:
+                assert(false);
+        }
+    }
+}
+
+/**
+ * One asm line is one lir op
+ */
+static void linear_asm_inst(module_t *m, ast_asm_inst_t *inst) {
+    m->current_line = inst->line;
+    m->current_column = inst->column;
+    closure_t *c = m->current_closure;
+    asm_inst_t *def = inst->inst;
+    slice_t *srcs = inst->srcs;
+
+    if (is_vector(inst->type.kind) && vector_bytes(inst->type.kind) > OWORD && reg_vector_bytes() > OWORD) {
+        c->asm_wide_vector = true;
+    }
+
+    if (is_vector(inst->type.kind) && reg_vector_parts(inst->type.kind) > 1) {
+        linear_asm_vector_parts(m, inst);
+        return;
+    }
+
+    lir_operand_t *out = NULL;
+    if (inst->dsts->count > 0) {
+        out = linear_asm_operand(m, ((ast_asm_dst_t *) inst->dsts->take[0])->expr);
+    }
+
+    // a body that moves SP reaches its slots through FP
+    reg_t *sp_reg = reg_asm_generic("SP", TYPE_UINT64);
+    if (out && out->assert_type == LIR_OPERAND_REG && ((reg_t *) out->value)->index == sp_reg->index &&
+        !(((reg_t *) out->value)->flag & FLAG(LIR_FLAG_ALLOC_FLOAT))) {
+        c->asm_moves_sp = true;
+    }
+
+    switch (def->kind) {
+        case ASM_NOP:
+            return;
+        case ASM_JMP:
+            OP_PUSH(lir_op_bal(lir_label_operand(linear_asm_label(srcs->take[0]), true)));
+            return;
+        case ASM_BRANCH: {
+            lir_operand_t *a = linear_asm_operand(m, srcs->take[0]);
+            lir_operand_t *b = linear_asm_operand(m, srcs->take[1]);
+            OP_PUSH(lir_op_new(def->code, a, b, lir_label_operand(linear_asm_label(srcs->take[2]), true)));
+            return;
+        }
+        case ASM_RET: {
+            lir_operand_t *src = srcs->count > 0 ? linear_asm_operand(m, srcs->take[0]) : NULL;
+            OP_PUSH(lir_op_new(LIR_OPCODE_RETURN, src, NULL, NULL));
+            OP_PUSH(lir_op_bal(lir_label_operand(c->end_label, false)));
+            return;
+        }
+        case ASM_CALL: {
+            ast_expr_t *call = srcs->take[0];
+            lir_operand_t *result = linear_call(m, *call, NULL);
+            if (!out) {
+                return;
+            }
+
+            // a register takes the result straight from the call, the op holds a copy of the result var
+            lir_op_t *last = OP(linked_last(c->operations));
+            if (out->assert_type == LIR_OPERAND_REG && last->code == LIR_OPCODE_CALL && last->output &&
+                last->output->assert_type == LIR_OPERAND_VAR && result->assert_type == LIR_OPERAND_VAR &&
+                str_equal(((lir_var_t *) last->output->value)->ident, ((lir_var_t *) result->value)->ident)) {
+                last->output = lir_reset_operand(out, LIR_FLAG_OUTPUT);
+                return;
+            }
+            OP_PUSH(lir_op_move(out, result));
+            return;
+        }
+        case ASM_LEA: {
+            ast_expr_t *src = srcs->take[0];
+            if (src->assert_type == AST_EXPR_ASM_MEM) {
+                OP_PUSH(lir_op_lea(out, linear_asm_operand(m, src)));
+            } else {
+                // a stack slot already holds its address
+                OP_PUSH(lir_op_move(out, linear_asm_operand(m, src)));
+            }
+            return;
+        }
+        case ASM_BITCAST: {
+            // the source is in a register, a literal goes into a variable first
+            ast_expr_t *src = srcs->take[0];
+            lir_operand_t *a = linear_asm_operand(m, src);
+            if (!lir_operand_in_reg(a)) {
+                lir_operand_t *temp = temp_var_operand(m, src->type);
+                OP_PUSH(lir_op_move(temp, a));
+                a = temp;
+            }
+            OP_PUSH(lir_op_new(LIR_OPCODE_BITCAST, a, NULL, out));
+            return;
+        }
+        case ASM_MOV:
+        case ASM_LD:
+        case ASM_ST: {
+            // `v = 0` clears a vector
+            ast_expr_t *src = srcs->take[0];
+            if (is_vector(inst->type.kind) && src->assert_type == AST_EXPR_LITERAL) {
+                OP_PUSH(lir_op_new(LIR_OPCODE_CLR, NULL, NULL, out));
+                return;
+            }
+
+            // VLD and VST
+            if (def->code != LIR_OPCODE_MOVE) {
+                OP_PUSH(lir_op_new(def->code, linear_asm_operand(m, src), NULL, out));
+                return;
+            }
+            OP_PUSH(lir_op_move(out, linear_asm_operand(m, src)));
+            return;
+        }
+        case ASM_UNARY:
+        case ASM_CONVERT:
+            OP_PUSH(lir_op_new(def->code, linear_asm_operand(m, srcs->take[0]), NULL, out));
+            return;
+        case ASM_BINARY:
+        case ASM_SET: {
+            lir_operand_t *a = linear_asm_operand(m, srcs->take[0]);
+            lir_operand_t *b = linear_asm_operand(m, srcs->take[1]);
+            OP_PUSH(lir_op_new(def->code, a, b, out));
+            return;
+        }
+    }
+}
+
+static bool linear_asm_same_reg(lir_operand_t *a, lir_operand_t *b) {
+    return a->assert_type == LIR_OPERAND_REG && b->assert_type == LIR_OPERAND_REG && reg_equals(a->value, b->value);
+}
+
+/**
+ * An encoding macro call is one RAW_ASM op, the assembler runs the macro on the registers its operands
+ * get. A fixed register input is loaded right before the op, a fixed register output is read right after
+ * it, a clobbered register is an output nobody reads.
+ */
+static void linear_asm_macro(module_t *m, ast_asm_inst_t *inst) {
+    m->current_line = inst->line;
+    m->current_column = inst->column;
+    closure_t *c = m->current_closure;
+    ast_macro_arm_t *arm = inst->arm;
+
+    // the machine code of a macro may move SP
+    c->asm_moves_sp = true;
+
+    lir_raw_asm_t *raw = NEW(lir_raw_asm_t);
+    raw->def = inst->macro;
+    raw->arm = arm;
+    raw->m = m;
+    raw->rel_path = c->fndef->rel_path;
+    raw->line = inst->line;
+    raw->column = inst->column;
+    raw->inouts = slice_new();
+
+    slice_t *inputs = slice_new();
+    slice_t *outputs = slice_new();
+    slice_t *loads = slice_new(); // lir_op_t*, the fixed register inputs
+    slice_t *stores = slice_new(); // lir_op_t*, the fixed register outputs
+    lir_operand_t *label = NULL;
+
+    for (int i = 0; i < arm->params->count; ++i) {
+        ast_macro_param_t *param = arm->params->take[i];
+        ast_expr_t *src = inst->srcs->take[i];
+        if (str_equal(param->constraint, "label")) {
+            label = lir_label_operand(linear_asm_label(src), true);
+            slice_push(inputs, int_operand(0));
+            continue;
+        }
+
+        // a macro operand is one register
+        SET_LINE_COLUMN(src);
+        LINEAR_ASSERTF(reg_vector_parts(src->type.kind) == 1, "%s does not fit one register", type_format(src->type));
+
+        lir_operand_t *value = linear_asm_operand(m, src);
+        reg_t *fixed = reg_find_fixed(param->constraint);
+        if (fixed) {
+            // a register source is copied first, so no load reads a register another load wrote
+            lir_operand_t *source = value;
+            if (value->assert_type == LIR_OPERAND_REG) {
+                source = temp_var_operand(m, src->type);
+                OP_PUSH(lir_op_move(source, value));
+            }
+
+            // the register is only taken from its load to the op, see the uses and defs in interval.c
+            lir_operand_t *reg = linear_asm_hw_operand(fixed, src->type);
+            slice_push(loads, lir_op_move(reg, source));
+            slice_push(inputs, reg);
+            if (param->is_inout) {
+                slice_push(raw->inouts, (void *) (int64_t) i);
+                slice_push(stores, lir_op_move(value, reg));
+            }
+            continue;
+        }
+
+        // the macro reads a register: anything but a variable or a register goes into a variable first
+        if (value->assert_type != LIR_OPERAND_IMM && value->assert_type != LIR_OPERAND_INDIRECT_ADDR &&
+            !lir_operand_in_reg(value)) {
+            lir_operand_t *temp = temp_var_operand(m, src->type);
+            OP_PUSH(lir_op_move(temp, value));
+            value = temp;
+        }
+        slice_push(inputs, value);
+        if (param->is_inout) {
+            slice_push(raw->inouts, (void *) (int64_t) i);
+        }
+    }
+
+    int dst_index = 0;
+    for (int i = 0; i < arm->outputs->count; ++i) {
+        ast_macro_param_t *output = arm->outputs->take[i];
+        reg_t *fixed = reg_find_fixed(output->constraint);
+        // a clobbered register is an output nobody reads, a short fixed interval at the op
+        if (str_equal(output->ident, "_")) {
+            slice_push(outputs, linear_asm_hw_operand(fixed, type_kind_new(TYPE_UINT64)));
+            continue;
+        }
+
+        ast_asm_dst_t *dst = inst->dsts->take[dst_index++];
+        SET_LINE_COLUMN(dst->expr);
+        LINEAR_ASSERTF(reg_vector_parts(dst->expr->type.kind) == 1, "%s does not fit one register",
+                       type_format(dst->expr->type));
+        lir_operand_t *target = linear_asm_operand(m, dst->expr);
+        if (fixed) {
+            lir_operand_t *reg = linear_asm_hw_operand(fixed, dst->expr->type);
+            slice_push(outputs, reg);
+            slice_push(stores, lir_op_move(target, reg));
+            continue;
+        }
+
+        // an early_out output is written before the inputs are all read
+        if (output->is_early_out) {
+            m->current_line = inst->line;
+            m->current_column = inst->column;
+            for (int j = 0; j < inputs->count; ++j) {
+                LINEAR_ASSERTF(!linear_asm_same_reg(target, inputs->take[j]),
+                               "early_out output '%s' of macro '%s' shares a register with input '%s'",
+                               output->ident, inst->macro->ident,
+                               ((ast_macro_param_t *) arm->params->take[j])->ident);
+            }
+        }
+        slice_push(outputs, target);
+    }
+
+    // an inout operand is written as well, in the same register
+    for (int i = 0; i < raw->inouts->count; ++i) {
+        lir_operand_t *input = inputs->take[(int64_t) raw->inouts->take[i]];
+        slice_push(outputs, input);
+    }
+
+    for (int i = 0; i < loads->count; ++i) {
+        OP_PUSH(loads->take[i]);
+    }
+
+    lir_op_t *op = lir_op_new(LIR_OPCODE_RAW_ASM, operand_new(LIR_OPERAND_ARGS, inputs), NULL, label);
+    lir_operand_t *results = lir_operand_copy(operand_new(LIR_OPERAND_ARGS, outputs));
+    results->pos = LIR_FLAG_OUTPUT;
+    set_operand_flag(results);
+    op->second = results;
+    op->raw = raw;
+    OP_PUSH(op);
+
+    for (int i = 0; i < stores->count; ++i) {
+        OP_PUSH(stores->take[i]);
+    }
+}
+
+static void linear_asm_body(module_t *m, ast_fndef_t *fndef) {
+    for (int i = 0; i < fndef->body->count; ++i) {
+        ast_stmt_t *stmt = fndef->body->take[i];
+        SET_LINE_COLUMN(stmt);
+
+        switch (stmt->assert_type) {
+            case AST_STMT_ASM_LABEL: {
+                ast_asm_label_t *label = stmt->value;
+                OP_PUSH(lir_op_label(label->unique, true));
+                break;
+            }
+            case AST_STMT_ASM_STACK: {
+                ast_var_decl_t *decl = stmt->value;
+                OP_PUSH(lir_stack_alloc(m->current_closure, decl->type, lir_var_operand(m, decl->ident)));
+                break;
+            }
+            case AST_STMT_ASM: {
+                ast_asm_inst_t *inst = stmt->value;
+                if (inst->macro) {
+                    linear_asm_macro(m, inst);
+                } else {
+                    linear_asm_inst(m, inst);
+                }
+                break;
+            }
+            default:
+                linear_stmt(m, stmt);
+                break;
+        }
+    }
+}
+
 linear_expr_fn expr_fn_table[] = {
+    [AST_EXPR_ASM_REG] = linear_asm_reg_expr,
     [AST_EXPR_LITERAL] = linear_literal,
     [AST_EXPR_IDENT] = linear_ident,
     [AST_EXPR_ENV_ACCESS] = linear_env_access,
@@ -4488,6 +5099,7 @@ linear_expr_fn expr_fn_table[] = {
     [AST_EXPR_IS] = linear_is_expr,
     [AST_MACRO_EXPR_DEFAULT] = linear_default_expr,
     [AST_MACRO_EXPR_SIZEOF] = linear_sizeof_expr,
+    [AST_MACRO_EXPR_OFFSETOF] = linear_offsetof_expr,
     [AST_MACRO_EXPR_REFLECT_HASH] = linear_reflect_hash_expr,
     [AST_MACRO_ASYNC] = linear_macro_async,
     [AST_EXPR_NEW] = linear_new_expr,
@@ -4567,6 +5179,17 @@ static closure_t *linear_fndef(module_t *m, ast_fndef_t *fndef) {
         c->env_operand = env_operand;
     }
 
+    // #naked asm leaves the arguments in the abi registers and saves nothing, so a value the compiler adds
+    // may only live in a register its caller does not keep
+    if (fndef->is_naked) {
+        params = slice_new();
+        for (int i = 0; i < regs->count; ++i) {
+            reg_t *reg = covert_alloc_reg(regs->take[i]);
+            if (reg && reg->alloc_id > 0 && (reg->flag & FLAG(LIR_FLAG_CALLEE_SAVED))) {
+                slice_push(c->asm_regs, reg);
+            }
+        }
+    }
     OP_PUSH(lir_op_output(LIR_OPCODE_FN_BEGIN, operand_new(LIR_OPERAND_PARAMS, params)));
 
     if (!fndef->is_x) {
@@ -4590,7 +5213,11 @@ static closure_t *linear_fndef(module_t *m, ast_fndef_t *fndef) {
         linear_escape_rewrite(m, var_decl, true);
     }
 
-    linear_body(m, fndef->body);
+    if (fndef->is_asm) {
+        linear_asm_body(m, fndef);
+    } else {
+        linear_body(m, fndef->body);
+    }
 
     // bal end_label
     OP_PUSH(lir_op_bal(lir_label_operand(c->end_label, true)));

@@ -21,4 +21,8 @@ fn main() {
 
     fmt.printf('|%010d|\n', -12)
     fmt.printf('|%010d|\n', 12)
+
+    // floats round the last digit, keep their zeros and do not overflow
+    fmt.printf('%.1f %.1f %.0f %.16f\n', 0.26, 0.96, 2.7, 3.14159265258974906843)
+    fmt.printf('|%.2f|%.2f|%8.2f|%08.2f|\n', 2.0, 1e20, -3.14159, -3.14159)
 }

@@ -1105,6 +1105,313 @@ static analyzer_fndef_t *analyzer_current_init(module_t *m, ast_fndef_t *fndef) 
     return m->analyzer_current;
 }
 
+// every asm label gets a lir label of its own
+static uint64_t asm_label_seq = 0;
+
+// a label is found by its name and the macro expansion it was written in
+static char *analyzer_asm_label_key(char *ident, uint32_t mark) {
+    return dsprintf("%s#%u", ident, mark);
+}
+
+/**
+ * The arch of `import arch.amd64` when alias is the name of such an import, NULL otherwise
+ */
+static char *analyzer_asm_arch(module_t *m, char *alias) {
+    ast_import_t *import = table_get(m->import_table, alias);
+    if (!import || !import->ast_package || import->ast_package->count != 2) {
+        return NULL;
+    }
+
+    if (!str_equal(import->ast_package->take[0], "arch")) {
+        return NULL;
+    }
+
+    char *arch = import->ast_package->take[1];
+    return arch_to_uint8(arch) ? arch : NULL;
+}
+
+/**
+ * amd64.RAX is an arch register, it is only allowed in a declaration locked to amd64 by #target
+ */
+static bool analyzer_asm_arch_reg(module_t *m, ast_expr_t *expr, uint8_t target_arch) {
+    ast_expr_select_t *select = expr->value;
+    if (select->left.assert_type != AST_EXPR_IDENT) {
+        return false;
+    }
+
+    char *arch = analyzer_asm_arch(m, ((ast_ident *) select->left.value)->literal);
+    if (!arch) {
+        return false;
+    }
+
+    SET_LINE_COLUMN(expr);
+    ANALYZER_ASSERTF(arch_to_uint8(arch) == target_arch, "register '%s.%s' is only allowed under #target %s", arch,
+                     select->key, arch);
+
+    ast_asm_reg_t *reg = NEW(ast_asm_reg_t);
+    reg->name = select->key;
+    reg->arch = arch;
+    expr->assert_type = AST_EXPR_ASM_REG;
+    expr->value = reg;
+    return true;
+}
+
+static bool analyzer_asm_is_sp(ast_expr_t *expr) {
+    if (expr->assert_type != AST_EXPR_ASM_REG) {
+        return false;
+    }
+
+    ast_asm_reg_t *reg = expr->value;
+    return str_equal(reg->name, "SP") || str_equal(reg->name, "RSP");
+}
+
+static bool analyzer_asm_is_fp(ast_expr_t *expr) {
+    if (expr->assert_type != AST_EXPR_ASM_REG) {
+        return false;
+    }
+
+    ast_asm_reg_t *reg = expr->value;
+    if (!reg->arch) {
+        return str_equal(reg->name, "FP");
+    }
+
+    return str_equal(reg->name, "RBP") || str_equal(reg->name, "X29") || str_equal(reg->name, "FP") ||
+           (str_equal(reg->arch, "riscv64") && str_equal(reg->name, "S0"));
+}
+
+static void analyzer_asm_operand(module_t *m, ast_fndef_t *fndef, ast_expr_t *expr);
+
+// in #naked asm a parameter is the register it arrives in, see linear_naked_param
+static bool analyzer_naked_param(ast_fndef_t *fndef, ast_expr_t *expr) {
+    char *ident = ((ast_ident *) expr->value)->literal;
+    for (int i = 0; i < fndef->params->length; ++i) {
+        ast_var_decl_t *param = ct_list_value(fndef->params, i);
+        if (str_equal(param->ident, ident)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * [base + index * scale + disp]: the constant terms add up to disp, one other term is the index
+ */
+static void analyzer_asm_mem(module_t *m, ast_expr_t *expr) {
+    ast_asm_mem_t *mem = expr->value;
+    ast_fndef_t *fndef = m->analyzer_current->fndef;
+    analyzer_asm_operand(m, fndef, mem->base);
+
+    for (int i = 0; i < mem->terms->count; ++i) {
+        ast_expr_t *term = mem->terms->take[i];
+        analyzer_asm_operand(m, fndef, term);
+        SET_LINE_COLUMN(term);
+
+        if (term->assert_type == AST_EXPR_LITERAL) {
+            ast_literal_t *literal = term->value;
+            ANALYZER_ASSERTF(is_integer(literal->kind), "memory displacement must be an integer");
+            mem->disp += atoll(literal->value);
+            continue;
+        }
+
+        ast_expr_t *index = term;
+        int64_t scale = 1;
+        if (term->assert_type == AST_EXPR_BINARY) {
+            ast_binary_expr_t *binary = term->value;
+            if (binary->op == AST_OP_MUL && binary->right.assert_type == AST_EXPR_LITERAL) {
+                index = &binary->left;
+                scale = atoll(((ast_literal_t *) binary->right.value)->value);
+            }
+        }
+
+        SET_LINE_COLUMN(index);
+        ANALYZER_ASSERTF(index->assert_type == AST_EXPR_IDENT || index->assert_type == AST_EXPR_ASM_REG,
+                         "memory operand term must be a constant or an index");
+        ANALYZER_ASSERTF(!mem->index, "memory operand has more than one index");
+        ANALYZER_ASSERTF(scale == 1 || scale == 2 || scale == 4 || scale == 8,
+                         "memory index scale must be 1, 2, 4 or 8");
+        ANALYZER_ASSERTF(BUILD_ARCH != ARCH_AMD64 || !analyzer_asm_is_sp(index),
+                         "SP cannot be an index register on amd64");
+
+        mem->index = index;
+        mem->scale = scale;
+    }
+}
+
+static void analyzer_asm_operand(module_t *m, ast_fndef_t *fndef, ast_expr_t *expr) {
+    SET_LINE_COLUMN(expr);
+
+    switch (expr->assert_type) {
+        case AST_EXPR_ASM_REG:
+            return;
+        case AST_EXPR_ASM_MEM:
+            return analyzer_asm_mem(m, expr);
+        case AST_EXPR_SELECT:
+            if (analyzer_asm_arch_reg(m, expr, fndef->target_arch)) {
+                return;
+            }
+            break;
+        case AST_CALL: {
+            // an arch register passed to a fn, CALL f(arm64.X0), the generic ones the parser already found
+            ast_call_t *call = expr->value;
+            for (int i = 0; i < call->args->length; ++i) {
+                ast_expr_t *arg = ct_list_value(call->args, i);
+                if (arg->assert_type == AST_EXPR_SELECT) {
+                    analyzer_asm_arch_reg(m, arg, fndef->target_arch);
+                }
+            }
+            break;
+        }
+        case AST_EXPR_IDENT:
+            if (fndef->is_naked && analyzer_local_ident(m, expr) && !analyzer_naked_param(fndef, expr)) {
+                ANALYZER_ASSERTF(false, "#naked asm cannot use variable '%s'",
+                                 ((ast_ident *) expr->value)->display_literal);
+            }
+            break;
+        default:
+            break;
+    }
+
+    analyzer_expr(m, expr);
+}
+
+static void analyzer_asm_label_ref(module_t *m, ast_expr_t *expr, table_t *labels) {
+    SET_LINE_COLUMN(expr);
+    ANALYZER_ASSERTF(expr->assert_type == AST_EXPR_IDENT, "branch target must be a label");
+
+    ast_ident *ident = expr->value;
+    ast_asm_label_t *label = table_get(labels, analyzer_asm_label_key(ident->literal, ident->mark));
+    ANALYZER_ASSERTF(label, "label '%s' undeclared", ident->literal);
+    ident->literal = label->unique;
+}
+
+// the argument at index is a label when an arm of the encoding macro takes a label there
+static bool analyzer_asm_macro_label(ast_macrodef_t *def, int index) {
+    for (int i = 0; i < def->arms->count; ++i) {
+        ast_macro_arm_t *arm = def->arms->take[i];
+        if (index < arm->params->count &&
+            str_equal(((ast_macro_param_t *) arm->params->take[index])->constraint, "label")) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void analyzer_asm_stmt(module_t *m, ast_fndef_t *fndef, ast_stmt_t *stmt, table_t *labels) {
+    SET_LINE_COLUMN(stmt);
+
+    if (stmt->assert_type == AST_STMT_ASM_LABEL) {
+        return;
+    }
+
+    if (stmt->assert_type == AST_STMT_ASM_STACK) {
+        ast_var_decl_t *decl = stmt->value;
+        ANALYZER_ASSERTF(!fndef->is_naked, "#naked asm cannot use stack slot '%s'", decl->ident);
+        analyzer_var_decl(m, decl, true);
+        return;
+    }
+
+    if (stmt->assert_type != AST_STMT_ASM) {
+        return analyzer_stmt(m, stmt);
+    }
+
+    // the operands first, the destination may be declared by this line
+    ast_asm_inst_t *inst = stmt->value;
+    for (int i = 0; i < inst->srcs->count; ++i) {
+        ast_expr_t *src = inst->srcs->take[i];
+        bool is_label = inst->macro ? analyzer_asm_macro_label(inst->macro, i)
+                                    : inst->inst->kind == ASM_JMP || (inst->inst->kind == ASM_BRANCH && i == 2);
+        if (is_label) {
+            analyzer_asm_label_ref(m, src, labels);
+            inst->label_mask |= 1u << i;
+            continue;
+        }
+
+        analyzer_asm_operand(m, fndef, src);
+    }
+
+    for (int i = 0; i < inst->dsts->count; ++i) {
+        ast_asm_dst_t *dst = inst->dsts->take[i];
+        SET_LINE_COLUMN(dst->expr);
+
+        if (dst->decl) {
+            ANALYZER_ASSERTF(!fndef->is_naked, "#naked asm cannot use variable '%s'", dst->decl->ident);
+            if (dst->decl->asm_reg) {
+                analyzer_asm_operand(m, fndef, dst->decl->asm_reg);
+                ANALYZER_ASSERTF(dst->decl->asm_reg->assert_type == AST_EXPR_ASM_REG, "'%s' must be bound to a register",
+                                 dst->decl->ident);
+            }
+            analyzer_var_decl(m, dst->decl, true);
+            ((ast_ident *) dst->expr->value)->literal = dst->decl->ident;
+            continue;
+        }
+
+        if (dst->expr->assert_type == AST_EXPR_IDENT) {
+            if (analyzer_local_ident(m, dst->expr)) {
+                ANALYZER_ASSERTF(!fndef->is_naked || analyzer_naked_param(fndef, dst->expr),
+                                 "#naked asm cannot use variable '%s'",
+                                 ((ast_ident *) dst->expr->value)->literal);
+                continue;
+            }
+
+            // the first assignment declares the variable, infer gives it the type of the instruction
+            ast_ident *ident = dst->expr->value;
+            ANALYZER_ASSERTF(!fndef->is_naked, "#naked asm cannot use variable '%s'", ident->literal);
+            ast_var_decl_t *decl = NEW(ast_var_decl_t);
+            decl->ident = ident->literal;
+            decl->mark = ident->mark;
+            decl->type = type_kind_new(TYPE_UNKNOWN);
+            analyzer_var_decl(m, decl, true);
+            ident->literal = decl->ident;
+            dst->decl = decl;
+            continue;
+        }
+
+        analyzer_asm_operand(m, fndef, dst->expr);
+        SET_LINE_COLUMN(dst->expr);
+        ANALYZER_ASSERTF(fndef->is_naked || !analyzer_asm_is_fp(dst->expr), "FP is read-only outside #naked asm");
+    }
+}
+
+/**
+ * The labels are collected first, a branch may jump forward
+ */
+static void analyzer_asm_body(module_t *m, ast_fndef_t *fndef) {
+    table_t *labels = table_new();
+    slice_t *label_stmts = slice_new();
+    for (int i = 0; i < fndef->body->count; ++i) {
+        ast_stmt_t *stmt = fndef->body->take[i];
+        if (stmt->assert_type != AST_STMT_ASM_LABEL) {
+            continue;
+        }
+
+        SET_LINE_COLUMN(stmt);
+        ast_asm_label_t *label = stmt->value;
+        char *key = analyzer_asm_label_key(label->ident, label->mark);
+        ANALYZER_ASSERTF(!table_exist(labels, key), "label '%s' redeclared", label->ident);
+
+        label->unique = dsprintf("%s.asm.%s.%" PRIu64, fndef->symbol_name, label->ident, ++asm_label_seq);
+        table_set(labels, key, label);
+        slice_push(label_stmts, stmt);
+    }
+
+    for (int i = 0; i < fndef->body->count; ++i) {
+        analyzer_asm_stmt(m, fndef, fndef->body->take[i], labels);
+    }
+
+    // a label shares its name with no variable
+    slice_t *locals = m->analyzer_current->locals;
+    for (int i = 0; i < label_stmts->count; ++i) {
+        ast_stmt_t *stmt = label_stmts->take[i];
+        ast_asm_label_t *label = stmt->value;
+        SET_LINE_COLUMN(stmt);
+
+        for (int j = 0; j < locals->count; ++j) {
+            ANALYZER_ASSERTF(!local_ident_match(locals->take[j], label->ident, label->mark),
+                             "label '%s' conflicts with variable '%s'", label->ident, label->ident);
+        }
+    }
+}
+
 /**
  * 全局 fn (main/module fn) 到 name 已经提前加入到了符号表中。不需要重新调整，主要是对 param 和 body 进行处理即可
  * @param m
@@ -1168,7 +1475,9 @@ static void analyzer_global_fndef(module_t *m, ast_fndef_t *fndef) {
     }
 
     // tpl fn 没有 fn body
-    if (fndef->body) {
+    if (fndef->body && fndef->is_asm) {
+        analyzer_asm_body(m, fndef);
+    } else if (fndef->body) {
         analyzer_body(m, fndef->body);
     }
 
@@ -2158,6 +2467,10 @@ static void analyzer_expr(module_t *m, ast_expr_t *expr) {
         }
         case AST_MACRO_EXPR_SIZEOF: {
             return analyzer_sizeof_expr(m, expr->value);
+        }
+        case AST_MACRO_EXPR_OFFSETOF: {
+            ast_macro_offsetof_expr_t *offsetof_expr = expr->value;
+            return analyzer_type(m, &offsetof_expr->target_type);
         }
         case AST_MACRO_EXPR_DEFAULT: {
             return analyzer_default_expr(m, expr->value);

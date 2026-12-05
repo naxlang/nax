@@ -7,7 +7,9 @@ static void test_basic() {
             "-100005\n"
             "244\n"
             "truefalsefalsefalsetruetrue\n"
-            "100-10024\n";
+            "100-10024\n"
+            "-490075876\n"
+            "5 29 false -3 3 2624 -28\n";
     assert_string_equal(raw, str);
 }
 

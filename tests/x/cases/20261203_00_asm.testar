@@ -1,0 +1,896 @@
+=== test_asm_add
+--- main.x
+asm add(i64 a, i64 b): i64 {
+    c = ADD a, b
+    RET c
+}
+
+fn main() {
+    println(add(40, 2))
+}
+--- output.txt
+42
+
+=== test_asm_memory
+--- main.x
+// every load uses another addressing form, the elements are powers of two so the sum names the loads
+asm load_forms(ptr<[i64;8]> nums, i64 idx): i64 {
+    i64 a = LD [nums]
+    i64 b = LD [nums + 16]
+    i64 off = 24
+    i64 c = LD [nums + off]
+    i64 d = LD [nums + idx * 8]
+    i64 e = LD [nums + idx * 8 + 8]
+    anyptr p = LEA [nums + idx * 8 + 24]
+    i64 f = LD [p - 8]
+    i64 g = LD [p]
+    i64 h = MOV g
+    i64 k = h
+    sum = ADD a, b
+    sum = ADD sum, c
+    sum = ADD sum, d
+    sum = ADD sum, e
+    sum = ADD sum, f
+    sum = ADD sum, k
+    RET sum
+}
+
+// an index with a displacement far from the base, r13 (S1 on amd64) as the base of an indexed address, a negative
+// immediate that an add cannot hold
+asm far_forms(ptr<[i64;1024]> nums, i64 idx): i64 {
+    anyptr m:S1 = ADD nums, 8000
+    i64 a = LD [m + idx * 8 - 4800]
+    i64 b = LD [m + idx * 8 + 16]
+    i64 c = LD [m - 5000]
+    i64 d = LD [nums + idx * 8 + 5000]
+    sum = ADD a, b
+    sum = ADD sum, c
+    sum = ADD sum, d
+    sum = ADD sum, -5000
+    sum = SUB sum, -75776
+    RET sum
+}
+
+// a load takes its width from the left side, a store from the right side
+asm widths(ptr<[u8;8]> bytes, ptr<[i64;4]> out) {
+    u8 b = LD [bytes]
+    i8 sb = LD [bytes]
+    u16 h = LD [bytes + 2]
+    i32 w = LD [bytes + 4]
+    [bytes + 1] = ST 7 as u8
+    [bytes + 6] = ST h
+    i64 x = UEXT b
+    [out] = ST x
+    x = SEXT sb
+    [out + 8] = ST x
+    x = UEXT h
+    [out + 16] = ST x
+    x = SEXT w
+    [out + 24] = ST x
+    RET
+}
+
+fn main() {
+    [i64;8] nums = [1, 2, 4, 8, 16, 32, 64, 128]
+    println(load_forms(&nums, 4))
+
+    [i64;1024] far = [0; 1024]
+    for int i = 0; i < 1024; i += 1 {
+        far[i] = i as i64
+    }
+    println(far_forms(&far, 3))
+
+    [u8;8] bytes = [0xff, 0, 0x34, 0x12, 0xfe, 0xff, 0xff, 0xff]
+    [i64;4] out = [0, 0, 0, 0]
+    widths(&bytes, &out)
+    println(out[0], out[1], out[2], out[3])
+    println(bytes[1], bytes[6], bytes[7])
+}
+--- output.txt
+253
+73187
+255 -1 4660 -2
+7 52 18
+
+=== test_asm_integer
+--- main.x
+const STRIDE = 3
+
+asm int_ops(ptr<[i64;16]> out, i64 a, i64 b, u64 ua, u64 ub) {
+    i64 v = ADD a, b
+    [out] = ST v
+    v = SUB a, b
+    [out + 8] = ST v
+    v = MUL a, b
+    [out + 16] = ST v
+    v = SDIV a, b
+    [out + 24] = ST v
+    v = SREM a, b
+    [out + 32] = ST v
+    v = NEG a
+    [out + 40] = ST v
+    v = AND a, 0xff
+    [out + 48] = ST v
+    v = OR a, 0b1010
+    [out + 56] = ST v
+    v = XOR a, b
+    [out + 64] = ST v
+    v = NOT a
+    [out + 72] = ST v
+    v = SHL a, 2
+    [out + 80] = ST v
+    v = SAR a, 1
+    [out + 88] = ST v
+    v = ADD a, STRIDE * 4
+    [out + 96] = ST v
+    u64 u = UDIV ua, ub
+    [out + 104] = ST u
+    u = UREM ua, ub
+    [out + 112] = ST u
+    u = SHR ua, 60
+    [out + 120] = ST u
+    RET
+}
+
+// the remainder of an 8 bit division is read from ah, into a register that needs a rex prefix on amd64 and after the
+// next division
+asm narrow_rem(ptr<[u8;2]> bytes, ptr<[i16;2]> wide, ptr<[i64;3]> out) {
+    u8 a:R1 = LD [bytes]
+    i16 c:S0 = LD [wide]
+    a = UREM a, 16
+    c = SDIV c, 3
+    u8 d = ADD a, 255
+    i64 x = UEXT a
+    [out] = ST x
+    x = SEXT c
+    [out + 8] = ST x
+    x = UEXT d
+    [out + 16] = ST x
+    RET
+}
+
+fn main() {
+    [i64;16] out = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    i64 minus_one = -1
+    int_ops(&out, -7, 3, minus_one as u64, 7)
+    println(out[0], out[1], out[2], out[3], out[4], out[5])
+    println(out[6], out[7], out[8], out[9], out[10], out[11], out[12])
+    println(out[13], out[14], out[15])
+
+    [u8;2] bytes = [200, 0]
+    [i16;2] wide = [-1000, 0]
+    [i64;3] rem = [0, 0, 0]
+    narrow_rem(&bytes, &wide, &rem)
+    println(rem[0], rem[1], rem[2])
+}
+--- output.txt
+-4 -10 -21 -2 -1 7
+249 -5 -6 6 -28 -4 5
+2635249153387078802 1 15
+8 -333 7
+
+=== test_asm_conversion
+--- main.x
+asm int_conv(ptr<[i64;4]> out, i32 small) {
+    i64 a = SEXT small
+    [out] = ST a
+    u64 b = UEXT small
+    [out + 8] = ST b
+    u8 c = TRUNC small
+    i64 x = UEXT c
+    [out + 16] = ST x
+    u16 d = TRUNC small
+    x = UEXT d
+    [out + 24] = ST x
+    RET
+}
+
+asm float_conv(ptr<[f64;5]> fout, ptr<[i64;4]> iout, f64 x, f32 y, i64 n, u64 un) {
+    f64 a = FEXT y
+    [fout] = ST a
+    f32 b = FTRUNC x
+    a = FEXT b
+    [fout + 8] = ST a
+    a = SITOF n
+    [fout + 16] = ST a
+    a = UITOF un
+    [fout + 24] = ST a
+    i64 c = FTOSI x
+    [iout] = ST c
+    u64 d = FTOUI y
+    [iout + 8] = ST d
+    u32 bits = BITCAST y
+    i64 e = UEXT bits
+    [iout + 16] = ST e
+    f32 back = BITCAST bits
+    a = FEXT back
+    [fout + 32] = ST a
+    u64 xbits = BITCAST x
+    f64 xback = BITCAST xbits
+    i64 f = FTOSI xback
+    [iout + 24] = ST f
+    RET
+}
+
+// a narrow value that overflowed in its register is extended from its own width
+asm narrow_wrap(i8 a, i8 b, u8 c, u8 d): i64 {
+    i8 s = ADD a, b
+    i64 x = SEXT s
+    u8 t = ADD c, d
+    u64 y = UEXT t
+    r = ADD x, y
+    RET r
+}
+
+fn main() {
+    [i64;4] ints = [0, 0, 0, 0]
+    int_conv(&ints, -5)
+    println(ints[0], ints[1], ints[2], ints[3], narrow_wrap(100, 100, 200, 100))
+
+    [f64;5] fout = [0.0, 0.0, 0.0, 0.0, 0.0]
+    [i64;4] iout = [0, 0, 0, 0]
+    i64 minus_one = -1
+    float_conv(&fout, &iout, -2.75, 1.5, -3, minus_one as u64)
+    println(fout[0], fout[1], fout[2], fout[3], fout[4])
+    println(iout[0], iout[1], iout[2], iout[3])
+}
+--- output.txt
+-5 4294967291 251 65531 -12
+1.500000 -2.750000 -3.000000 18446744073709551616.000000 1.500000
+-2 1 1069547520 -2
+
+=== test_asm_float
+--- main.x
+asm float_ops(ptr<[f64;5]> out, f64 a, f64 b) {
+    f64 v = FADD a, b
+    [out] = ST v
+    v = FSUB a, b
+    [out + 8] = ST v
+    v = FMUL a, b
+    [out + 16] = ST v
+    v = FDIV a, b
+    [out + 24] = ST v
+    v = FNEG a
+    [out + 32] = ST v
+    RET
+}
+
+asm half(f32 x): f32 {
+    y = FMUL x, 0.5
+    RET y
+}
+
+// a float mul and add stay two instructions, 0.1 * 10.0 rounds to 1.0 and the sum is exactly 0, a fused one keeps the
+// error of the product
+asm mul_add(f64 a, f64 b, f64 c): f64 {
+    p = FMUL a, b
+    s = FADD p, c
+    RET s
+}
+
+fn main() {
+    [f64;5] out = [0.0, 0.0, 0.0, 0.0, 0.0]
+    float_ops(&out, 7.5, 2.5)
+    println(out[0], out[1], out[2], out[3], out[4])
+    println(half(3.0))
+    println(mul_add(0.1, 10.0, -1.0) == 0.0)
+}
+--- output.txt
+10.000000 5.000000 18.750000 3.000000 -7.500000
+1.500000
+true
+
+=== test_asm_compare_branch
+--- main.x
+asm compare(ptr<[bool;16]> out, i64 a, i64 b, u64 ua, u64 ub, f64 x, f64 y) {
+    bool r = SEQ a, b
+    [out] = ST r
+    r = SNE a, b
+    [out + 1] = ST r
+    r = SLT a, b
+    [out + 2] = ST r
+    r = SLE a, b
+    [out + 3] = ST r
+    r = SGT a, b
+    [out + 4] = ST r
+    r = SGE a, b
+    [out + 5] = ST r
+    r = ULT ua, ub
+    [out + 6] = ST r
+    r = ULE ua, ub
+    [out + 7] = ST r
+    r = UGT ua, ub
+    [out + 8] = ST r
+    r = UGE ua, ub
+    [out + 9] = ST r
+    r = FSEQ x, y
+    [out + 10] = ST r
+    r = FSNE x, y
+    [out + 11] = ST r
+    r = FSLT x, y
+    [out + 12] = ST r
+    r = FSLE x, y
+    [out + 13] = ST r
+    r = FSGT x, y
+    [out + 14] = ST r
+    r = FSGE x, y
+    [out + 15] = ST r
+    RET
+}
+
+// a taken branch skips its bit, so the mask holds the branches that fell through
+asm branch_mask(i64 a, i64 b, u64 ua, u64 ub, f64 x, f64 y): i64 {
+    i64 m = 0
+    BEQ a, b, l1
+    m = OR m, 0x1
+l1:
+    BNE a, b, l2
+    m = OR m, 0x2
+l2:
+    BLT a, b, l3
+    m = OR m, 0x4
+l3:
+    BLE a, b, l4
+    m = OR m, 0x8
+l4:
+    BGT a, b, l5
+    m = OR m, 0x10
+l5:
+    BGE a, b, l6
+    m = OR m, 0x20
+l6:
+    BULT ua, ub, l7
+    m = OR m, 0x40
+l7:
+    BULE ua, ub, l8
+    m = OR m, 0x80
+l8:
+    BUGT ua, ub, l9
+    m = OR m, 0x100
+l9:
+    BUGE ua, ub, l10
+    m = OR m, 0x200
+l10:
+    FBEQ x, y, l11
+    m = OR m, 0x400
+l11:
+    FBNE x, y, l12
+    m = OR m, 0x800
+l12:
+    FBLT x, y, l13
+    m = OR m, 0x1000
+l13:
+    FBLE x, y, l14
+    m = OR m, 0x2000
+l14:
+    FBGT x, y, l15
+    m = OR m, 0x4000
+l15:
+    FBGE x, y, l16
+    m = OR m, 0x8000
+l16:
+    JMP skip
+    m = OR m, 0x10000
+skip:
+    NOP
+    RET m
+}
+
+fn main() {
+    [bool;16] out = [false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false]
+    i64 minus_one = -1
+    u64 umax = minus_one as u64
+    compare(&out, -1, 1, umax, 1, 1.5, 2.5)
+    println(out[0], out[1], out[2], out[3], out[4], out[5])
+    println(out[6], out[7], out[8], out[9])
+    println(out[10], out[11], out[12], out[13], out[14], out[15])
+    println(branch_mask(-1, 1, umax, 1, 1.5, 2.5))
+}
+--- output.txt
+false true true true false false
+false false true true
+false true true true false false
+50417
+
+=== test_asm_loop
+--- main.x
+asm dot_f32(ptr<[f32;4]> a, ptr<[f32;4]> b, u64 n): f32 {
+    f32 acc = 0.0
+    u64 i = 0
+
+loop:
+    BUGE i, n, done
+    f32 va = LD [a + i * 4]
+    f32 vb = LD [b + i * 4]
+    prod = FMUL va, vb
+    acc = FADD acc, prod
+    i = ADD i, 1
+    JMP loop
+
+done:
+    RET acc
+}
+
+asm store_pair(ptr<[u64;2]> p, u64 v1, u64 v2) {
+    [p + 0] = ST v1
+    [p + 8] = ST v2
+    RET
+}
+
+// labels are private to a function, count uses the same names as dot_f32
+asm count(u64 n): u64 {
+    u64 total = 0
+
+loop:
+    BEQ n, 0, done
+    total = ADD total, n
+    n = SUB n, 1
+    JMP loop
+
+done:
+    RET total
+}
+
+// a guard in front of a loop that tests at the bottom, the loop is entered from the guard and from itself
+asm count_down(u64 n): u64 {
+    u64 total = 0
+    BEQ n, 0, done
+
+loop:
+    total = ADD total, n
+    n = SUB n, 1
+    BNE n, 0, loop
+
+done:
+    RET total
+}
+
+fn main() {
+    [f32;4] a = [1.0, 2.0, 3.0, 4.0]
+    [f32;4] b = [0.5, 0.5, 2.0, 1.0]
+    println(dot_f32(&a, &b, 4))
+
+    [u64;2] pair = [0, 0]
+    store_pair(&pair, 7, 9)
+    println(pair[0], pair[1], count(10), count_down(0), count_down(10))
+}
+--- output.txt
+11.500000
+7 9 55 0 55
+
+=== test_asm_stack
+--- main.x
+type pair_t = struct{
+    i64 a
+    i32 b
+    i32 c
+}
+
+asm stack_ops(i64 x): i64 {
+    stack [u8;32] buf
+    anyptr p = LEA buf
+    [p] = ST x
+    [p + 8] = ST 5 as i64
+    i64 y = LD [p]
+    i64 z = LD [p + 8]
+    s = ADD y, z
+    s = ADD s, @sizeof(pair_t)
+    s = ADD s, @offsetof(pair_t, c)
+    RET s
+}
+
+fn main() {
+    println(stack_ops(100))
+}
+--- output.txt
+133
+
+=== test_asm_call
+--- main.x
+fn twice(i64 v): i64 {
+    return v * 2
+}
+
+asm add3(i64 a, i64 b, i64 c): i64 {
+    s = ADD a, b
+    s = ADD s, c
+    RET s
+}
+
+// ten arguments, the last ones are passed on the stack on every target
+asm sum10(i64 a0, i64 a1, i64 a2, i64 a3, i64 a4, i64 a5, i64 a6, i64 a7, i64 a8, i64 a9): i64 {
+    s = ADD a0, a1
+    s = ADD s, a2
+    s = ADD s, a3
+    s = ADD s, a4
+    s = ADD s, a5
+    s = ADD s, a6
+    s = ADD s, a7
+    s = ADD s, a8
+    s = ADD s, a9
+    RET s
+}
+
+asm bump(anyptr p) {
+    i64 v = LD [p]
+    v = ADD v, 1
+    [p] = ST v
+    RET
+}
+
+asm calls(i64 x): i64 {
+    i64 t = CALL twice(x)
+    i64 u = CALL add3(t, x, 1)
+    i64 w = CALL sum10(1, 2, 3, 4, 5, 6, 7, 8, 9, u)
+    stack [i64;1] cell
+    anyptr p = LEA cell
+    [p] = ST w
+    CALL bump(p)
+    i64 r = LD [p]
+    RET r
+}
+
+asm fib(i64 n): i64 {
+    BLT n, 2, small
+    i64 n1 = SUB n, 1
+    i64 f1 = CALL fib(n1)
+    i64 n2 = SUB n, 2
+    i64 f2 = CALL fib(n2)
+    r = ADD f1, f2
+    RET r
+
+small:
+    RET n
+}
+
+fn main() {
+    println(calls(5), fib(15))
+}
+--- output.txt
+62 610
+
+=== test_asm_import
+--- main.n
+import "calc.x"
+
+fn main() {
+    println(calc.hypot2(3, 4), calc.scale(2.5))
+}
+--- calc.x
+import "base.x"
+
+pub asm hypot2(i64 a, i64 b): i64 {
+    i64 aa = CALL base.square(a)
+    i64 bb = CALL base.square(b)
+    s = ADD aa, bb
+    RET s
+}
+
+pub asm scale(f64 x): f64 {
+    y = FMUL x, base.FACTOR
+    RET y
+}
+--- base.x
+pub const FACTOR = 4.0
+
+pub asm square(i64 v): i64 {
+    r = MUL v, v
+    RET r
+}
+--- output.txt
+25 10.000000
+
+=== test_asm_target
+--- main.x
+import arch.amd64
+import arch.arm64
+import arch.riscv64
+
+// every group keeps exactly one declaration on any target, a miss or a double does not compile
+#target arm64
+asm word_size(): i64 {
+    arm64.X9 = 8
+    i64 r = arm64.X9
+    RET r
+}
+
+#target amd64
+asm word_size(): i64 {
+    amd64.R10 = 8
+    i64 r = amd64.R10
+    RET r
+}
+
+#target riscv64
+asm word_size(): i64 {
+    riscv64.T0 = 8
+    i64 r = riscv64.T0
+    RET r
+}
+
+#target linux
+fn os_part(): i64 {
+    return 1
+}
+
+#target darwin
+fn os_part(): i64 {
+    return 1
+}
+
+#target windows
+fn os_part(): i64 {
+    return 1
+}
+
+#target linux_amd64, darwin_amd64, windows_amd64
+const PLATFORM_PART = 1
+
+#target linux_arm64, darwin_arm64
+const PLATFORM_PART = 1
+
+#target linux_riscv64
+const PLATFORM_PART = 1
+
+#target !windows
+type part_t = i64
+
+#target windows
+type part_t = i64
+
+#target linux
+#target amd64
+macro part() -> quote {
+    1
+}
+
+#target linux
+#target !amd64
+macro part() -> quote {
+    1
+}
+
+#target !linux
+macro part() -> quote {
+    1
+}
+
+fn main() {
+    part_t one = 1
+    println(word_size(), os_part() + PLATFORM_PART + @part(), one)
+}
+--- output.txt
+8 3 1
+
+=== test_asm_in_n_file
+--- main.n
+asm add(i64 a, i64 b): i64 {
+    c = ADD a, b
+    RET c
+}
+
+fn main() {
+    println(add(1, 2))
+}
+--- output.txt
+nax-test/main.n:1:4: asm is only allowed in .x files
+
+=== test_asm_unknown_instruction
+--- main.x
+asm add(i64 a, i64 b): i64 {
+    c = ADDD a, b
+    RET c
+}
+
+fn main() {
+    println(add(1, 2))
+}
+--- output.txt
+nax-test/main.x:2:12: unknown instruction 'ADDD'
+
+=== test_asm_one_instruction_per_line
+--- main.x
+asm inc(i64 i): i64 {
+    i = i + 1
+    RET i
+}
+
+fn main() {
+    println(inc(1))
+}
+--- output.txt
+nax-test/main.x:2:11: expected end of instruction, found '+'
+
+=== test_asm_float_instruction_on_int
+--- main.x
+asm add(i64 a, i64 b): i64 {
+    c = FADD a, b
+    RET c
+}
+
+fn main() {
+    println(add(1, 2))
+}
+--- output.txt
+nax-test/main.x:2:12: FADD expects float operands, actual=i64
+
+=== test_asm_integer_instruction_on_float
+--- main.x
+asm add(f64 a, f64 b): f64 {
+    c = ADD a, b
+    RET c
+}
+
+fn main() {
+    println(add(1.0, 2.0))
+}
+--- output.txt
+nax-test/main.x:2:11: ADD expects integer operands, actual=f64
+
+=== test_asm_memory_needs_ld
+--- main.x
+asm first(ptr<[f32;4]> p): f32 {
+    f32 v = [p]
+    RET v
+}
+
+fn main() {
+    [f32;4] list = [1.0, 2.0, 3.0, 4.0]
+    println(first(&list))
+}
+--- output.txt
+nax-test/main.x:2:13: memory operand is only allowed in LD, ST and LEA
+
+=== test_asm_label_undeclared
+--- main.x
+asm f(i64 a): i64 {
+    BEQ a, 0, done
+    RET a
+}
+
+fn main() {
+    println(f(1))
+}
+--- output.txt
+nax-test/main.x:2:18: label 'done' undeclared
+
+=== test_asm_label_redeclared
+--- main.x
+asm f(i64 a): i64 {
+loop:
+    a = SUB a, 1
+loop:
+    BNE a, 0, loop
+    RET a
+}
+
+fn main() {
+    println(f(3))
+}
+--- output.txt
+nax-test/main.x:4:4: label 'loop' redeclared
+
+=== test_asm_label_variable_clash
+--- main.x
+asm f(i64 a): i64 {
+    i64 loop = 0
+loop:
+    loop = ADD loop, 1
+    BNE loop, a, loop
+    RET loop
+}
+
+fn main() {
+    println(f(3))
+}
+--- output.txt
+nax-test/main.x:3:4: label 'loop' conflicts with variable 'loop'
+
+=== test_asm_use_before_assign
+--- main.x
+asm pick(i64 a): i64 {
+    BEQ a, 0, skip
+    i64 b = ADD a, 1
+skip:
+    RET b
+}
+
+fn main() {
+    println(pick(1))
+}
+--- output.txt
+nax-test/main.x:5:9: variable 'b' used before assignment
+
+=== test_asm_ret_needs_value
+--- main.x
+asm f(i64 a): i64 {
+    RET
+}
+
+fn main() {
+    println(f(1))
+}
+--- output.txt
+nax-test/main.x:2:7: RET requires a value of type i64
+
+=== test_asm_call_n_fn
+--- main.x
+import "util.n"
+
+asm calc(i64 a): i64 {
+    i64 r = CALL util.double(a)
+    RET r
+}
+
+fn main() {
+    println(calc(21))
+}
+--- util.n
+pub fn double(int v):int {
+    return v * 2
+}
+--- output.txt
+nax-test/main.x:4:30: calling .n fn 'double' from .x fn 'calc' is not allowed.
+
+=== test_asm_param_type
+--- main.x
+asm f(string s): i64 {
+    i64 r = 0
+    RET r
+}
+
+fn main() {
+    println(f('a'))
+}
+--- output.txt
+nax-test/main.x:1:4: asm param type 'string' is not supported
+
+=== test_asm_float_register_type
+--- main.x
+asm f(f64 x): f64 {
+    F1 = F2
+    RET x
+}
+
+fn main() {
+    println(f(1.0))
+}
+--- output.txt
+nax-test/main.x:2:6: cannot infer type of register 'F1'
+
+=== test_target_unknown
+--- main.x
+#target arm644
+fn f() {
+}
+
+fn main() {
+}
+--- output.txt
+nax-test/main.x:1:15: unknown target 'arm644'
+
+=== test_target_position
+--- main.x
+#target arm64
+var counter = 0
+
+fn main() {
+}
+--- output.txt
+nax-test/main.x:2:3: #target can only be applied to asm, macro, fn, type or const
+
+=== test_arch_register_needs_target
+--- main.x
+import arch.amd64
+
+asm f(): i64 {
+    amd64.RAX = 1
+    i64 r = amd64.RAX
+    RET r
+}
+
+fn main() {
+    println(f())
+}
+--- output.txt
+nax-test/main.x:4:10: register 'amd64.RAX' is only allowed under #target amd64

@@ -8,6 +8,7 @@
 #include <utils/custom_links.h>
 
 #include "runtime/rt_linked.h"
+#include "src/build/config.h"
 #include "src/debug/debug.h"
 #include "src/error.h"
 #include "token.h"
@@ -26,7 +27,9 @@ static ast_expr_t parser_user_macro_call(module_t *m, token_t *qualifier, token_
 
 static ast_expr_t parser_quote_expr(module_t *m);
 
-static void parser_macro_def(module_t *m, bool is_pub);
+static ast_macrodef_t *parser_macro_def(module_t *m, bool is_pub);
+
+static void parser_macro_register(module_t *m, ast_macrodef_t *def);
 
 static ast_expr_t parser_struct_new_expr(module_t *m);
 
@@ -37,6 +40,12 @@ static ast_expr_t parser_match_expr(module_t *m);
 static ast_tuple_destr_t *parser_var_tuple_destr(module_t *m);
 
 static ast_stmt_t *parser_defer_stmt(module_t *m);
+
+static ast_expr_t parser_expr_with_precedence(module_t *m);
+
+static ast_expr_t parser_precedence_expr(module_t *m, parser_precedence precedence, token_type_t exclude);
+
+static ast_stmt_t *parser_asm_stmt(module_t *m);
 
 static int64_t parser_test_unique = 0;
 
@@ -757,6 +766,15 @@ static type_t parser_single_type(module_t *m) {
             result.ident = first->literal;
             result.ident_kind = TYPE_IDENT_GENERICS_PARAM;
             return result;
+        }
+
+        // the vector types of .x files, such as f32x4
+        type_kind vector = m->is_x && !parser_is(m, TOKEN_DOT) ? vector_kind_of(first->literal) : 0;
+        if (vector) {
+            type_t t = type_kind_new(vector);
+            t.line = result.line;
+            t.column = result.column;
+            return t;
         }
 
         // --------------------------------------------def or alias----------------------------------------------------------
@@ -3178,12 +3196,458 @@ static ast_stmt_t *parser_test_stmt(module_t *m) {
 }
 
 /**
+ * R0..R31, S0..S31, F0..F31, V0..V31, SP and FP are the generic registers of an asm body
+ */
+static bool parser_asm_is_reg_name(char *name) {
+    if (str_equal(name, "SP") || str_equal(name, "FP")) {
+        return true;
+    }
+
+    if (name[0] != 'R' && name[0] != 'S' && name[0] != 'F' && name[0] != 'V') {
+        return false;
+    }
+
+    size_t len = strlen(name);
+    if (len < 2 || len > 3 || (len == 3 && name[1] == '0')) {
+        return false;
+    }
+
+    for (int i = 1; i < len; ++i) {
+        if (name[i] < '0' || name[i] > '9') {
+            return false;
+        }
+    }
+
+    return atoi(name + 1) < 32;
+}
+
+static bool parser_asm_is_upper(char *name) {
+    for (char *c = name; *c; ++c) {
+        if ((*c < 'A' || *c > 'Z') && (*c < '0' || *c > '9')) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// rewrites the generic register names in an asm operand into register expressions
+static void parser_asm_regs(ast_expr_t *expr) {
+    switch (expr->assert_type) {
+        case AST_EXPR_IDENT: {
+            ast_ident *ident = expr->value;
+            if (parser_asm_is_reg_name(ident->literal)) {
+                ast_asm_reg_t *reg = NEW(ast_asm_reg_t);
+                reg->name = ident->literal;
+                expr->assert_type = AST_EXPR_ASM_REG;
+                expr->value = reg;
+            }
+            return;
+        }
+        case AST_EXPR_BINARY: {
+            ast_binary_expr_t *binary = expr->value;
+            parser_asm_regs(&binary->left);
+            parser_asm_regs(&binary->right);
+            return;
+        }
+        case AST_EXPR_UNARY: {
+            ast_unary_expr_t *unary = expr->value;
+            parser_asm_regs(&unary->operand);
+            return;
+        }
+        case AST_CALL: {
+            ast_call_t *call = expr->value;
+            for (int i = 0; i < call->args->length; ++i) {
+                parser_asm_regs(ct_list_value(call->args, i));
+            }
+            return;
+        }
+        default:
+            return;
+    }
+}
+
+static bool parser_asm_is_end(module_t *m) {
+    return parser_is(m, TOKEN_STMT_EOF) || parser_is(m, TOKEN_EOF) || parser_is(m, TOKEN_RIGHT_CURLY);
+}
+
+/**
+ * [base + index * scale + disp], the terms are sorted out by the analyzer
+ */
+static ast_expr_t *parser_asm_mem(module_t *m) {
+    ast_expr_t *result = expr_new_ptr(m);
+    parser_must(m, TOKEN_LEFT_SQUARE);
+
+    ast_asm_mem_t *mem = NEW(ast_asm_mem_t);
+    mem->terms = slice_new();
+    mem->scale = 1;
+    mem->base = expr_new_ptr(m);
+    *mem->base = parser_precedence_expr(m, PRECEDENCE_FACTOR, 0);
+    parser_asm_regs(mem->base);
+
+    while (parser_is(m, TOKEN_PLUS) || parser_is(m, TOKEN_MINUS)) {
+        bool minus = parser_is(m, TOKEN_MINUS);
+        parser_advance(m);
+
+        ast_expr_t *term = expr_new_ptr(m);
+        *term = parser_precedence_expr(m, PRECEDENCE_FACTOR, 0);
+        parser_asm_regs(term);
+
+        if (minus) {
+            ast_unary_expr_t *neg = NEW(ast_unary_expr_t);
+            neg->op = AST_OP_NEG;
+            neg->operand = *term;
+
+            ast_expr_t *wrap = NEW(ast_expr_t);
+            *wrap = *term;
+            wrap->assert_type = AST_EXPR_UNARY;
+            wrap->value = neg;
+            term = wrap;
+        }
+        slice_push(mem->terms, term);
+    }
+    parser_must(m, TOKEN_RIGHT_SQUARE);
+
+    result->assert_type = AST_EXPR_ASM_MEM;
+    result->value = mem;
+    return result;
+}
+
+/**
+ * one operand of an asm instruction, a single operand when single is set, else a constant expression
+ * is allowed as well
+ */
+static ast_expr_t *parser_asm_operand(module_t *m, bool single) {
+    if (parser_is(m, TOKEN_LEFT_SQUARE)) {
+        return parser_asm_mem(m);
+    }
+
+    ast_expr_t *expr = expr_new_ptr(m);
+    if (single) {
+        *expr = parser_precedence_expr(m, PRECEDENCE_TYPE_CAST, 0);
+    } else {
+        *expr = parser_expr_with_precedence(m);
+    }
+    parser_asm_regs(expr);
+    return expr;
+}
+
+/**
+ * OP operands..., dsts holds the destinations already parsed before '='
+ */
+static ast_stmt_t *parser_asm_inst(module_t *m, ast_stmt_t *stmt, slice_t *dsts) {
+    token_t *name = parser_must(m, TOKEN_IDENT);
+    asm_inst_t *inst = asm_inst_find(name->literal);
+    assert(inst);
+
+    ast_asm_inst_t *value = NEW(ast_asm_inst_t);
+    value->inst = inst;
+    value->line = name->line;
+    value->column = name->column;
+    value->dsts = dsts;
+    value->srcs = slice_new();
+
+    if (!parser_asm_is_end(m)) {
+        do {
+            slice_push(value->srcs, parser_asm_operand(m, false));
+        } while (parser_consume(m, TOKEN_COMMA));
+    }
+    PARSER_ASSERTF(parser_asm_is_end(m), "expected end of instruction, found '%s'", parser_peek(m)->literal);
+
+    int src_count = 1;
+    int dst_count = 1;
+    switch (inst->kind) {
+        case ASM_BINARY:
+        case ASM_SET:
+            src_count = 2;
+            break;
+        case ASM_BRANCH:
+            src_count = 3;
+            dst_count = 0;
+            break;
+        case ASM_JMP:
+            dst_count = 0;
+            break;
+        case ASM_CALL:
+            dst_count = dsts->count > 0 ? 1 : 0;
+            break;
+        case ASM_RET:
+            src_count = value->srcs->count > 0 ? 1 : 0;
+            dst_count = 0;
+            break;
+        case ASM_NOP:
+            src_count = 0;
+            dst_count = 0;
+            break;
+        default:
+            break;
+    }
+
+    if (value->srcs->count != src_count) {
+        dump_errorf(m, CT_STAGE_PARSER, name->line, name->column, "instruction '%s' expects %d operands",
+                    inst->name, src_count);
+    }
+    if (dsts->count != dst_count) {
+        dump_errorf(m, CT_STAGE_PARSER, name->line, name->column, "instruction '%s' expects %d destinations",
+                    inst->name, dst_count);
+    }
+
+    if (inst->kind == ASM_CALL) {
+        ast_expr_t *call = value->srcs->take[0];
+        if (call->assert_type != AST_CALL) {
+            dump_errorf(m, CT_STAGE_PARSER, call->line, call->column, "CALL expects a fn call");
+        }
+    }
+
+    stmt->assert_type = AST_STMT_ASM;
+    stmt->value = value;
+    return stmt;
+}
+
+static bool parser_asm_is_macro_call(module_t *m) {
+    return parser_is(m, TOKEN_MACRO_IDENT) ||
+           (parser_is(m, TOKEN_IDENT) && parser_next_is(m, 1, TOKEN_DOT) && parser_next_is(m, 2, TOKEN_MACRO_IDENT));
+}
+
+/**
+ * @macro(...) or dsts = @macro(...) in an asm body. A code macro expands into asm statements, an
+ * encoding macro becomes an instruction, see macro_expand
+ */
+static ast_stmt_t *parser_asm_macro_stmt(module_t *m, ast_stmt_t *stmt, slice_t *dsts) {
+    int call_count = m->macro_calls->count;
+    ast_expr_t expr = parser_expr_with_precedence(m);
+    ast_expr_fake_stmt_t *value = NEW(ast_expr_fake_stmt_t);
+    value->expr = expr;
+    stmt->assert_type = AST_STMT_EXPR_FAKE;
+    stmt->value = value;
+
+    // a call that forms the whole line, see parser_macro_mark_stmt
+    ast_macro_call_t *call = NULL;
+    if (m->macro_calls->count == call_count + 1 && expr.assert_type == AST_EXPR_BLOCK) {
+        call = m->macro_calls->take[call_count];
+        if (call->block != expr.value) {
+            call = NULL;
+        }
+    }
+    PARSER_ASSERTF(call, "expected end of instruction, found '%s'", parser_peek(m)->literal);
+
+    call->stmt = stmt;
+    call->in_asm = true;
+    call->dsts = dsts;
+    return stmt;
+}
+
+/**
+ * One line of an asm body:
+ *   name:
+ *   stack [T;N] name
+ *   @macro(...)
+ *   OP operands...
+ *   dst, ... = OP operands...
+ *   dst = operand
+ * where dst is `T name`, `T name:REG`, a variable, a register or memory
+ */
+static ast_stmt_t *parser_asm_stmt(module_t *m) {
+    ast_stmt_t *stmt = stmt_new(m);
+
+    if (parser_is(m, TOKEN_IDENT) && parser_next_is(m, 1, TOKEN_COLON)) {
+        token_t *token = parser_advance(m);
+        parser_must(m, TOKEN_COLON);
+
+        ast_asm_label_t *label = NEW(ast_asm_label_t);
+        label->ident = token->literal;
+        label->mark = token->mark;
+        stmt->line = token->line;
+        stmt->column = token->column;
+        stmt->assert_type = AST_STMT_ASM_LABEL;
+        stmt->value = label;
+        return stmt;
+    }
+
+    if (parser_ident_is(m, "stack") && parser_next_is(m, 1, TOKEN_LEFT_SQUARE)) {
+        parser_advance(m);
+        stmt->assert_type = AST_STMT_ASM_STACK;
+        stmt->value = parser_var_decl(m);
+        return stmt;
+    }
+
+    if (parser_asm_is_macro_call(m)) {
+        return parser_asm_macro_stmt(m, stmt, NULL);
+    }
+
+    slice_t *dsts = slice_new();
+
+    // an instruction without destination, JMP loop is not a declaration of loop
+    if (parser_is(m, TOKEN_IDENT) && asm_inst_find(parser_peek(m)->literal) &&
+        !parser_next_is(m, 1, TOKEN_EQUAL) && !parser_next_is(m, 1, TOKEN_COMMA)) {
+        return parser_asm_inst(m, stmt, dsts);
+    }
+
+    if (is_type_begin_stmt(m)) {
+        type_t type = parser_type(m);
+        token_t *name = parser_must(m, TOKEN_IDENT);
+
+        ast_var_decl_t *decl = NEW(ast_var_decl_t);
+        decl->type = type;
+        parser_var_decl_ident(decl, name);
+        if (parser_consume(m, TOKEN_COLON)) {
+            decl->asm_reg = parser_asm_operand(m, true);
+        }
+
+        ast_asm_dst_t *dst = NEW(ast_asm_dst_t);
+        dst->decl = decl;
+        dst->expr = parser_ident_ref(name);
+        slice_push(dsts, dst);
+    } else {
+        do {
+            ast_asm_dst_t *dst = NEW(ast_asm_dst_t);
+            dst->expr = parser_asm_operand(m, true);
+            slice_push(dsts, dst);
+        } while (parser_consume(m, TOKEN_COMMA));
+    }
+    parser_must(m, TOKEN_EQUAL);
+
+    if (parser_is(m, TOKEN_IDENT) && asm_inst_find(parser_peek(m)->literal)) {
+        return parser_asm_inst(m, stmt, dsts);
+    }
+
+    if (parser_asm_is_macro_call(m)) {
+        return parser_asm_macro_stmt(m, stmt, dsts);
+    }
+
+    // dst = operand is MOV
+    ast_expr_t *src = parser_asm_operand(m, true);
+    if (!parser_asm_is_end(m)) {
+        if (src->assert_type == AST_EXPR_IDENT && parser_asm_is_upper(((ast_ident *) src->value)->literal)) {
+            dump_errorf(m, CT_STAGE_PARSER, src->line, src->column, "unknown instruction '%s'",
+                        ((ast_ident *) src->value)->literal);
+        }
+        PARSER_ASSERTF(false, "expected end of instruction, found '%s'", parser_peek(m)->literal);
+    }
+
+    ast_asm_inst_t *value = NEW(ast_asm_inst_t);
+    value->inst = asm_inst_find("MOV");
+    value->line = src->line;
+    value->column = src->column;
+    value->dsts = dsts;
+    value->srcs = slice_new();
+    slice_push(value->srcs, src);
+    PARSER_ASSERTF(dsts->count == 1, "instruction 'MOV' expects 1 destinations");
+
+    stmt->assert_type = AST_STMT_ASM;
+    stmt->value = value;
+    return stmt;
+}
+
+static slice_t *parser_asm_body(module_t *m) {
+    slice_t *stmt_list = slice_new();
+
+    parser_must(m, TOKEN_LEFT_CURLY);
+    while (!parser_is(m, TOKEN_RIGHT_CURLY)) {
+        if (parser_consume(m, TOKEN_STMT_EOF)) {
+            continue;
+        }
+
+        ast_stmt_t *stmt = parser_asm_stmt(m);
+
+        // a label is followed by the next line without a statement end
+        if (stmt->assert_type != AST_STMT_ASM_LABEL) {
+            parser_must_stmt_end(m);
+        }
+
+        slice_push(stmt_list, stmt);
+        parser_macro_mark_stmt(m, stmt_list, stmt);
+    }
+    parser_must(m, TOKEN_RIGHT_CURLY);
+
+    return stmt_list;
+}
+
+/**
+ * asm name(params): type { ... }, only in .x files
+ */
+static ast_stmt_t *parser_asm_fndef_stmt(module_t *m, ast_fndef_t *fndef) {
+    PARSER_ASSERTF(m->is_x, "asm is only allowed in .x files");
+
+    ast_stmt_t *result = stmt_new(m);
+    result->assert_type = AST_FNDEF;
+    result->value = fndef;
+
+    parser_must(m, TOKEN_ASM);
+    fndef->is_asm = true;
+
+    token_t *token_ident = parser_must(m, TOKEN_IDENT);
+    fndef->symbol_name = token_ident->literal;
+    fndef->fn_name = token_ident->literal;
+    fndef->fn_name_with_pkg = ident_with_prefix(m->ident, token_ident->literal);
+
+    parser_params(m, fndef);
+
+    if (parser_consume(m, TOKEN_COLON)) {
+        fndef->return_type = parser_type(m);
+    } else {
+        fndef->return_type = type_kind_new(TYPE_VOID);
+        fndef->return_type.line = parser_peek(m)->line;
+        fndef->return_type.column = parser_peek(m)->column;
+    }
+
+    fndef->body = parser_asm_body(m);
+    return result;
+}
+
+/**
+ * #target linux, darwin_arm64, !windows: the alternatives are joined by or, true when the build
+ * target matches one. *arch is the arch that every alternative names, 0 when they do not.
+ */
+static bool parser_target(module_t *m, uint8_t *arch) {
+    bool match = false;
+    bool lockable = true;
+    uint8_t lock = 0;
+
+    do {
+        bool negate = parser_consume(m, TOKEN_NOT);
+        token_t *name = parser_peek(m);
+
+        uint8_t os = 0;
+        uint8_t target_arch = 0;
+        bool known = false;
+        if (name->type == TOKEN_IDENT) {
+            char *underscore = strchr(name->literal, '_');
+            if (underscore) {
+                os = os_to_uint8(strndup(name->literal, underscore - name->literal));
+                target_arch = arch_to_uint8(underscore + 1);
+                known = os && target_arch;
+            } else {
+                os = os_to_uint8(name->literal);
+                target_arch = arch_to_uint8(name->literal);
+                known = os || target_arch;
+            }
+        }
+        PARSER_ASSERTF(known, "unknown target '%s'", name->literal);
+        parser_advance(m);
+
+        bool hit = (!os || os == BUILD_OS) && (!target_arch || target_arch == BUILD_ARCH);
+        match = match || (negate ? !hit : hit);
+
+        if (negate || !target_arch || (lock && lock != target_arch)) {
+            lockable = false;
+        }
+        lock = target_arch;
+    } while (parser_consume(m, TOKEN_COMMA));
+
+    *arch = lockable ? lock : 0;
+    return match;
+}
+
+/**
  * 只能是在 module 中声明
  * @param m
  * @return
  */
 static ast_stmt_t *parser_label(module_t *m) {
     ast_fndef_t *fndef = ast_fndef_new(m, parser_peek(m)->line, parser_peek(m)->column);
+    bool has_target = false;
+    bool keep = true;
+    uint8_t target_arch = 0;
 
     do {
         token_t *token = parser_must(m, TOKEN_LABEL);
@@ -3200,12 +3664,27 @@ static ast_stmt_t *parser_label(module_t *m) {
             fndef->pending_where_params = parser_parse_where_constraints(m);
         } else if (str_equal(token->literal, MACRO_RUNTIME_USE)) {
             parser_must(m, TOKEN_IDENT);
+        } else if (str_equal(token->literal, MACRO_TARGET)) {
+            // stacked #target lines are joined by and
+            has_target = true;
+            uint8_t arch = 0;
+            keep = parser_target(m, &arch) && keep;
+            if (arch) {
+                target_arch = arch;
+            }
+        } else if (str_equal(token->literal, MACRO_NAKED)) {
+            fndef->is_naked = true;
         } else {
             // 不认识的 label 不做处理, 直接跳过
             // PARSER_ASSERTF(false, "unknown fn label '%s'", token->literal);
             // advance ident or literal string
             parser_consume(m, TOKEN_IDENT); // Optional
             parser_consume(m, TOKEN_LITERAL_STRING); // Optional
+        }
+
+        // labels on lines of their own apply to the same declaration
+        if (parser_is(m, TOKEN_STMT_EOF) && parser_next_is(m, 1, TOKEN_LABEL)) {
+            parser_advance(m);
         }
     } while (parser_is(m, TOKEN_LABEL));
 
@@ -3221,14 +3700,44 @@ static ast_stmt_t *parser_label(module_t *m) {
         PARSER_ASSERTF(parser_is(m, TOKEN_FN), "#where can only be applied to fn");
     }
 
+    if (has_target) {
+        PARSER_ASSERTF(parser_is(m, TOKEN_ASM) || parser_is(m, TOKEN_MACRO) || parser_is(m, TOKEN_FN) ||
+                       parser_is(m, TOKEN_TYPE) || parser_is(m, TOKEN_CONST),
+                       "#target can only be applied to asm, macro, fn, type or const");
+    }
+
+    if (fndef->is_naked) {
+        PARSER_ASSERTF(parser_is(m, TOKEN_ASM), "#naked can only be applied to asm");
+    }
+
+    // a declaration for another target is parsed and dropped, together with the macro calls in it
+    int call_count = m->macro_calls->count;
+    ast_stmt_t *stmt = NULL;
     if (parser_is(m, TOKEN_TYPE)) {
         PARSER_ASSERTF(!fndef->pending_where_params, "#where can only be applied to fn");
-        return parser_typedef_stmt(m, fndef->is_pub);
+        stmt = parser_typedef_stmt(m, fndef->is_pub);
     } else if (parser_is(m, TOKEN_FN)) {
-        return parser_fndef_stmt(m, fndef);
+        stmt = parser_fndef_stmt(m, fndef);
+    } else if (parser_is(m, TOKEN_ASM)) {
+        fndef->target_arch = target_arch;
+        stmt = parser_asm_fndef_stmt(m, fndef);
+    } else if (parser_is(m, TOKEN_CONST)) {
+        stmt = parser_constdef_stmt(m, fndef->is_pub);
+    } else if (parser_is(m, TOKEN_MACRO)) {
+        ast_macrodef_t *def = parser_macro_def(m, fndef->is_pub);
+        def->target_arch = target_arch;
+        if (keep) {
+            parser_macro_register(m, def);
+        }
     } else {
         PARSER_ASSERTF(false, "the label can only be applied to type alias or fn.");
     }
+
+    if (!keep) {
+        m->macro_calls->count = call_count;
+        return NULL;
+    }
+    return stmt;
 }
 
 static ast_stmt_t *parser_let_stmt(module_t *m) {
@@ -3379,6 +3888,21 @@ static ast_stmt_t *parser_local_stmt(module_t *m) {
     PARSER_ASSERTF(false, "statement cannot start with '%s'", parser_peek(m)->literal);
 }
 
+/**
+ * const fn name(params): type { ... } runs at compile time only, macro code calls it
+ */
+static void parser_const_fn(module_t *m) {
+    parser_must(m, TOKEN_CONST);
+    ast_fndef_t *fndef = ast_fndef_new(m, parser_peek(m)->line, parser_peek(m)->column);
+
+    m->parser_in_macro = true;
+    parser_fndef_stmt(m, fndef);
+    m->parser_in_macro = false;
+
+    PARSER_ASSERTF(!table_exist(m->const_fn_table, fndef->fn_name), "const fn '%s' redeclared", fndef->fn_name);
+    table_set(m->const_fn_table, fndef->fn_name, fndef);
+}
+
 static ast_stmt_t *parser_global_stmt(module_t *m) {
     // mod may only lead the file (already handled at the parser entry), reaching here means an illegal position
     if (parser_is_mod_decl(m)) {
@@ -3390,6 +3914,9 @@ static ast_stmt_t *parser_global_stmt(module_t *m) {
     // module parser 只包含着几种简单语句
     if (parser_is(m, TOKEN_VAR)) {
         return parser_var_begin_stmt(m, is_pub);
+    } else if (parser_is(m, TOKEN_CONST) && parser_next_is(m, 1, TOKEN_FN)) {
+        parser_const_fn(m);
+        return NULL;
     } else if (parser_is(m, TOKEN_CONST)) {
         return parser_constdef_stmt(m, is_pub);
     } else if (parser_is(m, TOKEN_ERRDEF)) {
@@ -3403,6 +3930,10 @@ static ast_stmt_t *parser_global_stmt(module_t *m) {
         ast_fndef_t *fndef = ast_fndef_new(m, parser_peek(m)->line, parser_peek(m)->column);
         fndef->is_pub = is_pub;
         return parser_fndef_stmt(m, fndef);
+    } else if (parser_is(m, TOKEN_ASM)) {
+        ast_fndef_t *fndef = ast_fndef_new(m, parser_peek(m)->line, parser_peek(m)->column);
+        fndef->is_pub = is_pub;
+        return parser_asm_fndef_stmt(m, fndef);
     } else if (!is_pub && parser_is(m, TOKEN_TEST)) {
         return parser_test_stmt(m);
     } else if (!is_pub && parser_is(m, TOKEN_IMPORT)) {
@@ -3410,7 +3941,7 @@ static ast_stmt_t *parser_global_stmt(module_t *m) {
     } else if (parser_is(m, TOKEN_TYPE)) {
         return parser_typedef_stmt(m, is_pub);
     } else if (parser_is(m, TOKEN_MACRO)) {
-        parser_macro_def(m, is_pub);
+        parser_macro_register(m, parser_macro_def(m, is_pub));
         return NULL;
     }
 
@@ -3675,6 +4206,20 @@ static ast_expr_t parser_macro_sizeof(module_t *m) {
     return result;
 }
 
+// @offsetof(T, field), the byte offset of a field in struct T
+static ast_expr_t parser_macro_offsetof(module_t *m) {
+    ast_expr_t result = expr_new(m);
+    parser_must(m, TOKEN_LEFT_PAREN);
+    ast_macro_offsetof_expr_t *offsetof_expr = NEW(ast_macro_offsetof_expr_t);
+    offsetof_expr->target_type = parser_single_type(m);
+    parser_must(m, TOKEN_COMMA);
+    offsetof_expr->field = parser_must(m, TOKEN_IDENT)->literal;
+    parser_must(m, TOKEN_RIGHT_PAREN);
+    result.assert_type = AST_MACRO_EXPR_OFFSETOF;
+    result.value = offsetof_expr;
+    return result;
+}
+
 static ast_expr_t parser_macro_reflect_hash(module_t *m) {
     ast_expr_t result = expr_new(m);
     parser_must(m, TOKEN_LEFT_PAREN);
@@ -3932,6 +4477,10 @@ static ast_expr_t parser_macro_call(module_t *m) {
         return parser_macro_sizeof(m);
     }
 
+    if (str_equal(token->literal, MACRO_OFFSETOF)) {
+        return parser_macro_offsetof(m);
+    }
+
     if (str_equal(token->literal, MACRO_REFLECT_HASH)) {
         return parser_macro_reflect_hash(m);
     }
@@ -4096,13 +4645,43 @@ static ast_expr_t parser_quote_expr(module_t *m) {
  * (a:expr, xs:expr, ...) -> quote { ... }
  * () -> { ... }
  */
+/**
+ * [inout|early_out] name:constraint, where the constraint is a word such as reg, or a fixed register such
+ * as amd64.RAX
+ */
+static ast_macro_param_t *parser_macro_param(module_t *m) {
+    ast_macro_param_t *param = NEW(ast_macro_param_t);
+    if (parser_ident_is(m, "inout") && parser_next_is(m, 1, TOKEN_IDENT)) {
+        parser_advance(m);
+        param->is_inout = true;
+    } else if (parser_ident_is(m, "early_out") && parser_next_is(m, 1, TOKEN_IDENT)) {
+        parser_advance(m);
+        param->is_early_out = true;
+    }
+
+    param->ident = parser_must(m, TOKEN_IDENT)->literal;
+    parser_must(m, TOKEN_COLON);
+    param->constraint = parser_must(m, TOKEN_IDENT)->literal;
+    if (parser_consume(m, TOKEN_DOT)) {
+        param->constraint = str_connect_by(param->constraint, parser_must(m, TOKEN_IDENT)->literal, ".");
+    }
+    return param;
+}
+
+/**
+ * (params) -> result, an encoding macro also lists its results: (params): (outputs) -> { ... }
+ */
 static ast_macro_arm_t *parser_macro_arm(module_t *m) {
     ast_macro_arm_t *arm = NEW(ast_macro_arm_t);
     arm->params = slice_new();
+    arm->outputs = slice_new();
 
     parser_must(m, TOKEN_LEFT_PAREN);
     if (!parser_consume(m, TOKEN_RIGHT_PAREN)) {
         do {
+            // a line break before the first parameter or before the closing )
+            parser_consume(m, TOKEN_STMT_EOF);
+
             // (xs:expr, ...) collects the remaining arguments into xs
             if (parser_consume(m, TOKEN_ELLIPSIS)) {
                 PARSER_ASSERTF(arm->params->count > 0, "'...' must follow a macro parameter");
@@ -4111,17 +4690,20 @@ static ast_macro_arm_t *parser_macro_arm(module_t *m) {
                 break;
             }
 
-            ast_macro_param_t *param = NEW(ast_macro_param_t);
-            param->ident = parser_must(m, TOKEN_IDENT)->literal;
-            parser_must(m, TOKEN_COLON);
-            param->constraint = parser_must(m, TOKEN_IDENT)->literal;
-            slice_push(arm->params, param);
+            slice_push(arm->params, parser_macro_param(m));
+            parser_consume(m, TOKEN_STMT_EOF);
         } while (parser_consume(m, TOKEN_COMMA));
 
         parser_must(m, TOKEN_RIGHT_PAREN);
     }
 
-    PARSER_ASSERTF(!parser_is(m, TOKEN_COLON), "macro outputs are not supported yet");
+    if (parser_consume(m, TOKEN_COLON)) {
+        parser_must(m, TOKEN_LEFT_PAREN);
+        do {
+            slice_push(arm->outputs, parser_macro_param(m));
+        } while (parser_consume(m, TOKEN_COMMA));
+        parser_must(m, TOKEN_RIGHT_PAREN);
+    }
     parser_must(m, TOKEN_RIGHT_ARROW);
 
     m->parser_in_macro = true;
@@ -4129,7 +4711,18 @@ static ast_macro_arm_t *parser_macro_arm(module_t *m) {
         arm->quote = expr_new_ptr(m);
         *arm->quote = parser_quote_expr(m);
     } else {
+        // a body that makes no code with quote or syntax_t returns machine code
+        linked_node *start = m->p_cursor.current;
         arm->body = parser_body(m, false);
+
+        arm->is_encoding = true;
+        for (linked_node *node = start; node != m->p_cursor.current; node = node->succ) {
+            token_t *t = node->value;
+            if (t->type == TOKEN_QUOTE || (t->type == TOKEN_IDENT && str_equal(t->literal, "syntax_t"))) {
+                arm->is_encoding = false;
+                break;
+            }
+        }
     }
     m->parser_in_macro = false;
 
@@ -4143,13 +4736,27 @@ static ast_macro_arm_t *parser_macro_arm(module_t *m) {
  * }
  * The definition is registered in the module's macro table and leaves no statement behind.
  */
-static void parser_macro_def(module_t *m, bool is_pub) {
+static void parser_macro_register(module_t *m, ast_macrodef_t *def) {
+    // an encoding macro makes the machine code of one arch
+    if (def->is_encoding && !def->target_arch) {
+        dump_errorf(m, CT_STAGE_PARSER, def->line, def->column, "encoding macro '%s' requires #target with a single arch",
+                    def->ident);
+    }
+
+    PARSER_ASSERTF(!table_exist(m->macro_table, def->ident), "macro '%s' redeclared", def->ident);
+    table_set(m->macro_table, def->ident, def);
+}
+
+static ast_macrodef_t *parser_macro_def(module_t *m, bool is_pub) {
     parser_must(m, TOKEN_MACRO);
 
     ast_macrodef_t *def = NEW(ast_macrodef_t);
     def->is_pub = is_pub;
     def->source = m->current_source;
-    def->ident = parser_must(m, TOKEN_IDENT)->literal;
+    token_t *ident = parser_must(m, TOKEN_IDENT);
+    def->ident = ident->literal;
+    def->line = ident->line;
+    def->column = ident->column;
     def->arms = slice_new();
 
     if (parser_consume(m, TOKEN_LEFT_CURLY)) {
@@ -4161,14 +4768,34 @@ static void parser_macro_def(module_t *m, bool is_pub) {
         slice_push(def->arms, parser_macro_arm(m));
     }
 
-    PARSER_ASSERTF(!table_exist(m->macro_table, def->ident), "macro '%s' redeclared", def->ident);
-    table_set(m->macro_table, def->ident, def);
+    // the arms of a macro all make code or all make machine code
+    def->is_encoding = ((ast_macro_arm_t *) def->arms->take[0])->is_encoding;
+    for (int i = 1; i < def->arms->count; ++i) {
+        if (((ast_macro_arm_t *) def->arms->take[i])->is_encoding != def->is_encoding) {
+            dump_errorf(m, CT_STAGE_PARSER, def->line, def->column, "macro '%s' cannot mix code and encoding branches",
+                        def->ident);
+        }
+    }
+
+    return def;
 }
 
 /**
- * Parses the tokens of a macro expansion as a statement list, the list ends at TOKEN_EOF
+ * Parses the tokens of a macro expansion as a statement list, the list ends at TOKEN_EOF. A call in
+ * an asm body expands to asm statements.
  */
-slice_t *parser_macro_expansion(module_t *m, linked_t *token_list, char *macro) {
+ast_expr_t *parser_macro_asm_operand(module_t *m, linked_t *token_list) {
+    parser_cursor_t saved = m->p_cursor;
+    parser_cursor_init(m, token_list);
+
+    ast_expr_t *expr = parser_asm_operand(m, false);
+    PARSER_ASSERTF(parser_is(m, TOKEN_EOF), "expected end of operand, found '%s'", parser_peek(m)->literal);
+
+    m->p_cursor = saved;
+    return expr;
+}
+
+slice_t *parser_macro_expansion(module_t *m, linked_t *token_list, char *macro, bool in_asm) {
     parser_cursor_t saved = m->p_cursor;
     parser_cursor_init(m, token_list);
     m->parser_macro = macro;
@@ -4180,8 +4807,10 @@ slice_t *parser_macro_expansion(module_t *m, linked_t *token_list, char *macro) 
             continue;
         }
 
-        ast_stmt_t *stmt = parser_local_stmt(m);
-        parser_must_stmt_end(m);
+        ast_stmt_t *stmt = in_asm ? parser_asm_stmt(m) : parser_local_stmt(m);
+        if (stmt->assert_type != AST_STMT_ASM_LABEL) {
+            parser_must_stmt_end(m);
+        }
 
         slice_push(stmt_list, stmt);
         parser_macro_mark_stmt(m, stmt_list, stmt);

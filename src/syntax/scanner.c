@@ -717,6 +717,9 @@ static token_type_t scanner_ident(char *word, int length) {
         case 'a': {
             switch (word[1]) {
                 case 's': {
+                    if (length == 3) {
+                        return scanner_rest(word, length, 2, 1, "m", TOKEN_ASM);
+                    }
                     return scanner_rest(word, length, 2, 0, "", TOKEN_AS);
                 }
                 case 'n': {
@@ -884,6 +887,7 @@ static token_type_t scanner_ident(char *word, int length) {
                 case 'o': // void
                     return scanner_rest(word, length, 2, 2, "id", TOKEN_VOID);
             }
+            break;
         }
         case 'u': {
             switch (word[1]) {
