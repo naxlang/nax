@@ -527,9 +527,16 @@ bool allocate_free_reg(closure_t *c, allocate_t *a) {
     // TODO last_range 之前可能存在 stack pos, find optimal split post 应该找到这之前
     // 有空闲的寄存器，但是空闲时间小于当前 current 的生命周期,需要 split current
     if (free_pos[reg_id] < a->current->last_range->to) {
-        int optimal_position = interval_find_optimal_split_pos(c, a->current, free_pos[reg_id]);
+        int limit = free_pos[reg_id];
+        int optimal_position = interval_find_optimal_split_pos(c, a->current, limit);
+        // At a gap between instructions, the transfer can use the gap itself.
+        // Ending the interval at the preceding instruction can let its output
+        // overwrite the register before the transfer reads it.
+        if ((limit & 1) && optimal_position == limit - 1) {
+            optimal_position = limit;
+        }
         if (optimal_position == a->current->first_range->from) {
-            optimal_position = free_pos[reg_id]; // 使用点进行切割
+            optimal_position = limit; // 使用点进行切割
         }
 
         // 从最佳位置切割 interval 得到 child, child 并不是一定会溢出，而是可能会再次被分配到寄存器(加入到 unhandled 中)
