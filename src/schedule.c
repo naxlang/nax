@@ -10,7 +10,13 @@
  */
 static char *reg_key(reg_t *reg) {
     static char buf[24];
-    snprintf(buf, sizeof(buf), "_reg_%c%d", (reg->flag & FLAG(LIR_FLAG_ALLOC_FLOAT)) ? 'f' : 'i', reg->index);
+    int index = reg->index;
+    // ah, ch, dh and bh are encoded as 4..7, but they are the second byte of rax, rcx, rdx and rbx
+    if (strcmp(reg->name, "ah") == 0 || strcmp(reg->name, "ch") == 0 || strcmp(reg->name, "dh") == 0 ||
+        strcmp(reg->name, "bh") == 0) {
+        index -= 4;
+    }
+    snprintf(buf, sizeof(buf), "_reg_%c%d", (reg->flag & FLAG(LIR_FLAG_ALLOC_FLOAT)) ? 'f' : 'i', index);
     return buf;
 }
 

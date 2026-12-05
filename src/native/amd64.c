@@ -110,6 +110,20 @@ static void asm_mov(slice_t *operations, lir_op_t *op, amd64_asm_operand_t *dst,
         return;
     }
 
+    // the remainder of an 8 bit division is in ah, and no instruction reads ah together with a register that needs a
+    // rex prefix (r8b..r15b, spl, bpl, sil, dil), the register field 4 would mean spl. rax is dead after the
+    // remainder is read, so it goes through al
+    if (src->type == AMD64_ASM_OPERAND_TYPE_REG && dst->type == AMD64_ASM_OPERAND_TYPE_REG) {
+        reg_t *src_reg = src->value;
+        reg_t *dst_reg = dst->value;
+        if (src_reg->index == ah->index && str_equal(src_reg->name, "ah") && dst_reg->size == BYTE &&
+            dst_reg->index >= 4 && !str_equal(dst_reg->name, "ah")) {
+            slice_push(operations, AMD64_INST("mov", AMD64_REG(al), AMD64_REG(ah)));
+            slice_push(operations, AMD64_INST("mov", dst, AMD64_REG(al)));
+            return;
+        }
+    }
+
     amd64_asm_inst_t *operation = AMD64_INST("mov", dst, src);
     slice_push(operations, operation);
 }

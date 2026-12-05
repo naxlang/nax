@@ -35,6 +35,22 @@ asm load_forms(ptr<[i64;8]> nums, i64 idx): i64 {
     RET sum
 }
 
+// an index with a displacement far from the base, r13 (S1 on amd64) as the base of an indexed address, a negative
+// immediate that an add cannot hold
+asm far_forms(ptr<[i64;1024]> nums, i64 idx): i64 {
+    anyptr m:S1 = ADD nums, 8000
+    i64 a = LD [m + idx * 8 - 4800]
+    i64 b = LD [m + idx * 8 + 16]
+    i64 c = LD [m - 5000]
+    i64 d = LD [nums + idx * 8 + 5000]
+    sum = ADD a, b
+    sum = ADD sum, c
+    sum = ADD sum, d
+    sum = ADD sum, -5000
+    sum = SUB sum, -75776
+    RET sum
+}
+
 // a load takes its width from the left side, a store from the right side
 asm widths(ptr<[u8;8]> bytes, ptr<[i64;4]> out) {
     u8 b = LD [bytes]
@@ -58,6 +74,12 @@ fn main() {
     [i64;8] nums = [1, 2, 4, 8, 16, 32, 64, 128]
     println(load_forms(&nums, 4))
 
+    [i64;1024] far = [0; 1024]
+    for int i = 0; i < 1024; i += 1 {
+        far[i] = i as i64
+    }
+    println(far_forms(&far, 3))
+
     [u8;8] bytes = [0xff, 0, 0x34, 0x12, 0xfe, 0xff, 0xff, 0xff]
     [i64;4] out = [0, 0, 0, 0]
     widths(&bytes, &out)
@@ -66,6 +88,7 @@ fn main() {
 }
 --- output.txt
 253
+73187
 255 -1 4660 -2
 7 52 18
 
@@ -109,6 +132,23 @@ asm int_ops(ptr<[i64;16]> out, i64 a, i64 b, u64 ua, u64 ub) {
     RET
 }
 
+// the remainder of an 8 bit division is read from ah, into a register that needs a rex prefix on amd64 and after the
+// next division
+asm narrow_rem(ptr<[u8;2]> bytes, ptr<[i16;2]> wide, ptr<[i64;3]> out) {
+    u8 a:R1 = LD [bytes]
+    i16 c:S0 = LD [wide]
+    a = UREM a, 16
+    c = SDIV c, 3
+    u8 d = ADD a, 255
+    i64 x = UEXT a
+    [out] = ST x
+    x = SEXT c
+    [out + 8] = ST x
+    x = UEXT d
+    [out + 16] = ST x
+    RET
+}
+
 fn main() {
     [i64;16] out = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     i64 minus_one = -1
@@ -116,11 +156,18 @@ fn main() {
     println(out[0], out[1], out[2], out[3], out[4], out[5])
     println(out[6], out[7], out[8], out[9], out[10], out[11], out[12])
     println(out[13], out[14], out[15])
+
+    [u8;2] bytes = [200, 0]
+    [i16;2] wide = [-1000, 0]
+    [i64;3] rem = [0, 0, 0]
+    narrow_rem(&bytes, &wide, &rem)
+    println(rem[0], rem[1], rem[2])
 }
 --- output.txt
 -4 -10 -21 -2 -1 7
 249 -5 -6 6 -28 -4 5
 2635249153387078802 1 15
+8 -333 7
 
 === test_asm_conversion
 --- main.x

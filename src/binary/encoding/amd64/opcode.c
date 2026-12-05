@@ -1996,8 +1996,9 @@ amd64_binary_format_t *opcode_fill(amd64_opcode_inst_t *inst, amd64_asm_inst_t a
                         set_disp(format, sib_reg->base, temp, 4);
                     }
 
-                    // r13/rbp Special case treatment
-                    if (sib_reg->base->index == 13 || sib_reg->base->index == 5) {
+                    // r13/rbp Special case treatment, mod 00 with base 101 means disp32 without a base, so only a zero
+                    // displacement is written as disp8, any other one keeps the disp8 or disp32 chosen above
+                    if (sib_reg->disp == 0 && (sib_reg->base->index == 13 || sib_reg->base->index == 5)) {
                         format->modrm->mod = MODRM_MOD_INDIRECT_REGISTER_BYTE_DISP;
                         uint8_t temp[1] = {0};
                         set_disp(format, sib_reg->base, temp, 1);
