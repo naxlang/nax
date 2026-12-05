@@ -349,7 +349,7 @@ typedef struct basic_block_t {
     slice_t *succs;
     slice_t *forward_succs; // 当前块正向的 succ 列表
     struct basic_block_t *backward_succ; // loop end
-    uint8_t incoming_forward_count; // 正向进入到该节点的节点数量
+    int incoming_forward_count; // number of forward predecessors
     slice_t *loop_ends; // 仅 loop header 有这个值
 
     slice_t *use;
