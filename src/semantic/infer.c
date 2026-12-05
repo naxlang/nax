@@ -2236,9 +2236,33 @@ static type_t infer_struct_new(module_t *m, ast_expr_t *expr) {
  * @param expr
  * @return
  */
+// (*p)[i] and (*p).x are p[i] and p.x: the element or the field is addressed through the pointer, the dereference
+// would copy the array or the struct and an assignment would write to the copy
+static void infer_strip_deref(ast_expr_t *left) {
+    if (left->assert_type != AST_EXPR_UNARY) {
+        return;
+    }
+
+    ast_unary_expr_t *unary = left->value;
+    if (unary->op != AST_OP_IA) {
+        return;
+    }
+
+    type_t pointer = unary->operand.type;
+    if (pointer.kind != TYPE_PTR && pointer.kind != TYPE_REF) {
+        return;
+    }
+
+    type_kind value_kind = pointer.ptr->value_type.kind;
+    if (value_kind == TYPE_STRUCT || value_kind == TYPE_ARR) {
+        *left = unary->operand;
+    }
+}
+
 static type_t infer_access_expr(module_t *m, ast_expr_t *expr) {
     ast_access_t *access = expr->value;
     type_t left_type = infer_right_expr(m, &access->left, type_kind_new(TYPE_UNKNOWN));
+    infer_strip_deref(&access->left);
 
     if (left_type.kind == TYPE_REF || left_type.kind == TYPE_PTR) {
         if (left_type.ptr->value_type.kind == TYPE_ARR) {
@@ -2392,6 +2416,7 @@ static type_t infer_select_expr(module_t *m, ast_expr_t *expr) {
     }
 
     infer_right_expr(m, &select->left, type_kind_new(TYPE_UNKNOWN));
+    infer_strip_deref(&select->left);
 
     // infer 自动解引用
     // 不能直接改写 select->instance!
