@@ -180,8 +180,7 @@ static void amd64_mark_xmm_callee_saved(reg_t *canonical, reg_t *scalar32, reg_t
 
 /**
  * The register of a generic asm register: R0..R3 are r8..r11, R4 and R5 are rsi and rdi, S0..S3 are
- * r12..r15 and F0..F11 or V0..V11 are xmm0..xmm11, the ymm or zmm view for a wider vector. x86-64-v4
- * adds V12..V27 as zmm16..zmm31 for vectors. NULL outside this table.
+ * r12..r15 and F0..F11 or V0..V11 are xmm0..xmm11, the ymm or zmm view for a wider vector. NULL outside this table.
  */
 reg_t *amd64_reg_asm(char *name, type_kind kind) {
     if (str_equal(name, "SP")) {
@@ -200,8 +199,6 @@ reg_t *amd64_reg_asm(char *name, type_kind kind) {
         index = 12 + n;
     } else if ((name[0] == 'F' || name[0] == 'V') && n < 12) {
         index = n;
-    } else if (name[0] == 'V' && n < 28 && BUILD_CPU == 4 && is_vector(kind)) {
-        index = n + 4;
     }
 
     if (index < 0) {

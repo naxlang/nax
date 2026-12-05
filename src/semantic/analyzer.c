@@ -1333,13 +1333,16 @@ static void analyzer_asm_stmt(module_t *m, ast_fndef_t *fndef, ast_stmt_t *stmt,
         ast_asm_dst_t *dst = inst->dsts->take[i];
         SET_LINE_COLUMN(dst->expr);
 
+        // `T REG =`, an arch register is still a select expression here
+        if (dst->is_reg_decl) {
+            analyzer_asm_operand(m, fndef, dst->expr);
+            ANALYZER_ASSERTF(dst->expr->assert_type == AST_EXPR_ASM_REG, "only a register can be declared");
+            analyzer_type(m, &dst->reg_type);
+            continue;
+        }
+
         if (dst->decl) {
             ANALYZER_ASSERTF(!fndef->is_naked, "#naked asm cannot use variable '%s'", dst->decl->ident);
-            if (dst->decl->asm_reg) {
-                analyzer_asm_operand(m, fndef, dst->decl->asm_reg);
-                ANALYZER_ASSERTF(dst->decl->asm_reg->assert_type == AST_EXPR_ASM_REG, "'%s' must be bound to a register",
-                                 dst->decl->ident);
-            }
             analyzer_var_decl(m, dst->decl, true);
             ((ast_ident *) dst->expr->value)->literal = dst->decl->ident;
             continue;

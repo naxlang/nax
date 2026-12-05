@@ -437,12 +437,13 @@ typedef struct {
     // 变量引用问题。
     char *heap_ident;
     uint32_t mark; // the macro expansion the name was written in, 0 outside macros, see local_ident_t
-    ast_expr_t *asm_reg; // the register an asm variable is bound to by `T name:REG`, NULL otherwise
 } ast_var_decl_t;
 
 typedef struct {
     ast_expr_t *expr; // where the result goes: a variable, a register or memory
     ast_var_decl_t *decl; // set when the line declares the variable, `T name =` or `name =` the first time
+    bool is_reg_decl; // `T REG =`, the line gives the register a type, expr is the register
+    type_t reg_type; // the type of the register when is_reg_decl is set
 } ast_asm_dst_t;
 
 typedef struct {
@@ -891,6 +892,8 @@ struct ast_fndef_t {
     bool is_x; // the fn belongs to an .x module (x mode)
     bool is_asm; // declared with asm, the body is asm statements
     bool is_naked; // #naked asm: no prologue, no epilogue and no abi moves
+    table_t *asm_reg_types; // asm: register name -> type_t*, the registers `T REG =` gave a type
+    table_t *asm_reg_mentions; // asm: register name -> name, the registers the body named so far
     uint8_t target_arch; // the arch every #target alternative names, 0 when not locked to one
 
     bool is_errable;

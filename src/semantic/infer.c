@@ -4656,11 +4656,28 @@ static type_t infer_asm_hw_type(reg_t *hw) {
     }
 }
 
+// the key of a register in the tables of a fn: R0 or amd64.RAX
+static char *infer_asm_reg_key(ast_asm_reg_t *reg) {
+    return reg->arch ? dsprintf("%s.%s", reg->arch, reg->name) : reg->name;
+}
+
 /**
- * An arch register holds the type of its width, a generic register has no type of its own
+ * A register that `T REG =` gave a type has that type. Otherwise an arch register holds the type of its width and a
+ * generic register has no type of its own
  */
 static type_t infer_asm_reg_type(module_t *m, ast_expr_t *expr) {
     ast_asm_reg_t *reg = expr->value;
+
+    ast_fndef_t *fn = m->current_fn;
+    if (fn && fn->asm_reg_types) {
+        char *key = infer_asm_reg_key(reg);
+        type_t *declared = table_get(fn->asm_reg_types, key);
+        if (declared) {
+            return *declared;
+        }
+        table_set(fn->asm_reg_mentions, key, key);
+    }
+
     if (!reg->arch) {
         return asm_unknown_type();
     }
@@ -4699,6 +4716,27 @@ static type_t infer_asm_known_type(module_t *m, ast_expr_t *expr) {
     }
 }
 
+/**
+ * A generic register is of one kind: R and S hold integers, F floats and V vectors. The type picks the register of
+ * the arch, so a type of another kind would name a register of that kind instead
+ */
+static void infer_asm_reg_kind(module_t *m, ast_expr_t *expr) {
+    ast_asm_reg_t *reg = expr->value;
+    type_kind kind = expr->type.kind;
+    if (reg->arch || kind == TYPE_UNKNOWN) {
+        return;
+    }
+
+    bool special = str_equal(reg->name, "SP") || str_equal(reg->name, "FP");
+    bool fits = !is_float(kind) && !is_vector(kind);
+    if (!special && reg->name[0] == 'F') {
+        fits = is_float(kind);
+    } else if (!special && reg->name[0] == 'V') {
+        fits = is_vector(kind);
+    }
+    INFER_ASSERTF(fits, "%s does not fit register '%s'", type_format(expr->type), reg->name);
+}
+
 static void infer_asm_operand(module_t *m, ast_expr_t *expr, type_t t) {
     SET_LINE_COLUMN(expr);
 
@@ -4706,6 +4744,7 @@ static void infer_asm_operand(module_t *m, ast_expr_t *expr, type_t t) {
         case AST_EXPR_ASM_REG: {
             type_t reg_type = infer_asm_reg_type(m, expr);
             expr->type = reg_type.kind == TYPE_UNKNOWN ? t : reg_type;
+            infer_asm_reg_kind(m, expr);
             return;
         }
         case AST_EXPR_ASM_MEM: {
@@ -5161,9 +5200,39 @@ static void infer_asm_macro(module_t *m, ast_asm_inst_t *inst) {
     }
 }
 
+/**
+ * `T REG =` gives a register its type for the rest of the body, once and before any other line names the register
+ */
+static void infer_asm_reg_decls(module_t *m, ast_fndef_t *fn, ast_asm_inst_t *inst) {
+    for (int i = 0; i < inst->dsts->count; ++i) {
+        ast_asm_dst_t *dst = inst->dsts->take[i];
+        if (!dst->is_reg_decl) {
+            continue;
+        }
+
+        SET_LINE_COLUMN(dst->expr);
+        ast_asm_reg_t *reg = dst->expr->value;
+        char *key = infer_asm_reg_key(reg);
+        type_t t = reduction_type(m, dst->reg_type);
+
+        type_t *declared = table_get(fn->asm_reg_types, key);
+        if (declared) {
+            INFER_ASSERTF(type_compare(*declared, t), "%s is declared with another type", reg->name);
+            continue;
+        }
+
+        INFER_ASSERTF(!table_get(fn->asm_reg_mentions, key), "%s is declared after its first use", reg->name);
+        type_t *stored = NEW(type_t);
+        *stored = t;
+        table_set(fn->asm_reg_types, key, stored);
+    }
+}
+
 static void infer_asm_body(module_t *m, ast_fndef_t *fn) {
     m->current_line = fn->line;
     m->current_column = fn->column;
+    fn->asm_reg_types = table_new();
+    fn->asm_reg_mentions = table_new();
     for (int i = 0; i < fn->params->length; ++i) {
         ast_var_decl_t *param = ct_list_value(fn->params, i);
         param->type = reduction_type(m, param->type);
@@ -5190,6 +5259,7 @@ static void infer_asm_body(module_t *m, ast_fndef_t *fn) {
 
         if (stmt->assert_type == AST_STMT_ASM) {
             ast_asm_inst_t *inst = stmt->value;
+            infer_asm_reg_decls(m, fn, inst);
             if (inst->macro) {
                 infer_asm_macro(m, inst);
             } else {

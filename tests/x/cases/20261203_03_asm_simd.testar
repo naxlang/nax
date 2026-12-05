@@ -27,11 +27,11 @@ asm vec_f64(ptr<[f64;4]> a, ptr<[f64;2]> out) {
     RET
 }
 
-// lo and hi are pinned to V0 and V1, the horizontal sum goes through a stack slot
+// the two halves are in V0 and V1, the horizontal sum goes through a stack slot
 asm hsum(ptr<[f32;8]> a): f32 {
-    f32x4 lo:V0 = VLD [a]
-    f32x4 hi:V1 = VLD [a + 16]
-    f32x4 s = VADD lo, hi
+    f32x4 V0 = VLD [a]
+    f32x4 V1 = VLD [a + 16]
+    f32x4 s = VADD V0, V1
     stack [f32;4] tmp
     anyptr t = LEA tmp
     [t] = VST s
@@ -322,29 +322,29 @@ asm vec_mixed(ptr<[u8;64]> a, ptr<[u8;64]> out) {
     RET
 }
 
-// V0 holds an f32x16 where a hardware register is that wide, elsewhere it becomes a variable. V12..V27 are
-// zmm16..zmm31 on x86-64-v4, R1 and R2 the base and the index
+// V0 holds an f32x16 where a hardware register is that wide, elsewhere it becomes a variable. R1 and R2 are the base
+// and the index
 asm vec_registers(ptr<[f64;40]> a, ptr<[f64;24]> out) {
-    f32x16 f:V0 = VLD [a]
-    f = VADD f, f
-    anyptr q:R1 = LEA [a]
-    i64 k:R2 = 2
-    f64x8 x:V12 = VLD [q]
-    f64x8 y:V27 = VLD [q + k * 8 + 48]
-    f64x8 z:V20 = VADD x, y
-    z = VMUL z, x
-    [out] = VST z
-    f64x2 p:V16 = VLD [q + k * 8 + 128]
-    f64x2 r:V3 = VLD [q + 144]
-    p = VSUB p, r
-    [out + 64] = VST p
-    f64x4 w:V9 = VLD [q + k * 8 + 112]
-    w = VADD w, w
-    [out + 80] = VST w
-    [out + 112] = VST f
-    f64x2 u:V22 = VLD [q + 160]
-    u = VADD u, u
-    [out + 176] = VST u
+    f32x16 V0 = VLD [a]
+    V0 = VADD V0, V0
+    anyptr R1 = LEA [a]
+    i64 R2 = 2
+    f64x8 V10 = VLD [R1]
+    f64x8 V11 = VLD [R1 + R2 * 8 + 48]
+    f64x8 V8 = VADD V10, V11
+    V8 = VMUL V8, V10
+    [out] = VST V8
+    f64x2 V5 = VLD [R1 + R2 * 8 + 128]
+    f64x2 V3 = VLD [R1 + 144]
+    V5 = VSUB V5, V3
+    [out + 64] = VST V5
+    f64x4 V9 = VLD [R1 + R2 * 8 + 112]
+    V9 = VADD V9, V9
+    [out + 80] = VST V9
+    [out + 112] = VST V0
+    f64x2 V7 = VLD [R1 + 160]
+    V7 = VADD V7, V7
+    [out + 176] = VST V7
     RET
 }
 
@@ -468,8 +468,8 @@ import arch.arm64
 
 #target arm64
 asm f(ptr<[f64;4]> p) {
-    f64x4 x:arm64.V0 = VLD [p]
-    [p] = VST x
+    f64x4 arm64.V0 = VLD [p]
+    [p] = VST arm64.V0
     RET
 }
 
@@ -478,7 +478,7 @@ fn main() {
     f(&a)
 }
 --- output.txt
-nax-test/main.x:5:18: f64x4 does not fit register 'V0'
+nax-test/main.x:5:16: f64x4 does not fit register 'V0'
 
 === test_simd_wide_macro[arch=arm64]
 --- main.x

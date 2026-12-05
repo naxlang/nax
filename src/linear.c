@@ -4639,13 +4639,9 @@ static lir_operand_t *linear_asm_operand(module_t *m, ast_expr_t *expr) {
                 return param;
             }
 
-            // a variable bound to a register by `T name:REG` is that register
             symbol_t *s = symbol_table_get(((ast_ident *) expr->value)->literal);
             if (s && s->type == SYMBOL_VAR && s->is_local) {
                 ast_var_decl_t *decl = s->ast_value;
-                if (decl->asm_reg) {
-                    return linear_asm_reg(m, decl->asm_reg, decl->type);
-                }
                 return lir_var_operand(m, decl->ident);
             }
             break;
@@ -4704,9 +4700,6 @@ static lir_operand_t *linear_asm_vector_part(module_t *m, ast_expr_t *expr, type
             symbol_t *s = symbol_table_get(((ast_ident *) expr->value)->literal);
             assert(s && s->type == SYMBOL_VAR);
             ast_var_decl_t *decl = s->ast_value;
-            if (decl->asm_reg) {
-                return linear_asm_vector_part(m, decl->asm_reg, whole, part, k);
-            }
             ident = decl->ident;
             break;
         }

@@ -3196,7 +3196,7 @@ static ast_stmt_t *parser_test_stmt(module_t *m) {
 }
 
 /**
- * R0..R31, S0..S31, F0..F31, V0..V31, SP and FP are the generic registers of an asm body
+ * R0..R11, S0..S11, F0..F11, V0..V11, SP and FP are the generic registers of an asm body
  */
 static bool parser_asm_is_reg_name(char *name) {
     if (str_equal(name, "SP") || str_equal(name, "FP")) {
@@ -3218,7 +3218,7 @@ static bool parser_asm_is_reg_name(char *name) {
         }
     }
 
-    return atoi(name + 1) < 32;
+    return atoi(name + 1) < 12;
 }
 
 static bool parser_asm_is_upper(char *name) {
@@ -3444,7 +3444,7 @@ static ast_stmt_t *parser_asm_macro_stmt(module_t *m, ast_stmt_t *stmt, slice_t 
  *   OP operands...
  *   dst, ... = OP operands...
  *   dst = operand
- * where dst is `T name`, `T name:REG`, a variable, a register or memory
+ * where dst is `T name`, `T REG`, a variable, a register or memory
  */
 static ast_stmt_t *parser_asm_stmt(module_t *m) {
     ast_stmt_t *stmt = stmt_new(m);
@@ -3484,19 +3484,27 @@ static ast_stmt_t *parser_asm_stmt(module_t *m) {
 
     if (is_type_begin_stmt(m)) {
         type_t type = parser_type(m);
-        token_t *name = parser_must(m, TOKEN_IDENT);
 
-        ast_var_decl_t *decl = NEW(ast_var_decl_t);
-        decl->type = type;
-        parser_var_decl_ident(decl, name);
-        if (parser_consume(m, TOKEN_COLON)) {
-            decl->asm_reg = parser_asm_operand(m, true);
+        // `T REG =` gives a register its type, a generic register such as F0 or an arch register such as amd64.RAX
+        if (parser_is(m, TOKEN_IDENT) &&
+            (parser_asm_is_reg_name(parser_peek(m)->literal) || parser_next_is(m, 1, TOKEN_DOT))) {
+            ast_asm_dst_t *dst = NEW(ast_asm_dst_t);
+            dst->expr = parser_asm_operand(m, true);
+            dst->is_reg_decl = true;
+            dst->reg_type = type;
+            slice_push(dsts, dst);
+        } else {
+            token_t *name = parser_must(m, TOKEN_IDENT);
+
+            ast_var_decl_t *decl = NEW(ast_var_decl_t);
+            decl->type = type;
+            parser_var_decl_ident(decl, name);
+
+            ast_asm_dst_t *dst = NEW(ast_asm_dst_t);
+            dst->decl = decl;
+            dst->expr = parser_ident_ref(name);
+            slice_push(dsts, dst);
         }
-
-        ast_asm_dst_t *dst = NEW(ast_asm_dst_t);
-        dst->decl = decl;
-        dst->expr = parser_ident_ref(name);
-        slice_push(dsts, dst);
     } else {
         do {
             ast_asm_dst_t *dst = NEW(ast_asm_dst_t);

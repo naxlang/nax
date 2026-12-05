@@ -1023,18 +1023,18 @@ macro ROTL32(src:reg, n:imm): (early_out dst:reg, _:riscv64.T6) -> {
     return [sll, srl, orr]
 }
 
-// x is pinned to R1 on both sides of the macro, but the early_out output must not share an input register
+// R1 is on both sides of the macro, but the early_out output must not share an input register
 asm f(u32 v): u32 {
-    u32 x:R1 = MOV v
-    x = @ROTL32(x, 8)
-    RET x
+    u32 R1 = MOV v
+    R1 = @ROTL32(R1, 8)
+    RET R1
 }
 
 fn main() {
     println(f(1))
 }
 --- output.txt
-nax-test/main.x:32:15: early_out output 'dst' of macro 'ROTL32' shares a register with input 'src'
+nax-test/main.x:32:16: early_out output 'dst' of macro 'ROTL32' shares a register with input 'src'
 
 === test_label_macro_length_change
 --- main.x

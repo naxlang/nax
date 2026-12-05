@@ -39,7 +39,7 @@ reg_t *r_f24s, *r_f25s, *r_f26s, *r_f27s, *r_f28s, *r_f29s, *r_f30s, *r_f31s;
 
 /**
  * The register of a generic asm register: R0..R4 are t0..t4, R5..R8 are a0..a3, S0..S10 are s1..s11,
- * F0..F7 are ft0..ft7, F8..F15 are fa0..fa7 and F16..F18 are ft8..ft10. NULL outside this table.
+ * F0..F7 are ft0..ft7 and F8..F11 are fa0..fa3. NULL outside this table.
  */
 reg_t *riscv64_reg_asm(char *name, type_kind kind) {
     if (str_equal(name, "SP")) {
@@ -51,14 +51,14 @@ reg_t *riscv64_reg_asm(char *name, type_kind kind) {
 
     static int8_t r_table[] = {5, 6, 7, 28, 29, 10, 11, 12, 13};
     static int8_t s_table[] = {9, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27};
-    static int8_t f_table[] = {0, 1, 2, 3, 4, 5, 6, 7, 10, 11, 12, 13, 14, 15, 16, 17, 28, 29, 30};
+    static int8_t f_table[] = {0, 1, 2, 3, 4, 5, 6, 7, 10, 11, 12, 13};
     int n = atoi(name + 1);
     int index = -1;
     if (name[0] == 'R' && n < 9) {
         index = r_table[n];
     } else if (name[0] == 'S' && n < 11) {
         index = s_table[n];
-    } else if (name[0] == 'F' && n < 19) {
+    } else if (name[0] == 'F' && n < 12) {
         index = f_table[n];
     }
 

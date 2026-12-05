@@ -38,10 +38,10 @@ asm load_forms(ptr<[i64;8]> nums, i64 idx): i64 {
 // an index with a displacement far from the base, r13 (S1 on amd64) as the base of an indexed address, a negative
 // immediate that an add cannot hold
 asm far_forms(ptr<[i64;1024]> nums, i64 idx): i64 {
-    anyptr m:S1 = ADD nums, 8000
-    i64 a = LD [m + idx * 8 - 4800]
-    i64 b = LD [m + idx * 8 + 16]
-    i64 c = LD [m - 5000]
+    anyptr S1 = ADD nums, 8000
+    i64 a = LD [S1 + idx * 8 - 4800]
+    i64 b = LD [S1 + idx * 8 + 16]
+    i64 c = LD [S1 - 5000]
     i64 d = LD [nums + idx * 8 + 5000]
     sum = ADD a, b
     sum = ADD sum, c
@@ -135,14 +135,14 @@ asm int_ops(ptr<[i64;16]> out, i64 a, i64 b, u64 ua, u64 ub) {
 // the remainder of an 8 bit division is read from ah, into a register that needs a rex prefix on amd64 and after the
 // next division
 asm narrow_rem(ptr<[u8;2]> bytes, ptr<[i16;2]> wide, ptr<[i64;3]> out) {
-    u8 a:R1 = LD [bytes]
-    i16 c:S0 = LD [wide]
-    a = UREM a, 16
-    c = SDIV c, 3
-    u8 d = ADD a, 255
-    i64 x = UEXT a
+    u8 R1 = LD [bytes]
+    i16 S0 = LD [wide]
+    R1 = UREM R1, 16
+    S0 = SDIV S0, 3
+    u8 d = ADD R1, 255
+    i64 x = UEXT R1
     [out] = ST x
-    x = SEXT c
+    x = SEXT S0
     [out + 8] = ST x
     x = UEXT d
     [out + 16] = ST x
