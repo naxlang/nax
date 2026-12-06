@@ -473,7 +473,8 @@ static void macro_put_bytes(uint8_t *out, uint64_t *count, uint64_t value, uint6
 }
 
 /**
- * Lays the result out little endian: an integer by its width, an untyped array item as one byte
+ * Lays the result out little endian: an integer by its width, an untyped array item as one byte. An empty array is
+ * no code, for a target that needs nothing where another one needs an instruction
  */
 static void macro_code_bytes(module_t *m, ct_ctx_t *ctx, ast_macrodef_t *def, ct_value_t *result, uint8_t *out,
                              uint64_t *count) {
@@ -486,7 +487,7 @@ static void macro_code_bytes(module_t *m, ct_ctx_t *ctx, ast_macrodef_t *def, ct
         return;
     }
 
-    if (!result || result->kind != CT_ARRAY || result->items->count == 0) {
+    if (!result || result->kind != CT_ARRAY) {
         dump_errorf(m, CT_STAGE_ANALYZER, ctx->ret_line, ctx->ret_column, "encoding macro '%s' returns no machine code",
                     def->ident);
     }
@@ -557,7 +558,8 @@ uint8_t *macro_encode(lir_op_t *op, int64_t label_offset, uint64_t *count) {
 
     uint64_t n = 0;
     macro_code_bytes(m, &ctx, def, result, NULL, &n);
-    uint8_t *bytes = mallocz(n);
+    // the callers tell a macro by its bytes, so an empty one still gets a buffer
+    uint8_t *bytes = mallocz(n > 0 ? n : 1);
     uint64_t written = 0;
     macro_code_bytes(m, &ctx, def, result, bytes, &written);
 
