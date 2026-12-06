@@ -25,6 +25,8 @@ static ast_expr_t parser_macro_call(module_t *m);
 
 static ast_expr_t parser_user_macro_call(module_t *m, token_t *qualifier, token_t *token);
 
+static ast_expr_t parser_macro_call_new(module_t *m, token_t *qualifier, token_t *token, slice_t *args);
+
 static ast_expr_t parser_quote_expr(module_t *m);
 
 static ast_macrodef_t *parser_macro_def(module_t *m, bool is_pub);
@@ -3473,16 +3475,119 @@ static ast_stmt_t *parser_asm_macro_stmt(module_t *m, ast_stmt_t *stmt, slice_t 
 }
 
 /**
+ * The raw tokens of the operands of a macro called as an instruction, split at top-level commas, up to the end of
+ * the instruction: NAME a, [b + 8], c
+ */
+static slice_t *parser_asm_raw_operands(module_t *m) {
+    slice_t *args = slice_new();
+    if (parser_asm_is_end(m)) {
+        return args;
+    }
+
+    slice_t *current = slice_new();
+    int depth = 0;
+    while (!(depth == 0 && parser_asm_is_end(m))) {
+        token_t *t = parser_peek(m);
+        PARSER_ASSERTF(t->type != TOKEN_EOF, "instruction is not closed");
+
+        if (depth == 0 && t->type == TOKEN_COMMA) {
+            parser_advance(m);
+            slice_push(args, current);
+            current = slice_new();
+            continue;
+        }
+
+        if (t->type == TOKEN_LEFT_PAREN || t->type == TOKEN_LEFT_SQUARE || t->type == TOKEN_LEFT_CURLY) {
+            depth++;
+        } else if (t->type == TOKEN_RIGHT_PAREN || t->type == TOKEN_RIGHT_SQUARE || t->type == TOKEN_RIGHT_CURLY) {
+            depth--;
+        }
+
+        slice_push(current, t);
+        parser_advance(m);
+    }
+
+    // a trailing comma adds no operand, as in an ordinary call
+    if (current->count > 0 || args->count == 0) {
+        slice_push(args, current);
+    }
+    return args;
+}
+
+/**
+ * NAME operands or mod.NAME operands, a macro called as an instruction. A name that is not a built-in instruction
+ * starts one when an operand follows it: a name, a number or `[`, and a `-` unless it comes after a destination,
+ * where it is a subtraction. `T x = ...` declares, `fn(`, `name:`, `dst =` and `dst,` are other forms. A name without
+ * operands is a call as a whole line, and after two or more destinations; after one destination it is a copy.
+ */
+static bool parser_asm_is_macro_inst(module_t *m, slice_t *dsts) {
+    if (!parser_is(m, TOKEN_IDENT) || asm_inst_find(parser_peek(m)->literal)) {
+        return false;
+    }
+
+    // NAME or mod.NAME
+    int after = parser_next_is(m, 1, TOKEN_DOT) && parser_next_is(m, 2, TOKEN_IDENT) ? 3 : 1;
+    linked_node *node = parser_next(m, after);
+    token_t *next = node ? node->value : NULL;
+    if (!next || next->type == TOKEN_STMT_EOF || next->type == TOKEN_EOF || next->type == TOKEN_RIGHT_CURLY) {
+        return dsts->count != 1;
+    }
+
+    switch (next->type) {
+        case TOKEN_IDENT: {
+            // `T x = ...` and `T mod.REG = ...` declare, the operand of a call is not followed by '='
+            int end = after + (parser_next_is(m, after + 1, TOKEN_DOT) && parser_next_is(m, after + 2, TOKEN_IDENT) ? 3 : 1);
+            return !parser_next_is(m, end, TOKEN_EQUAL);
+        }
+        case TOKEN_LITERAL_INT:
+        case TOKEN_LITERAL_FLOAT:
+        case TOKEN_LEFT_SQUARE:
+            return true;
+        case TOKEN_MINUS:
+            return dsts->count == 0;
+        default:
+            return false;
+    }
+}
+
+/**
+ * NAME operands, dsts = NAME operands: the same call as @NAME(operands), the macro expand pass resolves it
+ */
+static ast_stmt_t *parser_asm_macro_inst(module_t *m, ast_stmt_t *stmt, slice_t *dsts) {
+    token_t *qualifier = NULL;
+    token_t *name = parser_must(m, TOKEN_IDENT);
+    if (parser_consume(m, TOKEN_DOT)) {
+        qualifier = name;
+        name = parser_must(m, TOKEN_IDENT);
+    }
+
+    ast_expr_t expr = parser_macro_call_new(m, qualifier, name, parser_asm_raw_operands(m));
+    ast_macro_call_t *call = m->macro_calls->take[m->macro_calls->count - 1];
+    call->stmt = stmt;
+    call->in_asm = true;
+    call->inst_form = true;
+    call->dsts = dsts->count > 0 ? dsts : NULL;
+
+    ast_expr_fake_stmt_t *value = NEW(ast_expr_fake_stmt_t);
+    value->expr = expr;
+    stmt->assert_type = AST_STMT_EXPR_FAKE;
+    stmt->value = value;
+    return stmt;
+}
+
+/**
  * One line of an asm body:
  *   name:
  *   stack [T;N] name
  *   @macro(...)
+ *   NAME operands...
  *   OP operands...
+ *   dst, ... = NAME operands...
  *   dst, ... = OP operands...
  *   dst = operand
  *   fn(args)
  *   dst = fn(args)
- * where dst is `T name`, `T REG`, a variable, a register or memory
+ * where NAME is a macro called as an instruction, and dst is `T name`, `T REG`, a variable, a register or memory
  */
 static ast_stmt_t *parser_asm_stmt(module_t *m) {
     ast_stmt_t *stmt = stmt_new(m);
@@ -3518,6 +3623,11 @@ static ast_stmt_t *parser_asm_stmt(module_t *m) {
     if (parser_is(m, TOKEN_IDENT) && asm_inst_find(parser_peek(m)->literal) &&
         !parser_next_is(m, 1, TOKEN_EQUAL) && !parser_next_is(m, 1, TOKEN_COMMA)) {
         return parser_asm_inst(m, stmt, dsts);
+    }
+
+    // a macro called as an instruction, without destination
+    if (parser_asm_is_macro_inst(m, dsts)) {
+        return parser_asm_macro_inst(m, stmt, dsts);
     }
 
     // a call without a result
@@ -3567,6 +3677,10 @@ static ast_stmt_t *parser_asm_stmt(module_t *m) {
 
     if (parser_asm_is_macro_call(m)) {
         return parser_asm_macro_stmt(m, stmt, dsts);
+    }
+
+    if (parser_asm_is_macro_inst(m, dsts)) {
+        return parser_asm_macro_inst(m, stmt, dsts);
     }
 
     // dst = operand is MOV
@@ -4615,6 +4729,10 @@ static slice_t *parser_macro_raw_args(module_t *m) {
  * the statement list instead, see parser_macro_mark_stmt.
  */
 static ast_expr_t parser_user_macro_call(module_t *m, token_t *qualifier, token_t *token) {
+    return parser_macro_call_new(m, qualifier, token, parser_macro_raw_args(m));
+}
+
+static ast_expr_t parser_macro_call_new(module_t *m, token_t *qualifier, token_t *token, slice_t *args) {
     // the call starts at alias in alias.@name(...)
     token_t *first = qualifier ? qualifier : token;
 
@@ -4628,7 +4746,7 @@ static ast_expr_t parser_user_macro_call(module_t *m, token_t *qualifier, token_
     // a call written in a macro template of another file resolves in that file, see token_t.source
     call->scope = first->source ? first->source : m->current_source;
 
-    call->args = parser_macro_raw_args(m);
+    call->args = args;
     call->block = NEW(ast_block_expr_t);
     slice_push(m->macro_calls, call);
 
@@ -4796,6 +4914,11 @@ static void parser_macro_register(module_t *m, ast_macrodef_t *def) {
     if (def->is_encoding && !def->target_arch) {
         dump_errorf(m, CT_STAGE_PARSER, def->line, def->column, "encoding macro '%s' requires #target with a single arch",
                     def->ident);
+    }
+
+    // a macro called as an instruction would be taken for the built-in one
+    if (asm_inst_find(def->ident)) {
+        dump_errorf(m, CT_STAGE_PARSER, def->line, def->column, "macro '%s' is a built-in instruction", def->ident);
     }
 
     PARSER_ASSERTF(!table_exist(m->macro_table, def->ident), "macro '%s' redeclared", def->ident);

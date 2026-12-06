@@ -289,10 +289,10 @@ fn main() {
 import "util.x"
 
 asm clamp_pair(i64 a, i64 b): i64 {
-    util.@clamp_zero(a)
+    util.clamp_zero a
     util.@clamp_zero(b)
     r = ADD a, b
-    util.@INC1(r)
+    util.INC1 r
     RET r
 }
 
@@ -327,6 +327,55 @@ pub macro INC1(inout x:reg) -> {
 }
 --- output.txt
 6 5
+
+=== test_macro_instruction_form
+--- main.x
+macro ADD_TO(x:reg, n:imm) -> quote {
+    $x = ADD $x, $n
+}
+
+macro ADD_IMM(n:imm, x:reg) -> quote {
+    $x = ADD $x, $n
+}
+
+// a template calls a macro like an instruction too
+macro ADD_TWICE(x:reg, n:imm) -> quote {
+    ADD_TO $x, $n
+    ADD_TO $x, $n
+}
+
+macro BUMP() -> quote {
+    S1 = ADD S1, 1
+}
+
+asm twice(i64 v): i64 {
+    i64 r = ADD v, v
+    RET r
+}
+
+// a macro called as an instruction is the call @NAME(...), among declarations, copies, calls and labels
+asm run(i64 a): i64 {
+    i64 S1 = 0
+    i64 t = a
+    ADD_TO t, 5
+    @ADD_TO(t, 1)
+    ADD_TWICE t, 2
+    ADD_IMM -3, t
+    BUMP
+    @BUMP()
+    i64 u = twice(t)
+    BLE u, 100, small
+    ADD_TO u, -100
+small:
+    r = ADD u, S1
+    RET r
+}
+
+fn main() {
+    println(run(3), run(60))
+}
+--- output.txt
+22 36
 
 === test_encoding_macro
 --- main.x
@@ -648,7 +697,7 @@ asm fused32(f32 x, f32 y, f32 z): f32 {
 // one macro, the register branch and the immediate branch
 asm addx(i64 a, i64 b): i64 {
     i64 c = @ADDX(a, b)
-    i64 d = @ADDX(c, 100)
+    i64 d = ADDX c, 100
     RET d
 }
 
@@ -660,12 +709,12 @@ asm masks(u64 v): u64 {
 }
 
 asm mulin(i64 a, i64 b): i64 {
-    @MULIN(a, b)
+    MULIN a, b
     RET a
 }
 
 asm umul(ptr<[u64;2]> out, u64 a, u64 b) {
-    lo, hi = @UMUL(a, b)
+    lo, hi = UMUL a, b
     [out] = ST lo
     [out + 8] = ST hi
     RET
@@ -681,7 +730,7 @@ asm mullo_keep(u64 a, u64 b): u64 {
 
 asm rotl(u32 x): u32 {
     u32 a = @ROTL32(x, 8)
-    u32 b = @ROTL32(a, 4)
+    u32 b = ROTL32 a, 4
     RET b
 }
 
@@ -691,7 +740,7 @@ asm count_down(i64 n): i64 {
 loop:
     sum = ADD sum, n
     n = SUB n, 1
-    @BNZ(n, loop)
+    BNZ n, loop
     RET sum
 }
 
@@ -796,19 +845,19 @@ import arch.arm64
 
 asm calc(i64 a, i64 b): i64 {
     i64 c = arm64.@ADDX(a, b)
-    i64 d = arm64.@ADDX(c, 100)
+    i64 d = arm64.ADDX c, 100
     i64 e = arm64.@ANDI(d, 0xf0)
     RET e
 }
 
 asm fused(f64 x, f64 y, f64 z): f64 {
-    f64 r = arm64.@FMADD(x, y, z)
+    f64 r = arm64.FMADD x, y, z
     RET r
 }
 
 asm rotate(ptr<[u32;4]> v) {
     u32x4 x = VLD [v]
-    u32x4 r = arm64.@VROTL32(x, 8)
+    u32x4 r = arm64.VROTL32 x, 8
     [v] = VST r
     RET
 }
@@ -826,13 +875,13 @@ fn main() {
 import arch.amd64
 
 asm mul(i64 a, i64 b): i64 {
-    amd64.@IMUL64(a, b)
+    amd64.IMUL64 a, b
     RET a
 }
 
 // lo and hi get the types of eax and edx
 asm ticks(): u64 {
-    lo, hi = amd64.@RDTSC()
+    lo, hi = amd64.RDTSC
     u64 h = UEXT hi
     u64 l = UEXT lo
     h = SHL h, 32
@@ -853,7 +902,7 @@ fn main() {
 import arch.amd64
 
 asm write(anyptr buf, u64 len): i64 {
-    i64 n = amd64.@SYSCALL(1, 1, buf, len)
+    i64 n = amd64.SYSCALL 1, 1, buf, len
     RET n
 }
 
@@ -892,6 +941,30 @@ fn main() {
 }
 --- output.txt
 nax-test/main.x:1:12: macro 'MIXED' cannot mix code and encoding branches
+
+=== test_macro_instruction_unknown
+--- main.x
+asm f(i64 a): i64 {
+    FOO a, 1
+    RET a
+}
+
+fn main() {
+    println(f(1))
+}
+--- output.txt
+nax-test/main.x:2:7: unknown instruction 'FOO'
+
+=== test_macro_builtin_name
+--- main.x
+macro SUB(inout x:reg, n:imm) -> quote {
+    $x = SUB $x, $n
+}
+
+fn main() {
+}
+--- output.txt
+nax-test/main.x:1:10: macro 'SUB' is a built-in instruction
 
 === test_encoding_macro_untyped_return[arch=arm64]
 --- main.x
@@ -945,7 +1018,7 @@ macro LDX(m:mem): (rd:reg64) -> {
 }
 
 asm load(ptr<[u64;4]> a, u64 i): u64 {
-    u64 x = @LDX([a + 16])
+    u64 x = LDX [a + 16]
     u64 y = @LDX([a + i * 8])
     r = ADD x, y
     RET r

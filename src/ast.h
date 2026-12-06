@@ -383,6 +383,7 @@ typedef struct {
     void *source; // source_file_t* of the module being parsed, errors at the call are reported in it
     void *scope; // source_file_t* where the call was written, its module and imports resolve the name
     bool in_asm; // written in an asm body, the expansion is parsed as asm statements
+    bool inst_form; // written as NAME operands, an undefined name reads as an unknown instruction
     slice_t *dsts; // ast_asm_dst_t*, the results in `lo, hi = @UMUL(a, b)`, NULL without them
     ast_block_expr_t *block; // expression position: the expansion becomes this block
     ast_stmt_t *stmt; // statement position: the expression statement holding the call

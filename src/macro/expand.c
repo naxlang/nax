@@ -14,6 +14,10 @@
         dump_errorf(m, CT_STAGE_PARSER, (call)->line, (call)->column, fmt, ##__VA_ARGS__);         \
     }
 
+// a call written as NAME operands names an instruction, not a macro
+#define MACRO_DEFINED(cond, call, macro_fmt, inst_fmt, ...) \
+    MACRO_ASSERTF(cond, call, (call)->inst_form ? inst_fmt : macro_fmt, ##__VA_ARGS__)
+
 // every expansion gets its own hygiene mark, unique across modules
 static uint32_t macro_mark_seq = 0;
 
@@ -26,11 +30,11 @@ static ast_macrodef_t *macro_lookup(module_t *m, table_t *module_table, ast_macr
 
     // alias.@name, the alias comes from an import of that file
     ast_import_t *import = table_get(scope->import_table, call->qualifier);
-    MACRO_ASSERTF(import, call, "macro '%s.%s' not defined", call->qualifier, call->ident);
+    MACRO_DEFINED(import, call, "macro '%s.%s' not defined", "unknown instruction '%s.%s'", call->qualifier, call->ident);
 
     char *module_key = import->module_key ? import->module_key : import->module_ident;
     module_t *target = table_get(module_table, module_key);
-    MACRO_ASSERTF(target, call, "macro '%s.%s' not defined", call->qualifier, call->ident);
+    MACRO_DEFINED(target, call, "macro '%s.%s' not defined", "unknown instruction '%s.%s'", call->qualifier, call->ident);
 
     ast_macrodef_t *def = table_get(target->macro_table, call->ident);
     MACRO_ASSERTF(!def || def->is_pub, call, "macro '%s.%s' is not pub", call->qualifier, call->ident);
@@ -356,7 +360,9 @@ static void macro_expand_call(module_t *m, table_t *module_table, ast_macro_call
                   call->ident, MACRO_MAX_DEPTH);
 
     ast_macrodef_t *def = macro_lookup(m, module_table, call);
-    MACRO_ASSERTF(def, call, "macro '%s' not defined", call->ident);
+    // an instruction is named as it was written, alias.NAME
+    char *written = call->inst_form && call->qualifier ? dsprintf("%s.%s", call->qualifier, call->ident) : call->ident;
+    MACRO_DEFINED(def, call, "macro '%s' not defined", "unknown instruction '%s'", written);
 
     if (def->is_encoding) {
         MACRO_ASSERTF(call->in_asm, call, "encoding macro '%s' can only be used in asm", call->ident);
