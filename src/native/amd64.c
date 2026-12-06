@@ -254,6 +254,25 @@ static amd64_asm_operand_t *lir_operand_trans_amd64(closure_t *c, lir_op_t *op, 
 }
 
 /**
+ * An alu instruction takes an immediate that fits a sign extended byte as 83 /r ib, 3 bytes shorter than 81 /r id.
+ * The immediate of a 64 bit operand is a sign extended 32 bit value already, so both forms mean the same.
+ * @param dst the destination operand, its size tells the width of the instruction
+ * @param imm the immediate operand
+ */
+static amd64_asm_operand_t *amd64_alu_imm(amd64_asm_operand_t *dst, amd64_asm_operand_t *imm) {
+    if (imm->type != AMD64_ASM_OPERAND_TYPE_UINT32 || (dst->size != DWORD && dst->size != QWORD)) {
+        return imm;
+    }
+
+    int32_t value = (int32_t) ((asm_uint32_t *) imm->value)->value;
+    if (value < INT8_MIN || value > INT8_MAX) {
+        return imm;
+    }
+
+    return AMD64_UINT8((uint8_t) value);
+}
+
+/**
  * BITCAST: movd or movq between the register files, a plain move inside one
  */
 static slice_t *amd64_native_bitcast(closure_t *c, lir_op_t *op) {
@@ -612,7 +631,7 @@ static slice_t *amd64_native_xor(closure_t *c, lir_op_t *op) {
     // 必须先将 result 中存储目标值，在基于 result 做 neg, 这样才不会破坏 first 中的值
     assert(asm_operand_equal(first, result));
 
-    slice_push(operations, AMD64_INST("xor", result, second));
+    slice_push(operations, AMD64_INST("xor", result, amd64_alu_imm(result, second)));
 
     return operations;
 }
@@ -634,7 +653,7 @@ static slice_t *amd64_native_or(closure_t *c, lir_op_t *op) {
     // 必须先将 result 中存储目标值，在基于 result 做 neg, 这样才不会破坏 first 中的值
     assert(asm_operand_equal(first, result));
 
-    slice_push(operations, AMD64_INST("or", result, second));
+    slice_push(operations, AMD64_INST("or", result, amd64_alu_imm(result, second)));
 
     return operations;
 }
@@ -656,7 +675,7 @@ static slice_t *amd64_native_and(closure_t *c, lir_op_t *op) {
     // 必须先将 result 中存储目标值，在基于 result 做 neg, 这样才不会破坏 first 中的值
     assert(asm_operand_equal(first, result));
 
-    slice_push(operations, AMD64_INST("and", result, second));
+    slice_push(operations, AMD64_INST("and", result, amd64_alu_imm(result, second)));
 
     return operations;
 }
@@ -749,7 +768,7 @@ static slice_t *amd64_native_add(closure_t *c, lir_op_t *op) {
         }
     }
 
-    slice_push(operations, AMD64_INST("add", result, second));
+    slice_push(operations, AMD64_INST("add", result, amd64_alu_imm(result, second)));
 
     return operations;
 }
@@ -784,7 +803,7 @@ static slice_t *amd64_native_sub(closure_t *c, lir_op_t *op) {
     }
 
     //  sub imm -> result
-    slice_push(operations, AMD64_INST("sub", result, second));
+    slice_push(operations, AMD64_INST("sub", result, amd64_alu_imm(result, second)));
 
     return operations;
 }
@@ -1097,7 +1116,7 @@ static slice_t *amd64_native_scc(closure_t *c, lir_op_t *op) {
     assert(result->size == BYTE);
 
     // cmp dst, src 也就是 dst - src 的结果
-    slice_push(operations, AMD64_INST("cmp", first, second));
+    slice_push(operations, AMD64_INST("cmp", first, amd64_alu_imm(first, second)));
 
     char *asm_code;
     if (amd64_is_integer_operand(op->first)) {
@@ -1365,7 +1384,8 @@ static slice_t *amd64_windows_native_fn_begin(closure_t *c, lir_op_t *op) {
         slice_push(operations, AMD64_INST("call", AMD64_SYMBOL("__chkstk", false)));
         slice_push(operations, AMD64_INST("sub", AMD64_REG(rsp), AMD64_REG(rax)));
     } else if (frame_size != 0) {
-        slice_push(operations, AMD64_INST("sub", AMD64_REG(rsp), AMD64_UINT32(frame_size)));
+        amd64_asm_operand_t *rsp_operand = AMD64_REG(rsp);
+        slice_push(operations, AMD64_INST("sub", rsp_operand, amd64_alu_imm(rsp_operand, AMD64_UINT32(frame_size))));
     }
     slice_push(operations,
                AMD64_INST("lea", AMD64_REG(rbp),
@@ -1431,7 +1451,8 @@ static slice_t *amd64_native_fn_begin(closure_t *c, lir_op_t *op) {
     slice_push(operations, AMD64_INST("mov", AMD64_REG(rbp), AMD64_REG(rsp))); // 保存栈指针
     if (offset != 0) {
         // offset 范围处理
-        slice_push(operations, AMD64_INST("sub", AMD64_REG(rsp), AMD64_UINT32(offset)));
+        amd64_asm_operand_t *rsp_operand = AMD64_REG(rsp);
+        slice_push(operations, AMD64_INST("sub", rsp_operand, amd64_alu_imm(rsp_operand, AMD64_UINT32(offset))));
     }
 
     // 保存 callee-saved 寄存器
@@ -1509,7 +1530,8 @@ slice_t *amd64_native_return(closure_t *c, lir_op_t *op) {
                               SIB_REG(rsp, NULL, 0, c->call_stack_max_offset, QWORD)));
 
         if (c->stack_offset != 0) {
-            slice_push(operations, AMD64_INST("add", AMD64_REG(rsp), AMD64_UINT32(c->stack_offset)));
+            amd64_asm_operand_t *rsp_operand = AMD64_REG(rsp);
+            slice_push(operations, AMD64_INST("add", rsp_operand, amd64_alu_imm(rsp_operand, AMD64_UINT32(c->stack_offset))));
         }
         slice_push(operations, AMD64_INST("pop", AMD64_REG(rbp)));
         slice_push(operations, AMD64_INST("ret"));
@@ -1528,7 +1550,8 @@ slice_t *amd64_native_return(closure_t *c, lir_op_t *op) {
 
     //    slice_push(operations, AMD64_INST("mov", AMD64_REG(rsp), AMD64_REG(rbp)));
     if (c->stack_offset != 0) {
-        slice_push(operations, AMD64_INST("add", AMD64_REG(rsp), AMD64_UINT32(c->stack_offset)));
+        amd64_asm_operand_t *rsp_operand = AMD64_REG(rsp);
+        slice_push(operations, AMD64_INST("add", rsp_operand, amd64_alu_imm(rsp_operand, AMD64_UINT32(c->stack_offset))));
     }
     slice_push(operations, AMD64_INST("pop", AMD64_REG(rbp)));
     slice_push(operations, AMD64_INST("ret"));
@@ -1600,7 +1623,7 @@ static slice_t *amd64_native_bcc(closure_t *c, lir_op_t *op) {
     amd64_asm_operand_t *result = lir_operand_trans_amd64(c, op, op->output);
 
     // cmp 指令比较
-    slice_push(operations, AMD64_INST("cmp", first, second));
+    slice_push(operations, AMD64_INST("cmp", first, amd64_alu_imm(first, second)));
 
     char *asm_code = NULL;
     if (amd64_is_integer_operand(op->first)) {
@@ -1621,7 +1644,7 @@ static slice_t *amd64_native_safepoint(closure_t *c, lir_op_t *op) {
     slice_t *operations = slice_new();
 
     slice_push(operations,
-               AMD64_INST("cmp", SIB_REG(r14, NULL, 0, 0, QWORD), AMD64_UINT32(0)));
+               AMD64_INST("cmp", SIB_REG(r14, NULL, 0, 0, QWORD), AMD64_UINT8(0)));
 
     char *preempt_ident = local_sym_with_fn(c, ".preempt");
     slice_push(operations, AMD64_INST("jne", AMD64_SYMBOL(preempt_ident, true)));

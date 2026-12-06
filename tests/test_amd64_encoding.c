@@ -105,6 +105,33 @@ static void test_basic() {
     inst = AMD64_INST("add", AMD64_REG(r11), AMD64_UINT32(0));
     TEST_EQ(*inst, 0x49, 0x81, 0xC3, 0x00, 0x00, 0x00, 0x00);
 
+    // an immediate given as a byte takes the sign extended 83 /r ib form
+    inst = AMD64_INST("cmp", AMD64_REG(rax), AMD64_UINT8(2));
+    TEST_EQ(*inst, 0x48, 0x83, 0xF8, 0x02);
+
+    inst = AMD64_INST("sub", AMD64_REG(rsp), AMD64_UINT8(16));
+    TEST_EQ(*inst, 0x48, 0x83, 0xEC, 0x10);
+
+    inst = AMD64_INST("add", AMD64_REG(eax), AMD64_UINT8(5));
+    TEST_EQ(*inst, 0x83, 0xC0, 0x05);
+
+    inst = AMD64_INST("and", AMD64_REG(rdx), AMD64_UINT8(0x80));
+    TEST_EQ(*inst, 0x48, 0x83, 0xE2, 0x80);
+
+    inst = AMD64_INST("or", AMD64_REG(rcx), AMD64_UINT8(1));
+    TEST_EQ(*inst, 0x48, 0x83, 0xC9, 0x01);
+
+    inst = AMD64_INST("xor", AMD64_REG(r8), AMD64_UINT8(0xFF));
+    TEST_EQ(*inst, 0x49, 0x83, 0xF0, 0xFF);
+
+    inst = AMD64_INST("cmp", SIB_REG(r14, NULL, 0, 0, QWORD), AMD64_UINT8(0));
+    TEST_EQ(*inst, 0x49, 0x83, 0x3C, 0x26, 0x00);
+
+    amd64_asm_operand_t *counter_operand = RIP_RELATIVE(0);
+    counter_operand->size = DWORD;
+    inst = AMD64_INST("add", counter_operand, AMD64_UINT8(1));
+    TEST_EQ(*inst, 0x83, 0x05, 0x00, 0x00, 0x00, 0x00, 0x01);
+
     inst = AMD64_INST("mov", AMD64_REG(rax), INDIRECT_REG(r11, QWORD));
     TEST_EQ(*inst, 0x49, 0x8B, 0x03);
 
