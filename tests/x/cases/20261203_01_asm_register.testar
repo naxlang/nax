@@ -30,7 +30,7 @@ done:
 asm keep(i64 x): i64 {
     i64 S0 = ADD x, 100
     i64 S1 = ADD x, 200
-    i64 t = CALL churn(x)
+    i64 t = churn(x)
     r = ADD S0, S1
     r = ADD r, t
     RET r
@@ -88,7 +88,7 @@ asm pressure(i64 seed): i64 {
     i64 v18 = ADD seed, 18
     i64 v19 = ADD seed, 19
     i64 v20 = ADD seed, 20
-    i64 t = CALL churn(seed)
+    i64 t = churn(seed)
     i64 r = ADD v1, v2
     r = ADD r, v3
     r = ADD r, v4
@@ -145,7 +145,7 @@ fn record(i64 v): triple_t {
 // there: the argument is still read before the pointer is written
 asm call_record() {
     R5 = 41
-    CALL record(R5)
+    record(R5)
     RET
 }
 
@@ -154,13 +154,13 @@ asm call_record() {
 asm args_order(): u64 {
     R0 = 1
     R1 = 2
-    u64 p = CALL pair(R1, R0)
+    u64 p = pair(R1, R0)
     u64 a = 3
     R0 = 4
-    u64 q = CALL pair(a, R0)
+    u64 q = pair(a, R0)
     R4 = 5
     R5 = 6
-    u64 r = CALL pair(R4, R5)
+    u64 r = pair(R4, R5)
     s = MUL p, 10000
     t = MUL q, 100
     s = ADD s, t
@@ -281,7 +281,7 @@ asm sp_ops(i64 a, i64 b): i64 {
     SP = SUB SP, 16
     [SP] = ST a
     [SP + 8] = ST b
-    i64 t = CALL churn(a)
+    i64 t = churn(a)
     i64 low = AND SP, 15
     stack [u64;1] slot
     anyptr p = LEA slot
@@ -382,7 +382,7 @@ macro POP2(a:reg64, b:reg64) -> {
     return 0xa8c103e0 | (b.id << 10) | a.id
 }
 
-// a recursive #naked fn passes arch registers to CALL, nothing it adds may live in a frame it does not have
+// a recursive #naked fn passes arch registers to a call, nothing it adds may live in a frame it does not have
 #target arm64
 #naked
 asm fib(i64 n): i64 {
@@ -390,10 +390,10 @@ asm fib(i64 n): i64 {
     @PUSH2(arm64.LR, arm64.X19)
     arm64.X19 = SUB arm64.X0, 2
     arm64.X0 = SUB arm64.X0, 1
-    arm64.X0 = CALL fib(arm64.X0)
+    arm64.X0 = fib(arm64.X0)
     arm64.X1 = arm64.X19
     arm64.X19 = arm64.X0
-    arm64.X0 = CALL fib(arm64.X1)
+    arm64.X0 = fib(arm64.X1)
     arm64.X0 = ADD arm64.X0, arm64.X19
     @POP2(arm64.LR, arm64.X19)
 leaf:
@@ -420,10 +420,10 @@ asm fib(i64 n): i64 {
     @PUSH(amd64.RBX)
     amd64.RBX = SUB amd64.RDI, 2
     amd64.RDI = SUB amd64.RDI, 1
-    amd64.RAX = CALL fib(amd64.RDI)
+    amd64.RAX = fib(amd64.RDI)
     amd64.RDI = amd64.RBX
     amd64.RBX = amd64.RAX
-    amd64.RAX = CALL fib(amd64.RDI)
+    amd64.RAX = fib(amd64.RDI)
     amd64.RAX = ADD amd64.RAX, amd64.RBX
     @POP(amd64.RBX)
     RET
@@ -436,13 +436,13 @@ fn double(i64 v): i64 {
     return v * 2
 }
 
-// a parameter goes to a CALL and takes its result
+// a parameter goes to a call and takes its result
 #target arm64
 #naked
 asm double_next(i64 n): i64 {
     @PUSH2(arm64.LR, arm64.XZR)
     n = ADD n, 1
-    n = CALL double(n)
+    n = double(n)
     @POP2(arm64.LR, arm64.XZR)
     RET n
 }
@@ -453,7 +453,7 @@ asm double_next(i64 n): i64 {
 asm double_next(i64 n): i64 {
     SP = SUB SP, 8
     n = ADD n, 1
-    n = CALL double(n)
+    n = double(n)
     SP = ADD SP, 8
     RET n
 }
@@ -462,7 +462,7 @@ asm double_next(i64 n): i64 {
 asm around(i64 n): i64 {
     i64 a = ADD n, 100
     i64 b = ADD n, 1000
-    i64 f = CALL fib(n)
+    i64 f = fib(n)
     r = ADD a, b
     r = ADD r, f
     RET r

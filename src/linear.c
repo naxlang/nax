@@ -4839,6 +4839,15 @@ static void linear_asm_inst(module_t *m, ast_asm_inst_t *inst) {
             OP_PUSH(lir_op_move(out, result));
             return;
         }
+        case ASM_RAW_CALL: {
+            // the call instruction alone: the arguments are in their registers already, the result stays in its
+            // register, nothing is saved or released around it
+            lir_operand_t *target = global_fn_symbol(m, *(ast_expr_t *) srcs->take[0]);
+            lir_op_t *op = lir_op_new(LIR_OPCODE_CALL, target, operand_new(LIR_OPERAND_ARGS, slice_new()), NULL);
+            op->raw_call = true;
+            OP_PUSH(op);
+            return;
+        }
         case ASM_LEA: {
             ast_expr_t *src = srcs->take[0];
             if (src->assert_type == AST_EXPR_ASM_MEM) {

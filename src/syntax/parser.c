@@ -3365,10 +3365,8 @@ static ast_stmt_t *parser_asm_inst(module_t *m, ast_stmt_t *stmt, slice_t *dsts)
             dst_count = 0;
             break;
         case ASM_JMP:
+        case ASM_RAW_CALL:
             dst_count = 0;
-            break;
-        case ASM_CALL:
-            dst_count = dsts->count > 0 ? 1 : 0;
             break;
         case ASM_RET:
             src_count = value->srcs->count > 0 ? 1 : 0;
@@ -3391,12 +3389,50 @@ static ast_stmt_t *parser_asm_inst(module_t *m, ast_stmt_t *stmt, slice_t *dsts)
                     inst->name, dst_count);
     }
 
-    if (inst->kind == ASM_CALL) {
-        ast_expr_t *call = value->srcs->take[0];
-        if (call->assert_type != AST_CALL) {
-            dump_errorf(m, CT_STAGE_PARSER, call->line, call->column, "CALL expects a fn call");
+    if (inst->kind == ASM_RAW_CALL) {
+        ast_expr_t *fn = value->srcs->take[0];
+        if (fn->assert_type != AST_EXPR_IDENT && fn->assert_type != AST_EXPR_SELECT) {
+            dump_errorf(m, CT_STAGE_PARSER, fn->line, fn->column, "CALL expects a fn name");
         }
     }
+
+    stmt->assert_type = AST_STMT_ASM;
+    stmt->value = value;
+    return stmt;
+}
+
+// fn( or mod.fn( starts a call, an instruction name does not
+static bool parser_asm_is_call(module_t *m) {
+    if (!parser_is(m, TOKEN_IDENT) || asm_inst_find(parser_peek(m)->literal)) {
+        return false;
+    }
+
+    return parser_next_is(m, 1, TOKEN_LEFT_PAREN) ||
+           (parser_next_is(m, 1, TOKEN_DOT) && parser_next_is(m, 2, TOKEN_IDENT) &&
+            parser_next_is(m, 3, TOKEN_LEFT_PAREN));
+}
+
+/**
+ * fn(args) or mod.fn(args), the abi moves the arguments and the result. dsts holds the destination already
+ * parsed before '='
+ */
+static ast_stmt_t *parser_asm_call(module_t *m, ast_stmt_t *stmt, slice_t *dsts) {
+    ast_expr_t *call = parser_asm_operand(m, true);
+    PARSER_ASSERTF(parser_asm_is_end(m), "expected end of instruction, found '%s'", parser_peek(m)->literal);
+    if (call->assert_type != AST_CALL) {
+        dump_errorf(m, CT_STAGE_PARSER, call->line, call->column, "expected a fn call");
+    }
+    if (dsts->count > 1) {
+        dump_errorf(m, CT_STAGE_PARSER, call->line, call->column, "a call expects 1 destination");
+    }
+
+    ast_asm_inst_t *value = NEW(ast_asm_inst_t);
+    value->inst = asm_inst_call();
+    value->line = call->line;
+    value->column = call->column;
+    value->dsts = dsts;
+    value->srcs = slice_new();
+    slice_push(value->srcs, call);
 
     stmt->assert_type = AST_STMT_ASM;
     stmt->value = value;
@@ -3444,6 +3480,8 @@ static ast_stmt_t *parser_asm_macro_stmt(module_t *m, ast_stmt_t *stmt, slice_t 
  *   OP operands...
  *   dst, ... = OP operands...
  *   dst = operand
+ *   fn(args)
+ *   dst = fn(args)
  * where dst is `T name`, `T REG`, a variable, a register or memory
  */
 static ast_stmt_t *parser_asm_stmt(module_t *m) {
@@ -3482,6 +3520,11 @@ static ast_stmt_t *parser_asm_stmt(module_t *m) {
         return parser_asm_inst(m, stmt, dsts);
     }
 
+    // a call without a result
+    if (parser_asm_is_call(m)) {
+        return parser_asm_call(m, stmt, dsts);
+    }
+
     if (is_type_begin_stmt(m)) {
         type_t type = parser_type(m);
 
@@ -3516,6 +3559,10 @@ static ast_stmt_t *parser_asm_stmt(module_t *m) {
 
     if (parser_is(m, TOKEN_IDENT) && asm_inst_find(parser_peek(m)->literal)) {
         return parser_asm_inst(m, stmt, dsts);
+    }
+
+    if (parser_asm_is_call(m)) {
+        return parser_asm_call(m, stmt, dsts);
     }
 
     if (parser_asm_is_macro_call(m)) {

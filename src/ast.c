@@ -110,10 +110,13 @@ static asm_inst_t asm_insts[] = {
         {"FBGT", ASM_BRANCH, LIR_OPCODE_BGT, true},
         {"FBGE", ASM_BRANCH, LIR_OPCODE_BGE, true},
 
-        {"CALL", ASM_CALL, LIR_OPCODE_CALL, false},
+        {"CALL", ASM_RAW_CALL, LIR_OPCODE_CALL, false},
         {"RET", ASM_RET, LIR_OPCODE_RETURN, false},
         {"NOP", ASM_NOP, LIR_OPCODE_NOP, false},
 };
+
+// not in the table, `fn(args)` is not written with a mnemonic
+static asm_inst_t asm_call_inst = {"call", ASM_CALL, LIR_OPCODE_CALL, false};
 
 asm_inst_t *asm_inst_find(char *name) {
     for (int i = 0; i < sizeof(asm_insts) / sizeof(asm_insts[0]); ++i) {
@@ -122,6 +125,10 @@ asm_inst_t *asm_inst_find(char *name) {
         }
     }
     return NULL;
+}
+
+asm_inst_t *asm_inst_call() {
+    return &asm_call_inst;
 }
 
 static list_t *ct_list_type_copy(module_t *m, list_t *temp_list) {

@@ -333,7 +333,8 @@ typedef enum {
     ASM_SET, // bool = OP a, b
     ASM_BRANCH, // OP a, b, label
     ASM_JMP, // JMP label
-    ASM_CALL, // dst = CALL fn(args) or CALL fn(args)
+    ASM_CALL, // dst = fn(args) or fn(args), the abi moves the arguments and the result
+    ASM_RAW_CALL, // CALL fn, the call instruction alone
     ASM_RET, // RET or RET a
     ASM_NOP,
 } asm_kind_t;
@@ -347,6 +348,9 @@ typedef struct {
 } asm_inst_t;
 
 asm_inst_t *asm_inst_find(char *name);
+
+// `fn(args)` is a call without a mnemonic
+asm_inst_t *asm_inst_call();
 
 // a register inside an asm body, a generic one such as R0 and SP, or an arch one such as amd64.RAX
 typedef struct {

@@ -174,7 +174,7 @@ asm spill(ptr<[f32;36]> data, ptr<[f32;4]> out): f64 {
     f32x4 v29 = VLD [data + 116]
     f32x4 v30 = VLD [data + 120]
     f32x4 v31 = VLD [data + 124]
-    f64 t = CALL churn(2.0)
+    f64 t = churn(2.0)
     f32x4 s = VADD v0, v1
     s = VADD s, v2
     s = VADD s, v3
@@ -362,7 +362,7 @@ asm vec_spill(ptr<[f64;96]> data, ptr<[f64;8]> out): f64 {
     f64x8 v9 = VLD [data + 576]
     f64x8 v10 = VLD [data + 640]
     f64x8 v11 = VLD [data + 704]
-    f64 t = CALL churn(2.0)
+    f64 t = churn(2.0)
     f64x8 s = VADD v0, v1
     s = VADD s, v2
     s = VADD s, v3

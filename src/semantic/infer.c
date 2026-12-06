@@ -4926,6 +4926,22 @@ static void infer_asm_inst(module_t *m, ast_fndef_t *fn, ast_asm_inst_t *inst) {
             inst->type = ret;
             return;
         }
+        case ASM_RAW_CALL: {
+            // a global fn by its name, the arguments and the result stay with the author
+            ast_expr_t *callee = inst->srcs->take[0];
+            type_t callee_type = infer_right_expr(m, callee, asm_unknown_type());
+            INFER_ASSERTF(callee_type.kind == TYPE_FN, "cannot call non-fn");
+
+            symbol_t *s = NULL;
+            if (callee->assert_type == AST_EXPR_IDENT) {
+                s = symbol_table_get(((ast_ident *) callee->value)->literal);
+            }
+            INFER_ASSERTF(s && s->type == SYMBOL_FN, "CALL expects a fn name");
+            INFER_ASSERTF(callee_type.fn->is_x, "calling .n fn '%s' from .x fn '%s' is not allowed.",
+                          callee_type.fn->fn_name ? callee_type.fn->fn_name : "lambda", fn->fn_name);
+            inst->type = type_kind_new(TYPE_VOID);
+            return;
+        }
         case ASM_CONVERT:
         case ASM_BITCAST: {
             ast_expr_t *src = inst->srcs->take[0];

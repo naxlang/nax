@@ -814,8 +814,8 @@ static slice_t *amd64_native_call(closure_t *c, lir_op_t *op) {
 
     amd64_asm_operand_t *first = lir_operand_trans_amd64(c, op, op->first);
 
-    // the callee may run SSE code, the upper halves a ymm or zmm left are cleared first
-    if (c->asm_wide_vector) {
+    // the callee may run SSE code, the upper halves a ymm or zmm left are cleared first, a raw call is the call alone
+    if (c->asm_wide_vector && !op->raw_call) {
         slice_push(operations, AMD64_INST("vzeroupper"));
     }
 

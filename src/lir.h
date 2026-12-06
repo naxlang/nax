@@ -1246,8 +1246,9 @@ static inline bool lir_op_branch(lir_op_t *op) {
     return op->code == LIR_OPCODE_BAL || lir_op_branch_cmp(op) || lir_op_raw_branch(op);
 }
 
+// a call the abi lowers and that breaks every register, a raw call is neither
 static inline bool lir_op_call(lir_op_t *op) {
-    return op->code == LIR_OPCODE_CALL || op->code == LIR_OPCODE_RT_CALL;
+    return (op->code == LIR_OPCODE_CALL && !op->raw_call) || op->code == LIR_OPCODE_RT_CALL;
 }
 
 /**

@@ -519,13 +519,13 @@ asm bump(anyptr p) {
 }
 
 asm calls(i64 x): i64 {
-    i64 t = CALL twice(x)
-    i64 u = CALL add3(t, x, 1)
-    i64 w = CALL sum10(1, 2, 3, 4, 5, 6, 7, 8, 9, u)
+    i64 t = twice(x)
+    i64 u = add3(t, x, 1)
+    i64 w = sum10(1, 2, 3, 4, 5, 6, 7, 8, 9, u)
     stack [i64;1] cell
     anyptr p = LEA cell
     [p] = ST w
-    CALL bump(p)
+    bump(p)
     i64 r = LD [p]
     RET r
 }
@@ -533,9 +533,9 @@ asm calls(i64 x): i64 {
 asm fib(i64 n): i64 {
     BLT n, 2, small
     i64 n1 = SUB n, 1
-    i64 f1 = CALL fib(n1)
+    i64 f1 = fib(n1)
     i64 n2 = SUB n, 2
-    i64 f2 = CALL fib(n2)
+    i64 f2 = fib(n2)
     r = ADD f1, f2
     RET r
 
@@ -549,6 +549,35 @@ fn main() {
 --- output.txt
 62 610
 
+=== test_asm_raw_call
+--- main.x
+// CALL is the call instruction alone: step takes its argument and leaves its result in R1, nothing moves
+// them and nothing is saved around the call
+#naked
+asm step() {
+    R1 = ADD R1, R1
+    R1 = ADD R1, 1
+    RET
+}
+
+asm run(i64 n): i64 {
+    i64 keep = ADD n, 1000
+    i64 i = 0
+    i64 R1 = n
+again:
+    CALL step
+    i = ADD i, 1
+    BLT i, 3, again
+    i64 out = ADD R1, keep
+    RET out
+}
+
+fn main() {
+    println(run(1))
+}
+--- output.txt
+1016
+
 === test_asm_import
 --- main.n
 import "calc.x"
@@ -560,8 +589,8 @@ fn main() {
 import "base.x"
 
 pub asm hypot2(i64 a, i64 b): i64 {
-    i64 aa = CALL base.square(a)
-    i64 bb = CALL base.square(b)
+    i64 aa = base.square(a)
+    i64 bb = base.square(b)
     s = ADD aa, bb
     RET s
 }
@@ -818,7 +847,7 @@ nax-test/main.x:2:7: RET requires a value of type i64
 import "util.n"
 
 asm calc(i64 a): i64 {
-    i64 r = CALL util.double(a)
+    i64 r = util.double(a)
     RET r
 }
 
@@ -830,7 +859,43 @@ pub fn double(int v):int {
     return v * 2
 }
 --- output.txt
-nax-test/main.x:4:30: calling .n fn 'double' from .x fn 'calc' is not allowed.
+nax-test/main.x:4:25: calling .n fn 'double' from .x fn 'calc' is not allowed.
+
+=== test_asm_raw_call_n_fn
+--- main.x
+import "util.n"
+
+asm calc(i64 a): i64 {
+    CALL util.double
+    RET a
+}
+
+fn main() {
+    println(calc(21))
+}
+--- util.n
+pub fn double(int v):int {
+    return v * 2
+}
+--- output.txt
+nax-test/main.x:4:14: calling .n fn 'double' from .x fn 'calc' is not allowed.
+
+=== test_asm_raw_call_args
+--- main.x
+fn twice(i64 v): i64 {
+    return v * 2
+}
+
+asm calc(i64 a): i64 {
+    CALL twice(a)
+    RET a
+}
+
+fn main() {
+    println(calc(21))
+}
+--- output.txt
+nax-test/main.x:6:15: CALL expects a fn name
 
 === test_asm_param_type
 --- main.x
