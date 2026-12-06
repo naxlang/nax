@@ -132,6 +132,15 @@ static linked_t *amd64_lower_ternary(closure_t *c, lir_op_t *op) {
         return list;
     }
 
+    // an asm line names its output register and nothing else lives in it, so out = first, out = out op second needs
+    // no temp, unless second is that register
+    if (c->fndef->is_asm && op->output->assert_type == LIR_OPERAND_REG &&
+        !(op->second->assert_type == LIR_OPERAND_REG && reg_equals(op->second->value, op->output->value))) {
+        linked_push(list, lir_op_move(op->output, op->first));
+        linked_push(list, lir_op_new(op->code, op->output, op->second, op->output));
+        return list;
+    }
+
     // 通过一个临时 var, 让 first = output = reg, 从而将三元转换成二元表达式
     type_t t = lir_operand_type(op->output);
     lir_operand_t *temp = temp_var_operand(c->module, t);
@@ -450,7 +459,9 @@ static void amd64_lower_block(closure_t *c, basic_block_t *block) {
             continue;
         }
 
-        if (lir_op_contain_cmp(op) && op->first->assert_type != LIR_OPERAND_VAR) {
+        // an asm line compares a register it names as it is
+        if (lir_op_contain_cmp(op) && op->first->assert_type != LIR_OPERAND_VAR &&
+            !(c->fndef->is_asm && op->first->assert_type == LIR_OPERAND_REG)) {
             op->first = amd64_convert_first_to_temp(c, operations, op->first);
             linked_push(operations, op);
             continue;
