@@ -565,17 +565,41 @@ nax-test/main.x:2:6: FP is read-only outside #naked asm
 
 === test_naked_variable
 --- main.x
+// a variable of #naked asm lives in a register its caller does not keep, nothing is saved
 #naked
-asm f(i64 a): i64 {
-    i64 x = 1
-    RET
+asm weigh(i64 a, i64 b, i64 c): i64 {
+    i64 t = ADD a, b
+    i64 u = MUL t, c
+    i64 v = SUB u, a
+    RET v
 }
 
 fn main() {
-    println(f(1))
+    println(weigh(2, 3, 4))
 }
 --- output.txt
-nax-test/main.x:3:9: #naked asm cannot use variable 'x'
+18
+
+=== test_naked_variable_across_call
+--- main.x
+fn tick(i64 x): i64 {
+    return x * 2
+}
+
+// no register survives the call and #naked asm has no frame to spill to
+#naked
+asm f(i64 a): i64 {
+    i64 keep = ADD a, 100
+    i64 t = tick(a)
+    i64 u = ADD t, keep
+    RET u
+}
+
+fn main() {
+    println(f(5))
+}
+--- output.txt
+nax-test/main.x:6:6: #naked asm 'f' runs out of registers
 
 === test_naked_stack
 --- main.x
