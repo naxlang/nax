@@ -1,5 +1,7 @@
 #include "test.h"
 #include "utils/bitmap.h"
+#include "utils/custom_links.h"
+#include "utils/type.h"
 #include <stdio.h>
 
 int setup(void **state) {
@@ -166,11 +168,59 @@ static void test_bitmap_grow_exact_byte_boundary() {
     bitmap_free(b);
 }
 
+static void test_bitmap_grow_to_preserves_bits() {
+    bitmap_t *b = bitmap_new(1);
+    bitmap_set(b->bits, 0);
+
+    bitmap_grow_to(b, 2);
+
+    assert_true(b->size >= 2);
+    assert_true(bitmap_test(b->bits, 0));
+    assert_true(!bitmap_test(b->bits, 8));
+    bitmap_free(b);
+}
+
+static void test_gc_bits_size_is_in_bytes() {
+    // 104800-byte native frame: 13100 pointer slots, 1638 bitmap bytes.
+    assert_int_equal(calc_gc_bits_size(104800, 8), 1638);
+
+    // Rounding is still in pointer slots, then converted to bytes.
+    assert_int_equal(calc_gc_bits_size(0, 8), 0);
+    assert_int_equal(calc_gc_bits_size(1, 8), 1);
+    assert_int_equal(calc_gc_bits_size(8, 8), 1);
+    assert_int_equal(calc_gc_bits_size(9, 8), 1);
+    assert_int_equal(calc_gc_bits_size(64, 8), 1);
+    assert_int_equal(calc_gc_bits_size(65, 8), 2);
+    assert_int_equal(calc_gc_bits_size(32, 4), 1);
+    assert_int_equal(calc_gc_bits_size(33, 4), 2);
+}
+
+static void test_data_put_aligns_records() {
+    uint8_t byte = 0xA5;
+    uint64_t byte_offset = data_put(&byte, sizeof(byte));
+    assert_int_equal(byte_offset % POINTER_SIZE, 0);
+
+    // Mark the unused storage to check that data_put clears the padding.
+    memset(CTDATA(byte_offset + 1), 0xA5, POINTER_SIZE - 1);
+    uint64_t word = 42;
+    uint64_t word_offset = data_put((uint8_t *) &word, sizeof(word));
+
+    assert_int_equal(word_offset, byte_offset + POINTER_SIZE);
+    assert_int_equal(*CTDATA(byte_offset), byte);
+    assert_int_equal(*(uint64_t *) CTDATA(word_offset), word);
+    for (uint64_t i = byte_offset + 1; i < word_offset; ++i) {
+        assert_int_equal(*CTDATA(i), 0);
+    }
+}
+
 int main(void) {
     test_bitmap_base();
     test_bitmap_batch_set();
     test_bitmap_batch_clear();
     test_bitmap_batch_operations_combined();
     test_bitmap_grow_exact_byte_boundary();
+    test_bitmap_grow_to_preserves_bits();
+    test_gc_bits_size_is_in_bytes();
+    test_data_put_aligns_records();
     printf("All bitmap batch tests passed!\n");
 }

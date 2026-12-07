@@ -324,7 +324,7 @@ uint64_t calc_gc_bits_size(uint64_t size, uint8_t ptr_size) {
     uint64_t gc_bits_size = size / ptr_size;
 
     // 8bit = 1byte, 再次对齐到 1byte
-    gc_bits_size = align_up(gc_bits_size, ptr_size);
+    gc_bits_size = align_up(gc_bits_size, 8) / 8;
 
     return gc_bits_size;
 }

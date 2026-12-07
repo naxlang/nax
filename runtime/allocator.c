@@ -1477,13 +1477,13 @@ void *gc_malloc(uint64_t rhash) {
     assertf(rtype, "notfound rtype by hash=%ld", rhash);
 
     // uint64_t stage2 = uv_hrtime();
-    DEBUGF("[gc_malloc] rhash=%lu, malloc size is %lu, last_ptr %lu, rtype bits: %s", rhash, rtype->heap_size,
+    DEBUGF("[gc_malloc] rhash=%lu, malloc size is %lu, last_ptr %lu, rtype bits: %s", rhash, rtype->gc_heap_size,
            rtype->last_ptr,
            bitmap_to_str(RTDATA(rtype->malloc_gc_bits_offset),
-               calc_gc_bits_size(rtype->heap_size, POINTER_SIZE)));
+               align_up(rtype->gc_heap_size, POINTER_SIZE) / POINTER_SIZE));
 
     void *result = rti_gc_malloc(rtype->gc_heap_size, rtype);
-    DEBUGF("[gc_malloc] size %lu, value %p", rtype->heap_size, result);
+    DEBUGF("[gc_malloc] size %lu, value %p", rtype->gc_heap_size, result);
     return result;
 }
 

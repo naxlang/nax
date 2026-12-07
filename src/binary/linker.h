@@ -188,7 +188,10 @@ static inline uint64_t collect_fndef_list(void *ctx) {
         size += sizeof(fndef_t);
 
         f->stack_size = c->stack_offset; // native 的时候已经进行了 16byte 对齐了
-        f->gc_bits_offset = data_put(c->stack_gc_bits->bits, calc_gc_bits_size(f->stack_size, POINTER_SIZE));
+        uint64_t gc_bits_size = calc_gc_bits_size(f->stack_size, POINTER_SIZE);
+        bitmap_grow_to(c->stack_gc_bits, gc_bits_size);
+        assert(gc_bits_size <= c->stack_gc_bits->size);
+        f->gc_bits_offset = data_put(c->stack_gc_bits->bits, gc_bits_size);
         f->name_offset = strtable_put(c->linkident);
         f->relpath_offset = strtable_put(c->fndef->rel_path);
         f->line = c->fndef->line;

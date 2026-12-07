@@ -10,7 +10,7 @@
 
 typedef struct {
     uint8_t *bits; // 每一个元素有 8 bit
-    uint64_t size; // 位图的大小, 单位 bit
+    uint64_t size; // 位图的大小, 单位 byte
     mutex_t *locker; // TODO 优化锁的粒度
 } bitmap_t;
 
@@ -29,6 +29,22 @@ static inline bitmap_t *bitmap_new(uint64_t size) {
 static inline void bitmap_free(bitmap_t *b) {
     free(b->bits);
     free(b);
+}
+
+
+// Ensure the bitmap has at least size bytes of storage.
+static inline void bitmap_grow_to(bitmap_t *b, uint64_t size) {
+    if (size <= b->size) {
+        return;
+    }
+
+    uint8_t *new_bits = mallocz(size);
+    if (b->size > 0) {
+        memcpy(new_bits, b->bits, b->size);
+    }
+    free(b->bits);
+    b->bits = new_bits;
+    b->size = size;
 }
 
 
@@ -198,11 +214,7 @@ static inline char *bitmap_to_str(uint8_t *bits, uint64_t count) {
 static inline void bitmap_grow_set(bitmap_t *b, uint64_t index, bool test) {
     uint64_t need_size = index / 8;
     if (need_size >= b->size) {
-        uint8_t *new_bits = mallocz(need_size * 2);
-        memcpy(new_bits, b->bits, b->size);
-        free(b->bits);
-        b->bits = new_bits;
-        b->size = need_size * 2;
+        bitmap_grow_to(b, need_size * 2);
     }
 
     if (test) {

@@ -239,26 +239,31 @@ static inline uint64_t data_put(uint8_t *data, uint64_t len) {
         ct_data_len = 0;
     }
 
+    uint64_t offset = align_up(ct_data_len, POINTER_SIZE);
+    uint64_t required_size = offset + len;
+
     // 检查是否需要扩容
-    if ((ct_data_len + len) > ct_data_cap) {
+    if (required_size > ct_data_cap) {
         // 需要扩容
-        while (ct_data_len + len > ct_data_cap) {
+        while (required_size > ct_data_cap) {
             ct_data_cap *= 2;
         }
         ct_data = realloc(ct_data, ct_data_cap);
         assert(ct_data);
     }
 
+    // Keep following 64-bit metadata aligned, including padding left by realloc.
+    memset(ct_data + ct_data_len, 0, offset - ct_data_len);
+
     // 复制数据到数据区
     if (data) {
-        memcpy(ct_data + ct_data_len, data, len);
+        memcpy(ct_data + offset, data, len);
     } else {
-        memset(ct_data + ct_data_len, 0, len);
+        memset(ct_data + offset, 0, len);
     }
 
     // 更新数据长度
-    uint64_t offset = ct_data_len;
-    ct_data_len += len;
+    ct_data_len = required_size;
 
     return offset;
 }
