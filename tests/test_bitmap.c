@@ -1,5 +1,6 @@
 #include "test.h"
 #include "utils/bitmap.h"
+#include "utils/type.h"
 #include <stdio.h>
 
 int setup(void **state) {
@@ -166,11 +167,24 @@ static void test_bitmap_grow_exact_byte_boundary() {
     bitmap_free(b);
 }
 
+static void test_gc_bits_size_is_in_bytes() {
+    // 104800-byte native frame: 13100 pointer slots, 1638 bitmap bytes.
+    assert_int_equal(calc_gc_bits_size(104800, 8), 1638);
+
+    // Rounding is still in pointer slots, then converted to bytes.
+    assert_int_equal(calc_gc_bits_size(1, 8), 1);
+    assert_int_equal(calc_gc_bits_size(8, 8), 1);
+    assert_int_equal(calc_gc_bits_size(9, 8), 1);
+    assert_int_equal(calc_gc_bits_size(64, 8), 1);
+    assert_int_equal(calc_gc_bits_size(65, 8), 2);
+}
+
 int main(void) {
     test_bitmap_base();
     test_bitmap_batch_set();
     test_bitmap_batch_clear();
     test_bitmap_batch_operations_combined();
     test_bitmap_grow_exact_byte_boundary();
+    test_gc_bits_size_is_in_bytes();
     printf("All bitmap batch tests passed!\n");
 }
