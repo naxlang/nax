@@ -24,6 +24,8 @@ build_param_t BUILD_ARCH = ARCH_RISCV64;
 build_param_t BUILD_ARCH = 0;
 #endif
 
+uint8_t BUILD_CPU = 0;
+
 char *NAX_ROOT = NULL;
 char *NAX_PATH = "~/.nax";
 char BUILD_OUTPUT_NAME[PATH_MAX] = "main";

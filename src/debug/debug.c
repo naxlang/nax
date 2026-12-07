@@ -165,6 +165,7 @@ string lir_opcode_to_string[] = {
         [LIR_OPCODE_FTOUI] = "FTOUI",
         [LIR_OPCODE_SITOF] = "SITOF",
         [LIR_OPCODE_UITOF] = "UITOF",
+        [LIR_OPCODE_BITCAST] = "BITCAST",
 
         // 向量运算相关指令
         [LIR_OPCODE_VLOAD] = "VLOAD",
@@ -173,6 +174,9 @@ string lir_opcode_to_string[] = {
         [LIR_OPCODE_VSUB] = "VSUB ",
         [LIR_OPCODE_VMUL] = "VMUL ",
         [LIR_OPCODE_VDIV] = "VDIV ",
+        [LIR_OPCODE_VAND] = "VAND ",
+        [LIR_OPCODE_VOR] = "VOR  ",
+        [LIR_OPCODE_VXOR] = "VXOR ",
 
         [LIR_OPCODE_BLE] = "BLE",
         [LIR_OPCODE_BLT] = "BLT",
@@ -192,6 +196,7 @@ string lir_opcode_to_string[] = {
         [LIR_OPCODE_CLR] = "CLR    ",
         [LIR_OPCODE_CLV] = "CLV    ",
         [LIR_OPCODE_NOP] = "NOP    ",
+        [LIR_OPCODE_RAW_ASM] = "RAW_ASM",
         [LIR_OPCODE_RETURN] = "RETURN ",
         [LIR_OPCODE_RET] = "RET ",
         [LIR_OPCODE_LABEL] = "LABEL ",

@@ -16,6 +16,7 @@
 
 #include "src/binary/encoding/amd64/opcode.h"
 #include "src/lir.h"
+#include "src/macro/expand.h"
 #include "src/register/arch/amd64.h"
 #include "utils/custom_links.h"
 
@@ -1298,8 +1299,42 @@ cleanup:
     return status;
 }
 
+// an encoding macro that takes a label, encoded again once its label is placed
+typedef struct {
+    lir_op_t *op;
+    uint32_t offset;
+    uint64_t count;
+} coff_amd64_raw_fixup_t;
+
+/**
+ * The machine code of an encoding macro. One that takes a label is first run with label offset 0,
+ * which fixes its length, and patched once every label is placed
+ */
+static coff_writer_status_t coff_amd64_emit_raw(
+        coff_amd64_context_t *context, amd64_asm_inst_t *operation,
+        uint64_t *closure_size, slice_t *fixups) {
+    lir_op_t *op = operation->raw;
+    uint64_t count = 0;
+    uint8_t *bytes = macro_encode(op, 0, &count);
+    uint32_t offset = 0U;
+    coff_writer_status_t status = coff_section_append(context->text, bytes, count, 1U, &offset);
+    if (status != COFF_WRITER_OK) return coff_amd64_writer_status(context, status);
+    *closure_size += count;
+
+    if (lir_op_raw_label(op)) {
+        coff_amd64_raw_fixup_t *fixup = NEW(coff_amd64_raw_fixup_t);
+        fixup->op = op;
+        fixup->offset = offset;
+        fixup->count = count;
+        slice_push(fixups, fixup);
+    }
+    return COFF_WRITER_OK;
+}
+
 static coff_writer_status_t coff_amd64_emit_text(
         coff_amd64_context_t *context) {
+    table_t *label_offsets = table_new(); // label -> uint64_t*, its offset in .text
+    slice_t *raw_fixups = slice_new();
     for (int i = 0; i < context->module->closures->count; i++) {
         closure_t *closure = context->module->closures->take[i];
         coff_amd64_unwind_plan_t *unwind_plan =
@@ -1310,9 +1345,15 @@ static coff_writer_status_t coff_amd64_emit_text(
             amd64_asm_inst_t *operation =
                     closure->asm_operations->take[j];
             coff_writer_status_t status;
-            if (coff_amd64_is_label(operation->name))
+            if (operation->raw) {
+                status = coff_amd64_emit_raw(context, operation, &closure_size, raw_fixups);
+            } else if (coff_amd64_is_label(operation->name)) {
+                asm_symbol_t *symbol = operation->operands[0]->value;
+                uint64_t *offset = NEW(uint64_t);
+                *offset = coff_section_size(context->text);
+                table_set(label_offsets, symbol->name, offset);
                 status = coff_amd64_define_label(context, operation);
-            else
+            } else
                 status = coff_amd64_emit_instruction(
                         context, closure, operation, &closure_size,
                         unwind_plan);
@@ -1324,6 +1365,15 @@ static coff_writer_status_t coff_amd64_emit_text(
                     coff_amd64_emit_unwind_sections(context, unwind_plan);
             if (status != COFF_WRITER_OK) return status;
         }
+    }
+
+    for (int i = 0; i < raw_fixups->count; i++) {
+        coff_amd64_raw_fixup_t *fixup = raw_fixups->take[i];
+        uint64_t *label_offset = table_get(label_offsets, lir_op_raw_label(fixup->op));
+        assert(label_offset);
+        uint8_t *bytes = macro_encode(fixup->op, (int64_t) *label_offset - (int64_t) fixup->offset, &fixup->count);
+        coff_writer_status_t status = coff_section_write(context->text, fixup->offset, bytes, fixup->count);
+        if (status != COFF_WRITER_OK) return coff_amd64_writer_status(context, status);
     }
     return COFF_WRITER_OK;
 }

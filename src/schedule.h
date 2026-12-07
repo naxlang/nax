@@ -51,7 +51,7 @@ typedef struct {
     table_t *var_def_table; // 变量定义位置表 (var_ident -> node)
     table_t *last_mem_op; // 最后的内存操作节点
     table_t *reg_def_table; // 寄存器定义位置表 (reg_index -> node)
-    table_t *reg_use_table; // 寄存器最后使用位置表 (reg_index -> node)
+    table_t *reg_use_table; // reg key -> slice_t* of the nodes that read the register since its last def
 } schedule_ctx_t;
 
 /**

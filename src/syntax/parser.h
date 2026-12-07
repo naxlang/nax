@@ -113,7 +113,10 @@ typedef struct {
 
 slice_t *parser(module_t *m, linked_t *token_list);
 
-slice_t *parser_macro_expansion(module_t *m, linked_t *token_list, char *macro);
+slice_t *parser_macro_expansion(module_t *m, linked_t *token_list, char *macro, bool in_asm);
+
+// an argument of an encoding macro call, parsed as an asm operand
+ast_expr_t *parser_macro_asm_operand(module_t *m, linked_t *token_list);
 
 static ast_stmt_t *parser_local_stmt(module_t *m);
 

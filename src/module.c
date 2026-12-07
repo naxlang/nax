@@ -277,6 +277,7 @@ module_t *module_build_sources(ast_import_t *import, slice_t *source_paths, modu
     m->asm_operations = slice_new();
     m->asm_temp_var_decl_count = 0;
     m->macro_table = table_new();
+    m->const_fn_table = table_new();
     m->macro_calls = slice_new();
     m->type = type;
 

@@ -5,27 +5,19 @@
 #include <string.h>
 
 /**
- * 根据寄存器的 alloc_id 生成唯一的 key
+ * A register and its narrower views share one key: the register file and the hardware index. Registers
+ * the allocator never hands out, such as fp and sp, get keys of their own as well.
  */
-static char *reg_key(uint8_t alloc_id) {
-    static char buf[16];
-    snprintf(buf, sizeof(buf), "_reg_%d", alloc_id);
-    return buf;
-}
-
-/**
- * 根据小寄存器找到需要进行寄存器分配的寄存器
- */
-static reg_t *reg_alloc_find(reg_t *reg) {
-    lir_flag_t alloc_type = LIR_FLAG_ALLOC_INT;
-    int size = QWORD;
-    if (reg->flag & FLAG(LIR_FLAG_ALLOC_FLOAT)) {
-        alloc_type = LIR_FLAG_ALLOC_FLOAT;
-        if (BUILD_ARCH != ARCH_RISCV64) {
-            size = OWORD;
-        }
+static char *reg_key(reg_t *reg) {
+    static char buf[24];
+    int index = reg->index;
+    // ah, ch, dh and bh are encoded as 4..7, but they are the second byte of rax, rcx, rdx and rbx
+    if (strcmp(reg->name, "ah") == 0 || strcmp(reg->name, "ch") == 0 || strcmp(reg->name, "dh") == 0 ||
+        strcmp(reg->name, "bh") == 0) {
+        index -= 4;
     }
-    return reg_find(alloc_type, reg->index, size);
+    snprintf(buf, sizeof(buf), "_reg_%c%d", (reg->flag & FLAG(LIR_FLAG_ALLOC_FLOAT)) ? 'f' : 'i', index);
+    return buf;
 }
 
 /**
@@ -46,7 +38,7 @@ bool schedule_is_mem_read(lir_op_t *op) {
         return true;
     }
     // CALL 和 RT_CALL 可能读取内存
-    if (op->code == LIR_OPCODE_CALL || op->code == LIR_OPCODE_RT_CALL) {
+    if (op->code == LIR_OPCODE_CALL || op->code == LIR_OPCODE_RT_CALL || op->code == LIR_OPCODE_RAW_ASM) {
         return true;
     }
     return false;
@@ -395,43 +387,51 @@ static void schedule_build_deps(closure_t *c, schedule_ctx_t *ctx) {
         }
         slice_free(defs);
 
-        // 3. 寄存器依赖: RAW/WAW/WAR 依赖
-        // 3.1 RAW: 当前指令使用的寄存器必须先被定义
+        // 3. 寄存器依赖: RAW/WAW/WAR 依赖. The deps are taken before the tables learn about this op, an op
+        // such as add sp, sp, 16 both reads and writes its register
         slice_t *reg_uses = extract_reg_operands(op, FLAG(LIR_FLAG_USE));
-        for (int j = 0; j < reg_uses->count; j++) {
-            reg_t *reg = reg_alloc_find(reg_uses->take[j]);
+        slice_t *reg_defs = extract_op_operands(op, FLAG(LIR_OPERAND_REG), FLAG(LIR_FLAG_DEF), true);
 
-            char *key = reg_key(reg->alloc_id);
-            schedule_node_t *def_node = table_get(ctx->reg_def_table, key);
+        // 3.1 RAW: 当前指令使用的寄存器必须先被定义
+        for (int j = 0; j < reg_uses->count; j++) {
+            schedule_node_t *def_node = table_get(ctx->reg_def_table, reg_key(reg_uses->take[j]));
             if (def_node && def_node != node) {
                 schedule_add_dep(def_node, node); // RAW 依赖
             }
-            // 更新最后使用位置 (用于 WAR)
-            table_set(ctx->reg_use_table, key, node);
         }
-        slice_free(reg_uses);
 
-        // 3.2 WAW 和 WAR: 当前指令定义的寄存器
-        slice_t *reg_defs = extract_op_operands(op, FLAG(LIR_OPERAND_REG), FLAG(LIR_FLAG_DEF), true);
+        // 3.2 WAW 和 WAR: 当前指令定义的寄存器, after the last def and after every use since that def
         for (int j = 0; j < reg_defs->count; j++) {
-            reg_t *reg = reg_alloc_find(reg_defs->take[j]);
-            char *key = reg_key(reg->alloc_id);
-
-            // WAW: 依赖上一个定义该寄存器的指令
+            char *key = reg_key(reg_defs->take[j]);
             schedule_node_t *last_def = table_get(ctx->reg_def_table, key);
             if (last_def && last_def != node) {
                 schedule_add_dep(last_def, node);
             }
 
-            // WAR: 依赖上一个使用该寄存器的指令
-            schedule_node_t *last_use = table_get(ctx->reg_use_table, key);
-            if (last_use && last_use != node) {
-                schedule_add_dep(last_use, node);
+            slice_t *readers = table_get(ctx->reg_use_table, key);
+            for (int k = 0; readers && k < readers->count; k++) {
+                if (readers->take[k] != node) {
+                    schedule_add_dep(readers->take[k], node);
+                }
             }
-
-            // 更新寄存器定义表
-            table_set(ctx->reg_def_table, key, node);
         }
+
+        // 3.3 record this op: a def starts a new list of readers
+        for (int j = 0; j < reg_defs->count; j++) {
+            char *key = strdup(reg_key(reg_defs->take[j]));
+            table_set(ctx->reg_def_table, key, node);
+            table_set(ctx->reg_use_table, key, slice_new());
+        }
+        for (int j = 0; j < reg_uses->count; j++) {
+            char *key = strdup(reg_key(reg_uses->take[j]));
+            slice_t *readers = table_get(ctx->reg_use_table, key);
+            if (!readers) {
+                readers = slice_new();
+                table_set(ctx->reg_use_table, key, readers);
+            }
+            slice_push(readers, node);
+        }
+        slice_free(reg_uses);
         slice_free(reg_defs);
 
         // 4. 内存依赖: 保持内存操作的相对顺序

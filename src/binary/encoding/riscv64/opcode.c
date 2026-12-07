@@ -108,6 +108,8 @@ riscv64_opr_flags_list riscv64_opcode_map[] = {
         [RV_FNEG_S] = {1, (riscv64_opr_flags *[]) {&(riscv64_opr_flags) {O_FNEG_S, {RISCV64_F64, RISCV64_F64}}}},
         [RV_FMV_X_D] = {1, (riscv64_opr_flags *[]) {&(riscv64_opr_flags) {O_FMV_X_D, {RISCV64_R64, RISCV64_F64}}}},
         [RV_FMV_X_W] = {1, (riscv64_opr_flags *[]) {&(riscv64_opr_flags) {O_FMV_X_W, {RISCV64_R64, RISCV64_F64}}}},
+        [RV_FMV_D_X] = {1, (riscv64_opr_flags *[]) {&(riscv64_opr_flags) {O_FMV_D_X, {RISCV64_F64, RISCV64_R64}}}},
+        [RV_FMV_W_X] = {1, (riscv64_opr_flags *[]) {&(riscv64_opr_flags) {O_FMV_W_X, {RISCV64_F64, RISCV64_R64}}}},
         [RV_FEQ_D] = {1, (riscv64_opr_flags *[]) {&(riscv64_opr_flags) {O_FEQ_D, {RISCV64_R64, RISCV64_F64, RISCV64_F64}}}},
         [RV_FEQ_S] = {1, (riscv64_opr_flags *[]) {&(riscv64_opr_flags) {O_FEQ_S, {RISCV64_R64, RISCV64_F64, RISCV64_F64}}}},
         [RV_FLT_D] = {1, (riscv64_opr_flags *[]) {&(riscv64_opr_flags) {O_FLT_D, {RISCV64_R64, RISCV64_F64, RISCV64_F64}}}},
@@ -996,6 +998,12 @@ static unsigned char *asm_fi(riscv64_asm_inst_t *inst) {
         case O_FCVT_D_WU:
             W_FCVT_D_WU(rd, rs);
             break;
+        case O_FMV_D_X:
+            W_FMV_D_X(rd, rs);
+            break;
+        case O_FMV_W_X:
+            W_FMV_W_X(rd, rs);
+            break;
         case O_FCVT_D_L:
             W_FCVT_D_L(rd, rs);
             break;
@@ -1258,6 +1266,8 @@ static riscv64_opcode_handle_fn riscv64_opcode_handle_table[] = {
         [O_FCVT_D_W] = asm_fi,
         [O_FCVT_D_WU] = asm_fi,
         [O_FCVT_D_L] = asm_fi,
+        [O_FMV_D_X] = asm_fi,
+        [O_FMV_W_X] = asm_fi,
         [O_FCVT_D_LU] = asm_fi,
         [O_FCVT_W_D] = asm_if,
         [O_FCVT_WU_D] = asm_if,

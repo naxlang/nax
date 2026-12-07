@@ -1,3 +1,13 @@
+// the result of a narrow operation is read by a right shift, a division and a comparison with nothing in between
+fn narrow(u8 a, u8 b, i8 c, i8 d, u16 e, i16 f) {
+    u8 m = a * b
+    i8 n = c * d
+    u8 t = ~a
+    u16 w = e * e
+    i8 s = f as i8
+    println(m >> 4, m / 3, m > 100, n >> 2, t >> 4, w >> 4, s >> 1)
+}
+
 fn main() {
     i16 s1 = 100
     i8 s2 = -100
@@ -23,4 +33,10 @@ fn main() {
     bool b5 = s2 != s1 as i8
     print(b0, b1, b2, b3, b4, b5, '\n') // truefalsefalsefalsetruetrue
     print(s1, s2, s3, '\n') // 100-10024
+
+    var g = s1 as int + -5000
+    var h = s1 as int - -75776
+    print(g, h, '\n') // -490075876
+
+    narrow(200, 3, 100, 5, 60000, 200)
 }

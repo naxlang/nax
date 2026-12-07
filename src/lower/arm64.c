@@ -155,18 +155,18 @@ static linked_t *arm64_lower_symbol_var(closure_t *c, lir_op_t *op) {
 static linked_t *arm64_lower_cmp(closure_t *c, lir_op_t *op) {
     linked_t *list = linked_new();
 
-    if (op->first->assert_type != LIR_OPERAND_VAR) {
+    if (!lir_operand_in_reg(op->first)) {
         op->first = arm64_convert_use_var(c, list, op->first);
     }
 
-    if (op->second->assert_type != LIR_OPERAND_VAR && op->second->assert_type != LIR_OPERAND_IMM) {
+    if (!lir_operand_in_reg(op->second) && op->second->assert_type != LIR_OPERAND_IMM) {
         op->second = arm64_convert_use_var(c, list, op->second);
     }
 
     linked_push(list, op);
 
     // 这会导致 def 消失，可为什么 def 是 indirect addr 这也很奇怪
-    if (lir_op_scc(op) && op->output->assert_type != LIR_OPERAND_VAR) {
+    if (lir_op_scc(op) && !lir_operand_in_reg(op->output)) {
         lir_operand_t *temp = temp_var_operand_with_alloc(c->module, lir_operand_type(op->output));
         assert(temp);
 
@@ -185,7 +185,7 @@ static linked_t *arm64_lower_ternary(closure_t *c, lir_op_t *op) {
     linked_t *list = linked_new();
 
     // 所有的三元运算的 output 和 first 必须是 var, 这样才能分配到寄存器
-    if (op->first->assert_type != LIR_OPERAND_VAR) {
+    if (!lir_operand_in_reg(op->first)) {
         op->first = arm64_convert_use_var(c, list, op->first);
     }
 
@@ -197,14 +197,14 @@ static linked_t *arm64_lower_ternary(closure_t *c, lir_op_t *op) {
          op->code == LIR_OPCODE_XOR ||
          op->code == LIR_OPCODE_OR ||
          op->code == LIR_OPCODE_AND) &&
-        op->second->assert_type != LIR_OPERAND_VAR) {
+        !lir_operand_in_reg(op->second)) {
         op->second = arm64_convert_use_var(c, list, op->second);
     }
 
     linked_push(list, op);
 
     // 如果 output 不是 var 会导致 arm64 指令异常
-    if (op->output->assert_type != LIR_OPERAND_VAR) {
+    if (!lir_operand_in_reg(op->output)) {
         lir_operand_t *temp = temp_var_operand_with_alloc(c->module, lir_operand_type(op->output));
         assert(temp);
 
@@ -252,7 +252,7 @@ static linked_t *arm64_lower_lea(closure_t *c, lir_op_t *op) {
     linked_push(list, op);
 
     // 这会导致 def 消失，可为什么 def 是 indirect addr 这也很奇怪
-    if (op->output->assert_type != LIR_OPERAND_VAR) {
+    if (!lir_operand_in_reg(op->output)) {
         lir_operand_t *temp = temp_var_operand_with_alloc(c->module, lir_operand_type(op->output));
         assert(temp);
 
@@ -283,24 +283,24 @@ static linked_t *arm64_lower_fma(closure_t *c, lir_op_t *op) {
     linked_t *list = linked_new();
 
     // first 必须是 VAR
-    if (op->first->assert_type != LIR_OPERAND_VAR) {
+    if (!lir_operand_in_reg(op->first)) {
         op->first = arm64_convert_use_var(c, list, op->first);
     }
 
     // second 必须是 VAR
-    if (op->second->assert_type != LIR_OPERAND_VAR) {
+    if (!lir_operand_in_reg(op->second)) {
         op->second = arm64_convert_use_var(c, list, op->second);
     }
 
     // addend 必须是 VAR
-    if (op->addend->assert_type != LIR_OPERAND_VAR) {
+    if (!lir_operand_in_reg(op->addend)) {
         op->addend = arm64_convert_use_var(c, list, op->addend);
     }
 
     linked_push(list, op);
 
     // 如果 output 不是 VAR 则需要额外的 MOV
-    if (op->output->assert_type != LIR_OPERAND_VAR) {
+    if (!lir_operand_in_reg(op->output)) {
         lir_operand_t *temp = temp_var_operand_with_alloc(c->module, lir_operand_type(op->output));
         assert(temp);
 
@@ -320,6 +320,11 @@ static void arm64_lower_block(closure_t *c, basic_block_t *block) {
     linked_t *operations = linked_new();
     LINKED_FOR(block->operations) {
         lir_op_t *op = LINKED_VALUE();
+
+        if (op->code == LIR_OPCODE_RAW_ASM) {
+            lower_raw_asm(c, operations, op);
+            continue;
+        }
 
         linked_t *symbol_operations = linked_new();
         linked_concat(operations, arm64_lower_imm(c, op, symbol_operations));

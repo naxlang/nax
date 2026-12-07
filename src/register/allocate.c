@@ -1,4 +1,5 @@
 #include "allocate.h"
+#include "src/error.h"
 #include <assert.h>
 
 /**
@@ -275,6 +276,14 @@ static void set_pos(int *list, uint8_t index, int position) {
 }
 
 
+// an asm function that pins most of the registers can leave a value no register to live in
+static void allocate_out_of_registers(closure_t *c) {
+    if (c->fndef->is_asm) {
+        dump_errorf(c->module, CT_STAGE_REG_ALLOC, c->fndef->line, c->fndef->column,
+                    "%s is out of registers, too many are pinned", c->fndef->fn_name);
+    }
+}
+
 /**
  * 在 before_pos 之前需要将 i 在一个合适的位置 split 一个 child，并将 child spilt spill 到内存中
  * 由于 spill 的部分后续不会在 handle，所以如果包含 use_position kind 则需要再次 spilt 丢出去
@@ -304,6 +313,9 @@ static void spill_interval(closure_t *c, allocate_t *a, interval_t *i, int befor
     if (must_pos) {
         split_pos = interval_find_optimal_split_pos(c, child, must_pos->value);
         assert(split_pos < must_pos->value);
+        if (split_pos <= child->first_range->from) {
+            allocate_out_of_registers(c);
+        }
         interval_t *unhandled = interval_split_at(c, child, split_pos);
         sort_to_unhandled(a->unhandled, unhandled);
     }
@@ -515,9 +527,16 @@ bool allocate_free_reg(closure_t *c, allocate_t *a) {
     // TODO last_range 之前可能存在 stack pos, find optimal split post 应该找到这之前
     // 有空闲的寄存器，但是空闲时间小于当前 current 的生命周期,需要 split current
     if (free_pos[reg_id] < a->current->last_range->to) {
-        int optimal_position = interval_find_optimal_split_pos(c, a->current, free_pos[reg_id]);
+        int limit = free_pos[reg_id];
+        int optimal_position = interval_find_optimal_split_pos(c, a->current, limit);
+        // At a gap between instructions, the transfer can use the gap itself.
+        // Ending the interval at the preceding instruction can let its output
+        // overwrite the register before the transfer reads it.
+        if ((limit & 1) && optimal_position == limit - 1) {
+            optimal_position = limit;
+        }
         if (optimal_position == a->current->first_range->from) {
-            optimal_position = free_pos[reg_id]; // 使用点进行切割
+            optimal_position = limit; // 使用点进行切割
         }
 
         // 从最佳位置切割 interval 得到 child, child 并不是一定会溢出，而是可能会再次被分配到寄存器(加入到 unhandled 中)
@@ -554,6 +573,9 @@ bool allocate_block_reg(closure_t *c, allocate_t *a) {
     }
 
     int first_from = a->current->first_range->from;
+    // registers of the intervals that have no use left behind current, they live around a loop and are used again
+    // by the next iteration
+    bool carried[UINT8_MAX] = {false};
     // 遍历固定寄存器(active) TODO 固定间隔也进不来呀？
     LINKED_FOR(a->active) {
         interval_t *select = LINKED_VALUE();
@@ -570,7 +592,9 @@ bool allocate_block_reg(closure_t *c, allocate_t *a) {
         } else {
             // 找一个大于 current first use_position 的位置(可以为0，0 表示没找到)
             // 查找 active interval 的下一个使用位置,用来判断其空闲时长
-            assert(a->current->first_range->from > select->first_range->from);
+            // two children split at the same position start together, such as the operands of one instruction that
+            // were both spilled, the one assigned first is still active when the other is allocated
+            assert(a->current->first_range->from >= select->first_range->from);
 
             int pos = 0;
             // 如果 select->first_from 和 first from 的差值 < 1, 则后续 split 分配会异常, 无法在 first_from 之前讲 select 进行 split
@@ -581,7 +605,10 @@ bool allocate_block_reg(closure_t *c, allocate_t *a) {
             if (a->current->first_range->from - select->first_range->from <= 1) {
                 pos = 0;
             } else {
-                pos = interval_next_use_position(select, first_from);
+                // a use at first_from counts: the op that defines current reads select there, and select
+                // is still active, so it lives on past the op and cannot give its register to current
+                pos = interval_next_use_position(select, first_from - 1);
+                carried[select->assigned] = pos == 0;
             }
 
 
@@ -621,6 +648,20 @@ bool allocate_block_reg(closure_t *c, allocate_t *a) {
     use_pos_t *first_use = first_use_pos(a->current, 0);
     assert(first_use);
 
+    // every register is held by a value that is used right away or by one that lives around a loop with no use
+    // left in this pass, such as the constants of a vector kernel with more vectors than registers. A must use
+    // cannot give up its register, so one of the loop values is spilled and the resolver loads it again at the
+    // back edge
+    if (!reg_id && first_use->kind == ALLOC_KIND_MUST) {
+        for (int i = 1; i < alloc_reg_count(); ++i) {
+            if (carried[i]) {
+                reg_id = i;
+                use_pos[i] = INT32_MAX;
+                break;
+            }
+        }
+    }
+
     if (!reg_id || use_pos[reg_id] < first_use->value) {
         // 此处最典型的应用就是 current 被 call fixed interval 阻塞，需要溢出自身
 
@@ -629,6 +670,7 @@ bool allocate_block_reg(closure_t *c, allocate_t *a) {
         //  则不可能出现，所有的 use_pos min <  first_use + 1, 必定是 use pos min(下一条指令) > first_use + 1, 即使 id = 6 指令是 call, 同样如此
         //  并不影响 id = 4 的位置拿一个寄存器来用。 call 指令并不会添加 use_pos, 只是添加了 range, 此时所有的物理寄存器被 block，
         if (first_use->kind == ALLOC_KIND_MUST && first_use->value == first_from) {
+            allocate_out_of_registers(c);
             assert(false && "cannot spill and spilt current, use_pos collect exception");
         }
 

@@ -81,6 +81,20 @@ lir_operand_trans_riscv64(closure_t *c, lir_op_t *op, lir_operand_t *operand, sl
             assert(base->assert_type == LIR_OPERAND_REG);
             reg_t *reg = base->value;
             result = RO_INDIRECT(reg, indirect->offset, mem_size);
+
+            // [base + index * scale + disp]: t5 takes base + index * scale, t6 stays free for a large disp
+            if (indirect->index) {
+                assert(indirect->index->assert_type == LIR_OPERAND_REG);
+                reg_t *index_reg = reg_select(((reg_t *) indirect->index->value)->index, TYPE_UINT64);
+                riscv64_asm_operand_t *index_operand = RO_REG(index_reg);
+                if (indirect->scale > 1) {
+                    int64_t shift = indirect->scale == 2 ? 1 : (indirect->scale == 4 ? 2 : 3);
+                    slice_push(operations, RISCV64_INST(RV_SLLI, RO_REG(T5), index_operand, RO_IMM(shift)));
+                    index_operand = RO_REG(T5);
+                }
+                slice_push(operations, RISCV64_INST(RV_ADD, RO_REG(T5), RO_REG(reg), index_operand));
+                result = RO_INDIRECT(T5, indirect->offset, mem_size);
+            }
         }
     }
 
@@ -1092,10 +1106,28 @@ static slice_t *riscv64_native_clv(closure_t *c, lir_op_t *op) {
 }
 
 /**
+ * The slot of the i-th callee-saved register: above the outgoing stack arguments at sp, which a call
+ * would overwrite, and below the locals. t6 reaches a slot beyond the 12 bit offset
+ */
+static riscv64_asm_operand_t *riscv64_callee_saved_slot(closure_t *c, lir_op_t *op, slice_t *operations, int i) {
+    int64_t offset = c->call_stack_max_offset + (c->callee_saved->count - 1 - i) * QWORD;
+    if (offset <= 2047) {
+        return RO_INDIRECT(R_SP, offset, QWORD);
+    }
+
+    riscv64_mov_imm(op, operations, RO_REG(T6), offset);
+    slice_push(operations, RISCV64_INST(RV_ADD, RO_REG(T6), RO_REG(R_SP), RO_REG(T6)));
+    return RO_INDIRECT(T6, 0, QWORD);
+}
+
+/**
  * 实现函数开始指令(FN_BEGIN)
  */
 static slice_t *riscv64_native_fn_begin(closure_t *c, lir_op_t *op) {
     slice_t *operations = slice_new();
+    if (c->fndef->is_naked) {
+        return operations;
+    }
 
     int64_t offset = c->stack_offset;
     offset += c->call_stack_max_offset;
@@ -1129,12 +1161,12 @@ static slice_t *riscv64_native_fn_begin(closure_t *c, lir_op_t *op) {
     // 保存 callee-saved 寄存器
     for (int i = 0; i < c->callee_saved->count; ++i) {
         reg_t *reg = c->callee_saved->take[i];
-        int64_t callee_offset = (c->callee_saved->count - 1 - i) * QWORD;
+        riscv64_asm_operand_t *slot = riscv64_callee_saved_slot(c, op, operations, i);
         bool is_float = (reg->flag & FLAG(LIR_FLAG_ALLOC_FLOAT)) != 0;
         if (is_float) {
-            slice_push(operations, RISCV64_INST(RV_FSD, RO_REG(reg), RO_INDIRECT(R_SP, callee_offset, QWORD)));
+            slice_push(operations, RISCV64_INST(RV_FSD, RO_REG(reg), slot));
         } else {
-            slice_push(operations, RISCV64_INST(RV_SD, RO_REG(reg), RO_INDIRECT(R_SP, callee_offset, QWORD)));
+            slice_push(operations, RISCV64_INST(RV_SD, RO_REG(reg), slot));
         }
     }
 
@@ -1157,15 +1189,31 @@ static slice_t *riscv64_native_fn_begin(closure_t *c, lir_op_t *op) {
 static slice_t *riscv64_native_return(closure_t *c, lir_op_t *op) {
     slice_t *operations = slice_new();
 
+    // #naked asm has no frame to take down
+    if (c->fndef->is_naked) {
+        slice_push(operations, RISCV64_INST(RV_RET));
+        return operations;
+    }
+
+    // an asm body that moved sp puts it back where the prologue left it: fp - stack_offset
+    if (c->asm_moves_sp) {
+        if (c->stack_offset > 2047) {
+            riscv64_mov_imm(op, operations, RO_REG(T6), c->stack_offset);
+            slice_push(operations, RISCV64_INST(RV_SUB, RO_REG(R_SP), RO_REG(R_FP), RO_REG(T6)));
+        } else {
+            slice_push(operations, RISCV64_INST(RV_ADDI, RO_REG(R_SP), RO_REG(R_FP), RO_IMM(-c->stack_offset)));
+        }
+    }
+
     // 恢复 callee-saved 寄存器 (逆序)
     for (int i = c->callee_saved->count - 1; i >= 0; --i) {
         reg_t *reg = c->callee_saved->take[i];
-        int64_t callee_offset = (c->callee_saved->count - 1 - i) * QWORD;
+        riscv64_asm_operand_t *slot = riscv64_callee_saved_slot(c, op, operations, i);
         bool is_float = (reg->flag & FLAG(LIR_FLAG_ALLOC_FLOAT)) != 0;
         if (is_float) {
-            slice_push(operations, RISCV64_INST(RV_FLD, RO_REG(reg), RO_INDIRECT(R_SP, callee_offset, QWORD)));
+            slice_push(operations, RISCV64_INST(RV_FLD, RO_REG(reg), slot));
         } else {
-            slice_push(operations, RISCV64_INST(RV_LD, RO_REG(reg), RO_INDIRECT(R_SP, callee_offset, QWORD)));
+            slice_push(operations, RISCV64_INST(RV_LD, RO_REG(reg), slot));
         }
     }
 
@@ -1258,6 +1306,15 @@ static slice_t *riscv64_native_lea(closure_t *c, lir_op_t *op) {
  */
 static slice_t *riscv64_native_nop(closure_t *c, lir_op_t *op) {
     slice_t *operations = slice_new();
+    return operations;
+}
+
+// the assembler runs the encoding macro once the layout is known, see macro_encode
+static slice_t *riscv64_native_raw_asm(closure_t *c, lir_op_t *op) {
+    slice_t *operations = slice_new();
+    riscv64_asm_inst_t *inst = RISCV64_INST(RV_RAW);
+    inst->raw = op;
+    slice_push(operations, inst);
     return operations;
 }
 
@@ -1466,6 +1523,31 @@ static slice_t *riscv64_native_sitof(closure_t *c, lir_op_t *op) {
 }
 
 /**
+ * BITCAST: fmv.x.w, fmv.x.d, fmv.w.x or fmv.d.x between the register files, a plain move inside one
+ */
+static slice_t *riscv64_native_bitcast(closure_t *c, lir_op_t *op) {
+    slice_t *operations = slice_new();
+    riscv64_asm_operand_t *source = lir_operand_trans_riscv64(c, op, op->first, operations);
+    riscv64_asm_operand_t *result = lir_operand_trans_riscv64(c, op, op->output, operations);
+    bool from_int = riscv64_is_integer_operand(op->first);
+    bool to_int = riscv64_is_integer_operand(op->output);
+    bool is_double = type_kind_sizeof(lir_operand_type(op->output).map_imm_kind) == QWORD;
+
+    riscv64_asm_raw_opcode_t code;
+    if (from_int && to_int) {
+        code = RV_MV;
+    } else if (!from_int && !to_int) {
+        code = is_double ? RV_FMV_D : RV_FMV_S;
+    } else if (to_int) {
+        code = is_double ? RV_FMV_X_D : RV_FMV_X_W;
+    } else {
+        code = is_double ? RV_FMV_D_X : RV_FMV_W_X;
+    }
+    slice_push(operations, RISCV64_INST(code, result, source));
+    return operations;
+}
+
+/**
  * 实现无符号整数转浮点数指令(UITOF)
  */
 static slice_t *riscv64_native_uitof(closure_t *c, lir_op_t *op) {
@@ -1541,6 +1623,7 @@ static riscv64_native_fn riscv64_native_table[] = {
         [LIR_OPCODE_CLR] = riscv64_native_clr,
         [LIR_OPCODE_CLV] = riscv64_native_clv,
         [LIR_OPCODE_NOP] = riscv64_native_nop,
+        [LIR_OPCODE_RAW_ASM] = riscv64_native_raw_asm,
         [LIR_OPCODE_CALL] = riscv64_native_call,
         [LIR_OPCODE_RT_CALL] = riscv64_native_call,
         [LIR_OPCODE_LABEL] = riscv64_native_label,
@@ -1606,6 +1689,7 @@ static riscv64_native_fn riscv64_native_table[] = {
         [LIR_OPCODE_FTOUI] = riscv64_native_ftoui,
         [LIR_OPCODE_SITOF] = riscv64_native_sitof,
         [LIR_OPCODE_UITOF] = riscv64_native_uitof,
+        [LIR_OPCODE_BITCAST] = riscv64_native_bitcast,
 
 
         [LIR_OPCODE_FN_BEGIN] = riscv64_native_fn_begin,

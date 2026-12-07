@@ -10,4 +10,11 @@
  */
 void macro_expand(module_t *m, table_t *module_table);
 
+/**
+ * Runs the encoding macro of a RAW_ASM op on the registers its operands got. label_offset is the
+ * distance in bytes from the op to its label. count is the length the code must have, 0 on the first
+ * pass, and is set to the length of the returned code.
+ */
+uint8_t *macro_encode(lir_op_t *op, int64_t label_offset, uint64_t *count);
+
 #endif //NAX_SRC_MACRO_EXPAND_H_

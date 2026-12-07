@@ -117,10 +117,30 @@ static bool amd64_ternary_support_imm(lir_op_t *op) {
  * @param op
  * @return
  */
+// an asm line such as a = ADD a, b names one register as output and first, it is two address already
+static bool amd64_asm_in_place(closure_t *c, lir_op_t *op) {
+    return c->fndef->is_asm && op->output->assert_type == LIR_OPERAND_REG &&
+           op->first->assert_type == LIR_OPERAND_REG && reg_equals(op->output->value, op->first->value);
+}
+
 static linked_t *amd64_lower_ternary(closure_t *c, lir_op_t *op) {
     assert(op->first && op->second && op->output);
 
     linked_t *list = linked_new();
+    if (amd64_asm_in_place(c, op)) {
+        linked_push(list, op);
+        return list;
+    }
+
+    // an asm line names its output register and nothing else lives in it, so out = first, out = out op second needs
+    // no temp, unless second is that register
+    if (c->fndef->is_asm && op->output->assert_type == LIR_OPERAND_REG &&
+        !(op->second->assert_type == LIR_OPERAND_REG && reg_equals(op->second->value, op->output->value))) {
+        linked_push(list, lir_op_move(op->output, op->first));
+        linked_push(list, lir_op_new(op->code, op->output, op->second, op->output));
+        return list;
+    }
+
     // 通过一个临时 var, 让 first = output = reg, 从而将三元转换成二元表达式
     type_t t = lir_operand_type(op->output);
     lir_operand_t *temp = temp_var_operand(c->module, t);
@@ -134,6 +154,20 @@ static linked_t *amd64_lower_ternary(closure_t *c, lir_op_t *op) {
 
 static linked_t *amd64_lower_shift(closure_t *c, lir_op_t *op) {
     linked_t *list = linked_new();
+
+    // an immediate count is encoded in the instruction, rcx stays untouched
+    if (op->second->assert_type == LIR_OPERAND_IMM && amd64_asm_in_place(c, op)) {
+        linked_push(list, op);
+        return list;
+    }
+    if (op->second->assert_type == LIR_OPERAND_IMM) {
+        type_t t = lir_operand_type(op->output);
+        lir_operand_t *temp = temp_var_operand(c->module, type_kind_new(t.map_imm_kind));
+        linked_push(list, lir_op_move(temp, op->first));
+        linked_push(list, lir_op_new(op->code, temp, op->second, temp));
+        linked_push(list, lir_op_move(op->output, temp));
+        return list;
+    }
 
     // second to cl/rcx
     lir_operand_t *fit_cx_operand = lir_reg_operand(cl->index, lir_operand_type(op->second));
@@ -341,6 +375,11 @@ static void amd64_lower_block(closure_t *c, basic_block_t *block) {
     LINKED_FOR(block->operations) {
         lir_op_t *op = LINKED_VALUE();
 
+        if (op->code == LIR_OPCODE_RAW_ASM) {
+            lower_raw_asm(c, operations, op);
+            continue;
+        }
+
         amd64_prepare_neg_float(op);
 
         linked_t *symbol_operations = linked_new();
@@ -420,7 +459,9 @@ static void amd64_lower_block(closure_t *c, basic_block_t *block) {
             continue;
         }
 
-        if (lir_op_contain_cmp(op) && op->first->assert_type != LIR_OPERAND_VAR) {
+        // an asm line compares a register it names as it is
+        if (lir_op_contain_cmp(op) && op->first->assert_type != LIR_OPERAND_VAR &&
+            !(c->fndef->is_asm && op->first->assert_type == LIR_OPERAND_REG)) {
             op->first = amd64_convert_first_to_temp(c, operations, op->first);
             linked_push(operations, op);
             continue;
@@ -480,8 +521,14 @@ static void amd64_lower_block(closure_t *c, basic_block_t *block) {
             continue;
         }
 
+        // VEX takes three operands, a vector op keeps them from x86-64-v3 on
+        if (lir_op_vector(op) && BUILD_CPU >= 3) {
+            linked_push(operations, op);
+            continue;
+        }
+
         // 所有都三元运算都是不兼容 amd64 的，所以这里尽可能的进行三元转换为二元的处理
-        if (lir_op_ternary(op)) {
+        if (lir_op_ternary(op) || lir_op_vector(op)) {
             linked_concat(operations, amd64_lower_ternary(c, op));
             continue;
         }

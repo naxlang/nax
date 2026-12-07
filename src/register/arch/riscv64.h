@@ -114,6 +114,8 @@ extern reg_t *r_f24s, *r_f25s, *r_f26s, *r_f27s, *r_f28s, *r_f29s, *r_f30s, *r_f
 #define RISCV64_ALLOC_REG_COUNT (RISCV64_ALLOC_INT_REG_COUNT + RISCV64_ALLOC_FLOAT_REG_COUNT)
 #define RISCV64_STACK_ALIGN_SIZE 16
 
+reg_t *riscv64_reg_asm(char *name, type_kind kind);
+
 void riscv64_reg_init();
 
 #endif //NAX_REGISTER_RISCV64_H

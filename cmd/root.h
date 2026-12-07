@@ -21,6 +21,7 @@ void cmd_entry(int argc, char **argv) {
             {"ld", required_argument, NULL, 2},
             {"ldflags", required_argument, NULL, 3},
             {"verbose", no_argument, NULL, 4},
+            {"cpu", required_argument, NULL, 5},
             {NULL, 0, NULL, 0}};
 
     int option_index = 0;
@@ -118,9 +119,27 @@ void cmd_entry(int argc, char **argv) {
                 VERBOSE = true;
                 break;
             }
+            case 5: {
+                // the x86-64 level the vectors of the asm mode may use
+                if (str_equal(optarg, "x86-64-v3")) {
+                    BUILD_CPU = 3;
+                } else if (str_equal(optarg, "x86-64-v4")) {
+                    BUILD_CPU = 4;
+                } else {
+                    printf("Invalid cpu: %s\n", optarg);
+                    printf("Available cpus: x86-64-v3, x86-64-v4\n");
+                    exit(EXIT_FAILURE);
+                }
+                break;
+            }
             default:
                 break;
         }
+    }
+
+    if (BUILD_CPU && BUILD_ARCH != ARCH_AMD64) {
+        printf("--cpu is only for amd64 targets\n");
+        exit(EXIT_FAILURE);
     }
 
     // the first non-option arugment

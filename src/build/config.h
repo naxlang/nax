@@ -20,6 +20,7 @@ typedef enum {
 
 extern build_param_t BUILD_OS;
 extern build_param_t BUILD_ARCH;
+extern uint8_t BUILD_CPU; // the x86-64 level of --cpu, 3 or 4, 0 is the default SSE level
 
 extern char *NAX_ROOT;
 char *nax_root_from_executable_path(const char *executable_path);

@@ -934,6 +934,14 @@ n_string_t rt_string_new(n_anyptr_t raw_string) {
     return string_new(str, strlen(str));
 }
 
+// value with precision digits after the point, the exact value of the double rounded as printf does
+n_string_t rt_float_to_string(double value, int64_t precision) {
+    // DBL_MAX has 309 digits before the point, fmt takes a precision of at most 255
+    char buf[600];
+    int n = snprintf(buf, sizeof(buf), "%.*f", (int) precision, value);
+    return string_new(buf, n);
+}
+
 void rt_string_concat_out(n_string_t *out, n_string_t *a, n_string_t *b) {
     assert(out);
     *out = string_concat(a, b);

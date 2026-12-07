@@ -1,0 +1,118 @@
+=== test_alu_immediate_boundaries
+--- main.n
+// add, sub, and, or, xor and compare with immediates on both sides of the sign extended byte range, 32 and 64 bit
+fn mix64(int v):int {
+    var a = v + 127
+    var b = v - 128
+    var c = v + 128
+    var d = v - 129
+    var e = v & 127
+    var f = v & 128
+    var g = v | -128
+    var h = v | 128
+    var i = v ^ 127
+    var j = v ^ -129
+    return a + b * 3 + c * 5 + d * 7 + e * 11 + f * 13 + g * 17 + h * 19 + i * 23 + j * 29
+}
+
+fn mix32(i32 v):i32 {
+    var a = v + 127
+    var b = v - 128
+    var c = v + 128
+    var d = v - 129
+    var e = v & 127
+    var f = v & 128
+    var g = v | -128
+    var h = v | 128
+    var i = v ^ 127
+    var j = v ^ -129
+    return a + b * 3 + c * 5 + d * 7 + e * 11 + f * 13 + g * 17 + h * 19 + i * 23 + j * 29
+}
+
+fn compare64(int v):int {
+    int bits = 0
+    if v > 127 {
+        bits += 1
+    }
+    if v >= 127 {
+        bits += 2
+    }
+    if v < -128 {
+        bits += 4
+    }
+    if v <= -128 {
+        bits += 8
+    }
+    if v == 127 {
+        bits += 16
+    }
+    if v == -128 {
+        bits += 32
+    }
+    if v != 0 {
+        bits += 64
+    }
+    if v >= 128 {
+        bits += 128
+    }
+    if v < -129 {
+        bits += 256
+    }
+    if v == 128 {
+        bits += 512
+    }
+    return bits
+}
+
+fn compare32(i32 v):int {
+    int bits = 0
+    if v > 127 {
+        bits += 1
+    }
+    if v >= 127 {
+        bits += 2
+    }
+    if v < -128 {
+        bits += 4
+    }
+    if v <= -128 {
+        bits += 8
+    }
+    if v == 127 {
+        bits += 16
+    }
+    if v == -128 {
+        bits += 32
+    }
+    if v != 0 {
+        bits += 64
+    }
+    if v >= 128 {
+        bits += 128
+    }
+    if v < -129 {
+        bits += 256
+    }
+    if v == 128 {
+        bits += 512
+    }
+    return bits
+}
+
+fn main() {
+    var values = [-129, -128, -127, -1, 0, 1, 126, 127, 128, 129]
+    int sum64 = 0
+    i32 sum32 = 0
+    int bits64 = 0
+    int bits32 = 0
+    for int i = 0; i < values.len(); i += 1 {
+        int v = values[i]
+        sum64 += mix64(v)
+        sum32 += mix32(v as i32)
+        bits64 += compare64(v) * (i + 1)
+        bits32 += compare32(v as i32) * (i + 1)
+    }
+    println(sum64, sum32, bits64, bits32)
+}
+--- output.txt
+16914 16914 10533 10533

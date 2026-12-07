@@ -5,6 +5,7 @@
 #include "src/binary/encoding/riscv64/opcode.h"
 #include "src/binary/linker.h"
 #include "src/debug/debug_asm.h"
+#include "src/macro/expand.h"
 
 #include <stdlib.h>
 
@@ -20,6 +21,8 @@ typedef struct {
     riscv64_asm_operand_t *rel_operand; // 引用自 asm_operations
     uint64_t sym_index; // 指令引用的符号在符号表的索引，如果指令发生了 slot 变更，则相应的符号的 value 同样需要变更
     void *rel; // elf_rela
+    uint8_t *raw_bytes; // the machine code of an encoding macro, RV_RAW
+    uint64_t raw_count;
 } riscv64_build_temp_t;
 
 static inline uint64_t riscv64_create_plt_entry(elf_context_t *ctx, uint64_t got_offset, sym_attr_t *attr) {
@@ -471,6 +474,15 @@ static inline void elf_riscv64_operation_encodings(elf_context_t *ctx, module_t 
 
             *temp->offset = section_offset;
 
+            if (operation->raw_opcode == RV_RAW) {
+                // label offset 0 fixes the length, one that takes a label is encoded again below
+                temp->raw_bytes = macro_encode(operation->raw, 0, &temp->raw_count);
+                temp->rel_symbol = lir_op_raw_label(operation->raw);
+                section_offset += temp->raw_count;
+                fn_offset += temp->raw_count;
+                continue;
+            }
+
             // 处理标签符号定义
             if (operation->raw_opcode == RV_LABEL) {
                 riscv64_asm_operand_t *operand = operation->operands[0];
@@ -608,6 +620,14 @@ static inline void elf_riscv64_operation_encodings(elf_context_t *ctx, module_t 
         }
 
         uint64_t sym_index = (uint64_t) table_get(ctx->symtab_hash, temp->rel_symbol);
+        if (temp->raw_bytes) {
+            assert(sym_index > 0);
+            Elf64_Sym *label = &((Elf64_Sym *) ctx->symtab_section->data)[sym_index];
+            int64_t offset = (int64_t) label->st_value - (int64_t) *temp->offset;
+            temp->raw_bytes = macro_encode(temp->operation->raw, offset, &temp->raw_count);
+            continue;
+        }
+
         if (sym_index == 0) {
             // 添加未定义符号
             Elf64_Sym sym = {
@@ -669,6 +689,12 @@ static inline void elf_riscv64_operation_encodings(elf_context_t *ctx, module_t 
         c->text_count = 0;
         for (int j = 0; j < c->asm_build_temps->count; ++j) {
             riscv64_build_temp_t *temp = c->asm_build_temps->take[j];
+            if (temp->raw_bytes) {
+                elf_put_data(ctx->text_section, temp->raw_bytes, temp->raw_count);
+                c->text_count += temp->raw_count;
+                continue;
+            }
+
             if (temp->data_count == 0) {
                 continue;
             }

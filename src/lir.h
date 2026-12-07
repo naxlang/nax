@@ -517,7 +517,23 @@ static inline slice_t *extract_all_operands(lir_op_t *op, uint64_t operand_flag)
     return result;
 }
 
+// An encoding macro call, the assembler runs the macro on the registers its operands get
+typedef struct {
+    void *def; // ast_macrodef_t*
+    void *arm; // ast_macro_arm_t*, the arm infer picked for the operands
+    module_t *m;
+    char *rel_path; // the file of the call, an error at the call is reported there
+    int line;
+    int column;
+    slice_t *inouts; // the indexes of the inout params, their results follow the arm outputs
+} lir_raw_asm_t;
+
 // 目前仅支持 var 的 copy
+// a var gets a register from the allocator, a reg operand that an asm body names already is one
+static inline bool lir_operand_in_reg(lir_operand_t *operand) {
+    return operand->assert_type == LIR_OPERAND_VAR || operand->assert_type == LIR_OPERAND_REG;
+}
+
 static inline lir_operand_t *lir_operand_copy(lir_operand_t *operand) {
     if (!operand) {
         return NULL;
@@ -526,6 +542,8 @@ static inline lir_operand_t *lir_operand_copy(lir_operand_t *operand) {
     lir_operand_t *new_operand = NEW(lir_operand_t);
     new_operand->assert_type = operand->assert_type;
     new_operand->value = operand->value;
+    new_operand->size = operand->size;
+    new_operand->ref_var = operand->ref_var;
 
     if (new_operand->assert_type == LIR_OPERAND_SYMBOL_LABEL) {
         return lir_copy_label_operand(new_operand);
@@ -574,7 +592,7 @@ static inline lir_operand_t *lir_operand_copy(lir_operand_t *operand) {
         new_addr->offset = addr->offset;
         new_addr->type = addr->type;
         new_addr->scale = addr->scale;
-        new_addr->index = addr->index;
+        new_addr->index = lir_operand_copy(addr->index);
         new_operand->value = new_addr;
         return new_operand;
     }
@@ -667,6 +685,14 @@ static inline void set_operand_flag(lir_operand_t *operand) {
             lir_var_t *var = addr->index->value;
             var->flag |= FLAG(LIR_FLAG_USE);
             var->flag |= FLAG(LIR_FLAG_INDIRECT_ADDR_BASE);
+        }
+
+        // a register that addresses memory is read by the op as well
+        if (addr->base && addr->base->assert_type == LIR_OPERAND_REG) {
+            ((reg_t *) addr->base->value)->flag |= FLAG(LIR_FLAG_USE);
+        }
+        if (addr->index && addr->index->assert_type == LIR_OPERAND_REG) {
+            ((reg_t *) addr->index->value)->flag |= FLAG(LIR_FLAG_USE);
         }
         return;
     }
@@ -783,7 +809,11 @@ static inline lir_op_t *lir_op_lea(lir_operand_t *dst, lir_operand_t *src) {
 }
 
 static inline type_t lir_operand_type(lir_operand_t *operand) {
-    assert(operand->assert_type != LIR_OPERAND_REG);
+    // only a register an asm body names before the register allocation carries its type, in ref_var
+    if (operand->assert_type == LIR_OPERAND_REG) {
+        assert(operand->ref_var);
+        return operand->ref_var->type;
+    }
 
     if (operand->assert_type == LIR_OPERAND_STACK) {
         lir_stack_t *stack = operand->value;
@@ -1202,12 +1232,23 @@ static inline bool lir_op_branch_cmp(lir_op_t *op) {
            op->code == LIR_OPCODE_BULT || op->code == LIR_OPCODE_BULE;
 }
 
-static inline bool lir_op_branch(lir_op_t *op) {
-    return op->code == LIR_OPCODE_BAL || lir_op_branch_cmp(op);
+// an encoding macro that takes a label jumps there, its output is the label like a branch
+static inline bool lir_op_raw_branch(lir_op_t *op) {
+    return op->code == LIR_OPCODE_RAW_ASM && op->output && op->output->assert_type == LIR_OPERAND_SYMBOL_LABEL;
 }
 
+// the label an encoding macro jumps to, NULL for one without
+static inline char *lir_op_raw_label(lir_op_t *op) {
+    return lir_op_raw_branch(op) ? ((lir_symbol_label_t *) op->output->value)->ident : NULL;
+}
+
+static inline bool lir_op_branch(lir_op_t *op) {
+    return op->code == LIR_OPCODE_BAL || lir_op_branch_cmp(op) || lir_op_raw_branch(op);
+}
+
+// a call the abi lowers and that breaks every register, a raw call is neither
 static inline bool lir_op_call(lir_op_t *op) {
-    return op->code == LIR_OPCODE_CALL || op->code == LIR_OPCODE_RT_CALL;
+    return (op->code == LIR_OPCODE_CALL && !op->raw_call) || op->code == LIR_OPCODE_RT_CALL;
 }
 
 /**
@@ -1284,6 +1325,22 @@ static inline bool lir_op_like_move(lir_op_t *op) {
 
 static inline bool lir_op_contain_cmp(lir_op_t *op) {
     return (lir_op_branch_cmp(op) || lir_op_scc(op));
+}
+
+// a 128 bit vector register, xmm or v seen as a whole
+static inline bool lir_operand_vector_reg(lir_operand_t *operand) {
+    if (operand->assert_type != LIR_OPERAND_REG) {
+        return false;
+    }
+    reg_t *reg = operand->value;
+    return (reg->flag & FLAG(LIR_FLAG_ALLOC_FLOAT)) && reg->size >= OWORD;
+}
+
+// the lane wise and the bitwise ops of vectors
+static inline bool lir_op_vector(lir_op_t *op) {
+    return op->code == LIR_OPCODE_VADD || op->code == LIR_OPCODE_VSUB || op->code == LIR_OPCODE_VMUL ||
+           op->code == LIR_OPCODE_VDIV || op->code == LIR_OPCODE_VAND || op->code == LIR_OPCODE_VOR ||
+           op->code == LIR_OPCODE_VXOR;
 }
 
 static inline bool lir_op_term(lir_op_t *op) {
