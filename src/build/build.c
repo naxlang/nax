@@ -274,7 +274,7 @@ static void mach_custom_links() {
     macho_put_global_symbol(ctx, SYMBOL_ERRSET_COUNT, &errset_count, QWORD);
 
     // ndata --------------------------------------------------------------------------
-    mach_put_data(ctx->ndata_section, ct_data, ct_data_len);
+    mach_put_data_aligned(ctx->ndata_section, ct_data, ct_data_len, POINTER_SIZE);
     mach_put_sym(ctx->symtab_command, &(struct nlist_64) {
                                               .n_type = N_SECT | N_EXT,
                                               .n_sect = ctx->ndata_section->sh_index,
