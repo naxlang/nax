@@ -177,19 +177,19 @@ Linux Ubuntu VM（Kernel version 6.17.8，aarch64, Mac M4, 9 cores, 8G memory）
 
 | Language | Version | Mean Time |
 |----------|---------|-----------|
-| Nax | v0.7.2  | ~2.4 s    |
-| Go | 1.25.5  | ~2.4 s    |
-| Rust | 1.92.0  | ~1.7 s    |
-| Node.js | v25.2.0 | ~6.0 s    |
+| Nax | weekly.2026.50 | ~482 ms |
+| Rust | 1.100.1 | ~539 ms |
+| C | clang 19.1.7 | ~552 ms |
+| Go | 1.26.1 | ~825 ms |
 
 **CPU: Calculate 1 billion times π**
 
 | Language | Version | Mean Time |
 |----------|---------|-----------|
-| Nax | v0.7.2  | ~512 ms   |
-| Go | 1.25.5  | ~512 ms   |
-| Rust | 1.92.0  | ~552 ms   |
-| Node.js | v25.2.0 | ~850 ms   |
+| Nax SIMD | weekly.2026.50 | ~139 ms |
+| C SIMD | gcc 13.3.0 | ~204 ms |
+| Rust SIMD | 1.100.1 | ~216 ms |
+| Go | 1.27.4 | ~295 ms |
 
 **FFI: Calling 100 million c fn sqrt time consumed**
 
