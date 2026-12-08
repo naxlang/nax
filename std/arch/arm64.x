@@ -60,17 +60,17 @@ pub inst ADDX {
         return (sf << 31) | 0x0b000000 | (rm.id << 16) | (rn.id << 5) | rd.id
     }
 
-    (reg rn, imm12 imm):(reg rd) -> {
-        @assert(imm.val >= 0 && imm.val < 4096, 'imm12 out of range')
+    (reg rn, imm n):(reg rd) -> {
+        @assert(n.val >= 0 && n.val < 4096, 'imm12 out of range')
         u32 sf = (rd.size == 8) ? 1 : 0
-        return (sf << 31) | 0x11000000 | ((imm.val as u32) << 10) | (rn.id << 5) | rd.id
+        return (sf << 31) | 0x11000000 | ((n.val as u32) << 10) | (rn.id << 5) | rd.id
     }
 }
 
 // and rd, rn, #imm with a logical immediate
 #target arm64
-pub inst ANDI(reg rn, imm64 imm):(reg rd) -> {
-    var (ok, n, immr, imms) = encode_bitmask(imm.uval, (rd.size * 8) as u8)
+pub inst ANDI(reg rn, imm mask):(reg rd) -> {
+    var (ok, n, immr, imms) = encode_bitmask(mask.uval, (rd.size * 8) as u8)
     @assert(ok, 'immediate cannot encode as arm64 bitmask')
     u32 sf = (rd.size == 8) ? 1 : 0
     return (sf << 31) | 0x12000000 | (n << 22) | (immr << 16) | (imms << 10) | (rn.id << 5) | rd.id

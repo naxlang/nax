@@ -5059,7 +5059,7 @@ static bool infer_asm_reg_matches(char *constraint, type_t t) {
         return (hw->flag & FLAG(LIR_FLAG_ALLOC_FLOAT)) ? is_float(t.kind) : infer_asm_int_like(t);
     }
 
-    if (str_equal(constraint, "reg") || str_equal(constraint, "rm")) {
+    if (str_equal(constraint, "reg")) {
         return infer_asm_int_like(t);
     }
     if (str_equal(constraint, "reg32")) {
@@ -5087,12 +5087,12 @@ static bool infer_asm_param_matches(ast_macro_param_t *param, ast_expr_t *expr, 
     }
 
     bool is_mem = expr->assert_type == AST_EXPR_ASM_MEM;
-    if (str_equal(constraint, "mem") || (is_mem && str_equal(constraint, "rm"))) {
+    if (str_equal(constraint, "mem")) {
         return is_mem;
     }
 
     bool is_imm = infer_asm_is_imm(expr);
-    if (str_equal(constraint, "imm") || str_equal(constraint, "imm12") || str_equal(constraint, "imm64")) {
+    if (str_equal(constraint, "imm")) {
         return is_imm;
     }
 

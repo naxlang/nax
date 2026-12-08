@@ -201,7 +201,7 @@ static bool macro_arg_matches(module_t *m, ast_macro_call_t *call, char *constra
     bool is_mem = first->type == TOKEN_LEFT_SQUARE;
     bool is_reg = single_ident || (tokens->count == 3 && first->type == TOKEN_IDENT &&
                                    macro_token_is(tokens, 1, TOKEN_DOT) && macro_token_is(tokens, 2, TOKEN_IDENT));
-    if (str_equal(constraint, "imm") || str_equal(constraint, "imm12") || str_equal(constraint, "imm64")) {
+    if (str_equal(constraint, "imm")) {
         return is_imm;
     }
     if (str_equal(constraint, "reg") || str_equal(constraint, "reg32") || str_equal(constraint, "reg64") ||
@@ -213,9 +213,6 @@ static bool macro_arg_matches(module_t *m, ast_macro_call_t *call, char *constra
     }
     if (str_equal(constraint, "mem")) {
         return is_mem;
-    }
-    if (str_equal(constraint, "rm")) {
-        return is_reg || is_mem;
     }
 
     MACRO_ASSERTF(false, call, "unknown macro constraint '%s'", constraint);
@@ -528,8 +525,10 @@ static void macro_expand_call(module_t *m, table_t *module_table, ast_macro_call
     MACRO_ASSERTF(def || !call->label_form, call, "unknown label '%s'", written);
     MACRO_DEFINED(def, call, "macro '%s' not defined", "unknown instruction '%s'", written);
 
+    // an inst is called as an instruction: NAME operands
     if (def->is_inst) {
         MACRO_ASSERTF(call->in_asm, call, "inst '%s' can only be used in asm", call->ident);
+        MACRO_ASSERTF(call->inst_form, call, "inst '%s' cannot be called with @", call->ident);
         return macro_inst_call(m, call, def);
     }
     MACRO_ASSERTF(!call->dsts, call, "macro '%s' is not an inst", call->ident);

@@ -3463,8 +3463,8 @@ static bool parser_asm_is_macro_call(module_t *m) {
 }
 
 /**
- * @macro(...) or dsts = @macro(...) in an asm body. A code macro expands into asm statements, an
- * inst becomes an instruction, see macro_expand
+ * @macro(...) in an asm body expands into asm statements. dsts = @name(...) is recorded too, macro_expand_call
+ * refuses it: a macro has no results and an inst is not called with @
  */
 static ast_stmt_t *parser_asm_macro_stmt(module_t *m, ast_stmt_t *stmt, slice_t *dsts) {
     int call_count = m->macro_calls->count;

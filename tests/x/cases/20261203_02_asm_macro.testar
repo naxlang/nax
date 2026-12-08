@@ -492,11 +492,11 @@ inst ADDX {
         return (sf << 31) | 0x0b000000 | (rm.id << 16) | (rn.id << 5) | rd.id
     }
 
-    (reg rn, imm12 imm):(reg rd) -> {
+    (reg rn, imm n):(reg rd) -> {
         // add rd, rn, #imm
-        @assert(imm.val >= 0 && imm.val < 4096, 'imm12 out of range')
+        @assert(n.val >= 0 && n.val < 4096, 'imm12 out of range')
         u32 sf = (rd.size == 8) ? 1 : 0
-        return (sf << 31) | 0x11000000 | ((imm.val as u32) << 10) | (rn.id << 5) | rd.id
+        return (sf << 31) | 0x11000000 | ((n.val as u32) << 10) | (rn.id << 5) | rd.id
     }
 }
 
@@ -510,13 +510,13 @@ inst ADDX {
         return [rex, 0x8d, modrm, sib, 0x00]
     }
 
-    (reg64 rn, imm12 imm):(reg64 rd) -> {
+    (reg64 rn, imm n):(reg64 rd) -> {
         // lea rd, [rn + imm32]
-        @assert(imm.val >= 0 && imm.val < 4096, 'imm12 out of range')
+        @assert(n.val >= 0 && n.val < 4096, 'imm12 out of range')
         u8 rex = (0x48 | ((rd.id >> 3) << 2) | (rn.id >> 3)) as u8
         u8 modrm = (0x84 | ((rd.id & 7) << 3)) as u8
         u8 sib = (0x20 | (rn.id & 7)) as u8
-        u32 v = imm.val as u32
+        u32 v = n.val as u32
         return [rex, 0x8d, modrm, sib, @bits(v, 7, 0) as u8, @bits(v, 15, 8) as u8, @bits(v, 23, 16) as u8, @bits(v, 31, 24) as u8]
     }
 }
@@ -528,39 +528,39 @@ inst ADDX {
         return (rm.id << 20) | (rn.id << 15) | (rd.id << 7) | 0x33
     }
 
-    (reg rn, imm12 imm):(reg rd) -> {
+    (reg rn, imm n):(reg rd) -> {
         // addi rd, rn, imm
-        @assert(imm.val >= 0 && imm.val < 2048, 'imm12 out of range')
-        return ((imm.val as u32) << 20) | (rn.id << 15) | (rd.id << 7) | 0x13
+        @assert(n.val >= 0 && n.val < 2048, 'imm12 out of range')
+        return ((n.val as u32) << 20) | (rn.id << 15) | (rd.id << 7) | 0x13
     }
 }
 
 #target arm64
-inst ANDI(reg rn, imm64 imm):(reg rd) -> {
+inst ANDI(reg rn, imm mask):(reg rd) -> {
     // and rd, rn, #imm
-    var (ok, n, immr, imms) = encode_arm64_bitmask(imm.uval, (rd.size * 8) as u8)
+    var (ok, n, immr, imms) = encode_arm64_bitmask(mask.uval, (rd.size * 8) as u8)
     @assert(ok, 'immediate cannot encode as arm64 bitmask')
     u32 sf = (rd.size == 8) ? 1 : 0
     return (sf << 31) | 0x12000000 | (n << 22) | (immr << 16) | (imms << 10) | (rn.id << 5) | rd.id
 }
 
 #target amd64
-inst ANDI(reg64 rn, imm64 imm):(reg64 rd) -> {
+inst ANDI(reg64 rn, imm mask):(reg64 rd) -> {
     // mov rd, rn; and rd, imm32
-    @assert(@fits_signed(imm.val, 32), 'immediate does not fit in 32 bits')
+    @assert(@fits_signed(mask.val, 32), 'immediate does not fit in 32 bits')
     u8 r1 = (0x48 | ((rn.id >> 3) << 2) | (rd.id >> 3)) as u8
     u8 m1 = (0xc0 | ((rn.id & 7) << 3) | (rd.id & 7)) as u8
     u8 r2 = (0x48 | (rd.id >> 3)) as u8
     u8 m2 = (0xe0 | (rd.id & 7)) as u8
-    u32 v = imm.val as u32
+    u32 v = mask.val as u32
     return [r1, 0x89, m1, r2, 0x81, m2, @bits(v, 7, 0) as u8, @bits(v, 15, 8) as u8, @bits(v, 23, 16) as u8, @bits(v, 31, 24) as u8]
 }
 
 #target riscv64
-inst ANDI(reg rn, imm64 imm):(reg rd) -> {
+inst ANDI(reg rn, imm mask):(reg rd) -> {
     // andi rd, rn, imm
-    @assert(@fits_signed(imm.val, 12), 'immediate does not fit in 12 bits')
-    return (@bits(imm.val as u32, 11, 0) << 20) | (rn.id << 15) | (7 << 12) | (rd.id << 7) | 0x13
+    @assert(@fits_signed(mask.val, 12), 'immediate does not fit in 12 bits')
+    return (@bits(mask.val as u32, 11, 0) << 20) | (rn.id << 15) | (7 << 12) | (rd.id << 7) | 0x13
 }
 
 #target arm64
@@ -689,25 +689,25 @@ inst BNZ(reg r, label target) -> {
 }
 
 asm fused(f64 x, f64 y, f64 z): f64 {
-    f64 r = @FMADD(x, y, z)
+    f64 r = FMADD x, y, z
     RET r
 }
 
 asm fused32(f32 x, f32 y, f32 z): f32 {
-    f32 r = @FMADD(x, y, z)
+    f32 r = FMADD x, y, z
     RET r
 }
 
 // one macro, the register branch and the immediate branch
 asm addx(i64 a, i64 b): i64 {
-    i64 c = @ADDX(a, b)
+    i64 c = ADDX a, b
     i64 d = ADDX c, 100
     RET d
 }
 
 asm masks(u64 v): u64 {
-    u64 a = @ANDI(v, 0xff)
-    u64 b = @ANDI(v, 0xf0)
+    u64 a = ANDI v, 0xff
+    u64 b = ANDI v, 0xf0
     c = XOR a, b
     RET c
 }
@@ -727,13 +727,13 @@ asm umul(ptr<[u64;2]> out, u64 a, u64 b) {
 // keep is live across the macro, it must stay out of the clobbered register
 asm mullo_keep(u64 a, u64 b): u64 {
     u64 keep = ADD a, 1000
-    u64 lo = @MULLO(a, b)
+    u64 lo = MULLO a, b
     r = ADD lo, keep
     RET r
 }
 
 asm rotl(u32 x): u32 {
-    u32 a = @ROTL32(x, 8)
+    u32 a = ROTL32 x, 8
     u32 b = ROTL32 a, 4
     RET b
 }
@@ -750,7 +750,7 @@ loop:
 
 asm skip_if(i64 flag): i64 {
     i64 r = 1
-    @BNZ(flag, set)
+    BNZ flag, set
     r = 2
     JMP done
 
@@ -830,7 +830,7 @@ const SYS_WRITE = 64
 asm write(anyptr buf, u64 len): i64 {
     R4 = 1
     R5 = buf
-    i64 n = @SYSCALL3(SYS_WRITE, R4, R5, len)
+    i64 n = SYSCALL3 SYS_WRITE, R4, R5, len
     RET n
 }
 
@@ -848,9 +848,9 @@ hello from syscall
 import arch.arm64
 
 asm calc(i64 a, i64 b): i64 {
-    i64 c = arm64.@ADDX(a, b)
+    i64 c = arm64.ADDX a, b
     i64 d = arm64.ADDX c, 100
-    i64 e = arm64.@ANDI(d, 0xf0)
+    i64 e = arm64.ANDI d, 0xf0
     RET e
 }
 
@@ -963,6 +963,36 @@ fn main() {
 --- output.txt
 nax-test/main.x:1:10: inst 'NOP2' requires #target with a single arch
 
+=== test_inst_called_with_at
+--- main.x
+#target arm64
+inst NOTHING() -> {
+    return []
+}
+
+#target amd64
+inst NOTHING() -> {
+    return []
+}
+
+#target riscv64
+inst NOTHING() -> {
+    return []
+}
+
+// an inst is called as an instruction
+asm f(): i64 {
+    @NOTHING()
+    i64 r = 1
+    RET r
+}
+
+fn main() {
+    println(f())
+}
+--- output.txt
+nax-test/main.x:18:12: inst 'NOTHING' cannot be called with @
+
 === test_macro_returns_machine_code
 --- main.x
 // machine code comes from an inst, a macro returns code
@@ -1014,7 +1044,7 @@ inst HINT() -> {
 }
 
 asm f() {
-    @HINT()
+    HINT
     RET
 }
 
@@ -1087,7 +1117,7 @@ inst HINT(imm n) -> {
 }
 
 asm f() {
-    @HINT(1)
+    HINT 1
     RET
 }
 
@@ -1112,7 +1142,7 @@ inst LDX(mem m):(reg64 rd) -> {
 
 asm load(ptr<[u64;4]> a, u64 i): u64 {
     u64 x = LDX [a + 16]
-    u64 y = @LDX([a + i * 8])
+    u64 y = LDX [a + i * 8]
     r = ADD x, y
     RET r
 }
@@ -1149,7 +1179,7 @@ inst ADDI(reg rn, imm imm):(reg rd) -> {
 }
 
 asm f(i64 a): i64 {
-    i64 b = @ADDI(a, 5000)
+    i64 b = ADDI a, 5000
     RET b
 }
 
@@ -1157,7 +1187,7 @@ fn main() {
     println(f(1))
 }
 --- output.txt
-nax-test/main.x:24:17: imm12 out of range
+nax-test/main.x:24:16: imm12 out of range
 
 === test_inst_output_shares_input
 --- main.x
@@ -1192,7 +1222,7 @@ inst ROTL32(reg src, imm n):(reg dst, riscv64.T6 _) -> {
 // R1 is on both sides of the inst, but an output never shares an input register
 asm f(u32 v): u32 {
     u32 R1 = MOV v
-    R1 = @ROTL32(R1, 8)
+    R1 = ROTL32 R1, 8
     RET R1
 }
 
@@ -1200,7 +1230,7 @@ fn main() {
     println(f(1))
 }
 --- output.txt
-nax-test/main.x:32:16: output 'dst' of inst 'ROTL32' shares a register with input 'src'
+nax-test/main.x:32:15: output 'dst' of inst 'ROTL32' shares a register with input 'src'
 
 === test_label_macro_length_change
 --- main.x
@@ -1230,7 +1260,7 @@ inst JUMPY(label target) -> {
 }
 
 asm f(): i64 {
-    @JUMPY(done)
+    JUMPY done
     NOP
 
 done:
@@ -1242,7 +1272,7 @@ fn main() {
     println(f())
 }
 --- output.txt
-nax-test/main.x:27:10: inst 'JUMPY' length changed between passes
+nax-test/main.x:27:9: inst 'JUMPY' length changed between passes
 
 === test_comptime_width_overflow
 --- main.x

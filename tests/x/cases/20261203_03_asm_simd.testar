@@ -237,10 +237,10 @@ inst VROTL32(vreg src, imm n):(vreg dst) -> {
 // 16 + 12 + 8 + 7 = 43, every lane ends up rotated left by 11
 asm rotate(ptr<[u32;4]> v) {
     u32x4 x = VLD [v]
-    u32x4 a = @VROTL32(x, 16)
-    u32x4 b = @VROTL32(a, 12)
-    u32x4 c = @VROTL32(b, 8)
-    u32x4 d = @VROTL32(c, 7)
+    u32x4 a = VROTL32 x, 16
+    u32x4 b = VROTL32 a, 12
+    u32x4 c = VROTL32 b, 8
+    u32x4 d = VROTL32 c, 7
     [v] = VST d
     RET
 }
@@ -490,7 +490,7 @@ inst VNEG(vreg src):(vreg dst) -> {
 
 asm f(ptr<[f64;4]> p) {
     f64x4 x = VLD [p]
-    f64x4 y = @VNEG(x)
+    f64x4 y = VNEG x
     [p] = VST y
     RET
 }
@@ -500,7 +500,7 @@ fn main() {
     f(&a)
 }
 --- output.txt
-nax-test/main.x:9:21: f64x4 does not fit one register
+nax-test/main.x:9:20: f64x4 does not fit one register
 
 === test_simd_riscv64[arch=riscv64]
 --- main.x
