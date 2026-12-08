@@ -373,12 +373,12 @@ import arch.arm64
 
 // stp a, b, [sp, #-16]! and ldp a, b, [sp], #16
 #target arm64
-macro PUSH2(reg64 a, reg64 b) -> {
+inst PUSH2(reg64 a, reg64 b) -> {
     return 0xa9bf03e0 | (b.id << 10) | a.id
 }
 
 #target arm64
-macro POP2(reg64 a, reg64 b) -> {
+inst POP2(reg64 a, reg64 b) -> {
     return 0xa8c103e0 | (b.id << 10) | a.id
 }
 
@@ -402,13 +402,13 @@ leaf:
 
 // push r and pop r
 #target linux_amd64, darwin_amd64
-macro PUSH(reg64 r) -> {
+inst PUSH(reg64 r) -> {
     @assert(r.id < 8, 'only rax..rdi')
     return (0x50 + r.id) as u8
 }
 
 #target linux_amd64, darwin_amd64
-macro POP(reg64 r) -> {
+inst POP(reg64 r) -> {
     @assert(r.id < 8, 'only rax..rdi')
     return (0x58 + r.id) as u8
 }

@@ -17,7 +17,7 @@ void macro_expand(module_t *m, table_t *module_table);
 bool macro_generated_name(uint32_t mark, char *ident);
 
 /**
- * Runs the encoding macro of a RAW_ASM op on the registers its operands got. label_offset is the
+ * Runs the inst of a RAW_ASM op on the registers its operands got. label_offset is the
  * distance in bytes from the op to its label. count is the length the code must have, 0 on the first
  * pass, and is set to the length of the returned code.
  */

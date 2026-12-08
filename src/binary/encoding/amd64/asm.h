@@ -255,7 +255,7 @@ typedef struct {
     amd64_asm_operand_t *operands[4]; // 最多 4 个参数
     int line;
     int column;
-    void *raw; // lir_op_t* of a "raw" inst, the machine code of an encoding macro
+    void *raw; // lir_op_t* of a "raw" inst, the machine code of an inst
 } amd64_asm_inst_t;
 
 static inline amd64_asm_operand_t *amd64_asm_symbol_operand(amd64_asm_inst_t asm_inst) {

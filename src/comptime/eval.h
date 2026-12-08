@@ -10,7 +10,7 @@ typedef enum {
     CT_STRING,
     CT_ARRAY, // also a tuple, which a const fn returns
     CT_SYNTAX,
-    CT_OBJECT, // an operand of an encoding macro, with read-only properties such as .id
+    CT_OBJECT, // an operand of an inst, with read-only properties such as .id
 } ct_kind_t;
 
 // A value of the macro interpreter, it exists only at compile time
@@ -48,7 +48,7 @@ typedef struct {
     bool breaking;
     bool continuing;
     ct_value_t *ret;
-    int ret_line; // the value of the last return, an encoding macro reports a wrong result there
+    int ret_line; // the value of the last return, an inst reports a wrong result there
     int ret_column;
 } ct_ctx_t;
 

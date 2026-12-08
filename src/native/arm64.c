@@ -792,7 +792,7 @@ static slice_t *arm64_native_nop(closure_t *c, lir_op_t *op) {
     return slice_new();
 }
 
-// the assembler runs the encoding macro once the layout is known, see macro_encode
+// the assembler runs the inst once the layout is known, see macro_encode
 static slice_t *arm64_native_raw_asm(closure_t *c, lir_op_t *op) {
     slice_t *operations = slice_new();
     arm64_asm_inst_t *inst = ARM64_INST(R_RAW);

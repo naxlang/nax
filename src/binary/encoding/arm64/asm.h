@@ -90,7 +90,7 @@ typedef enum {
     R_FMSUB,
     R_FNMSUB,
     R_NOP,
-    R_RAW, // the machine code of an encoding macro, inst->raw is the RAW_ASM op
+    R_RAW, // the machine code of an inst, inst->raw is the RAW_ASM op
     R_MOVI,
 } arm64_asm_raw_opcode_t;
 

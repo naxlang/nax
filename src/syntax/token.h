@@ -137,6 +137,7 @@ typedef enum {
     TOKEN_DEFER,
     TOKEN_GO,
     TOKEN_MACRO,
+    TOKEN_INST,
     TOKEN_QUOTE,
     TOKEN_STMT_EOF, // ;
     TOKEN_EOF,// TOKEN_EOF 一定要在最后一个，否则会索引溢出
@@ -260,6 +261,7 @@ static string token_str[] = {
         [TOKEN_IS] = "is",
         [TOKEN_GO] = "go",
         [TOKEN_MACRO] = "macro",
+        [TOKEN_INST] = "inst",
         [TOKEN_QUOTE] = "quote",
         [TOKEN_DOLLAR] = "$",
         [TOKEN_LABEL] = "fn_label",

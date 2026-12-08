@@ -1,5 +1,5 @@
-// the arm64 registers, an asm body writes them as arm64.NAME under #target arm64, and encoding macros
-// for instructions the asm mode has no name for
+// the arm64 registers, an asm body writes them as arm64.NAME under #target arm64, and insts for
+// instructions the asm mode has no name for
 
 // the N, immr and imms fields of a logical immediate, ok is false for a value that has no encoding
 const fn encode_bitmask(u64 val, u8 bits): (bool, u32, u32, u32) {
@@ -46,7 +46,7 @@ const fn encode_bitmask(u64 val, u8 bits): (bool, u32, u32, u32) {
 
 // rd = ra + rn * rm
 #target arm64
-pub macro FMADD(freg rn, freg rm, freg ra): (freg rd) -> {
+pub inst FMADD(freg rn, freg rm, freg ra):(freg rd) -> {
     @assert(rd.size == rn.size && rn.size == rm.size && rm.size == ra.size, 'width mismatch')
     u32 sz = (rd.size == 8) ? 1 : 0
     return 0x1f000000 | (sz << 22) | (rm.id << 16) | (ra.id << 10) | (rn.id << 5) | rd.id
@@ -54,13 +54,13 @@ pub macro FMADD(freg rn, freg rm, freg ra): (freg rd) -> {
 
 // add rd, rn, rm or add rd, rn, #imm
 #target arm64
-pub macro ADDX {
-    (reg rn, reg rm): (reg rd) -> {
+pub inst ADDX {
+    (reg rn, reg rm):(reg rd) -> {
         u32 sf = (rd.size == 8) ? 1 : 0
         return (sf << 31) | 0x0b000000 | (rm.id << 16) | (rn.id << 5) | rd.id
     }
 
-    (reg rn, imm12 imm): (reg rd) -> {
+    (reg rn, imm12 imm):(reg rd) -> {
         @assert(imm.val >= 0 && imm.val < 4096, 'imm12 out of range')
         u32 sf = (rd.size == 8) ? 1 : 0
         return (sf << 31) | 0x11000000 | ((imm.val as u32) << 10) | (rn.id << 5) | rd.id
@@ -69,7 +69,7 @@ pub macro ADDX {
 
 // and rd, rn, #imm with a logical immediate
 #target arm64
-pub macro ANDI(reg rn, imm64 imm): (reg rd) -> {
+pub inst ANDI(reg rn, imm64 imm):(reg rd) -> {
     var (ok, n, immr, imms) = encode_bitmask(imm.uval, (rd.size * 8) as u8)
     @assert(ok, 'immediate cannot encode as arm64 bitmask')
     u32 sf = (rd.size == 8) ? 1 : 0
@@ -78,7 +78,7 @@ pub macro ANDI(reg rn, imm64 imm): (reg rd) -> {
 
 // rotate every 32 bit lane left by n: rev32 for 16, else shl and usra
 #target arm64
-pub macro VROTL32(vreg src, imm n): (early_out vreg dst) -> {
+pub inst VROTL32(vreg src, imm n):(vreg dst) -> {
     @assert(n.val > 0 && n.val < 32, 'n must be 1..31')
     if n.val == 16 {
         return 0x6e600800 | (src.id << 5) | dst.id

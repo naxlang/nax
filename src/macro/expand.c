@@ -462,10 +462,10 @@ static void macro_place(module_t *m, ast_macro_call_t *call, slice_t *stmts, int
 }
 
 /**
- * An encoding macro is not expanded: the call becomes an asm instruction, its arguments asm operands.
- * The assembler runs the macro once the registers are allocated, see macro_encode
+ * An inst is not expanded: the call becomes an asm instruction, its arguments asm operands.
+ * The assembler runs the inst once the registers are allocated, see macro_encode
  */
-static void macro_encoding_call(module_t *m, ast_macro_call_t *call, ast_macrodef_t *def) {
+static void macro_inst_call(module_t *m, ast_macro_call_t *call, ast_macrodef_t *def) {
     ast_asm_inst_t *inst = NEW(ast_asm_inst_t);
     inst->macro = def;
     inst->line = call->line;
@@ -528,11 +528,11 @@ static void macro_expand_call(module_t *m, table_t *module_table, ast_macro_call
     MACRO_ASSERTF(def || !call->label_form, call, "unknown label '%s'", written);
     MACRO_DEFINED(def, call, "macro '%s' not defined", "unknown instruction '%s'", written);
 
-    if (def->is_encoding) {
-        MACRO_ASSERTF(call->in_asm, call, "encoding macro '%s' can only be used in asm", call->ident);
-        return macro_encoding_call(m, call, def);
+    if (def->is_inst) {
+        MACRO_ASSERTF(call->in_asm, call, "inst '%s' can only be used in asm", call->ident);
+        return macro_inst_call(m, call, def);
     }
-    MACRO_ASSERTF(!call->dsts, call, "macro '%s' is not an encoding macro", call->ident);
+    MACRO_ASSERTF(!call->dsts, call, "macro '%s' is not an inst", call->ident);
 
     uint32_t mark = ++macro_mark_seq;
     // hygiene: the template tokens carry the mark, the analyzer resolves variables by it
@@ -649,14 +649,14 @@ static void macro_code_bytes(module_t *m, ct_ctx_t *ctx, ast_macrodef_t *def, ct
     if (result && result->kind == CT_INT) {
         if (result->width == 0) {
             dump_errorf(m, CT_STAGE_ANALYZER, ctx->ret_line, ctx->ret_column,
-                        "encoding macro '%s' returns untyped integer, expect u8, u16, u32 or u64", def->ident);
+                        "inst '%s' returns untyped integer, expect u8, u16, u32 or u64", def->ident);
         }
         macro_put_bytes(out, count, (uint64_t) result->int_value, type_kind_sizeof(result->width));
         return;
     }
 
     if (!result || result->kind != CT_ARRAY) {
-        dump_errorf(m, CT_STAGE_ANALYZER, ctx->ret_line, ctx->ret_column, "encoding macro '%s' returns no machine code",
+        dump_errorf(m, CT_STAGE_ANALYZER, ctx->ret_line, ctx->ret_column, "inst '%s' returns no machine code",
                     def->ident);
     }
 
@@ -664,7 +664,7 @@ static void macro_code_bytes(module_t *m, ct_ctx_t *ctx, ast_macrodef_t *def, ct
         ct_value_t *item = result->items->take[i];
         if (item->kind != CT_INT) {
             dump_errorf(m, CT_STAGE_ANALYZER, ctx->ret_line, ctx->ret_column,
-                        "encoding macro '%s' returns no machine code", def->ident);
+                        "inst '%s' returns no machine code", def->ident);
         }
 
         if (item->width == 0) {
@@ -734,7 +734,7 @@ uint8_t *macro_encode(lir_op_t *op, int64_t label_offset, uint64_t *count) {
     // the length is fixed by the first pass, the label offsets depend on it
     m->rel_path = raw->rel_path;
     if (*count > 0 && *count != n) {
-        dump_errorf(m, CT_STAGE_ANALYZER, raw->line, raw->column, "encoding macro '%s' length changed between passes",
+        dump_errorf(m, CT_STAGE_ANALYZER, raw->line, raw->column, "inst '%s' length changed between passes",
                     def->ident);
     }
 

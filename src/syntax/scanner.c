@@ -800,6 +800,8 @@ static token_type_t scanner_ident(char *word, int length) {
                 return TOKEN_IS;
             } else if (length == 3 && word[1] == 'n' && word[2] == 't') {
                 return TOKEN_INT;
+            } else if (length == 4 && word[1] == 'n' && word[2] == 's' && word[3] == 't') {
+                return TOKEN_INST;
             }
 
             switch (word[1]) {

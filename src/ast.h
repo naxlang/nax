@@ -298,19 +298,16 @@ typedef struct {
 } ast_quote_expr_t;
 
 typedef struct {
-    char *ident; // _ for a register an encoding macro clobbers
+    char *ident; // _ for a register an inst clobbers
     char *constraint; // expr, ident, block, stmt, pat, ty, literal, tt, item, imm, reg, label..., or a fixed register such as amd64.RAX
     bool is_rest; // ...[expr] xs
-    bool is_inout; // inout dst:reg, read and written in the same register
-    bool is_early_out; // early_out dst:reg, written before the inputs are all read
 } ast_macro_param_t;
 
 typedef struct {
     slice_t *params; // ast_macro_param_t*
-    slice_t *outputs; // ast_macro_param_t*, the results of an encoding macro: `: (rd:reg)`
+    slice_t *outputs; // ast_macro_param_t*, the registers an inst writes: `:(reg rd)`
     ast_expr_t *quote; // -> quote { ... }
     slice_t *body; // -> { ... }, compile-time statements
-    bool is_encoding; // the body makes no code, its return value is machine code
 } ast_macro_arm_t;
 
 typedef struct {
@@ -319,7 +316,7 @@ typedef struct {
     void *source; // source_file_t* that defines the macro
     slice_t *arms; // ast_macro_arm_t*
     uint8_t target_arch; // the arch every #target alternative names, 0 when not locked to one
-    bool is_encoding; // every arm returns machine code, it becomes an instruction of an asm body
+    bool is_inst; // declared with inst: its arms return machine code, a call is an instruction of an asm body
     int line;
     int column;
 } ast_macrodef_t;
@@ -464,7 +461,7 @@ typedef struct {
     slice_t *srcs; // ast_expr_t*, the label of a branch is an ident, CALL has a single call expression
     type_t type; // the type the instruction works on, set by infer
 
-    // an encoding macro call, inst is NULL
+    // a call of a declared inst, the built-in instruction above is NULL then
     ast_macrodef_t *macro;
     ast_macro_arm_t *arm; // the arm infer picks for the operands
     uint32_t label_mask; // the srcs that are labels, set by the analyzer

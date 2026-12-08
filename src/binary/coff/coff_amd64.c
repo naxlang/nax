@@ -1299,7 +1299,7 @@ cleanup:
     return status;
 }
 
-// an encoding macro that takes a label, encoded again once its label is placed
+// an inst that takes a label, encoded again once its label is placed
 typedef struct {
     lir_op_t *op;
     uint32_t offset;
@@ -1307,7 +1307,7 @@ typedef struct {
 } coff_amd64_raw_fixup_t;
 
 /**
- * The machine code of an encoding macro. One that takes a label is first run with label offset 0,
+ * The machine code of an inst. One that takes a label is first run with label offset 0,
  * which fixes its length, and patched once every label is placed
  */
 static coff_writer_status_t coff_amd64_emit_raw(

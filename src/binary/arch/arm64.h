@@ -20,7 +20,7 @@ typedef struct {
     arm64_asm_operand_t *rel_operand; // 引用自 asm_operations
     uint64_t sym_index; // 指令引用的符号在符号表的索引，如果指令发生了 slot 变更，则相应的符号的 value 同样需要变更
     void *rel; // elf_rela, mach relacate_info
-    uint8_t *raw_bytes; // the machine code of an encoding macro, R_RAW
+    uint8_t *raw_bytes; // the machine code of an inst, R_RAW
     uint64_t raw_count;
 } arm64_build_temp_t;
 

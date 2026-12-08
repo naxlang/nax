@@ -66,16 +66,16 @@ static interval_t *_interval_child_at(interval_t *i, int op_id, bool is_input) {
  * @param i
  * @return
  */
-static bool interval_raw_early_out(lir_op_t *op, lir_operand_t *operand) {
+// a register an inst writes, its body may write it before it reads all inputs
+static bool interval_raw_output(lir_op_t *op, lir_operand_t *operand) {
     if (op->code != LIR_OPCODE_RAW_ASM) {
         return false;
     }
 
-    ast_macro_arm_t *arm = ((lir_raw_asm_t *) op->raw)->arm;
     slice_t *outputs = op->second->value;
-    for (int i = 0; i < arm->outputs->count; ++i) {
+    for (int i = 0; i < outputs->count; ++i) {
         if (outputs->take[i] == operand) {
-            return ((ast_macro_param_t *) arm->outputs->take[i])->is_early_out;
+            return true;
         }
     }
     return false;
@@ -153,7 +153,7 @@ static alloc_kind_e alloc_kind_of_use(closure_t *c, lir_op_t *op, lir_var_t *var
         return ALLOC_KIND_MUST;
     }
 
-    // an encoding macro and a vector op are given registers only
+    // an inst and a vector op are given registers only
     if (op->code == LIR_OPCODE_RAW_ASM || lir_op_vector(op) || op->code == LIR_OPCODE_BITCAST ||
         op->code == LIR_OPCODE_VLOAD || op->code == LIR_OPCODE_VSTORE) {
         return ALLOC_KIND_MUST;
@@ -763,8 +763,8 @@ void interval_build(closure_t *c) {
                     continue;
                 }
 
-                // an early_out output of an encoding macro is live while the op reads its inputs
-                int def_from = interval_raw_early_out(op, operand) ? op->id - 1 : op->id;
+                // an output of an inst is live while the op reads its inputs, so no input shares its register
+                int def_from = interval_raw_output(op, operand) ? op->id - 1 : op->id;
 
                 // first range 为 null,表示仅定义，后续并未使用(倒叙遍历，所以应该先遇到使用)
                 if (interval->first_range == NULL) {

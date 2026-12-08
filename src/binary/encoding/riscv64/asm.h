@@ -201,7 +201,7 @@ typedef enum {
     RV_FCVT_LU_S,
     RV_FCVT_D_S,
     RV_FCVT_S_D,
-    RV_RAW, // the machine code of an encoding macro, inst->raw is the RAW_ASM op
+    RV_RAW, // the machine code of an inst, inst->raw is the RAW_ASM op
 } riscv64_asm_raw_opcode_t;
 
 typedef enum {

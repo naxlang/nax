@@ -5097,7 +5097,7 @@ static bool infer_asm_param_matches(ast_macro_param_t *param, ast_expr_t *expr, 
     }
 
     // a fixed register is loaded with the value, any other register is the operand itself
-    if (is_mem || (is_imm && (param->is_inout || !strchr(constraint, '.')))) {
+    if (is_mem || (is_imm && !strchr(constraint, '.'))) {
         return false;
     }
     if (!is_imm && expr->assert_type != AST_EXPR_IDENT && expr->assert_type != AST_EXPR_ASM_REG) {
@@ -5156,7 +5156,7 @@ static bool infer_asm_arm_matches(ast_asm_inst_t *inst, ast_macro_arm_t *arm, sl
 }
 
 /**
- * The operands pick the arm of an encoding macro: a register takes a variable or a register of its
+ * The operands pick the arm of an inst: a register takes a variable or a register of its
  * kind and width, an imm a constant, a label a label of the body. The first arm that fits is taken
  */
 static void infer_asm_macro(module_t *m, ast_asm_inst_t *inst) {
@@ -5199,7 +5199,7 @@ static void infer_asm_macro(module_t *m, ast_asm_inst_t *inst) {
             inst->arm = def->arms->take[i];
         }
     }
-    INFER_ASSERTF(inst->arm, "no branch of macro '%s' matches the arguments", def->ident);
+    INFER_ASSERTF(inst->arm, "no branch of inst '%s' matches the arguments", def->ident);
 
     int dst_index = 0;
     for (int i = 0; i < inst->arm->outputs->count; ++i) {

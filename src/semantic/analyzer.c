@@ -1306,7 +1306,7 @@ static void analyzer_asm_label_ref(module_t *m, ast_expr_t *expr, table_t *label
     ident->literal = label->unique;
 }
 
-// the argument at index is a label when an arm of the encoding macro takes a label there
+// the argument at index is a label when an arm of the inst takes a label there
 static bool analyzer_asm_macro_label(ast_macrodef_t *def, int index) {
     for (int i = 0; i < def->arms->count; ++i) {
         ast_macro_arm_t *arm = def->arms->take[i];

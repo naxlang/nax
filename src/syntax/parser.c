@@ -3464,7 +3464,7 @@ static bool parser_asm_is_macro_call(module_t *m) {
 
 /**
  * @macro(...) or dsts = @macro(...) in an asm body. A code macro expands into asm statements, an
- * encoding macro becomes an instruction, see macro_expand
+ * inst becomes an instruction, see macro_expand
  */
 static ast_stmt_t *parser_asm_macro_stmt(module_t *m, ast_stmt_t *stmt, slice_t *dsts) {
     int call_count = m->macro_calls->count;
@@ -3897,9 +3897,9 @@ static ast_stmt_t *parser_label(module_t *m) {
     }
 
     if (has_target) {
-        PARSER_ASSERTF(parser_is(m, TOKEN_ASM) || parser_is(m, TOKEN_MACRO) || parser_is(m, TOKEN_FN) ||
-                       parser_is(m, TOKEN_TYPE) || parser_is(m, TOKEN_CONST),
-                       "#target can only be applied to asm, macro, fn, type or const");
+        PARSER_ASSERTF(parser_is(m, TOKEN_ASM) || parser_is(m, TOKEN_MACRO) || parser_is(m, TOKEN_INST) ||
+                       parser_is(m, TOKEN_FN) || parser_is(m, TOKEN_TYPE) || parser_is(m, TOKEN_CONST),
+                       "#target can only be applied to asm, macro, inst, fn, type or const");
     }
 
     if (fndef->is_naked) {
@@ -3919,7 +3919,7 @@ static ast_stmt_t *parser_label(module_t *m) {
         stmt = parser_asm_fndef_stmt(m, fndef);
     } else if (parser_is(m, TOKEN_CONST)) {
         stmt = parser_constdef_stmt(m, fndef->is_pub);
-    } else if (parser_is(m, TOKEN_MACRO)) {
+    } else if (parser_is(m, TOKEN_MACRO) || parser_is(m, TOKEN_INST)) {
         ast_macrodef_t *def = parser_macro_def(m, fndef->is_pub);
         def->target_arch = target_arch;
         if (keep) {
@@ -3993,9 +3993,9 @@ static ast_stmt_t *parser_label_macro(module_t *m, token_t *label) {
         parser_must(m, TOKEN_STMT_EOF);
     }
 
-    // a macro or const fn definition leaves no statement, it cannot be passed on
+    // a macro, inst or const fn definition leaves no statement, it cannot be passed on
     int at = parser_is(m, TOKEN_PUB) ? 1 : 0;
-    PARSER_ASSERTF(!parser_next_is(m, at, TOKEN_MACRO) &&
+    PARSER_ASSERTF(!parser_next_is(m, at, TOKEN_MACRO) && !parser_next_is(m, at, TOKEN_INST) &&
                    !(parser_next_is(m, at, TOKEN_CONST) && parser_next_is(m, at + 1, TOKEN_FN)),
                    "'#%s' can only be applied to fn, type, const or var", name->literal);
 
@@ -4251,7 +4251,7 @@ static ast_stmt_t *parser_global_stmt(module_t *m) {
         return parser_import_stmt(m);
     } else if (parser_is(m, TOKEN_TYPE)) {
         return parser_typedef_stmt(m, is_pub);
-    } else if (parser_is(m, TOKEN_MACRO)) {
+    } else if (parser_is(m, TOKEN_MACRO) || parser_is(m, TOKEN_INST)) {
         parser_macro_register(m, parser_macro_def(m, is_pub));
         return NULL;
     } else if (!is_pub && (parser_is(m, TOKEN_MACRO_IDENT) || (parser_is(m, TOKEN_IDENT) &&
@@ -4970,28 +4970,20 @@ static char *parser_macro_constraint(module_t *m) {
 }
 
 /**
- * [inout|early_out] constraint name, the constraint comes first as a type does. The name is _ for a register an
- * encoding macro only clobbers
+ * constraint name, the constraint comes first as a type does. The name is _ for a register an inst only clobbers
  */
 static ast_macro_param_t *parser_macro_param(module_t *m) {
     ast_macro_param_t *param = NEW(ast_macro_param_t);
-    if (parser_ident_is(m, "inout") && parser_next_is(m, 1, TOKEN_IDENT)) {
-        parser_advance(m);
-        param->is_inout = true;
-    } else if (parser_ident_is(m, "early_out") && parser_next_is(m, 1, TOKEN_IDENT)) {
-        parser_advance(m);
-        param->is_early_out = true;
-    }
-
     param->constraint = parser_macro_constraint(m);
     param->ident = parser_must(m, TOKEN_IDENT)->literal;
     return param;
 }
 
 /**
- * (params) -> result, an encoding macro also lists its results: (params): (outputs) -> { ... }
+ * (params) -> result. An inst lists the registers it writes after a colon and returns machine code:
+ * (params):(outputs) -> { ... }
  */
-static ast_macro_arm_t *parser_macro_arm(module_t *m) {
+static ast_macro_arm_t *parser_macro_arm(module_t *m, bool is_inst) {
     ast_macro_arm_t *arm = NEW(ast_macro_arm_t);
     arm->params = slice_new();
     arm->outputs = slice_new();
@@ -5022,7 +5014,7 @@ static ast_macro_arm_t *parser_macro_arm(module_t *m) {
         parser_must(m, TOKEN_RIGHT_PAREN);
     }
 
-    if (parser_consume(m, TOKEN_COLON)) {
+    if (is_inst && parser_consume(m, TOKEN_COLON)) {
         parser_must(m, TOKEN_LEFT_PAREN);
         do {
             slice_push(arm->outputs, parser_macro_param(m));
@@ -5032,22 +5024,11 @@ static ast_macro_arm_t *parser_macro_arm(module_t *m) {
     parser_must(m, TOKEN_RIGHT_ARROW);
 
     m->parser_in_macro = true;
-    if (parser_is(m, TOKEN_QUOTE)) {
+    if (!is_inst && parser_is(m, TOKEN_QUOTE)) {
         arm->quote = expr_new_ptr(m);
         *arm->quote = parser_quote_expr(m);
     } else {
-        // a body that makes no code with quote or syntax_t returns machine code
-        linked_node *start = m->p_cursor.current;
         arm->body = parser_body(m, false);
-
-        arm->is_encoding = true;
-        for (linked_node *node = start; node != m->p_cursor.current; node = node->succ) {
-            token_t *t = node->value;
-            if (t->type == TOKEN_QUOTE || (t->type == TOKEN_IDENT && str_equal(t->literal, "syntax_t"))) {
-                arm->is_encoding = false;
-                break;
-            }
-        }
     }
     m->parser_in_macro = false;
 
@@ -5059,36 +5040,43 @@ static ast_macro_arm_t *parser_macro_arm(module_t *m) {
  * macro name {
  *     (params) -> result
  * }
+ * inst name(params):(outputs) -> { ... } is written the same way.
  * The definition is registered in the module's macro table and leaves no statement behind.
  */
 static void parser_macro_register(module_t *m, ast_macrodef_t *def) {
-    // an encoding macro makes the machine code of one arch
-    if (def->is_encoding && !def->target_arch) {
-        dump_errorf(m, CT_STAGE_PARSER, def->line, def->column, "encoding macro '%s' requires #target with a single arch",
+    char *kind = def->is_inst ? "inst" : "macro";
+
+    // an inst makes the machine code of one arch
+    if (def->is_inst && !def->target_arch) {
+        dump_errorf(m, CT_STAGE_PARSER, def->line, def->column, "inst '%s' requires #target with a single arch",
                     def->ident);
     }
 
-    // a macro called as an instruction would be taken for the built-in one
+    // a macro or inst called as an instruction would be taken for the built-in one
     if (asm_inst_find(def->ident)) {
-        dump_errorf(m, CT_STAGE_PARSER, def->line, def->column, "macro '%s' is a built-in instruction", def->ident);
+        dump_errorf(m, CT_STAGE_PARSER, def->line, def->column, "%s '%s' is a built-in instruction", kind, def->ident);
     }
 
     // @sizeof and the others are handled by the parser, a macro of that name could never be called
     char *builtins[] = {MACRO_SIZEOF, MACRO_OFFSETOF, MACRO_REFLECT_HASH, MACRO_DEFAULT, MACRO_ASYNC};
     for (int i = 0; i < 5; ++i) {
         if (str_equal(def->ident, builtins[i])) {
-            dump_errorf(m, CT_STAGE_PARSER, def->line, def->column, "macro '%s' is a built-in macro", def->ident);
+            dump_errorf(m, CT_STAGE_PARSER, def->line, def->column, "%s '%s' is a built-in macro", kind, def->ident);
         }
     }
 
-    PARSER_ASSERTF(!table_exist(m->macro_table, def->ident), "macro '%s' redeclared", def->ident);
+    PARSER_ASSERTF(!table_exist(m->macro_table, def->ident), "%s '%s' redeclared", kind, def->ident);
     table_set(m->macro_table, def->ident, def);
 }
 
 static ast_macrodef_t *parser_macro_def(module_t *m, bool is_pub) {
-    parser_must(m, TOKEN_MACRO);
+    bool is_inst = parser_consume(m, TOKEN_INST);
+    if (!is_inst) {
+        parser_must(m, TOKEN_MACRO);
+    }
 
     ast_macrodef_t *def = NEW(ast_macrodef_t);
+    def->is_inst = is_inst;
     def->is_pub = is_pub;
     def->source = m->current_source;
     token_t *ident = parser_must(m, TOKEN_IDENT);
@@ -5099,20 +5087,11 @@ static ast_macrodef_t *parser_macro_def(module_t *m, bool is_pub) {
 
     if (parser_consume(m, TOKEN_LEFT_CURLY)) {
         while (!parser_consume(m, TOKEN_RIGHT_CURLY)) {
-            slice_push(def->arms, parser_macro_arm(m));
+            slice_push(def->arms, parser_macro_arm(m, is_inst));
             parser_must_stmt_end(m);
         }
     } else {
-        slice_push(def->arms, parser_macro_arm(m));
-    }
-
-    // the arms of a macro all make code or all make machine code
-    def->is_encoding = ((ast_macro_arm_t *) def->arms->take[0])->is_encoding;
-    for (int i = 1; i < def->arms->count; ++i) {
-        if (((ast_macro_arm_t *) def->arms->take[i])->is_encoding != def->is_encoding) {
-            dump_errorf(m, CT_STAGE_PARSER, def->line, def->column, "macro '%s' cannot mix code and encoding branches",
-                        def->ident);
-        }
+        slice_push(def->arms, parser_macro_arm(m, is_inst));
     }
 
     return def;

@@ -223,7 +223,7 @@ fn main() {
 --- main.x
 // the 32 bit lane rotation of chacha20, 16 is one rev32, the other counts a shl and a usra
 #target arm64
-macro VROTL32(vreg src, imm n): (early_out vreg dst) -> {
+inst VROTL32(vreg src, imm n):(vreg dst) -> {
     if n.val == 16 {
         // rev32 dst.8h, src.8h
         return 0x6e600800 | (src.id << 5) | dst.id
@@ -484,7 +484,7 @@ nax-test/main.x:5:16: f64x4 does not fit register 'V0'
 --- main.x
 // fneg dst.2d, src.2d
 #target arm64
-macro VNEG(vreg src): (vreg dst) -> {
+inst VNEG(vreg src):(vreg dst) -> {
     return 0x6ee0f800 | (src.id << 5) | dst.id
 }
 

@@ -116,7 +116,7 @@ slice_t *parser(module_t *m, linked_t *token_list);
 // in_asm parses asm statements, top_level the declarations of a call at the top level of a file
 slice_t *parser_macro_expansion(module_t *m, linked_t *token_list, char *macro, bool in_asm, bool top_level);
 
-// an argument of an encoding macro call, parsed as an asm operand
+// an argument of an inst call, parsed as an asm operand
 ast_expr_t *parser_macro_asm_operand(module_t *m, linked_t *token_list);
 
 // an expr, stmt, pat, ty or item argument of a macro call, parsed only to check it
