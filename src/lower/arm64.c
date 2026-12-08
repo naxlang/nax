@@ -321,8 +321,9 @@ static void arm64_lower_block(closure_t *c, basic_block_t *block) {
     LINKED_FOR(block->operations) {
         lir_op_t *op = LINKED_VALUE();
 
+        // an inst call takes its operands as they are
         if (op->code == LIR_OPCODE_RAW_ASM) {
-            lower_raw_asm(c, operations, op);
+            linked_push(operations, op);
             continue;
         }
 

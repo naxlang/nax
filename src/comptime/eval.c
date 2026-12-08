@@ -331,10 +331,17 @@ static ct_value_t *ct_eval_select(ct_ctx_t *ctx, ast_expr_t *expr) {
     ast_expr_select_t *select = expr->value;
     ct_value_t *left = ct_eval_expr(ctx, &select->left);
 
-    // the read-only properties of an encoding macro operand, such as rd.id
+    // the read-only properties of an inst operand, such as rd.id
     if (left->kind == CT_OBJECT) {
         ct_value_t *prop = table_get(left->props, select->key);
         CT_ASSERTF(prop, expr->line, expr->column, "operand has no property '%s'", select->key);
+        return prop;
+    }
+
+    // an item argument that is a function has .name, .signature and .body
+    if (left->kind == CT_SYNTAX && left->props) {
+        ct_value_t *prop = table_get(left->props, select->key);
+        CT_ASSERTF(prop, expr->line, expr->column, "item argument has no property '%s'", select->key);
         return prop;
     }
 

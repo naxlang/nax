@@ -21,6 +21,60 @@
 // every expansion gets its own hygiene mark, unique across modules
 static uint32_t macro_mark_seq = 0;
 
+// "mark:name" of the declarations each top-level expansion made, see macro_generated_name
+static table_t *macro_generated = NULL;
+
+bool macro_generated_name(uint32_t mark, char *ident) {
+    return mark > 0 && macro_generated && table_exist(macro_generated, dsprintf("%u:%s", mark, ident));
+}
+
+static bool macro_token_is(slice_t *tokens, int index, token_type_t type) {
+    return index < tokens->count && ((token_t *) tokens->take[index])->type == type;
+}
+
+// the fn keyword of a function declaration, after the labels and pub above it, -1 for another declaration such as
+// `var f = fn() {...}`
+static int macro_fn_keyword(slice_t *tokens) {
+    for (int i = 0; i < tokens->count; ++i) {
+        token_t *t = tokens->take[i];
+        if (t->type == TOKEN_FN) {
+            bool starts = i == 0 || macro_token_is(tokens, i - 1, TOKEN_STMT_EOF) || macro_token_is(tokens, i - 1, TOKEN_PUB);
+            return starts ? i : -1;
+        }
+        if (t->type == TOKEN_LEFT_CURLY) {
+            return -1;
+        }
+    }
+    return -1;
+}
+
+// the { that opens the body of a declaration ending in }, -1 without one
+static int macro_fn_body(slice_t *tokens) {
+    if (tokens->count == 0 || ((token_t *) tokens->take[tokens->count - 1])->type != TOKEN_RIGHT_CURLY) {
+        return -1;
+    }
+
+    int depth = 0;
+    for (int i = tokens->count - 1; i >= 0; --i) {
+        token_t *t = tokens->take[i];
+        if (t->type == TOKEN_RIGHT_CURLY) {
+            depth++;
+        } else if (t->type == TOKEN_LEFT_CURLY && --depth == 0) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static ct_value_t *macro_syntax_of(slice_t *tokens, int start, int end) {
+    ct_value_t *value = ct_value_new(CT_SYNTAX);
+    value->tokens = slice_new();
+    for (int i = start; i < end; ++i) {
+        slice_push(value->tokens, tokens->take[i]);
+    }
+    return value;
+}
+
 static ast_macrodef_t *macro_lookup(module_t *m, table_t *module_table, ast_macro_call_t *call) {
     // the file where the call was written: a call inside a template of util resolves in util
     source_file_t *scope = call->scope;
@@ -41,10 +95,6 @@ static ast_macrodef_t *macro_lookup(module_t *m, table_t *module_table, ast_macr
     return def;
 }
 
-static bool macro_token_is(slice_t *tokens, int index, token_type_t type) {
-    return index < tokens->count && ((token_t *) tokens->take[index])->type == type;
-}
-
 /**
  * An integer literal argument, optionally negative, can be read through .val
  */
@@ -61,9 +111,61 @@ static bool macro_arg_int(slice_t *tokens, int64_t *out) {
     return true;
 }
 
+// the kinds whose argument is parsed as that syntax once the arm is chosen, see macro_parse_args
+static bool macro_parsed_kind(char *kind) {
+    return str_equal(kind, "expr") || str_equal(kind, "stmt") || str_equal(kind, "pat") || str_equal(kind, "ty") ||
+           str_equal(kind, "item");
+}
+
+static bool macro_is_open(token_t *t) {
+    return t->type == TOKEN_LEFT_PAREN || t->type == TOKEN_LEFT_SQUARE || t->type == TOKEN_LEFT_CURLY;
+}
+
+static bool macro_is_close(token_t *t) {
+    return t->type == TOKEN_RIGHT_PAREN || t->type == TOKEN_RIGHT_SQUARE || t->type == TOKEN_RIGHT_CURLY;
+}
+
+// one token, or one (...), [...] or {...} whose closing bracket is the last token: `{a} + {b}` is not one
+static bool macro_token_tree(slice_t *tokens, bool curly) {
+    token_t *first = tokens->take[0];
+    if (!macro_is_open(first)) {
+        return !curly && tokens->count == 1 && !macro_is_close(first);
+    }
+    if (curly && first->type != TOKEN_LEFT_CURLY) {
+        return false;
+    }
+
+    int depth = 0;
+    for (int i = 0; i < tokens->count; ++i) {
+        token_t *t = tokens->take[i];
+        if (macro_is_open(t)) {
+            depth++;
+        } else if (macro_is_close(t) && --depth == 0) {
+            return i == tokens->count - 1;
+        }
+    }
+    return false;
+}
+
+// a literal token, a number may be negative
+static bool macro_literal(slice_t *tokens) {
+    bool negative = macro_token_is(tokens, 0, TOKEN_MINUS);
+    int index = negative ? 1 : 0;
+    if (tokens->count != index + 1) {
+        return false;
+    }
+
+    token_type_t type = ((token_t *) tokens->take[index])->type;
+    if (type == TOKEN_LITERAL_INT || type == TOKEN_LITERAL_FLOAT) {
+        return true;
+    }
+    return !negative && (type == TOKEN_LITERAL_STRING || type == TOKEN_TRUE || type == TOKEN_FALSE ||
+                         type == TOKEN_NULL);
+}
+
 /**
- * Matches an argument against a constraint by its syntax only. The analyzer and infer check the
- * expansion afterwards, so a wrong kind of argument is still reported there.
+ * Matches an argument against a kind by its first tokens, to choose the arm. The chosen arm then parses its expr,
+ * stmt, pat, ty and item arguments, see macro_parse_args
  */
 static bool macro_arg_matches(module_t *m, ast_macro_call_t *call, char *constraint, slice_t *tokens) {
     if (tokens->count == 0) {
@@ -73,8 +175,7 @@ static bool macro_arg_matches(module_t *m, ast_macro_call_t *call, char *constra
     token_t *first = tokens->take[0];
     bool single_ident = tokens->count == 1 && first->type == TOKEN_IDENT;
 
-    if (str_equal(constraint, "expr") || str_equal(constraint, "pat") || str_equal(constraint, "stmt") ||
-        str_equal(constraint, "ty")) {
+    if (macro_parsed_kind(constraint)) {
         return true;
     }
 
@@ -82,21 +183,16 @@ static bool macro_arg_matches(module_t *m, ast_macro_call_t *call, char *constra
         return single_ident;
     }
 
-    // one {...} whose closing brace is the last token, `{a} + {b}` is not a block
+    if (str_equal(constraint, "literal")) {
+        return macro_literal(tokens);
+    }
+
+    if (str_equal(constraint, "tt")) {
+        return macro_token_tree(tokens, false);
+    }
+
     if (str_equal(constraint, "block")) {
-        if (first->type != TOKEN_LEFT_CURLY) {
-            return false;
-        }
-        int depth = 0;
-        for (int i = 0; i < tokens->count; ++i) {
-            token_t *t = tokens->take[i];
-            if (t->type == TOKEN_LEFT_CURLY) {
-                depth++;
-            } else if (t->type == TOKEN_RIGHT_CURLY && --depth == 0) {
-                return i == tokens->count - 1;
-            }
-        }
-        return false;
+        return macro_token_tree(tokens, true);
     }
 
     // asm operands: [...] is memory, an identifier names a register, a variable or a label
@@ -105,7 +201,7 @@ static bool macro_arg_matches(module_t *m, ast_macro_call_t *call, char *constra
     bool is_mem = first->type == TOKEN_LEFT_SQUARE;
     bool is_reg = single_ident || (tokens->count == 3 && first->type == TOKEN_IDENT &&
                                    macro_token_is(tokens, 1, TOKEN_DOT) && macro_token_is(tokens, 2, TOKEN_IDENT));
-    if (str_equal(constraint, "imm") || str_equal(constraint, "imm12") || str_equal(constraint, "imm64")) {
+    if (str_equal(constraint, "imm")) {
         return is_imm;
     }
     if (str_equal(constraint, "reg") || str_equal(constraint, "reg32") || str_equal(constraint, "reg64") ||
@@ -117,9 +213,6 @@ static bool macro_arg_matches(module_t *m, ast_macro_call_t *call, char *constra
     }
     if (str_equal(constraint, "mem")) {
         return is_mem;
-    }
-    if (str_equal(constraint, "rm")) {
-        return is_reg || is_mem;
     }
 
     MACRO_ASSERTF(false, call, "unknown macro constraint '%s'", constraint);
@@ -144,6 +237,23 @@ static ct_value_t *macro_arg_value(slice_t *tokens, char *constraint) {
 
     value->has_val = macro_arg_int(tokens, &value->val);
     value->group = str_equal(constraint, "expr");
+
+    // a function has f.name, f.signature up to the body and f.body, the statements inside its braces
+    int keyword = str_equal(constraint, "item") ? macro_fn_keyword(tokens) : -1;
+    int body = keyword >= 0 ? macro_fn_body(tokens) : -1;
+    if (body > keyword) {
+        int name_end = keyword + 1;
+        while (name_end < body && !macro_token_is(tokens, name_end, TOKEN_LEFT_PAREN) &&
+               !macro_token_is(tokens, name_end, TOKEN_LEFT_ANGLE) &&
+               !macro_token_is(tokens, name_end, TOKEN_LESS_THAN)) {
+            name_end++;
+        }
+
+        value->props = table_new();
+        table_set(value->props, "name", macro_syntax_of(tokens, keyword + 1, name_end));
+        table_set(value->props, "signature", macro_syntax_of(tokens, 0, body));
+        table_set(value->props, "body", macro_syntax_of(tokens, body + 1, tokens->count - 1));
+    }
     return value;
 }
 
@@ -188,6 +298,22 @@ static table_t *macro_match_arm(module_t *m, ast_macro_call_t *call, ast_macro_a
     return env;
 }
 
+static linked_t *macro_token_list(slice_t *tokens, ast_macro_call_t *call);
+
+/**
+ * Parses the expr, stmt, pat, ty and item arguments of the chosen arm. Like Rust, the arm is not given up when one
+ * does not parse: the mistake is reported in that argument
+ */
+static void macro_parse_args(module_t *m, ast_macro_call_t *call, ast_macro_arm_t *arm) {
+    for (int i = 0; i < call->args->count; ++i) {
+        // the arguments past the last parameter belong to the rest parameter
+        ast_macro_param_t *param = arm->params->take[i < arm->params->count ? i : arm->params->count - 1];
+        if (macro_parsed_kind(param->constraint)) {
+            parser_macro_arg(m, macro_token_list(call->args->take[i], call), param->constraint);
+        }
+    }
+}
+
 /**
  * Runs the matching arm and returns the tokens of the code it produces
  */
@@ -202,6 +328,7 @@ static slice_t *macro_eval(module_t *m, ast_macro_call_t *call, ast_macrodef_t *
         }
     }
     MACRO_ASSERTF(arm, call, "no branch of macro '%s' matches the arguments", call->ident);
+    macro_parse_args(m, call, arm);
 
     slice_t *scopes = slice_new();
     slice_push(scopes, env);
@@ -332,10 +459,10 @@ static void macro_place(module_t *m, ast_macro_call_t *call, slice_t *stmts, int
 }
 
 /**
- * An encoding macro is not expanded: the call becomes an asm instruction, its arguments asm operands.
- * The assembler runs the macro once the registers are allocated, see macro_encode
+ * An inst is not expanded: the call becomes an asm instruction, its arguments asm operands.
+ * The assembler runs the inst once the registers are allocated, see macro_encode
  */
-static void macro_encoding_call(module_t *m, ast_macro_call_t *call, ast_macrodef_t *def) {
+static void macro_inst_call(module_t *m, ast_macro_call_t *call, ast_macrodef_t *def) {
     ast_asm_inst_t *inst = NEW(ast_asm_inst_t);
     inst->macro = def;
     inst->line = call->line;
@@ -350,6 +477,38 @@ static void macro_encoding_call(module_t *m, ast_macro_call_t *call, ast_macrode
     call->stmt->value = inst;
 }
 
+/**
+ * Registers the declarations a top-level call expanded to, and remembers their names under the expansion's mark:
+ * the template that declared them refers to them by those names
+ */
+static void macro_declare(module_t *m, ast_macro_call_t *call, char *name, slice_t *stmts, uint32_t mark) {
+    if (!macro_generated) {
+        macro_generated = table_new();
+    }
+
+    for (int i = 0; i < stmts->count; ++i) {
+        ast_stmt_t *stmt = stmts->take[i];
+        MACRO_ASSERTF(stmt->assert_type != AST_STMT_IMPORT, call, "macro '%s' cannot expand to an import", name);
+
+        char *ident = NULL;
+        if (stmt->assert_type == AST_FNDEF && ((ast_fndef_t *) stmt->value)->impl_type.kind == 0) {
+            ident = ((ast_fndef_t *) stmt->value)->symbol_name;
+        } else if (stmt->assert_type == AST_STMT_TYPEDEF) {
+            ident = ((ast_typedef_stmt_t *) stmt->value)->ident;
+        } else if (stmt->assert_type == AST_STMT_CONSTDEF) {
+            ident = ((ast_constdef_stmt_t *) stmt->value)->ident;
+        } else if (stmt->assert_type == AST_STMT_VARDEF) {
+            ident = ((ast_vardef_stmt_t *) stmt->value)->var_decl.ident;
+        }
+
+        if (ident) {
+            table_set(macro_generated, dsprintf("%u:%s", mark, ident), (void *) 1);
+        }
+    }
+
+    module_register_decls(m, call->source, stmts);
+}
+
 static void macro_expand_call(module_t *m, table_t *module_table, ast_macro_call_t *call) {
     call->expanded = true;
     module_set_current_source(m, call->source);
@@ -360,15 +519,19 @@ static void macro_expand_call(module_t *m, table_t *module_table, ast_macro_call
                   call->ident, MACRO_MAX_DEPTH);
 
     ast_macrodef_t *def = macro_lookup(m, module_table, call);
-    // an instruction is named as it was written, alias.NAME
-    char *written = call->inst_form && call->qualifier ? dsprintf("%s.%s", call->qualifier, call->ident) : call->ident;
+    // an instruction or a label is named as it was written, alias.NAME
+    bool as_written = (call->inst_form || call->label_form) && call->qualifier;
+    char *written = as_written ? dsprintf("%s.%s", call->qualifier, call->ident) : call->ident;
+    MACRO_ASSERTF(def || !call->label_form, call, "unknown label '%s'", written);
     MACRO_DEFINED(def, call, "macro '%s' not defined", "unknown instruction '%s'", written);
 
-    if (def->is_encoding) {
-        MACRO_ASSERTF(call->in_asm, call, "encoding macro '%s' can only be used in asm", call->ident);
-        return macro_encoding_call(m, call, def);
+    // an inst is called as an instruction: NAME operands
+    if (def->is_inst) {
+        MACRO_ASSERTF(call->in_asm, call, "inst '%s' can only be used in asm", call->ident);
+        MACRO_ASSERTF(call->inst_form, call, "inst '%s' cannot be called with @", call->ident);
+        return macro_inst_call(m, call, def);
     }
-    MACRO_ASSERTF(!call->dsts, call, "macro '%s' is not an encoding macro", call->ident);
+    MACRO_ASSERTF(!call->dsts, call, "macro '%s' is not an inst", call->ident);
 
     uint32_t mark = ++macro_mark_seq;
     // hygiene: the template tokens carry the mark, the analyzer resolves variables by it
@@ -377,11 +540,15 @@ static void macro_expand_call(module_t *m, table_t *module_table, ast_macro_call
     // calls inside the expansion are recorded behind the current one
     int first_nested = m->macro_calls->count;
     char *name = call->qualifier ? dsprintf("%s.%s", call->qualifier, call->ident) : call->ident;
-    slice_t *stmts = parser_macro_expansion(m, macro_token_list(tokens, call), name, call->in_asm);
+    slice_t *stmts = parser_macro_expansion(m, macro_token_list(tokens, call), name, call->in_asm, call->top_level);
     int end_nested = m->macro_calls->count;
     for (int i = first_nested; i < end_nested; ++i) {
         ast_macro_call_t *nested = m->macro_calls->take[i];
         nested->depth = call->depth + 1;
+    }
+
+    if (call->top_level) {
+        macro_declare(m, call, name, stmts, mark);
     }
 
     macro_place(m, call, stmts, first_nested);
@@ -481,14 +648,14 @@ static void macro_code_bytes(module_t *m, ct_ctx_t *ctx, ast_macrodef_t *def, ct
     if (result && result->kind == CT_INT) {
         if (result->width == 0) {
             dump_errorf(m, CT_STAGE_ANALYZER, ctx->ret_line, ctx->ret_column,
-                        "encoding macro '%s' returns untyped integer, expect u8, u16, u32 or u64", def->ident);
+                        "inst '%s' returns untyped integer, expect u8, u16, u32 or u64", def->ident);
         }
         macro_put_bytes(out, count, (uint64_t) result->int_value, type_kind_sizeof(result->width));
         return;
     }
 
     if (!result || result->kind != CT_ARRAY) {
-        dump_errorf(m, CT_STAGE_ANALYZER, ctx->ret_line, ctx->ret_column, "encoding macro '%s' returns no machine code",
+        dump_errorf(m, CT_STAGE_ANALYZER, ctx->ret_line, ctx->ret_column, "inst '%s' returns no machine code",
                     def->ident);
     }
 
@@ -496,7 +663,7 @@ static void macro_code_bytes(module_t *m, ct_ctx_t *ctx, ast_macrodef_t *def, ct
         ct_value_t *item = result->items->take[i];
         if (item->kind != CT_INT) {
             dump_errorf(m, CT_STAGE_ANALYZER, ctx->ret_line, ctx->ret_column,
-                        "encoding macro '%s' returns no machine code", def->ident);
+                        "inst '%s' returns no machine code", def->ident);
         }
 
         if (item->width == 0) {
@@ -566,7 +733,7 @@ uint8_t *macro_encode(lir_op_t *op, int64_t label_offset, uint64_t *count) {
     // the length is fixed by the first pass, the label offsets depend on it
     m->rel_path = raw->rel_path;
     if (*count > 0 && *count != n) {
-        dump_errorf(m, CT_STAGE_ANALYZER, raw->line, raw->column, "encoding macro '%s' length changed between passes",
+        dump_errorf(m, CT_STAGE_ANALYZER, raw->line, raw->column, "inst '%s' length changed between passes",
                     def->ident);
     }
 

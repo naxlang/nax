@@ -75,6 +75,9 @@ module_t *module_build_sources(ast_import_t *import, slice_t *source_paths, modu
 
 void module_set_current_source(module_t *m, source_file_t *sf);
 
+// registers the global symbols of top-level declarations of sf, such as those a top-level macro call expands to
+void module_register_decls(module_t *m, source_file_t *sf, slice_t *stmts);
+
 /**
  * 从 base_ns 开始，去掉结尾的 .n 部分
  * @param full_path

@@ -4616,23 +4616,29 @@ static lir_operand_t *linear_asm_reg_expr(module_t *m, ast_expr_t expr, lir_oper
     return linear_super_move(m, expr.type, target, reg);
 }
 
+static lir_operand_t *linear_asm_operand(module_t *m, ast_expr_t *expr);
+
+// [base + index * scale + disp], extra bytes further on: part k of a wide vector lies k registers further
+static lir_operand_t *linear_asm_mem(module_t *m, ast_expr_t *expr, type_t t, int64_t extra) {
+    ast_asm_mem_t *mem = expr->value;
+    lir_operand_t *base = linear_asm_operand(m, mem->base);
+    lir_operand_t *result = indirect_addr_operand(m, t, base, mem->disp + extra);
+    if (mem->index) {
+        lir_indirect_addr_t *addr = result->value;
+        addr->index = linear_asm_operand(m, mem->index);
+        addr->scale = mem->scale;
+    }
+    return result;
+}
+
 static lir_operand_t *linear_asm_operand(module_t *m, ast_expr_t *expr) {
     SET_LINE_COLUMN(expr);
 
     switch (expr->assert_type) {
         case AST_EXPR_ASM_REG:
             return linear_asm_reg(m, expr, expr->type);
-        case AST_EXPR_ASM_MEM: {
-            ast_asm_mem_t *mem = expr->value;
-            lir_operand_t *base = linear_asm_operand(m, mem->base);
-            lir_operand_t *result = indirect_addr_operand(m, expr->type, base, mem->disp);
-            if (mem->index) {
-                lir_indirect_addr_t *addr = result->value;
-                addr->index = linear_asm_operand(m, mem->index);
-                addr->scale = mem->scale;
-            }
-            return result;
-        }
+        case AST_EXPR_ASM_MEM:
+            return linear_asm_mem(m, expr, expr->type, 0);
         case AST_EXPR_IDENT: {
             lir_operand_t *param = linear_naked_param(m, expr->value);
             if (param) {
@@ -4685,17 +4691,8 @@ static lir_operand_t *linear_asm_vector_part(module_t *m, ast_expr_t *expr, type
     int64_t bytes = reg_vector_bytes();
     char *ident = NULL;
     switch (expr->assert_type) {
-        case AST_EXPR_ASM_MEM: {
-            ast_asm_mem_t *mem = expr->value;
-            lir_operand_t *base = linear_asm_operand(m, mem->base);
-            lir_operand_t *result = indirect_addr_operand(m, part, base, mem->disp + k * bytes);
-            if (mem->index) {
-                lir_indirect_addr_t *addr = result->value;
-                addr->index = linear_asm_operand(m, mem->index);
-                addr->scale = mem->scale;
-            }
-            return result;
-        }
+        case AST_EXPR_ASM_MEM:
+            return linear_asm_mem(m, expr, part, k * bytes);
         case AST_EXPR_IDENT: {
             symbol_t *s = symbol_table_get(((ast_ident *) expr->value)->literal);
             assert(s && s->type == SYMBOL_VAR);
@@ -4907,9 +4904,9 @@ static bool linear_asm_same_reg(lir_operand_t *a, lir_operand_t *b) {
 }
 
 /**
- * An encoding macro call is one RAW_ASM op, the assembler runs the macro on the registers its operands
- * get. A fixed register input is loaded right before the op, a fixed register output is read right after
- * it, a clobbered register is an output nobody reads.
+ * An inst call is one RAW_ASM op, the assembler runs the inst on the registers its operands get. A fixed
+ * register input is loaded right before the op, a fixed register output is read right after it, a clobbered
+ * register is an output nobody reads. No output shares a register with an input, see interval_raw_output.
  */
 static void linear_asm_macro(module_t *m, ast_asm_inst_t *inst) {
     m->current_line = inst->line;
@@ -4927,7 +4924,6 @@ static void linear_asm_macro(module_t *m, ast_asm_inst_t *inst) {
     raw->rel_path = c->fndef->rel_path;
     raw->line = inst->line;
     raw->column = inst->column;
-    raw->inouts = slice_new();
 
     slice_t *inputs = slice_new();
     slice_t *outputs = slice_new();
@@ -4962,10 +4958,6 @@ static void linear_asm_macro(module_t *m, ast_asm_inst_t *inst) {
             lir_operand_t *reg = linear_asm_hw_operand(fixed, src->type);
             slice_push(loads, lir_op_move(reg, source));
             slice_push(inputs, reg);
-            if (param->is_inout) {
-                slice_push(raw->inouts, (void *) (int64_t) i);
-                slice_push(stores, lir_op_move(value, reg));
-            }
             continue;
         }
 
@@ -4977,9 +4969,6 @@ static void linear_asm_macro(module_t *m, ast_asm_inst_t *inst) {
             value = temp;
         }
         slice_push(inputs, value);
-        if (param->is_inout) {
-            slice_push(raw->inouts, (void *) (int64_t) i);
-        }
     }
 
     int dst_index = 0;
@@ -5004,24 +4993,15 @@ static void linear_asm_macro(module_t *m, ast_asm_inst_t *inst) {
             continue;
         }
 
-        // an early_out output is written before the inputs are all read
-        if (output->is_early_out) {
-            m->current_line = inst->line;
-            m->current_column = inst->column;
-            for (int j = 0; j < inputs->count; ++j) {
-                LINEAR_ASSERTF(!linear_asm_same_reg(target, inputs->take[j]),
-                               "early_out output '%s' of macro '%s' shares a register with input '%s'",
-                               output->ident, inst->macro->ident,
-                               ((ast_macro_param_t *) arm->params->take[j])->ident);
-            }
+        // the body may write an output before it reads all inputs, a register named on both sides is refused
+        m->current_line = inst->line;
+        m->current_column = inst->column;
+        for (int j = 0; j < inputs->count; ++j) {
+            LINEAR_ASSERTF(!linear_asm_same_reg(target, inputs->take[j]),
+                           "output '%s' of inst '%s' shares a register with input '%s'", output->ident,
+                           inst->macro->ident, ((ast_macro_param_t *) arm->params->take[j])->ident);
         }
         slice_push(outputs, target);
-    }
-
-    // an inout operand is written as well, in the same register
-    for (int i = 0; i < raw->inouts->count; ++i) {
-        lir_operand_t *input = inputs->take[(int64_t) raw->inouts->take[i]];
-        slice_push(outputs, input);
     }
 
     for (int i = 0; i < loads->count; ++i) {

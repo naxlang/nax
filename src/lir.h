@@ -517,7 +517,7 @@ static inline slice_t *extract_all_operands(lir_op_t *op, uint64_t operand_flag)
     return result;
 }
 
-// An encoding macro call, the assembler runs the macro on the registers its operands get
+// An inst call, the assembler runs the inst on the registers its operands get
 typedef struct {
     void *def; // ast_macrodef_t*
     void *arm; // ast_macro_arm_t*, the arm infer picked for the operands
@@ -525,7 +525,6 @@ typedef struct {
     char *rel_path; // the file of the call, an error at the call is reported there
     int line;
     int column;
-    slice_t *inouts; // the indexes of the inout params, their results follow the arm outputs
 } lir_raw_asm_t;
 
 // 目前仅支持 var 的 copy
@@ -1232,12 +1231,12 @@ static inline bool lir_op_branch_cmp(lir_op_t *op) {
            op->code == LIR_OPCODE_BULT || op->code == LIR_OPCODE_BULE;
 }
 
-// an encoding macro that takes a label jumps there, its output is the label like a branch
+// an inst that takes a label jumps there, its output is the label like a branch
 static inline bool lir_op_raw_branch(lir_op_t *op) {
     return op->code == LIR_OPCODE_RAW_ASM && op->output && op->output->assert_type == LIR_OPERAND_SYMBOL_LABEL;
 }
 
-// the label an encoding macro jumps to, NULL for one without
+// the label an inst jumps to, NULL for one without
 static inline char *lir_op_raw_label(lir_op_t *op) {
     return lir_op_raw_branch(op) ? ((lir_symbol_label_t *) op->output->value)->ident : NULL;
 }

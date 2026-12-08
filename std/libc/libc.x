@@ -1613,16 +1613,16 @@ pub fn issetugid():i32
 pub fn getentropy(anyptr buffer, u64 length):i32
 
 // unistd.h - GNU extensions
-#os linux #linkid setresuid
+#target linux #linkid setresuid
 pub fn setresuid(u32 ruid, u32 euid, u32 suid):i32
 
-#os linux #linkid setresgid
+#target linux #linkid setresgid
 pub fn setresgid(u32 rgid, u32 egid, u32 sgid):i32
 
 #linkid getresuid
 pub fn getresuid(ptr<u32> ruid, ptr<u32> euid, ptr<u32> suid):i32
 
-#os linux #linkid getresgid
+#target linux #linkid getresgid
 pub fn getresgid(ptr<u32> rgid, ptr<u32> egid, ptr<u32> sgid):i32
 
 #linkid get_current_dir_name

@@ -373,12 +373,12 @@ import arch.arm64
 
 // stp a, b, [sp, #-16]! and ldp a, b, [sp], #16
 #target arm64
-macro PUSH2(a:reg64, b:reg64) -> {
+inst PUSH2(reg64 a, reg64 b) -> {
     return 0xa9bf03e0 | (b.id << 10) | a.id
 }
 
 #target arm64
-macro POP2(a:reg64, b:reg64) -> {
+inst POP2(reg64 a, reg64 b) -> {
     return 0xa8c103e0 | (b.id << 10) | a.id
 }
 
@@ -387,7 +387,7 @@ macro POP2(a:reg64, b:reg64) -> {
 #naked
 asm fib(i64 n): i64 {
     BLE arm64.X0, 1, leaf
-    @PUSH2(arm64.LR, arm64.X19)
+    PUSH2 arm64.LR, arm64.X19
     arm64.X19 = SUB arm64.X0, 2
     arm64.X0 = SUB arm64.X0, 1
     arm64.X0 = fib(arm64.X0)
@@ -395,20 +395,20 @@ asm fib(i64 n): i64 {
     arm64.X19 = arm64.X0
     arm64.X0 = fib(arm64.X1)
     arm64.X0 = ADD arm64.X0, arm64.X19
-    @POP2(arm64.LR, arm64.X19)
+    POP2 arm64.LR, arm64.X19
 leaf:
     RET
 }
 
 // push r and pop r
 #target linux_amd64, darwin_amd64
-macro PUSH(r:reg64) -> {
+inst PUSH(reg64 r) -> {
     @assert(r.id < 8, 'only rax..rdi')
     return (0x50 + r.id) as u8
 }
 
 #target linux_amd64, darwin_amd64
-macro POP(r:reg64) -> {
+inst POP(reg64 r) -> {
     @assert(r.id < 8, 'only rax..rdi')
     return (0x58 + r.id) as u8
 }
@@ -417,7 +417,7 @@ macro POP(r:reg64) -> {
 #naked
 asm fib(i64 n): i64 {
     BLE amd64.RDI, 1, leaf
-    @PUSH(amd64.RBX)
+    PUSH amd64.RBX
     amd64.RBX = SUB amd64.RDI, 2
     amd64.RDI = SUB amd64.RDI, 1
     amd64.RAX = fib(amd64.RDI)
@@ -425,7 +425,7 @@ asm fib(i64 n): i64 {
     amd64.RBX = amd64.RAX
     amd64.RAX = fib(amd64.RDI)
     amd64.RAX = ADD amd64.RAX, amd64.RBX
-    @POP(amd64.RBX)
+    POP amd64.RBX
     RET
 leaf:
     amd64.RAX = amd64.RDI
@@ -440,10 +440,10 @@ fn double(i64 v): i64 {
 #target arm64
 #naked
 asm double_next(i64 n): i64 {
-    @PUSH2(arm64.LR, arm64.XZR)
+    PUSH2 arm64.LR, arm64.XZR
     n = ADD n, 1
     n = double(n)
-    @POP2(arm64.LR, arm64.XZR)
+    POP2 arm64.LR, arm64.XZR
     RET n
 }
 

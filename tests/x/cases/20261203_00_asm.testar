@@ -942,7 +942,7 @@ var counter = 0
 fn main() {
 }
 --- output.txt
-nax-test/main.x:2:3: #target can only be applied to asm, macro, fn, type or const
+nax-test/main.x:2:3: #target can only be applied to asm, macro, inst, fn, type or const
 
 === test_arch_register_needs_target
 --- main.x

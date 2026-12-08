@@ -541,7 +541,7 @@ typedef enum {
 
     LIR_OPCODE_NOP, // 空的，不做任何操作的指令，但是将用于 ssa 的完整 use-def
 
-    // an encoding macro call: first holds the inputs, second the outputs, output the label of a branch
+    // an inst call: first holds the inputs, second the outputs, output the label of a branch
     LIR_OPCODE_RAW_ASM,
 
     // Fused Multiply-Add/Subtract (ARM64)
@@ -664,7 +664,7 @@ typedef struct closure_t {
 
     slice_t *callee_saved; // 记录函数中使用的 callee-saved 寄存器 (reg_t*)
     slice_t *asm_regs; // reg_t*, the registers an asm body names, fixed for the whole function
-    bool asm_moves_sp; // the asm body writes SP or runs an encoding macro, its slots are reached through FP
+    bool asm_moves_sp; // the asm body writes SP or runs an inst, its slots are reached through FP
     bool asm_wide_vector; // the asm body writes a ymm or zmm, vzeroupper goes before RET and CALL
 
     ast_fndef_t *fndef;

@@ -96,34 +96,4 @@ static inline void lower_imm_symbol(closure_t *c, lir_operand_t *imm_operand, li
     imm_operand->value = temp_operand->value;
 }
 
-/**
- * An inout variable of an encoding macro is read and written in one register: ssa gave the input and
- * the output two versions, both become one temp that holds the value before the op and the result after
- */
-static inline void lower_raw_asm(closure_t *c, linked_t *list, lir_op_t *op) {
-    lir_raw_asm_t *raw = op->raw;
-    slice_t *inputs = op->first->value;
-    slice_t *outputs = op->second->value;
-    int first_inout = outputs->count - raw->inouts->count;
-
-    linked_t *after = linked_new();
-    for (int i = 0; i < raw->inouts->count; ++i) {
-        int input_index = (int) (int64_t) raw->inouts->take[i];
-        lir_operand_t *input = inputs->take[input_index];
-        lir_operand_t *output = outputs->take[first_inout + i];
-        if (input->assert_type != LIR_OPERAND_VAR) {
-            continue;
-        }
-
-        lir_operand_t *temp = temp_var_operand(c->module, lir_operand_type(input));
-        linked_push(list, lir_op_move(temp, input));
-        inputs->take[input_index] = lir_reset_operand(temp, LIR_FLAG_FIRST);
-        outputs->take[first_inout + i] = lir_reset_operand(temp, LIR_FLAG_OUTPUT);
-        linked_push(after, lir_op_move(output, temp));
-    }
-
-    linked_push(list, op);
-    linked_concat(list, after);
-}
-
 #endif //NAX_SRC_LOWER_LOWER_H_

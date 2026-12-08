@@ -192,6 +192,9 @@ typedef struct {
     char *literal;
     char *display_literal; // original spelling retained for diagnostics
     uint32_t mark; // the macro expansion the name was written in, 0 outside macros, see local_ident_t
+    // source_file_t* of a macro template in another file the name was written in, NULL otherwise. A global
+    // name resolves in that file's module, see analyzer_name_scope
+    void *source;
 } ast_ident;
 
 typedef struct {
@@ -295,19 +298,16 @@ typedef struct {
 } ast_quote_expr_t;
 
 typedef struct {
-    char *ident; // _ for a register an encoding macro clobbers
-    char *constraint; // expr, pat, ident, ty, stmt, block, imm, reg, label..., or a fixed register such as amd64.RAX
-    bool is_rest; // (xs:expr, ...)
-    bool is_inout; // inout dst:reg, read and written in the same register
-    bool is_early_out; // early_out dst:reg, written before the inputs are all read
+    char *ident; // _ for a register an inst clobbers
+    char *constraint; // expr, ident, block, stmt, pat, ty, literal, tt, item, imm, reg, label..., or a fixed register such as amd64.RAX
+    bool is_rest; // ...[expr] xs
 } ast_macro_param_t;
 
 typedef struct {
     slice_t *params; // ast_macro_param_t*
-    slice_t *outputs; // ast_macro_param_t*, the results of an encoding macro: `: (rd:reg)`
+    slice_t *outputs; // ast_macro_param_t*, the registers an inst writes: `:(reg rd)`
     ast_expr_t *quote; // -> quote { ... }
     slice_t *body; // -> { ... }, compile-time statements
-    bool is_encoding; // the body makes no code, its return value is machine code
 } ast_macro_arm_t;
 
 typedef struct {
@@ -316,7 +316,7 @@ typedef struct {
     void *source; // source_file_t* that defines the macro
     slice_t *arms; // ast_macro_arm_t*
     uint8_t target_arch; // the arch every #target alternative names, 0 when not locked to one
-    bool is_encoding; // every arm returns machine code, it becomes an instruction of an asm body
+    bool is_inst; // declared with inst: its arms return machine code, a call is an instruction of an asm body
     int line;
     int column;
 } ast_macrodef_t;
@@ -384,6 +384,8 @@ typedef struct {
     void *scope; // source_file_t* where the call was written, its module and imports resolve the name
     bool in_asm; // written in an asm body, the expansion is parsed as asm statements
     bool inst_form; // written as NAME operands, an undefined name reads as an unknown instruction
+    bool top_level; // written at the top level of a file, the expansion is declarations
+    bool label_form; // written as #name args above a declaration, which is the last argument
     slice_t *dsts; // ast_asm_dst_t*, the results in `lo, hi = @UMUL(a, b)`, NULL without them
     ast_block_expr_t *block; // expression position: the expansion becomes this block
     ast_stmt_t *stmt; // statement position: the expression statement holding the call
@@ -459,7 +461,7 @@ typedef struct {
     slice_t *srcs; // ast_expr_t*, the label of a branch is an ident, CALL has a single call expression
     type_t type; // the type the instruction works on, set by infer
 
-    // an encoding macro call, inst is NULL
+    // a call of a declared inst, the built-in instruction above is NULL then
     ast_macrodef_t *macro;
     ast_macro_arm_t *arm; // the arm infer picks for the operands
     uint32_t label_mask; // the srcs that are labels, set by the analyzer

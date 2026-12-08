@@ -1309,7 +1309,7 @@ static slice_t *riscv64_native_nop(closure_t *c, lir_op_t *op) {
     return operations;
 }
 
-// the assembler runs the encoding macro once the layout is known, see macro_encode
+// the assembler runs the inst once the layout is known, see macro_encode
 static slice_t *riscv64_native_raw_asm(closure_t *c, lir_op_t *op) {
     slice_t *operations = slice_new();
     riscv64_asm_inst_t *inst = RISCV64_INST(RV_RAW);

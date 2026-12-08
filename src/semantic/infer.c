@@ -4793,6 +4793,18 @@ static void infer_asm_operand(module_t *m, ast_expr_t *expr, type_t t) {
     INFER_ASSERTF(same, "type inconsistency, expect=%s, actual=%s", type_format(t), type_format(actual));
 }
 
+// the type a destination brings to its line: the type it is declared with, or that of the variable or register it names
+static type_t infer_asm_dst_type(module_t *m, ast_asm_dst_t *dst) {
+    if (!dst->decl) {
+        return infer_asm_known_type(m, dst->expr);
+    }
+    if (dst->decl->type.kind == TYPE_UNKNOWN) {
+        return asm_unknown_type();
+    }
+    dst->decl->type = reduction_type(m, dst->decl->type);
+    return dst->decl->type;
+}
+
 static void infer_asm_dst(module_t *m, ast_asm_dst_t *dst, type_t t) {
     // the first assignment of a variable gives it its type
     if (dst->decl && dst->decl->type.kind == TYPE_UNKNOWN) {
@@ -4889,15 +4901,7 @@ static void infer_asm_inst(module_t *m, ast_fndef_t *fn, ast_asm_inst_t *inst) {
     m->current_column = inst->column;
 
     ast_asm_dst_t *dst = inst->dsts->count > 0 ? inst->dsts->take[0] : NULL;
-    type_t dst_type = asm_unknown_type();
-    if (dst && dst->decl) {
-        if (dst->decl->type.kind != TYPE_UNKNOWN) {
-            dst->decl->type = reduction_type(m, dst->decl->type);
-            dst_type = dst->decl->type;
-        }
-    } else if (dst) {
-        dst_type = infer_asm_known_type(m, dst->expr);
-    }
+    type_t dst_type = dst ? infer_asm_dst_type(m, dst) : asm_unknown_type();
 
     switch (kind) {
         case ASM_NOP:
@@ -5059,7 +5063,7 @@ static bool infer_asm_reg_matches(char *constraint, type_t t) {
         return (hw->flag & FLAG(LIR_FLAG_ALLOC_FLOAT)) ? is_float(t.kind) : infer_asm_int_like(t);
     }
 
-    if (str_equal(constraint, "reg") || str_equal(constraint, "rm")) {
+    if (str_equal(constraint, "reg")) {
         return infer_asm_int_like(t);
     }
     if (str_equal(constraint, "reg32")) {
@@ -5087,17 +5091,17 @@ static bool infer_asm_param_matches(ast_macro_param_t *param, ast_expr_t *expr, 
     }
 
     bool is_mem = expr->assert_type == AST_EXPR_ASM_MEM;
-    if (str_equal(constraint, "mem") || (is_mem && str_equal(constraint, "rm"))) {
+    if (str_equal(constraint, "mem")) {
         return is_mem;
     }
 
     bool is_imm = infer_asm_is_imm(expr);
-    if (str_equal(constraint, "imm") || str_equal(constraint, "imm12") || str_equal(constraint, "imm64")) {
+    if (str_equal(constraint, "imm")) {
         return is_imm;
     }
 
     // a fixed register is loaded with the value, any other register is the operand itself
-    if (is_mem || (is_imm && (param->is_inout || !strchr(constraint, '.')))) {
+    if (is_mem || (is_imm && !strchr(constraint, '.'))) {
         return false;
     }
     if (!is_imm && expr->assert_type != AST_EXPR_IDENT && expr->assert_type != AST_EXPR_ASM_REG) {
@@ -5156,7 +5160,7 @@ static bool infer_asm_arm_matches(ast_asm_inst_t *inst, ast_macro_arm_t *arm, sl
 }
 
 /**
- * The operands pick the arm of an encoding macro: a register takes a variable or a register of its
+ * The operands pick the arm of an inst: a register takes a variable or a register of its
  * kind and width, an imm a constant, a label a label of the body. The first arm that fits is taken
  */
 static void infer_asm_macro(module_t *m, ast_asm_inst_t *inst) {
@@ -5178,17 +5182,8 @@ static void infer_asm_macro(module_t *m, ast_asm_inst_t *inst) {
 
     slice_t *dst_types = slice_new();
     for (int i = 0; i < inst->dsts->count; ++i) {
-        ast_asm_dst_t *dst = inst->dsts->take[i];
         type_t *t = NEW(type_t);
-        *t = asm_unknown_type();
-        if (dst->decl) {
-            if (dst->decl->type.kind != TYPE_UNKNOWN) {
-                dst->decl->type = reduction_type(m, dst->decl->type);
-                *t = dst->decl->type;
-            }
-        } else {
-            *t = infer_asm_known_type(m, dst->expr);
-        }
+        *t = infer_asm_dst_type(m, inst->dsts->take[i]);
         slice_push(dst_types, t);
     }
 
@@ -5199,7 +5194,7 @@ static void infer_asm_macro(module_t *m, ast_asm_inst_t *inst) {
             inst->arm = def->arms->take[i];
         }
     }
-    INFER_ASSERTF(inst->arm, "no branch of macro '%s' matches the arguments", def->ident);
+    INFER_ASSERTF(inst->arm, "no branch of inst '%s' matches the arguments", def->ident);
 
     int dst_index = 0;
     for (int i = 0; i < inst->arm->outputs->count; ++i) {
