@@ -25,6 +25,8 @@ static ast_expr_t parser_macro_call(module_t *m);
 
 static ast_expr_t parser_user_macro_call(module_t *m, token_t *qualifier, token_t *token);
 
+static slice_t *parser_raw_args(module_t *m, bool in_parens);
+
 static ast_expr_t parser_macro_call_new(module_t *m, token_t *qualifier, token_t *token, slice_t *args);
 
 static ast_expr_t parser_quote_expr(module_t *m);
@@ -3491,46 +3493,6 @@ static ast_stmt_t *parser_asm_macro_stmt(module_t *m, ast_stmt_t *stmt, slice_t 
 }
 
 /**
- * The raw tokens of the operands of a macro called as an instruction, split at top-level commas, up to the end of
- * the instruction: NAME a, [b + 8], c
- */
-static slice_t *parser_asm_raw_operands(module_t *m) {
-    slice_t *args = slice_new();
-    if (parser_asm_is_end(m)) {
-        return args;
-    }
-
-    slice_t *current = slice_new();
-    int depth = 0;
-    while (!(depth == 0 && parser_asm_is_end(m))) {
-        token_t *t = parser_peek(m);
-        PARSER_ASSERTF(t->type != TOKEN_EOF, "instruction is not closed");
-
-        if (depth == 0 && t->type == TOKEN_COMMA) {
-            parser_advance(m);
-            slice_push(args, current);
-            current = slice_new();
-            continue;
-        }
-
-        if (t->type == TOKEN_LEFT_PAREN || t->type == TOKEN_LEFT_SQUARE || t->type == TOKEN_LEFT_CURLY) {
-            depth++;
-        } else if (t->type == TOKEN_RIGHT_PAREN || t->type == TOKEN_RIGHT_SQUARE || t->type == TOKEN_RIGHT_CURLY) {
-            depth--;
-        }
-
-        slice_push(current, t);
-        parser_advance(m);
-    }
-
-    // a trailing comma adds no operand, as in an ordinary call
-    if (current->count > 0 || args->count == 0) {
-        slice_push(args, current);
-    }
-    return args;
-}
-
-/**
  * NAME operands or mod.NAME operands, a macro called as an instruction. A name that is not a built-in instruction
  * starts one when an operand follows it: a name, a number or `[`, and a `-` unless it comes after a destination,
  * where it is a subtraction. `T x = ...` declares, `fn(`, `name:`, `dst =` and `dst,` are other forms. A name without
@@ -3577,7 +3539,7 @@ static ast_stmt_t *parser_asm_macro_inst(module_t *m, ast_stmt_t *stmt, slice_t 
         name = parser_must(m, TOKEN_IDENT);
     }
 
-    ast_expr_t expr = parser_macro_call_new(m, qualifier, name, parser_asm_raw_operands(m));
+    ast_expr_t expr = parser_macro_call_new(m, qualifier, name, parser_raw_args(m, false));
     ast_macro_call_t *call = m->macro_calls->take[m->macro_calls->count - 1];
     call->stmt = stmt;
     call->in_asm = true;
@@ -3910,7 +3872,6 @@ static ast_stmt_t *parser_label(module_t *m) {
     int call_count = m->macro_calls->count;
     ast_stmt_t *stmt = NULL;
     if (parser_is(m, TOKEN_TYPE)) {
-        PARSER_ASSERTF(!fndef->pending_where_params, "#where can only be applied to fn");
         stmt = parser_typedef_stmt(m, fndef->is_pub);
     } else if (parser_is(m, TOKEN_FN)) {
         stmt = parser_fndef_stmt(m, fndef);
@@ -3937,45 +3898,6 @@ static ast_stmt_t *parser_label(module_t *m) {
 }
 
 /**
- * The arguments of a macro label are written as those of the other labels: after a space, split at top-level commas,
- * up to the end of the line or the next label
- */
-static slice_t *parser_label_raw_args(module_t *m) {
-    slice_t *args = slice_new();
-    if (parser_is(m, TOKEN_STMT_EOF) || parser_is(m, TOKEN_LABEL) || parser_is(m, TOKEN_EOF)) {
-        return args;
-    }
-
-    slice_t *current = slice_new();
-    int depth = 0;
-    while (!parser_is(m, TOKEN_EOF)) {
-        token_t *t = parser_peek(m);
-        if (depth == 0 && (t->type == TOKEN_STMT_EOF || t->type == TOKEN_LABEL)) {
-            break;
-        }
-
-        if (depth == 0 && t->type == TOKEN_COMMA) {
-            parser_advance(m);
-            slice_push(args, current);
-            current = slice_new();
-            continue;
-        }
-
-        if (t->type == TOKEN_LEFT_PAREN || t->type == TOKEN_LEFT_SQUARE || t->type == TOKEN_LEFT_CURLY) {
-            depth++;
-        } else if (t->type == TOKEN_RIGHT_PAREN || t->type == TOKEN_RIGHT_SQUARE || t->type == TOKEN_RIGHT_CURLY) {
-            depth--;
-        }
-
-        slice_push(current, t);
-        parser_advance(m);
-    }
-
-    slice_push(args, current);
-    return args;
-}
-
-/**
  * #name args, or #alias.name args, above a declaration calls the macro with the declaration as its last argument.
  * The declaration, with the labels below the macro label, is parsed once to find where it ends and kept as raw
  * tokens, the expansion parses it again
@@ -3988,7 +3910,7 @@ static ast_stmt_t *parser_label_macro(module_t *m, token_t *label) {
         name = parser_must(m, TOKEN_IDENT);
     }
 
-    slice_t *args = parser_label_raw_args(m);
+    slice_t *args = parser_raw_args(m, false);
     if (!parser_is(m, TOKEN_LABEL)) {
         parser_must(m, TOKEN_STMT_EOF);
     }
@@ -4818,41 +4740,36 @@ static ast_expr_t parser_macro_call(module_t *m) {
 }
 
 /**
- * The raw tokens of a macro call's arguments, split at top-level commas: @name(a, b, { ... })
+ * The raw tokens of the arguments of a macro call, split at top-level commas: inside the parentheses of
+ * @name(a, b, { ... }), or else up to the end of the line, as the operands of `NAME a, [b + 8]` and the arguments of
+ * `#name a, b`. A trailing comma adds no argument, as in an ordinary call
  */
-static slice_t *parser_macro_raw_args(module_t *m) {
-    slice_t *args = slice_new();
-    parser_must(m, TOKEN_LEFT_PAREN);
-    if (parser_consume(m, TOKEN_RIGHT_PAREN)) {
-        return args;
+static slice_t *parser_raw_args(module_t *m, bool in_parens) {
+    if (in_parens) {
+        parser_must(m, TOKEN_LEFT_PAREN);
     }
 
+    slice_t *args = slice_new();
     slice_t *current = slice_new();
     int depth = 0;
     while (true) {
         token_t *t = parser_peek(m);
+        bool line_end = t->type == TOKEN_STMT_EOF || t->type == TOKEN_LABEL || t->type == TOKEN_RIGHT_CURLY ||
+                        t->type == TOKEN_EOF;
+        if (depth == 0 && (in_parens ? t->type == TOKEN_RIGHT_PAREN : line_end)) {
+            break;
+        }
         PARSER_ASSERTF(t->type != TOKEN_EOF, "macro call is not closed");
+        parser_advance(m);
 
-        if (depth == 0 && (t->type == TOKEN_RIGHT_PAREN || t->type == TOKEN_COMMA)) {
-            parser_advance(m);
-
-            // a trailing comma before ) adds no argument, as in an ordinary call
-            if (t->type == TOKEN_RIGHT_PAREN && current->count == 0 && args->count > 0) {
-                break;
-            }
-
+        if (depth == 0 && t->type == TOKEN_COMMA) {
             slice_push(args, current);
-            if (t->type == TOKEN_RIGHT_PAREN) {
-                break;
-            }
-
             current = slice_new();
             continue;
         }
 
-        // a line break before the closing ) puts a statement end at the top level of an argument
+        // a line break inside the parentheses, before an argument or the closing )
         if (depth == 0 && t->type == TOKEN_STMT_EOF) {
-            parser_advance(m);
             continue;
         }
 
@@ -4861,11 +4778,15 @@ static slice_t *parser_macro_raw_args(module_t *m) {
         } else if (t->type == TOKEN_RIGHT_PAREN || t->type == TOKEN_RIGHT_SQUARE || t->type == TOKEN_RIGHT_CURLY) {
             depth--;
         }
-
         slice_push(current, t);
-        parser_advance(m);
     }
 
+    if (in_parens) {
+        parser_must(m, TOKEN_RIGHT_PAREN);
+    }
+    if (current->count > 0) {
+        slice_push(args, current);
+    }
     return args;
 }
 
@@ -4875,7 +4796,7 @@ static slice_t *parser_macro_raw_args(module_t *m) {
  * the statement list instead, see parser_macro_mark_stmt.
  */
 static ast_expr_t parser_user_macro_call(module_t *m, token_t *qualifier, token_t *token) {
-    return parser_macro_call_new(m, qualifier, token, parser_macro_raw_args(m));
+    return parser_macro_call_new(m, qualifier, token, parser_raw_args(m, true));
 }
 
 static ast_expr_t parser_macro_call_new(module_t *m, token_t *qualifier, token_t *token, slice_t *args) {

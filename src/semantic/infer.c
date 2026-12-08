@@ -4793,6 +4793,18 @@ static void infer_asm_operand(module_t *m, ast_expr_t *expr, type_t t) {
     INFER_ASSERTF(same, "type inconsistency, expect=%s, actual=%s", type_format(t), type_format(actual));
 }
 
+// the type a destination brings to its line: the type it is declared with, or that of the variable or register it names
+static type_t infer_asm_dst_type(module_t *m, ast_asm_dst_t *dst) {
+    if (!dst->decl) {
+        return infer_asm_known_type(m, dst->expr);
+    }
+    if (dst->decl->type.kind == TYPE_UNKNOWN) {
+        return asm_unknown_type();
+    }
+    dst->decl->type = reduction_type(m, dst->decl->type);
+    return dst->decl->type;
+}
+
 static void infer_asm_dst(module_t *m, ast_asm_dst_t *dst, type_t t) {
     // the first assignment of a variable gives it its type
     if (dst->decl && dst->decl->type.kind == TYPE_UNKNOWN) {
@@ -4889,15 +4901,7 @@ static void infer_asm_inst(module_t *m, ast_fndef_t *fn, ast_asm_inst_t *inst) {
     m->current_column = inst->column;
 
     ast_asm_dst_t *dst = inst->dsts->count > 0 ? inst->dsts->take[0] : NULL;
-    type_t dst_type = asm_unknown_type();
-    if (dst && dst->decl) {
-        if (dst->decl->type.kind != TYPE_UNKNOWN) {
-            dst->decl->type = reduction_type(m, dst->decl->type);
-            dst_type = dst->decl->type;
-        }
-    } else if (dst) {
-        dst_type = infer_asm_known_type(m, dst->expr);
-    }
+    type_t dst_type = dst ? infer_asm_dst_type(m, dst) : asm_unknown_type();
 
     switch (kind) {
         case ASM_NOP:
@@ -5178,17 +5182,8 @@ static void infer_asm_macro(module_t *m, ast_asm_inst_t *inst) {
 
     slice_t *dst_types = slice_new();
     for (int i = 0; i < inst->dsts->count; ++i) {
-        ast_asm_dst_t *dst = inst->dsts->take[i];
         type_t *t = NEW(type_t);
-        *t = asm_unknown_type();
-        if (dst->decl) {
-            if (dst->decl->type.kind != TYPE_UNKNOWN) {
-                dst->decl->type = reduction_type(m, dst->decl->type);
-                *t = dst->decl->type;
-            }
-        } else {
-            *t = infer_asm_known_type(m, dst->expr);
-        }
+        *t = infer_asm_dst_type(m, inst->dsts->take[i]);
         slice_push(dst_types, t);
     }
 

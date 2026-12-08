@@ -4616,23 +4616,29 @@ static lir_operand_t *linear_asm_reg_expr(module_t *m, ast_expr_t expr, lir_oper
     return linear_super_move(m, expr.type, target, reg);
 }
 
+static lir_operand_t *linear_asm_operand(module_t *m, ast_expr_t *expr);
+
+// [base + index * scale + disp], extra bytes further on: part k of a wide vector lies k registers further
+static lir_operand_t *linear_asm_mem(module_t *m, ast_expr_t *expr, type_t t, int64_t extra) {
+    ast_asm_mem_t *mem = expr->value;
+    lir_operand_t *base = linear_asm_operand(m, mem->base);
+    lir_operand_t *result = indirect_addr_operand(m, t, base, mem->disp + extra);
+    if (mem->index) {
+        lir_indirect_addr_t *addr = result->value;
+        addr->index = linear_asm_operand(m, mem->index);
+        addr->scale = mem->scale;
+    }
+    return result;
+}
+
 static lir_operand_t *linear_asm_operand(module_t *m, ast_expr_t *expr) {
     SET_LINE_COLUMN(expr);
 
     switch (expr->assert_type) {
         case AST_EXPR_ASM_REG:
             return linear_asm_reg(m, expr, expr->type);
-        case AST_EXPR_ASM_MEM: {
-            ast_asm_mem_t *mem = expr->value;
-            lir_operand_t *base = linear_asm_operand(m, mem->base);
-            lir_operand_t *result = indirect_addr_operand(m, expr->type, base, mem->disp);
-            if (mem->index) {
-                lir_indirect_addr_t *addr = result->value;
-                addr->index = linear_asm_operand(m, mem->index);
-                addr->scale = mem->scale;
-            }
-            return result;
-        }
+        case AST_EXPR_ASM_MEM:
+            return linear_asm_mem(m, expr, expr->type, 0);
         case AST_EXPR_IDENT: {
             lir_operand_t *param = linear_naked_param(m, expr->value);
             if (param) {
@@ -4685,17 +4691,8 @@ static lir_operand_t *linear_asm_vector_part(module_t *m, ast_expr_t *expr, type
     int64_t bytes = reg_vector_bytes();
     char *ident = NULL;
     switch (expr->assert_type) {
-        case AST_EXPR_ASM_MEM: {
-            ast_asm_mem_t *mem = expr->value;
-            lir_operand_t *base = linear_asm_operand(m, mem->base);
-            lir_operand_t *result = indirect_addr_operand(m, part, base, mem->disp + k * bytes);
-            if (mem->index) {
-                lir_indirect_addr_t *addr = result->value;
-                addr->index = linear_asm_operand(m, mem->index);
-                addr->scale = mem->scale;
-            }
-            return result;
-        }
+        case AST_EXPR_ASM_MEM:
+            return linear_asm_mem(m, expr, part, k * bytes);
         case AST_EXPR_IDENT: {
             symbol_t *s = symbol_table_get(((ast_ident *) expr->value)->literal);
             assert(s && s->type == SYMBOL_VAR);
