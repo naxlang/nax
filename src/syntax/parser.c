@@ -4962,10 +4962,6 @@ static ast_expr_t parser_quote_expr(module_t *m) {
 
 // the constraint of a macro parameter: a word such as expr or reg, fn, or a fixed register such as amd64.RAX
 static char *parser_macro_constraint(module_t *m) {
-    if (parser_consume(m, TOKEN_FN)) {
-        return "fn";
-    }
-
     char *constraint = parser_must(m, TOKEN_IDENT)->literal;
     if (parser_consume(m, TOKEN_DOT)) {
         constraint = str_connect_by(constraint, parser_must(m, TOKEN_IDENT)->literal, ".");
@@ -5135,6 +5131,43 @@ ast_expr_t *parser_macro_asm_operand(module_t *m, linked_t *token_list) {
 
     m->p_cursor = saved;
     return expr;
+}
+
+/**
+ * Parses a macro argument as the syntax its kind names, like a fragment of a Rust macro: expr, stmt, pat, ty or
+ * item. A mistake is reported in the argument. The tree is dropped, the expansion inserts the tokens
+ */
+void parser_macro_arg(module_t *m, linked_t *token_list, char *kind) {
+    parser_cursor_t saved = m->p_cursor;
+    int call_count = m->macro_calls->count;
+    parser_cursor_init(m, token_list);
+
+    if (str_equal(kind, "expr")) {
+        parser_expr(m);
+    } else if (str_equal(kind, "stmt")) {
+        parser_local_stmt(m);
+    } else if (str_equal(kind, "ty")) {
+        parser_type(m);
+    } else if (str_equal(kind, "pat")) {
+        // the pattern of a match case: alternatives separated by |, `is T` among them
+        bool subject = m->parser_match_subject;
+        bool cond = m->parser_match_cond;
+        m->parser_match_subject = true;
+        m->parser_match_cond = true;
+        do {
+            parser_precedence_expr(m, PRECEDENCE_ASSIGN, TOKEN_OR);
+        } while (parser_consume(m, TOKEN_OR));
+        m->parser_match_subject = subject;
+        m->parser_match_cond = cond;
+    } else {
+        assert(str_equal(kind, "item"));
+        parser_global_stmt(m);
+    }
+    PARSER_ASSERTF(parser_is(m, TOKEN_EOF), "expected end of %s, found '%s'", kind, parser_peek(m)->literal);
+
+    // the calls in the argument are recorded again where the expansion is parsed
+    m->macro_calls->count = call_count;
+    m->p_cursor = saved;
 }
 
 slice_t *parser_macro_expansion(module_t *m, linked_t *token_list, char *macro, bool in_asm, bool top_level) {

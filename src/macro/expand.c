@@ -28,12 +28,18 @@ bool macro_generated_name(uint32_t mark, char *ident) {
     return mark > 0 && macro_generated && table_exist(macro_generated, dsprintf("%u:%s", mark, ident));
 }
 
-// the fn keyword of a function declaration, after the labels and pub above it, -1 for another declaration
+static bool macro_token_is(slice_t *tokens, int index, token_type_t type) {
+    return index < tokens->count && ((token_t *) tokens->take[index])->type == type;
+}
+
+// the fn keyword of a function declaration, after the labels and pub above it, -1 for another declaration such as
+// `var f = fn() {...}`
 static int macro_fn_keyword(slice_t *tokens) {
     for (int i = 0; i < tokens->count; ++i) {
         token_t *t = tokens->take[i];
         if (t->type == TOKEN_FN) {
-            return i;
+            bool starts = i == 0 || macro_token_is(tokens, i - 1, TOKEN_STMT_EOF) || macro_token_is(tokens, i - 1, TOKEN_PUB);
+            return starts ? i : -1;
         }
         if (t->type == TOKEN_LEFT_CURLY) {
             return -1;
@@ -89,10 +95,6 @@ static ast_macrodef_t *macro_lookup(module_t *m, table_t *module_table, ast_macr
     return def;
 }
 
-static bool macro_token_is(slice_t *tokens, int index, token_type_t type) {
-    return index < tokens->count && ((token_t *) tokens->take[index])->type == type;
-}
-
 /**
  * An integer literal argument, optionally negative, can be read through .val
  */
@@ -109,9 +111,61 @@ static bool macro_arg_int(slice_t *tokens, int64_t *out) {
     return true;
 }
 
+// the kinds whose argument is parsed as that syntax once the arm is chosen, see macro_parse_args
+static bool macro_parsed_kind(char *kind) {
+    return str_equal(kind, "expr") || str_equal(kind, "stmt") || str_equal(kind, "pat") || str_equal(kind, "ty") ||
+           str_equal(kind, "item");
+}
+
+static bool macro_is_open(token_t *t) {
+    return t->type == TOKEN_LEFT_PAREN || t->type == TOKEN_LEFT_SQUARE || t->type == TOKEN_LEFT_CURLY;
+}
+
+static bool macro_is_close(token_t *t) {
+    return t->type == TOKEN_RIGHT_PAREN || t->type == TOKEN_RIGHT_SQUARE || t->type == TOKEN_RIGHT_CURLY;
+}
+
+// one token, or one (...), [...] or {...} whose closing bracket is the last token: `{a} + {b}` is not one
+static bool macro_token_tree(slice_t *tokens, bool curly) {
+    token_t *first = tokens->take[0];
+    if (!macro_is_open(first)) {
+        return !curly && tokens->count == 1 && !macro_is_close(first);
+    }
+    if (curly && first->type != TOKEN_LEFT_CURLY) {
+        return false;
+    }
+
+    int depth = 0;
+    for (int i = 0; i < tokens->count; ++i) {
+        token_t *t = tokens->take[i];
+        if (macro_is_open(t)) {
+            depth++;
+        } else if (macro_is_close(t) && --depth == 0) {
+            return i == tokens->count - 1;
+        }
+    }
+    return false;
+}
+
+// a literal token, a number may be negative
+static bool macro_literal(slice_t *tokens) {
+    bool negative = macro_token_is(tokens, 0, TOKEN_MINUS);
+    int index = negative ? 1 : 0;
+    if (tokens->count != index + 1) {
+        return false;
+    }
+
+    token_type_t type = ((token_t *) tokens->take[index])->type;
+    if (type == TOKEN_LITERAL_INT || type == TOKEN_LITERAL_FLOAT) {
+        return true;
+    }
+    return !negative && (type == TOKEN_LITERAL_STRING || type == TOKEN_TRUE || type == TOKEN_FALSE ||
+                         type == TOKEN_NULL);
+}
+
 /**
- * Matches an argument against a constraint by its syntax only. The analyzer and infer check the
- * expansion afterwards, so a wrong kind of argument is still reported there.
+ * Matches an argument against a kind by its first tokens, to choose the arm. The chosen arm then parses its expr,
+ * stmt, pat, ty and item arguments, see macro_parse_args
  */
 static bool macro_arg_matches(module_t *m, ast_macro_call_t *call, char *constraint, slice_t *tokens) {
     if (tokens->count == 0) {
@@ -121,35 +175,24 @@ static bool macro_arg_matches(module_t *m, ast_macro_call_t *call, char *constra
     token_t *first = tokens->take[0];
     bool single_ident = tokens->count == 1 && first->type == TOKEN_IDENT;
 
-    if (str_equal(constraint, "expr") || str_equal(constraint, "code")) {
+    if (macro_parsed_kind(constraint)) {
         return true;
-    }
-
-    // a function declaration with a body, the labels and pub written above it come with it
-    if (str_equal(constraint, "fn")) {
-        int keyword = macro_fn_keyword(tokens);
-        return keyword >= 0 && macro_fn_body(tokens) > keyword;
     }
 
     if (str_equal(constraint, "ident")) {
         return single_ident;
     }
 
-    // one {...} whose closing brace is the last token, `{a} + {b}` is not a block
+    if (str_equal(constraint, "literal")) {
+        return macro_literal(tokens);
+    }
+
+    if (str_equal(constraint, "tt")) {
+        return macro_token_tree(tokens, false);
+    }
+
     if (str_equal(constraint, "block")) {
-        if (first->type != TOKEN_LEFT_CURLY) {
-            return false;
-        }
-        int depth = 0;
-        for (int i = 0; i < tokens->count; ++i) {
-            token_t *t = tokens->take[i];
-            if (t->type == TOKEN_LEFT_CURLY) {
-                depth++;
-            } else if (t->type == TOKEN_RIGHT_CURLY && --depth == 0) {
-                return i == tokens->count - 1;
-            }
-        }
-        return false;
+        return macro_token_tree(tokens, true);
     }
 
     // asm operands: [...] is memory, an identifier names a register, a variable or a label
@@ -198,10 +241,10 @@ static ct_value_t *macro_arg_value(slice_t *tokens, char *constraint) {
     value->has_val = macro_arg_int(tokens, &value->val);
     value->group = str_equal(constraint, "expr");
 
-    // f.name, f.signature up to the body and f.body, the statements inside its braces
-    if (str_equal(constraint, "fn")) {
-        int keyword = macro_fn_keyword(tokens);
-        int body = macro_fn_body(tokens);
+    // a function has f.name, f.signature up to the body and f.body, the statements inside its braces
+    int keyword = str_equal(constraint, "item") ? macro_fn_keyword(tokens) : -1;
+    int body = keyword >= 0 ? macro_fn_body(tokens) : -1;
+    if (body > keyword) {
         int name_end = keyword + 1;
         while (name_end < body && !macro_token_is(tokens, name_end, TOKEN_LEFT_PAREN) &&
                !macro_token_is(tokens, name_end, TOKEN_LEFT_ANGLE) &&
@@ -258,6 +301,22 @@ static table_t *macro_match_arm(module_t *m, ast_macro_call_t *call, ast_macro_a
     return env;
 }
 
+static linked_t *macro_token_list(slice_t *tokens, ast_macro_call_t *call);
+
+/**
+ * Parses the expr, stmt, pat, ty and item arguments of the chosen arm. Like Rust, the arm is not given up when one
+ * does not parse: the mistake is reported in that argument
+ */
+static void macro_parse_args(module_t *m, ast_macro_call_t *call, ast_macro_arm_t *arm) {
+    for (int i = 0; i < call->args->count; ++i) {
+        // the arguments past the last parameter belong to the rest parameter
+        ast_macro_param_t *param = arm->params->take[i < arm->params->count ? i : arm->params->count - 1];
+        if (macro_parsed_kind(param->constraint)) {
+            parser_macro_arg(m, macro_token_list(call->args->take[i], call), param->constraint);
+        }
+    }
+}
+
 /**
  * Runs the matching arm and returns the tokens of the code it produces
  */
@@ -272,6 +331,7 @@ static slice_t *macro_eval(module_t *m, ast_macro_call_t *call, ast_macrodef_t *
         }
     }
     MACRO_ASSERTF(arm, call, "no branch of macro '%s' matches the arguments", call->ident);
+    macro_parse_args(m, call, arm);
 
     slice_t *scopes = slice_new();
     slice_push(scopes, env);

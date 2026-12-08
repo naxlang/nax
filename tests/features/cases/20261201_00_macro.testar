@@ -60,7 +60,7 @@ macro println_all(...[expr] xs) -> {
     return lines
 }
 
-macro repeat(imm n, block body) -> {
+macro repeat(literal n, block body) -> {
     [syntax_t] lines = []
     for int i = 0; i < n.val; i += 1 {
         lines.push(body)
@@ -68,7 +68,7 @@ macro repeat(imm n, block body) -> {
     return lines
 }
 
-macro sum_to(imm n) -> {
+macro sum_to(literal n) -> {
     int total = 0
     for int i = 1; i <= n.val; i += 1 {
         total += i
@@ -133,7 +133,7 @@ macro expr_first {
 }
 
 macro bits {
-    (imm n) -> {
+    (literal n) -> {
         return quote {
             $(n.val * 8)
         }
@@ -315,7 +315,7 @@ macro min_of(expr first, ...[expr] rest) -> {
     }
 }
 
-macro matches(expr value, code pattern) -> quote {
+macro matches(expr value, pat pattern) -> quote {
     match $value {
         $pattern -> true
         _ -> false
@@ -413,7 +413,7 @@ type point_t = struct {
     int y
 }
 
-macro sum_to(imm n) -> {
+macro sum_to(literal n) -> {
     int total = 0
     for int i = 1; i <= n.val; i += 1 {
         total += i
@@ -594,7 +594,7 @@ fn main() {
 --- util/util.n
 mod util
 
-pub macro need_positive(imm n) -> {
+pub macro need_positive(literal n) -> {
     @assert(n.val > 0, 'n must be positive')
     return quote {
         println($n)
@@ -680,7 +680,7 @@ nax-test/main.n:4:13: integer overflow in macro code
 
 === test_macro_shift_range
 --- main.n
-macro bit(imm n) -> quote {
+macro bit(literal n) -> quote {
     $(1 << n.val)
 }
 
@@ -708,7 +708,7 @@ nax-test/main.n:3:15: identifier 'missing' undeclared (in macro 'calc')
 
 === test_macro_many_bounds_checks
 --- main.n
-macro fill(ident values, imm count) -> {
+macro fill(ident values, literal count) -> {
     [syntax_t] stores = []
     for int i = 0; i < count.val; i += 1 {
         stores.push(quote {
@@ -736,7 +736,7 @@ macro make_getter(ident name, expr value) -> quote {
 }
 
 // prints the name of the function on every call, then runs its body
-macro log_calls(fn f) -> quote {
+macro log_calls(item f) -> quote {
     $(f.signature) {
         println('call', $(@stringify(f.name)))
         $(f.body)
@@ -744,7 +744,7 @@ macro log_calls(fn f) -> quote {
 }
 
 // the body runs n times for one call
-macro times(imm n, fn f) -> {
+macro times(literal n, item f) -> {
     [syntax_t] lines = []
     for int i = 0; i < n.val; i += 1 {
         lines.push(f.body)
@@ -870,3 +870,75 @@ fn main() {
 }
 --- output.txt
 nax-test/main.n:1:13: macro 'sizeof' is a built-in macro
+
+=== test_macro_fragment_kinds
+--- main.n
+// declares a variable of the given type
+macro typed(ty t, ident name, expr value) -> quote {
+    $t $name = $value
+}
+
+// runs the statement twice
+macro twice(stmt s) -> quote {
+    $s
+    $s
+}
+
+macro show(literal v) -> quote {
+    println($(@stringify(v)), $v)
+}
+
+macro kind_of {
+    (tt t) -> quote {
+        'one tree'
+    }
+    (expr e) -> quote {
+        'expr'
+    }
+}
+
+macro matches(expr value, pat pattern) -> quote {
+    match $value {
+        $pattern -> true
+        _ -> false
+    }
+}
+
+fn main() {
+    @typed(f64, ratio, 1.5)
+    @typed([int], list, [1, 2, 3])
+    println(ratio, list.len())
+
+    int count = 0
+    @twice(count += 3)
+    println(count)
+
+    @show(-7)
+    @show('hi')
+    @show(true)
+
+    println(@kind_of((1 + 2)), @kind_of(x), @kind_of(1 + 2))
+
+    any v = 'a'
+    println(@matches(v, is string), @matches(count, 1 | 2))
+}
+--- output.txt
+1.500000 3
+6
+-7 -7
+'hi' hi
+true true
+one tree one tree expr
+true false
+
+=== test_macro_arg_parse_error
+--- main.n
+macro zero(ty t) -> quote {
+    $t x = 0
+}
+
+fn main() {
+    @zero(int x)
+}
+--- output.txt
+nax-test/main.n:6:15: expected end of ty, found 'x'

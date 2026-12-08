@@ -299,7 +299,7 @@ typedef struct {
 
 typedef struct {
     char *ident; // _ for a register an encoding macro clobbers
-    char *constraint; // expr, code, ident, block, fn, imm, reg, label..., or a fixed register such as amd64.RAX
+    char *constraint; // expr, ident, block, stmt, pat, ty, literal, tt, item, imm, reg, label..., or a fixed register such as amd64.RAX
     bool is_rest; // ...[expr] xs
     bool is_inout; // inout dst:reg, read and written in the same register
     bool is_early_out; // early_out dst:reg, written before the inputs are all read

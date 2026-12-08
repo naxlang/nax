@@ -338,10 +338,10 @@ static ct_value_t *ct_eval_select(ct_ctx_t *ctx, ast_expr_t *expr) {
         return prop;
     }
 
-    // a fn argument has .name, .signature and .body
+    // an item argument that is a function has .name, .signature and .body
     if (left->kind == CT_SYNTAX && left->props) {
         ct_value_t *prop = table_get(left->props, select->key);
-        CT_ASSERTF(prop, expr->line, expr->column, "fn argument has no property '%s'", select->key);
+        CT_ASSERTF(prop, expr->line, expr->column, "item argument has no property '%s'", select->key);
         return prop;
     }
 
