@@ -1,24 +1,24 @@
 === test_template_macro
 --- main.n
-macro swap(a:ident, b:ident) -> quote {
+macro swap(ident a, ident b) -> quote {
     var tmp = $a
     $a = $b
     $b = tmp
 }
 
-macro unless(cond:expr, body:block) -> quote {
+macro unless(expr cond, block body) -> quote {
     if !($cond) {
         $body
     }
 }
 
-macro max(a:expr, b:expr) -> quote {
+macro max(expr a, expr b) -> quote {
     var x = $a
     var y = $b
     x > y ? x : y
 }
 
-macro swap_twice(a:ident, b:ident) -> quote {
+macro swap_twice(ident a, ident b) -> quote {
     @swap($a, $b)
     @swap($a, $b)
 }
@@ -50,7 +50,7 @@ a is small
 
 === test_comptime_macro
 --- main.n
-macro println_all(xs:expr, ...) -> {
+macro println_all(...[expr] xs) -> {
     [syntax_t] lines = []
     for x in xs {
         lines.push(quote {
@@ -60,7 +60,7 @@ macro println_all(xs:expr, ...) -> {
     return lines
 }
 
-macro repeat(n:imm, body:block) -> {
+macro repeat(imm n, block body) -> {
     [syntax_t] lines = []
     for int i = 0; i < n.val; i += 1 {
         lines.push(body)
@@ -68,7 +68,7 @@ macro repeat(n:imm, body:block) -> {
     return lines
 }
 
-macro sum_to(n:imm) -> {
+macro sum_to(imm n) -> {
     int total = 0
     for int i = 1; i <= n.val; i += 1 {
         total += i
@@ -82,7 +82,7 @@ macro count_args {
     () -> quote {
         0
     }
-    (xs:expr, ...) -> {
+    (...[expr] xs) -> {
         return quote {
             $(xs.len())
         }
@@ -115,30 +115,30 @@ two
 === test_multi_arm_macro
 --- main.n
 macro describe {
-    (name:ident) -> quote {
+    (ident name) -> quote {
         'ident'
     }
-    (value:expr) -> quote {
+    (expr value) -> quote {
         'expr'
     }
 }
 
 macro expr_first {
-    (value:expr) -> quote {
+    (expr value) -> quote {
         'expr'
     }
-    (name:ident) -> quote {
+    (ident name) -> quote {
         'ident'
     }
 }
 
 macro bits {
-    (n:imm) -> {
+    (imm n) -> {
         return quote {
             $(n.val * 8)
         }
     }
-    (value:expr) -> quote {
+    (expr value) -> quote {
         $value.len() * 8
     }
 }
@@ -147,13 +147,13 @@ macro sum {
     () -> quote {
         0
     }
-    (a:expr) -> quote {
+    (expr a) -> quote {
         $a
     }
-    (a:expr, b:expr) -> quote {
+    (expr a, expr b) -> quote {
         $a + $b
     }
-    (first:expr, rest:expr, ...) -> {
+    (expr first, ...[expr] rest) -> {
         [syntax_t] adds = []
         for x in rest {
             adds.push(quote {
@@ -193,7 +193,7 @@ nax-test/main.n:2:9: macro 'nope' not defined
 
 === test_no_matching_branch
 --- main.n
-macro swap(a:ident, b:ident) -> quote {
+macro swap(ident a, ident b) -> quote {
     var tmp = $a
     $a = $b
     $b = tmp
@@ -226,13 +226,13 @@ fn main() {
 --- util/util.n
 mod util
 
-pub macro swap(a:ident, b:ident) -> quote {
+pub macro swap(ident a, ident b) -> quote {
     var tmp = $a
     $a = $b
     $b = tmp
 }
 
-pub macro double(x:expr) -> quote {
+pub macro double(expr x) -> quote {
     $x * 2
 }
 
@@ -257,7 +257,7 @@ fn main() {
 --- util/util.n
 mod util
 
-macro hidden(x:expr) -> quote {
+macro hidden(expr x) -> quote {
     $x
 }
 
@@ -270,7 +270,7 @@ nax-test/main.n:4:8: macro 'util.hidden' is not pub
 errdef ZERO_DIVISOR
 errdef NEGATIVE
 
-macro vec_of(first:expr, rest:expr, ...) -> {
+macro vec_of(expr first, ...[expr] rest) -> {
     [syntax_t] pushes = []
     for x in rest {
         pushes.push(quote {
@@ -284,7 +284,7 @@ macro vec_of(first:expr, rest:expr, ...) -> {
     }
 }
 
-macro map_of(pairs:expr, ...) -> {
+macro map_of(...[expr] pairs) -> {
     @assert(pairs.len() > 0 && pairs.len() % 2 == 0, 'map_of needs key value pairs')
     [syntax_t] sets = []
     for int i = 2; i < pairs.len(); i += 2 {
@@ -299,7 +299,7 @@ macro map_of(pairs:expr, ...) -> {
     }
 }
 
-macro min_of(first:expr, rest:expr, ...) -> {
+macro min_of(expr first, ...[expr] rest) -> {
     [syntax_t] steps = []
     for x in rest {
         steps.push(quote {
@@ -315,14 +315,14 @@ macro min_of(first:expr, rest:expr, ...) -> {
     }
 }
 
-macro matches(value:expr, pattern:pat) -> quote {
+macro matches(expr value, code pattern) -> quote {
     match $value {
         $pattern -> true
         _ -> false
     }
 }
 
-macro assert_eq(left:expr, right:expr) -> quote {
+macro assert_eq(expr left, expr right) -> quote {
     var l = $left
     var r = $right
     if l != r {
@@ -330,13 +330,13 @@ macro assert_eq(left:expr, right:expr) -> quote {
     }
 }
 
-macro ensure(cond:expr, err:expr) -> quote {
+macro ensure(expr cond, expr err) -> quote {
     if !($cond) {
         throw $err
     }
 }
 
-macro unwrap_or(value:expr, fallback:expr) -> quote {
+macro unwrap_or(expr value, expr fallback) -> quote {
     $value catch e {
         $fallback
     }
@@ -376,11 +376,11 @@ true false
 
 === test_stringify
 --- main.n
-macro dbg(x:expr) -> quote {
+macro dbg(expr x) -> quote {
     println($(@stringify(x)), '=', $x)
 }
 
-macro check(cond:expr) -> quote {
+macro check(expr cond) -> quote {
     if !($cond) {
         panic('check failed: ' + $(@stringify(cond)))
     }
@@ -413,7 +413,7 @@ type point_t = struct {
     int y
 }
 
-macro sum_to(n:imm) -> {
+macro sum_to(imm n) -> {
     int total = 0
     for int i = 1; i <= n.val; i += 1 {
         total += i
@@ -423,22 +423,22 @@ macro sum_to(n:imm) -> {
     }
 }
 
-macro max(a:expr, b:expr) -> quote {
+macro max(expr a, expr b) -> quote {
     var x = $a
     var y = $b
     x > y ? x : y
 }
 
-macro double(x:expr) -> quote {
+macro double(expr x) -> quote {
     $x * 2
 }
 
-macro make(v:expr) -> quote {
+macro make(expr v) -> quote {
     var x = $v
     point_t{x: x, y: x + 1}
 }
 
-macro plus(value:expr, extra:expr) -> quote {
+macro plus(expr value, expr extra) -> quote {
     match $value {
         is int v -> v + $extra
         _ -> 0
@@ -446,10 +446,10 @@ macro plus(value:expr, extra:expr) -> quote {
 }
 
 macro kind {
-    (body:block) -> quote {
+    (block body) -> quote {
         'block'
     }
-    (value:expr) -> quote {
+    (expr value) -> quote {
         'expr'
     }
 }
@@ -464,7 +464,7 @@ macro calc() -> quote {
     a + one
 }
 
-macro adder(n:expr) -> quote {
+macro adder(expr n) -> quote {
     var base = $n
     var f = fn(int x):int {
         return x + base
@@ -472,7 +472,7 @@ macro adder(n:expr) -> quote {
     f(10)
 }
 
-macro shadow(xs:expr, ...) -> {
+macro shadow(...[expr] xs) -> {
     int x = 100
     [syntax_t] lines = []
     for x in xs {
@@ -489,7 +489,7 @@ macro shadow(xs:expr, ...) -> {
     }
 }
 
-macro println_all(xs:expr, ...) -> {
+macro println_all(...[expr] xs) -> {
     [syntax_t] lines = []
     for x in xs {
         lines.push(quote {
@@ -553,7 +553,7 @@ type = "bin"
 --- main.n
 import modtest.util
 
-macro inc(x:expr) -> quote {
+macro inc(expr x) -> quote {
     $x + 1
 }
 
@@ -565,11 +565,11 @@ fn main() {
 --- util/util.n
 mod util
 
-macro double(x:expr) -> quote {
+macro double(expr x) -> quote {
     $x * 2
 }
 
-pub macro twice(x:expr) -> quote {
+pub macro twice(expr x) -> quote {
     @double($x)
 }
 
@@ -594,7 +594,7 @@ fn main() {
 --- util/util.n
 mod util
 
-pub macro need_positive(n:imm) -> {
+pub macro need_positive(imm n) -> {
     @assert(n.val > 0, 'n must be positive')
     return quote {
         println($n)
@@ -650,7 +650,7 @@ nax-test/main.n:2:12: macro code runs more than 100000 steps
 
 === test_macro_recursion_limit
 --- main.n
-macro twice(x:expr) -> quote {
+macro twice(expr x) -> quote {
     @twice($x)
     @twice($x)
 }
@@ -680,7 +680,7 @@ nax-test/main.n:4:13: integer overflow in macro code
 
 === test_macro_shift_range
 --- main.n
-macro bit(n:imm) -> quote {
+macro bit(imm n) -> quote {
     $(1 << n.val)
 }
 
@@ -708,7 +708,7 @@ nax-test/main.n:3:15: identifier 'missing' undeclared (in macro 'calc')
 
 === test_macro_many_bounds_checks
 --- main.n
-macro fill(values:ident, count:imm) -> {
+macro fill(ident values, imm count) -> {
     [syntax_t] stores = []
     for int i = 0; i < count.val; i += 1 {
         stores.push(quote {
@@ -726,3 +726,147 @@ fn main() {
 }
 --- output.txt
 0 255 259
+
+=== test_macro_declarations
+--- main.n
+macro make_getter(ident name, expr value) -> quote {
+    fn $name():int {
+        return $value
+    }
+}
+
+// prints the name of the function on every call, then runs its body
+macro log_calls(fn f) -> quote {
+    $(f.signature) {
+        println('call', $(@stringify(f.name)))
+        $(f.body)
+    }
+}
+
+// the body runs n times for one call
+macro times(imm n, fn f) -> {
+    [syntax_t] lines = []
+    for int i = 0; i < n.val; i += 1 {
+        lines.push(f.body)
+    }
+    return quote {
+        $(f.signature) {
+            $lines
+        }
+    }
+}
+
+@make_getter(answer, 42)
+
+#log_calls
+fn add(int a, int b):int {
+    return a + b
+}
+
+#times 3
+fn hello() {
+    println('hello')
+}
+
+#log_calls
+#where T:addable
+fn sum<T>(T a, T b):T {
+    return a + b
+}
+
+fn main() {
+    println(answer())
+    println(add(1, 2))
+    hello()
+    println(sum(1.5, 2.5))
+}
+--- output.txt
+42
+call add
+3
+hello
+hello
+hello
+call sum
+4.000000
+
+=== test_macro_definition_site
+--- main.n
+import "lib.n"
+
+// the macros of lib call their own helper, not this one
+fn helper(int x):int {
+    return x + 1000
+}
+
+lib.@make_pair(eleven)
+
+fn main() {
+    println(lib.@double(21))
+    var b = lib.@boxed(7)
+    println(b.value)
+    println(lib.@show(5))
+    println(eleven(), pair_helper())
+}
+--- lib.n
+import fmt
+
+type box_t = struct {
+    int value
+}
+
+fn helper(int x):int {
+    return x * 2
+}
+
+pub macro double(expr x) -> quote {
+    helper($x)
+}
+
+pub macro boxed(expr x) -> quote {
+    box_t{value: $x}
+}
+
+pub macro show(expr x) -> quote {
+    fmt.sprintf('<%d>', $x)
+}
+
+// the first function calls the second by the name the template wrote
+pub macro make_pair(ident name) -> quote {
+    fn $name():int {
+        return pair_helper() + 1
+    }
+
+    fn pair_helper():int {
+        return 10
+    }
+}
+--- output.txt
+42
+7
+<5>
+11 10
+
+=== test_macro_unknown_label
+--- main.n
+#log_calls
+fn add(int a, int b):int {
+    return a + b
+}
+
+fn main() {
+    println(add(1, 2))
+}
+--- output.txt
+nax-test/main.n:1:11: unknown label 'log_calls'
+
+=== test_macro_builtin_macro_name
+--- main.n
+macro sizeof(expr x) -> quote {
+    0
+}
+
+fn main() {
+}
+--- output.txt
+nax-test/main.n:1:13: macro 'sizeof' is a built-in macro

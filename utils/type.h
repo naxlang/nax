@@ -363,6 +363,10 @@ typedef struct type_fn_t type_fn_t;
 typedef struct type_t {
     char *import_as; // 可能为 null, foo.car 时， foo 就是 module_ident
     char *ident; // 当 type.kind == ALIAS/PARAM 时，此处缓存一下 alias/formal ident, 用于 dump error
+    // a type name written in a macro template of another file: that file (source_file_t*) and the expansion mark,
+    // the name resolves in that file's module, see analyzer_name_scope
+    void *source;
+    uint32_t mark;
     list_t *args; // type def 和 type impl 都存在 args，此时呈共用关系
     type_ident_kind ident_kind; // TYPE_ALIAS/TYPE_PARAM/TYPE_DEF
 

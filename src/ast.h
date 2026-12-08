@@ -192,6 +192,9 @@ typedef struct {
     char *literal;
     char *display_literal; // original spelling retained for diagnostics
     uint32_t mark; // the macro expansion the name was written in, 0 outside macros, see local_ident_t
+    // source_file_t* of a macro template in another file the name was written in, NULL otherwise. A global
+    // name resolves in that file's module, see analyzer_name_scope
+    void *source;
 } ast_ident;
 
 typedef struct {
@@ -296,8 +299,8 @@ typedef struct {
 
 typedef struct {
     char *ident; // _ for a register an encoding macro clobbers
-    char *constraint; // expr, pat, ident, ty, stmt, block, imm, reg, label..., or a fixed register such as amd64.RAX
-    bool is_rest; // (xs:expr, ...)
+    char *constraint; // expr, code, ident, block, fn, imm, reg, label..., or a fixed register such as amd64.RAX
+    bool is_rest; // ...[expr] xs
     bool is_inout; // inout dst:reg, read and written in the same register
     bool is_early_out; // early_out dst:reg, written before the inputs are all read
 } ast_macro_param_t;
@@ -384,6 +387,8 @@ typedef struct {
     void *scope; // source_file_t* where the call was written, its module and imports resolve the name
     bool in_asm; // written in an asm body, the expansion is parsed as asm statements
     bool inst_form; // written as NAME operands, an undefined name reads as an unknown instruction
+    bool top_level; // written at the top level of a file, the expansion is declarations
+    bool label_form; // written as #name args above a declaration, which is the last argument
     slice_t *dsts; // ast_asm_dst_t*, the results in `lo, hi = @UMUL(a, b)`, NULL without them
     ast_block_expr_t *block; // expression position: the expansion becomes this block
     ast_stmt_t *stmt; // statement position: the expression statement holding the call

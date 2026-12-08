@@ -21,6 +21,54 @@
 // every expansion gets its own hygiene mark, unique across modules
 static uint32_t macro_mark_seq = 0;
 
+// "mark:name" of the declarations each top-level expansion made, see macro_generated_name
+static table_t *macro_generated = NULL;
+
+bool macro_generated_name(uint32_t mark, char *ident) {
+    return mark > 0 && macro_generated && table_exist(macro_generated, dsprintf("%u:%s", mark, ident));
+}
+
+// the fn keyword of a function declaration, after the labels and pub above it, -1 for another declaration
+static int macro_fn_keyword(slice_t *tokens) {
+    for (int i = 0; i < tokens->count; ++i) {
+        token_t *t = tokens->take[i];
+        if (t->type == TOKEN_FN) {
+            return i;
+        }
+        if (t->type == TOKEN_LEFT_CURLY) {
+            return -1;
+        }
+    }
+    return -1;
+}
+
+// the { that opens the body of a declaration ending in }, -1 without one
+static int macro_fn_body(slice_t *tokens) {
+    if (tokens->count == 0 || ((token_t *) tokens->take[tokens->count - 1])->type != TOKEN_RIGHT_CURLY) {
+        return -1;
+    }
+
+    int depth = 0;
+    for (int i = tokens->count - 1; i >= 0; --i) {
+        token_t *t = tokens->take[i];
+        if (t->type == TOKEN_RIGHT_CURLY) {
+            depth++;
+        } else if (t->type == TOKEN_LEFT_CURLY && --depth == 0) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static ct_value_t *macro_syntax_of(slice_t *tokens, int start, int end) {
+    ct_value_t *value = ct_value_new(CT_SYNTAX);
+    value->tokens = slice_new();
+    for (int i = start; i < end; ++i) {
+        slice_push(value->tokens, tokens->take[i]);
+    }
+    return value;
+}
+
 static ast_macrodef_t *macro_lookup(module_t *m, table_t *module_table, ast_macro_call_t *call) {
     // the file where the call was written: a call inside a template of util resolves in util
     source_file_t *scope = call->scope;
@@ -73,9 +121,14 @@ static bool macro_arg_matches(module_t *m, ast_macro_call_t *call, char *constra
     token_t *first = tokens->take[0];
     bool single_ident = tokens->count == 1 && first->type == TOKEN_IDENT;
 
-    if (str_equal(constraint, "expr") || str_equal(constraint, "pat") || str_equal(constraint, "stmt") ||
-        str_equal(constraint, "ty")) {
+    if (str_equal(constraint, "expr") || str_equal(constraint, "code")) {
         return true;
+    }
+
+    // a function declaration with a body, the labels and pub written above it come with it
+    if (str_equal(constraint, "fn")) {
+        int keyword = macro_fn_keyword(tokens);
+        return keyword >= 0 && macro_fn_body(tokens) > keyword;
     }
 
     if (str_equal(constraint, "ident")) {
@@ -144,6 +197,23 @@ static ct_value_t *macro_arg_value(slice_t *tokens, char *constraint) {
 
     value->has_val = macro_arg_int(tokens, &value->val);
     value->group = str_equal(constraint, "expr");
+
+    // f.name, f.signature up to the body and f.body, the statements inside its braces
+    if (str_equal(constraint, "fn")) {
+        int keyword = macro_fn_keyword(tokens);
+        int body = macro_fn_body(tokens);
+        int name_end = keyword + 1;
+        while (name_end < body && !macro_token_is(tokens, name_end, TOKEN_LEFT_PAREN) &&
+               !macro_token_is(tokens, name_end, TOKEN_LEFT_ANGLE) &&
+               !macro_token_is(tokens, name_end, TOKEN_LESS_THAN)) {
+            name_end++;
+        }
+
+        value->props = table_new();
+        table_set(value->props, "name", macro_syntax_of(tokens, keyword + 1, name_end));
+        table_set(value->props, "signature", macro_syntax_of(tokens, 0, body));
+        table_set(value->props, "body", macro_syntax_of(tokens, body + 1, tokens->count - 1));
+    }
     return value;
 }
 
@@ -350,6 +420,38 @@ static void macro_encoding_call(module_t *m, ast_macro_call_t *call, ast_macrode
     call->stmt->value = inst;
 }
 
+/**
+ * Registers the declarations a top-level call expanded to, and remembers their names under the expansion's mark:
+ * the template that declared them refers to them by those names
+ */
+static void macro_declare(module_t *m, ast_macro_call_t *call, char *name, slice_t *stmts, uint32_t mark) {
+    if (!macro_generated) {
+        macro_generated = table_new();
+    }
+
+    for (int i = 0; i < stmts->count; ++i) {
+        ast_stmt_t *stmt = stmts->take[i];
+        MACRO_ASSERTF(stmt->assert_type != AST_STMT_IMPORT, call, "macro '%s' cannot expand to an import", name);
+
+        char *ident = NULL;
+        if (stmt->assert_type == AST_FNDEF && ((ast_fndef_t *) stmt->value)->impl_type.kind == 0) {
+            ident = ((ast_fndef_t *) stmt->value)->symbol_name;
+        } else if (stmt->assert_type == AST_STMT_TYPEDEF) {
+            ident = ((ast_typedef_stmt_t *) stmt->value)->ident;
+        } else if (stmt->assert_type == AST_STMT_CONSTDEF) {
+            ident = ((ast_constdef_stmt_t *) stmt->value)->ident;
+        } else if (stmt->assert_type == AST_STMT_VARDEF) {
+            ident = ((ast_vardef_stmt_t *) stmt->value)->var_decl.ident;
+        }
+
+        if (ident) {
+            table_set(macro_generated, dsprintf("%u:%s", mark, ident), (void *) 1);
+        }
+    }
+
+    module_register_decls(m, call->source, stmts);
+}
+
 static void macro_expand_call(module_t *m, table_t *module_table, ast_macro_call_t *call) {
     call->expanded = true;
     module_set_current_source(m, call->source);
@@ -360,8 +462,10 @@ static void macro_expand_call(module_t *m, table_t *module_table, ast_macro_call
                   call->ident, MACRO_MAX_DEPTH);
 
     ast_macrodef_t *def = macro_lookup(m, module_table, call);
-    // an instruction is named as it was written, alias.NAME
-    char *written = call->inst_form && call->qualifier ? dsprintf("%s.%s", call->qualifier, call->ident) : call->ident;
+    // an instruction or a label is named as it was written, alias.NAME
+    bool as_written = (call->inst_form || call->label_form) && call->qualifier;
+    char *written = as_written ? dsprintf("%s.%s", call->qualifier, call->ident) : call->ident;
+    MACRO_ASSERTF(def || !call->label_form, call, "unknown label '%s'", written);
     MACRO_DEFINED(def, call, "macro '%s' not defined", "unknown instruction '%s'", written);
 
     if (def->is_encoding) {
@@ -377,11 +481,15 @@ static void macro_expand_call(module_t *m, table_t *module_table, ast_macro_call
     // calls inside the expansion are recorded behind the current one
     int first_nested = m->macro_calls->count;
     char *name = call->qualifier ? dsprintf("%s.%s", call->qualifier, call->ident) : call->ident;
-    slice_t *stmts = parser_macro_expansion(m, macro_token_list(tokens, call), name, call->in_asm);
+    slice_t *stmts = parser_macro_expansion(m, macro_token_list(tokens, call), name, call->in_asm, call->top_level);
     int end_nested = m->macro_calls->count;
     for (int i = first_nested; i < end_nested; ++i) {
         ast_macro_call_t *nested = m->macro_calls->take[i];
         nested->depth = call->depth + 1;
+    }
+
+    if (call->top_level) {
+        macro_declare(m, call, name, stmts, mark);
     }
 
     macro_place(m, call, stmts, first_nested);

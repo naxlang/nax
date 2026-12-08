@@ -158,84 +158,94 @@ static void module_source_imports(module_t *m, source_file_t *sf) {
 }
 
 /**
+ * Registers one top-level declaration of sf, the declarations are shared by the whole module
+ */
+static void module_register_decl(module_t *m, source_file_t *sf, ast_stmt_t *stmt) {
+    SET_LINE_COLUMN(stmt);
+
+    // an import, or a macro call at the top level, whose declarations are registered once it is expanded
+    if (stmt->assert_type == AST_STMT_IMPORT || stmt->assert_type == AST_STMT_EXPR_FAKE) {
+        return;
+    }
+
+    if (stmt->assert_type == AST_STMT_MOD) {
+        ANALYZER_ASSERTF(false, "'mod' declaration must be the first statement of the file");
+        return;
+    }
+
+    if (stmt->assert_type == AST_STMT_VARDEF) {
+        ast_vardef_stmt_t *vardef = stmt->value;
+        vardef->rel_path = sf->rel_path;
+        ast_var_decl_t *var_decl = &vardef->var_decl;
+        var_decl->ident = ident_with_prefix(m->ident, var_decl->ident);
+        symbol_t *s = symbol_table_set_module(var_decl->ident, SYMBOL_VAR, var_decl, m, var_decl->is_pub);
+        ANALYZER_ASSERTF(s, "ident '%s' redeclared", var_decl->ident);
+        return;
+    }
+
+    if (stmt->assert_type == AST_STMT_CONSTDEF) {
+        ast_constdef_stmt_t *const_def = stmt->value;
+        const_def->ident = ident_with_prefix(m->ident, const_def->ident);
+        symbol_t *s = symbol_table_set_module(const_def->ident, SYMBOL_CONST, const_def, m, const_def->is_pub);
+        ANALYZER_ASSERTF(s, "ident '%s' redeclared", const_def->ident);
+        return;
+    }
+
+    if (stmt->assert_type == AST_STMT_ERRSET) {
+        ast_errset_stmt_t *errset = stmt->value;
+        // Every module of a program is built by one compiler process, so the position in
+        // ct_errset_names gives each errset a program-wide id without hashing and without
+        // collisions. 0 is never handed out. The display name, such as io.EOF, names it at run time.
+        char *display_name = m->display_ident ? str_connect_by(m->display_ident, errset->ident, ".") : errset->ident;
+        slice_push(ct_errset_names, display_name);
+        // an errset without a message has its name as the message
+        slice_push(ct_errset_msgs, errset->msg ? errset->msg : display_name);
+        errset->ident = ident_with_prefix(m->ident, errset->ident);
+        errset->id = ct_errset_names->count;
+        // always public: callers need the name to compare against what they catch
+        symbol_t *s = symbol_table_set_module(errset->ident, SYMBOL_ERRSET, errset, m, true);
+        ANALYZER_ASSERTF(s, "ident '%s' redeclared", errset->ident);
+        return;
+    }
+
+    if (stmt->assert_type == AST_STMT_TYPEDEF) {
+        ast_typedef_stmt_t *typedef_stmt = stmt->value;
+        typedef_stmt->ident = ident_with_prefix(m->ident, typedef_stmt->ident);
+        symbol_t *s = symbol_table_set_module(typedef_stmt->ident, SYMBOL_TYPE, typedef_stmt, m,
+                                              typedef_stmt->is_pub);
+        ANALYZER_ASSERTF(s, "ident '%s' redeclared", typedef_stmt->ident);
+        return;
+    }
+
+    if (stmt->assert_type == AST_FNDEF) {
+        ast_fndef_t *fndef = stmt->value;
+
+        if (fndef->impl_type.kind == 0) {
+            fndef->symbol_name = ident_with_prefix(m->ident, fndef->symbol_name); // 全局函数改名
+            symbol_t *s = symbol_table_set_module(fndef->symbol_name, SYMBOL_FN, fndef, m, fndef->is_pub);
+            ANALYZER_ASSERTF(s, "ident '%s' redeclared", fndef->symbol_name);
+        } else {
+            // Delay to analyzer module and then process it...
+        }
+        return;
+    }
+
+    ANALYZER_ASSERTF(false, "module stmt must be var_decl/var_def/fn_decl/type_alias")
+}
+
+void module_register_decls(module_t *m, source_file_t *sf, slice_t *stmts) {
+    for (int i = 0; i < stmts->count; ++i) {
+        module_register_decl(m, sf, stmts->take[i]);
+    }
+}
+
+/**
  * Top-level declarations are shared by the whole module, so every part's declarations are collected
  * before any function body or initializer is analyzed
  */
 static void module_source_register_symbols(module_t *m, source_file_t *sf) {
     module_set_current_source(m, sf);
-
-    for (int i = 0; i < sf->stmt_list->count; ++i) {
-        ast_stmt_t *stmt = sf->stmt_list->take[i];
-        SET_LINE_COLUMN(stmt);
-
-        if (stmt->assert_type == AST_STMT_IMPORT) {
-            continue;
-        }
-
-        if (stmt->assert_type == AST_STMT_MOD) {
-            ANALYZER_ASSERTF(false, "'mod' declaration must be the first statement of the file");
-            continue;
-        }
-
-        if (stmt->assert_type == AST_STMT_VARDEF) {
-            ast_vardef_stmt_t *vardef = stmt->value;
-            vardef->rel_path = sf->rel_path;
-            ast_var_decl_t *var_decl = &vardef->var_decl;
-            var_decl->ident = ident_with_prefix(m->ident, var_decl->ident);
-            symbol_t *s = symbol_table_set_module(var_decl->ident, SYMBOL_VAR, var_decl, m, var_decl->is_pub);
-            ANALYZER_ASSERTF(s, "ident '%s' redeclared", var_decl->ident);
-            continue;
-        }
-
-        if (stmt->assert_type == AST_STMT_CONSTDEF) {
-            ast_constdef_stmt_t *const_def = stmt->value;
-            const_def->ident = ident_with_prefix(m->ident, const_def->ident);
-            symbol_t *s = symbol_table_set_module(const_def->ident, SYMBOL_CONST, const_def, m, const_def->is_pub);
-            ANALYZER_ASSERTF(s, "ident '%s' redeclared", const_def->ident);
-            continue;
-        }
-
-        if (stmt->assert_type == AST_STMT_ERRSET) {
-            ast_errset_stmt_t *errset = stmt->value;
-            // Every module of a program is built by one compiler process, so the position in
-            // ct_errset_names gives each errset a program-wide id without hashing and without
-            // collisions. 0 is never handed out. The display name, such as io.EOF, names it at run time.
-            char *display_name = m->display_ident ? str_connect_by(m->display_ident, errset->ident, ".") : errset->ident;
-            slice_push(ct_errset_names, display_name);
-            // an errset without a message has its name as the message
-            slice_push(ct_errset_msgs, errset->msg ? errset->msg : display_name);
-            errset->ident = ident_with_prefix(m->ident, errset->ident);
-            errset->id = ct_errset_names->count;
-            // always public: callers need the name to compare against what they catch
-            symbol_t *s = symbol_table_set_module(errset->ident, SYMBOL_ERRSET, errset, m, true);
-            ANALYZER_ASSERTF(s, "ident '%s' redeclared", errset->ident);
-            continue;
-        }
-
-        if (stmt->assert_type == AST_STMT_TYPEDEF) {
-            ast_typedef_stmt_t *typedef_stmt = stmt->value;
-            typedef_stmt->ident = ident_with_prefix(m->ident, typedef_stmt->ident);
-            symbol_t *s = symbol_table_set_module(typedef_stmt->ident, SYMBOL_TYPE, typedef_stmt, m,
-                                                  typedef_stmt->is_pub);
-            ANALYZER_ASSERTF(s, "ident '%s' redeclared", typedef_stmt->ident);
-            continue;
-        }
-
-        if (stmt->assert_type == AST_FNDEF) {
-            ast_fndef_t *fndef = stmt->value;
-
-            if (fndef->impl_type.kind == 0) {
-                fndef->symbol_name = ident_with_prefix(m->ident, fndef->symbol_name); // 全局函数改名
-                symbol_t *s = symbol_table_set_module(fndef->symbol_name, SYMBOL_FN, fndef, m, fndef->is_pub);
-                ANALYZER_ASSERTF(s, "ident '%s' redeclared", fndef->symbol_name);
-            } else {
-                // Delay to analyzer module and then process it...
-            }
-            continue;
-        }
-
-        ANALYZER_ASSERTF(false, "module stmt must be var_decl/var_def/fn_decl/type_alias")
-    }
+    module_register_decls(m, sf, sf->stmt_list);
 }
 
 /**

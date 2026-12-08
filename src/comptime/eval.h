@@ -18,7 +18,7 @@ typedef struct {
     ct_kind_t kind;
     int64_t int_value; // CT_INT, CT_BOOL; the bits of an unsigned value
     type_kind width; // CT_INT: the fixed-width type such as TYPE_UINT32, 0 for an untyped integer
-    table_t *props; // CT_OBJECT: name -> ct_value_t*
+    table_t *props; // CT_OBJECT, and CT_SYNTAX of a fn argument (name, signature, body): name -> ct_value_t*
     char *str_value; // CT_STRING
     int64_t str_len;
     slice_t *items; // CT_ARRAY: ct_value_t*

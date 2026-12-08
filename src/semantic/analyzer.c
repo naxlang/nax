@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include "src/error.h"
+#include "src/macro/expand.h"
 #include "src/module_index.h"
 #include "utils/helper.h"
 
@@ -285,54 +286,91 @@ static void analyzer_symbol_access_assert(module_t *m, symbol_t *symbol, char *i
     ANALYZER_ASSERTF(symbol_accessible_from(symbol, m), "undefined: %s", ident);
 }
 
-static char *analyzer_resolve_typedef(module_t *m, analyzer_fndef_t *current, string ident) {
-    if (current == NULL) {
-        // 进行全局作用域符号查找
-        // - 当前 module 的全局 type
-        // analyzer 在初始化 module 时已经将这些符号全都注册到了全局符号表中 (module_ident + ident)
-        // can_import_symbol_table 记录了所有的 package + ident 组成的符号，所以也包括 current module
-        // 所以可以用来判断是否 import 了当前 package 中的 symbol
-        char *global_ident = ident_with_prefix(m->ident, ident);
-        symbol_t *s = symbol_table_get(global_ident);
+/**
+ * Where a global name resolves: the module and imports of the file being analyzed, or those of the file a macro
+ * template was written in, see analyzer_name_scope
+ */
+typedef struct {
+    module_t *module; // its globals are named without a prefix and its private ones are visible
+    slice_t *imports;
+    table_t *import_table;
+    table_t *selective_import_table;
+} analyzer_scope_t;
+
+/**
+ * A name a macro template of another file wrote (source) resolves in the module that defines the macro, as in
+ * Racket and Julia, so neither a missing nor a same-named declaration of the caller changes what it means. A name
+ * the same top-level expansion declared resolves to that declaration in the calling module
+ */
+static analyzer_scope_t analyzer_name_scope(module_t *m, void *source, uint32_t mark, char *ident) {
+    source_file_t *sf = source;
+    if (!sf || sf == m->current_source || macro_generated_name(mark, ident)) {
+        return (analyzer_scope_t) {m, m->imports, m->import_table, m->selective_import_table};
+    }
+    return (analyzer_scope_t) {sf->module, sf->imports, sf->import_table, sf->selective_import_table};
+}
+
+static void analyzer_scope_access_assert(module_t *m, analyzer_scope_t *scope, symbol_t *symbol, char *ident) {
+    ANALYZER_ASSERTF(symbol_accessible_from(symbol, scope->module), "undefined: %s", ident);
+}
+
+static char *analyzer_resolve_global_typedef(module_t *m, analyzer_scope_t *scope, string ident) {
+    // 进行全局作用域符号查找
+    // - 当前 module 的全局 type
+    // analyzer 在初始化 module 时已经将这些符号全都注册到了全局符号表中 (module_ident + ident)
+    // can_import_symbol_table 记录了所有的 package + ident 组成的符号，所以也包括 current module
+    // 所以可以用来判断是否 import 了当前 package 中的 symbol
+    char *global_ident = ident_with_prefix(scope->module->ident, ident);
+    symbol_t *s = symbol_table_get(global_ident);
+    if (s) {
+        analyzer_scope_access_assert(m, scope, s, ident);
+        return global_ident;
+    }
+
+    // - Check selective imports
+    ast_import_select_t *select_ref = table_get(scope->selective_import_table, ident);
+    if (select_ref != NULL) {
+        char *selective_global_ident = ident_with_prefix(select_ref->module_ident, select_ref->original_ident);
+        s = symbol_table_get(selective_global_ident);
         if (s) {
-            analyzer_symbol_access_assert(m, s, ident);
-            return global_ident;
+            analyzer_scope_access_assert(m, scope, s, select_ref->original_ident);
+            return selective_global_ident;
         }
+    }
 
-        // - Check selective imports
-        ast_import_select_t *select_ref = table_get(m->selective_import_table, ident);
-        if (select_ref != NULL) {
-            char *selective_global_ident = ident_with_prefix(select_ref->module_ident, select_ref->original_ident);
-            s = symbol_table_get(selective_global_ident);
+    // - import xxx as * 产生的全局符号
+    for (int i = 0; i < scope->imports->count; ++i) {
+        ast_import_t *import = scope->imports->take[i];
+
+        if (str_equal(import->as, "*")) {
+            char *temp = ident_with_prefix(analyzer_import_key(import), ident);
+            s = symbol_table_get(temp);
             if (s) {
-                analyzer_symbol_access_assert(m, s, select_ref->original_ident);
-                return selective_global_ident;
+                analyzer_scope_access_assert(m, scope, s, ident);
+                return temp;
             }
         }
+    }
 
-        // - import xxx as * 产生的全局符号
-        for (int i = 0; i < m->imports->count; ++i) {
-            ast_import_t *import = m->imports->take[i];
+    // builtin 中的全局类型
+    s = table_get(symbol_table, ident);
+    if (s != NULL) {
+        analyzer_scope_access_assert(m, scope, s, ident);
+        // 不需要改写使用的名称了
+        return ident;
+    }
 
-            if (str_equal(import->as, "*")) {
-                char *temp = ident_with_prefix(analyzer_import_key(import), ident);
-                s = symbol_table_get(temp);
-                if (s) {
-                    analyzer_symbol_access_assert(m, s, ident);
-                    return temp;
-                }
-            }
-        }
+    return NULL;
+}
 
-        // builtin 中的全局类型
-        s = table_get(symbol_table, ident);
-        if (s != NULL) {
-            analyzer_symbol_access_assert(m, s, ident);
-            // 不需要改写使用的名称了
-            return ident;
-        }
-
-        return NULL;
+/**
+ * The local types of the enclosing functions come first, then the globals of scope, NULL for the module being
+ * analyzed
+ */
+static char *analyzer_resolve_typedef(module_t *m, analyzer_fndef_t *current, analyzer_scope_t *scope, string ident) {
+    if (current == NULL) {
+        analyzer_scope_t own = analyzer_name_scope(m, NULL, 0, ident);
+        return analyzer_resolve_global_typedef(m, scope ? scope : &own, ident);
     }
 
     // - 优先查找当前作用域中的同名符号
@@ -348,7 +386,7 @@ static char *analyzer_resolve_typedef(module_t *m, analyzer_fndef_t *current, st
         }
     }
 
-    return analyzer_resolve_typedef(m, current->parent, ident);
+    return analyzer_resolve_typedef(m, current->parent, scope, ident);
 }
 
 /**
@@ -379,9 +417,11 @@ static void analyzer_type(module_t *m, type_t *t) {
     // alias 可能是一些特殊符号，首先检测是否已经定义，如果没有预定义，则使用特殊符号的含义
     // 比如 anyptr/ptr/ptr
     if (type_is_ident(t) || t->ident_kind == TYPE_IDENT_INTERFACE) {
+        analyzer_scope_t scope = analyzer_name_scope(m, t->source, t->mark, t->import_as ? t->import_as : t->ident);
+
         // foo.bar
         if (t->import_as) {
-            ast_import_t *import = table_get(m->import_table, t->import_as);
+            ast_import_t *import = table_get(scope.import_table, t->import_as);
             ANALYZER_ASSERTF(import, "module '%s' not found", t->import_as);
 
             char *unique_ident = ident_with_prefix(analyzer_import_key(import), t->ident);
@@ -392,7 +432,7 @@ static void analyzer_type(module_t *m, type_t *t) {
                 ANALYZER_ASSERTF(false, "type '%s' undeclared", t->ident);
             }
             char *display_ident = str_connect_by(t->import_as, t->ident, ".");
-            analyzer_symbol_access_assert(m, import_sym, display_ident);
+            analyzer_scope_access_assert(m, &scope, import_sym, display_ident);
 
             // 更新 ident 指向
             t->ident = unique_ident;
@@ -400,7 +440,7 @@ static void analyzer_type(module_t *m, type_t *t) {
             t->import_as = NULL;
         } else {
             // local ident 或者当前 module 下的全局 ident, import as * 中的全局 ident
-            char *unique_alias_ident = analyzer_resolve_typedef(m, m->analyzer_current, t->ident);
+            char *unique_alias_ident = analyzer_resolve_typedef(m, m->analyzer_current, &scope, t->ident);
 
             // 在没有找到类型的 alias 前提下, 判断是否是内置特殊类型, 这样可以不占用关键字
             if (!unique_alias_ident) {
@@ -1776,6 +1816,7 @@ static bool analyzer_local_ident(module_t *m, ast_expr_t *expr) {
     // 避免如果存在两个位置引用了同一 ident 清空下造成同时改写两个地方的异常
     ast_ident *ident = ast_new_ident(temp->literal);
     ident->mark = temp->mark;
+    ident->source = temp->source;
     expr->value = ident;
 
 
@@ -1819,16 +1860,16 @@ static bool analyzer_local_ident(module_t *m, ast_expr_t *expr) {
     return false;
 }
 
-static bool analyzer_as_star_or_builtin_ident(module_t *m, ast_ident *ident) {
+static bool analyzer_as_star_or_builtin_ident(module_t *m, analyzer_scope_t *scope, ast_ident *ident) {
     // - import xxx as * 产生的全局符号
-    for (int i = 0; i < m->imports->count; ++i) {
-        ast_import_t *import = m->imports->take[i];
+    for (int i = 0; i < scope->imports->count; ++i) {
+        ast_import_t *import = scope->imports->take[i];
 
         if (str_equal(import->as, "*")) {
             char *temp = ident_with_prefix(analyzer_import_key(import), ident->literal);
             symbol_t *s = symbol_table_get(temp);
             if (s) {
-                analyzer_symbol_access_assert(m, s, ident->literal);
+                analyzer_scope_access_assert(m, scope, s, ident->literal);
                 ident->literal = temp;
                 return true;
             }
@@ -1838,7 +1879,7 @@ static bool analyzer_as_star_or_builtin_ident(module_t *m, ast_ident *ident) {
     // - builtin 产生的全局符号
     symbol_t *s = table_get(symbol_table, ident->literal);
     if (s != NULL) {
-        analyzer_symbol_access_assert(m, s, ident->literal);
+        analyzer_scope_access_assert(m, scope, s, ident->literal);
         // builtin global Symbol does not require symbol rewriting
         return true;
     }
@@ -1859,19 +1900,20 @@ static bool analyzer_ident(module_t *m, ast_expr_t *expr) {
     // analyzer_local_ident The ident rebuild has already been done, it is good to use it here
     // 避免如果存在两个位置引用了同一 ident 清空下造成同时改写两个地方的异常
     ast_ident *ident = expr->value;
+    analyzer_scope_t scope = analyzer_name_scope(m, ident->source, ident->mark, ident->literal);
 
     // - 使用当前 module 中的全局符号是可以省略 module name 的, 但是 module ident 注册时 附加了 module.ident
     // 所以需要为 ident 添加上全局访问符号再看看能不能找到该 ident
-    char *current_global_ident = ident_with_prefix(m->ident, ident->literal);
+    char *current_global_ident = ident_with_prefix(scope.module->ident, ident->literal);
     symbol_t *s = symbol_table_get(current_global_ident);
     if (s != NULL) {
-        analyzer_symbol_access_assert(m, s, ident->literal);
+        analyzer_scope_access_assert(m, &scope, s, ident->literal);
         ident->literal = current_global_ident; // 找到了则修改为全局名称
         return true;
     }
 
     // - Check selective imports: import math.{sqrt, pow}
-    ast_import_select_t *select_ref = table_get(m->selective_import_table, ident->literal);
+    ast_import_select_t *select_ref = table_get(scope.selective_import_table, ident->literal);
     if (select_ref != NULL) {
         char *global_ident = ident_with_prefix(select_ref->module_ident, select_ref->original_ident);
 
@@ -1880,14 +1922,14 @@ static bool analyzer_ident(module_t *m, ast_expr_t *expr) {
         if (!sym) {
             ANALYZER_ASSERTF(false, "symbol '%s' not found in module", select_ref->original_ident);
         }
-        analyzer_symbol_access_assert(m, sym, select_ref->original_ident);
+        analyzer_scope_access_assert(m, &scope, sym, select_ref->original_ident);
 
         ident->literal = global_ident;
         return true;
     }
 
     // import as * or builtin ident
-    if (analyzer_as_star_or_builtin_ident(m, ident)) {
+    if (analyzer_as_star_or_builtin_ident(m, &scope, ident)) {
         return true;
     }
 
@@ -1915,29 +1957,30 @@ static void rewrite_select_expr(module_t *m, ast_expr_t *expr) {
         }
 
         ast_ident *ident = select->left.value;
+        analyzer_scope_t scope = analyzer_name_scope(m, ident->source, ident->mark, ident->literal);
 
-        char *current_module_ident = ident_with_prefix(m->ident, ident->literal);
+        char *current_module_ident = ident_with_prefix(scope.module->ident, ident->literal);
         symbol_t *s = table_get(symbol_table, current_module_ident);
         if (s != NULL) {
-            analyzer_symbol_access_assert(m, s, ident->literal);
+            analyzer_scope_access_assert(m, &scope, s, ident->literal);
             ident->literal = current_module_ident; // 找到了则修改为全局名称
             return;
         }
 
         // Check selective imports: import math.{Color} then Color.RED
-        ast_import_select_t *select_ref = table_get(m->selective_import_table, ident->literal);
+        ast_import_select_t *select_ref = table_get(scope.selective_import_table, ident->literal);
         if (select_ref != NULL) {
             char *global_ident = ident_with_prefix(select_ref->module_ident, select_ref->original_ident);
             symbol_t *sym = symbol_table_get(global_ident);
             if (sym) {
-                analyzer_symbol_access_assert(m, sym, select_ref->original_ident);
+                analyzer_scope_access_assert(m, &scope, sym, select_ref->original_ident);
                 ident->literal = global_ident;
                 return;
             }
         }
 
         // import ident
-        ast_import_t *import = table_get(m->import_table, ident->literal);
+        ast_import_t *import = table_get(scope.import_table, ident->literal);
         if (import) {
             // 这里直接将 module.select 改成了全局唯一名称，彻底消灭了select ！
             // (不需要检测 import package 是否存在，这在 linker 中会做的)
@@ -1951,14 +1994,14 @@ static void rewrite_select_expr(module_t *m, ast_expr_t *expr) {
 
             // module.member 访问, 检查被访问符号的可见性
             char *display_ident = str_connect_by(ident->literal, select->key, ".");
-            analyzer_symbol_access_assert(m, member, display_ident);
+            analyzer_scope_access_assert(m, &scope, member, display_ident);
 
             expr->assert_type = AST_EXPR_IDENT;
             expr->value = ast_new_ident(unique_ident);
             return;
         }
 
-        if (analyzer_as_star_or_builtin_ident(m, ident)) {
+        if (analyzer_as_star_or_builtin_ident(m, &scope, ident)) {
             return;
         }
 
@@ -2762,7 +2805,7 @@ static void analyzer_module_decls(module_t *m, slice_t *stmt_list, slice_t *fn_l
                 // All global symbols have been registered, and you can now retrieve the specific symbols to which the import ident belongs.
                 if (!is_impl_builtin_type(fndef->impl_type.kind)) {
                     // resolve global ident
-                    char *unique_typedef_ident = analyzer_resolve_typedef(m, NULL, fndef->impl_type.ident);
+                    char *unique_typedef_ident = analyzer_resolve_typedef(m, NULL, NULL, fndef->impl_type.ident);
                     ANALYZER_ASSERTF(unique_typedef_ident, "type '%s' undeclared", fndef->impl_type.ident);
                     fndef->impl_type.ident = unique_typedef_ident;
                 }

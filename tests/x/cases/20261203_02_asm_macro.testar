@@ -1,29 +1,29 @@
 === test_asm_expand_macro
 --- main.x
-macro clamp_zero(x:reg) -> quote {
+macro clamp_zero(reg x) -> quote {
     BGE $x, 0, ok
     $x = 0
 ok:
 }
 
-macro triple(x:reg) -> quote {
+macro triple(reg x) -> quote {
     t = ADD $x, $x
     $x = ADD t, $x
 }
 
-macro push2(a:reg, b:reg) -> quote {
+macro push2(reg a, reg b) -> quote {
     SP = SUB SP, 16
     [SP] = ST $a
     [SP + 8] = ST $b
 }
 
-macro pop2(a:reg, b:reg) -> quote {
+macro pop2(reg a, reg b) -> quote {
     $a = LD [SP]
     $b = LD [SP + 8]
     SP = ADD SP, 16
 }
 
-macro zero_n(base:reg, n:imm) -> {
+macro zero_n(reg base, imm n) -> {
     @assert(n.val > 0 && n.val <= 8, 'n must be 1..8')
     [syntax_t] lines = []
     for int i = 0; i < n.val; i += 1 {
@@ -34,14 +34,14 @@ macro zero_n(base:reg, n:imm) -> {
     return lines
 }
 
-macro rotl32(x:reg, n:imm) -> quote {
+macro rotl32(reg x, imm n) -> quote {
     hi = SHL $x, $n
     lo = SHR $x, $(32 - n.val)
     $x = OR hi, lo
 }
 
 // the chacha20 quarter round, every rotl32 inside it is a nested expansion
-macro quarter_round(a:reg, b:reg, c:reg, d:reg) -> quote {
+macro quarter_round(reg a, reg b, reg c, reg d) -> quote {
     $a = ADD $a, $b
     $d = XOR $d, $a
     @rotl32($d, 16)
@@ -57,7 +57,7 @@ macro quarter_round(a:reg, b:reg, c:reg, d:reg) -> quote {
 }
 
 // a chacha20 double round: four column rounds and four diagonal rounds, 32 nested rotl32 expansions
-macro double_round(x0:reg, x1:reg, x2:reg, x3:reg, x4:reg, x5:reg, x6:reg, x7:reg, x8:reg, x9:reg, x10:reg, x11:reg, x12:reg, x13:reg, x14:reg, x15:reg) -> quote {
+macro double_round(reg x0, reg x1, reg x2, reg x3, reg x4, reg x5, reg x6, reg x7, reg x8, reg x9, reg x10, reg x11, reg x12, reg x13, reg x14, reg x15) -> quote {
     @quarter_round($x0, $x4, $x8, $x12)
     @quarter_round($x1, $x5, $x9, $x13)
     @quarter_round($x2, $x6, $x10, $x14)
@@ -69,7 +69,7 @@ macro double_round(x0:reg, x1:reg, x2:reg, x3:reg, x4:reg, x5:reg, x6:reg, x7:re
 }
 
 // the h.264 4x4 inverse transform butterfly, used once for the rows and once for the columns
-macro butterfly(a:reg, b:reg, c:reg, d:reg) -> quote {
+macro butterfly(reg a, reg b, reg c, reg d) -> quote {
     e = ADD $a, $c
     f = SUB $a, $c
     hb = SAR $b, 1
@@ -83,7 +83,7 @@ macro butterfly(a:reg, b:reg, c:reg, d:reg) -> quote {
 }
 
 // one line per step, n lines in a row redefine x
-macro inc_n(x:reg, n:imm) -> {
+macro inc_n(reg x, imm n) -> {
     [syntax_t] lines = []
     for int i = 0; i < n.val; i += 1 {
         lines.push(quote {
@@ -300,20 +300,20 @@ fn main() {
     println(clamp_pair(-3, 5), clamp_pair(4, -9))
 }
 --- util.x
-pub macro clamp_zero(x:reg) -> quote {
+pub macro clamp_zero(reg x) -> quote {
     BGE $x, 0, ok
     $x = 0
 ok:
 }
 
 #target arm64
-pub macro INC1(inout x:reg) -> {
+pub macro INC1(inout reg x) -> {
     // add x, x, #1
     return 0x91000400 | (x.id << 5) | x.id
 }
 
 #target amd64
-pub macro INC1(inout x:reg64) -> {
+pub macro INC1(inout reg64 x) -> {
     // inc x
     u8 rex = (0x48 | (x.id >> 3)) as u8
     u8 modrm = (0xc0 | (x.id & 7)) as u8
@@ -321,7 +321,7 @@ pub macro INC1(inout x:reg64) -> {
 }
 
 #target riscv64
-pub macro INC1(inout x:reg) -> {
+pub macro INC1(inout reg x) -> {
     // addi x, x, 1
     return (1 << 20) | (x.id << 15) | (x.id << 7) | 0x13
 }
@@ -330,16 +330,16 @@ pub macro INC1(inout x:reg) -> {
 
 === test_macro_instruction_form
 --- main.x
-macro ADD_TO(x:reg, n:imm) -> quote {
+macro ADD_TO(reg x, imm n) -> quote {
     $x = ADD $x, $n
 }
 
-macro ADD_IMM(n:imm, x:reg) -> quote {
+macro ADD_IMM(imm n, reg x) -> quote {
     $x = ADD $x, $n
 }
 
 // a template calls a macro like an instruction too
-macro ADD_TWICE(x:reg, n:imm) -> quote {
+macro ADD_TWICE(reg x, imm n) -> quote {
     ADD_TO $x, $n
     ADD_TO $x, $n
 }
@@ -426,14 +426,14 @@ const fn encode_arm64_bitmask(u64 val, u8 bits): (bool, u32, u32, u32) {
 }
 
 // compile time values printed through code macros, they are the same on every target
-macro bitmask(v:imm) -> {
+macro bitmask(imm v) -> {
     var (ok, n, immr, imms) = encode_arm64_bitmask(v.val as u64, 64)
     return quote {
         println($ok, $n, $immr, $imms)
     }
 }
 
-macro bit_info(v:imm) -> {
+macro bit_info(imm v) -> {
     u64 x = v.val as u64
     return quote {
         println($(@popcnt(x)), $(@clz(x)), $(@ctz(x)), $(@bits(x, 7, 4)), $(@rotr(x, 2, 8)), $(@fits_signed(v.val, 8)), $(@fits_unsigned(v.val, 8)))
@@ -453,14 +453,14 @@ macro widths() -> {
 }
 
 #target arm64
-macro FMADD(rn:freg, rm:freg, ra:freg): (rd:freg) -> {
+macro FMADD(freg rn, freg rm, freg ra): (freg rd) -> {
     // fmadd rd, rn, rm, ra
     u32 sz = (rd.size == 8) ? 1 : 0
     return 0x1f000000 | (sz << 22) | (rm.id << 16) | (ra.id << 10) | (rn.id << 5) | rd.id
 }
 
 #target amd64
-macro FMADD(rn:freg, rm:freg, ra:freg): (early_out rd:freg) -> {
+macro FMADD(freg rn, freg rm, freg ra): (early_out freg rd) -> {
     u8 r1 = (0x40 | ((rd.id >> 3) << 2) | (rn.id >> 3)) as u8
     u8 m1 = (0xc0 | ((rd.id & 7) << 3) | (rn.id & 7)) as u8
     u8 r2 = (0x40 | ((rd.id >> 3) << 2) | (rm.id >> 3)) as u8
@@ -476,7 +476,7 @@ macro FMADD(rn:freg, rm:freg, ra:freg): (early_out rd:freg) -> {
 }
 
 #target riscv64
-macro FMADD(rn:freg, rm:freg, ra:freg): (rd:freg) -> {
+macro FMADD(freg rn, freg rm, freg ra): (freg rd) -> {
     // fmadd.s or fmadd.d rd, rn, rm, ra with the dynamic rounding mode
     u32 fmt = (rd.size == 8) ? 1 : 0
     return (ra.id << 27) | (fmt << 25) | (rm.id << 20) | (rn.id << 15) | (7 << 12) | (rd.id << 7) | 0x43
@@ -484,13 +484,13 @@ macro FMADD(rn:freg, rm:freg, ra:freg): (rd:freg) -> {
 
 #target arm64
 macro ADDX {
-    (rn:reg, rm:reg): (rd:reg) -> {
+    (reg rn, reg rm): (reg rd) -> {
         // add rd, rn, rm
         u32 sf = (rd.size == 8) ? 1 : 0
         return (sf << 31) | 0x0b000000 | (rm.id << 16) | (rn.id << 5) | rd.id
     }
 
-    (rn:reg, imm:imm12): (rd:reg) -> {
+    (reg rn, imm12 imm): (reg rd) -> {
         // add rd, rn, #imm
         @assert(imm.val >= 0 && imm.val < 4096, 'imm12 out of range')
         u32 sf = (rd.size == 8) ? 1 : 0
@@ -500,7 +500,7 @@ macro ADDX {
 
 #target amd64
 macro ADDX {
-    (rn:reg64, rm:reg64): (rd:reg64) -> {
+    (reg64 rn, reg64 rm): (reg64 rd) -> {
         // lea rd, [rn + rm + 0]
         u8 rex = (0x48 | ((rd.id >> 3) << 2) | ((rm.id >> 3) << 1) | (rn.id >> 3)) as u8
         u8 modrm = (0x44 | ((rd.id & 7) << 3)) as u8
@@ -508,7 +508,7 @@ macro ADDX {
         return [rex, 0x8d, modrm, sib, 0x00]
     }
 
-    (rn:reg64, imm:imm12): (rd:reg64) -> {
+    (reg64 rn, imm12 imm): (reg64 rd) -> {
         // lea rd, [rn + imm32]
         @assert(imm.val >= 0 && imm.val < 4096, 'imm12 out of range')
         u8 rex = (0x48 | ((rd.id >> 3) << 2) | (rn.id >> 3)) as u8
@@ -521,12 +521,12 @@ macro ADDX {
 
 #target riscv64
 macro ADDX {
-    (rn:reg, rm:reg): (rd:reg) -> {
+    (reg rn, reg rm): (reg rd) -> {
         // add rd, rn, rm
         return (rm.id << 20) | (rn.id << 15) | (rd.id << 7) | 0x33
     }
 
-    (rn:reg, imm:imm12): (rd:reg) -> {
+    (reg rn, imm12 imm): (reg rd) -> {
         // addi rd, rn, imm
         @assert(imm.val >= 0 && imm.val < 2048, 'imm12 out of range')
         return ((imm.val as u32) << 20) | (rn.id << 15) | (rd.id << 7) | 0x13
@@ -534,7 +534,7 @@ macro ADDX {
 }
 
 #target arm64
-macro ANDI(rn:reg, imm:imm64): (rd:reg) -> {
+macro ANDI(reg rn, imm64 imm): (reg rd) -> {
     // and rd, rn, #imm
     var (ok, n, immr, imms) = encode_arm64_bitmask(imm.uval, (rd.size * 8) as u8)
     @assert(ok, 'immediate cannot encode as arm64 bitmask')
@@ -543,7 +543,7 @@ macro ANDI(rn:reg, imm:imm64): (rd:reg) -> {
 }
 
 #target amd64
-macro ANDI(rn:reg64, imm:imm64): (rd:reg64) -> {
+macro ANDI(reg64 rn, imm64 imm): (reg64 rd) -> {
     // mov rd, rn; and rd, imm32
     @assert(@fits_signed(imm.val, 32), 'immediate does not fit in 32 bits')
     u8 r1 = (0x48 | ((rn.id >> 3) << 2) | (rd.id >> 3)) as u8
@@ -555,20 +555,20 @@ macro ANDI(rn:reg64, imm:imm64): (rd:reg64) -> {
 }
 
 #target riscv64
-macro ANDI(rn:reg, imm:imm64): (rd:reg) -> {
+macro ANDI(reg rn, imm64 imm): (reg rd) -> {
     // andi rd, rn, imm
     @assert(@fits_signed(imm.val, 12), 'immediate does not fit in 12 bits')
     return (@bits(imm.val as u32, 11, 0) << 20) | (rn.id << 15) | (7 << 12) | (rd.id << 7) | 0x13
 }
 
 #target arm64
-macro MULIN(inout dst:reg, src:reg) -> {
+macro MULIN(inout reg dst, reg src) -> {
     // mul dst, dst, src
     return 0x9b007c00 | (src.id << 16) | (dst.id << 5) | dst.id
 }
 
 #target amd64
-macro MULIN(inout dst:reg64, src:reg64) -> {
+macro MULIN(inout reg64 dst, reg64 src) -> {
     // imul dst, src
     u8 rex = (0x48 | ((dst.id >> 3) << 2) | (src.id >> 3)) as u8
     u8 modrm = (0xc0 | ((dst.id & 7) << 3) | (src.id & 7)) as u8
@@ -576,13 +576,13 @@ macro MULIN(inout dst:reg64, src:reg64) -> {
 }
 
 #target riscv64
-macro MULIN(inout dst:reg, src:reg) -> {
+macro MULIN(inout reg dst, reg src) -> {
     // mul dst, dst, src
     return (1 << 25) | (src.id << 20) | (dst.id << 15) | (dst.id << 7) | 0x33
 }
 
 #target arm64
-macro UMUL(a:reg, b:reg): (early_out lo:reg, hi:reg) -> {
+macro UMUL(reg a, reg b): (early_out reg lo, reg hi) -> {
     // mul lo, a, b; umulh hi, a, b
     u32 mul = 0x9b007c00 | (b.id << 16) | (a.id << 5) | lo.id
     u32 umulh = 0x9bc07c00 | (b.id << 16) | (a.id << 5) | hi.id
@@ -590,7 +590,7 @@ macro UMUL(a:reg, b:reg): (early_out lo:reg, hi:reg) -> {
 }
 
 #target amd64
-macro UMUL(a:amd64.RAX, b:reg64): (lo:amd64.RAX, hi:amd64.RDX) -> {
+macro UMUL(amd64.RAX a, reg64 b): (amd64.RAX lo, amd64.RDX hi) -> {
     // mul b, rdx:rax = rax * b
     u8 rex = (0x48 | (b.id >> 3)) as u8
     u8 modrm = (0xe0 | (b.id & 7)) as u8
@@ -598,7 +598,7 @@ macro UMUL(a:amd64.RAX, b:reg64): (lo:amd64.RAX, hi:amd64.RDX) -> {
 }
 
 #target riscv64
-macro UMUL(a:reg, b:reg): (early_out lo:reg, hi:reg) -> {
+macro UMUL(reg a, reg b): (early_out reg lo, reg hi) -> {
     // mul lo, a, b; mulhu hi, a, b
     u32 mul = (1 << 25) | (b.id << 20) | (a.id << 15) | (lo.id << 7) | 0x33
     u32 mulhu = (1 << 25) | (b.id << 20) | (a.id << 15) | (3 << 12) | (hi.id << 7) | 0x33
@@ -606,13 +606,13 @@ macro UMUL(a:reg, b:reg): (early_out lo:reg, hi:reg) -> {
 }
 
 #target arm64
-macro MULLO(a:reg, b:reg): (lo:reg) -> {
+macro MULLO(reg a, reg b): (reg lo) -> {
     // mul lo, a, b
     return 0x9b007c00 | (b.id << 16) | (a.id << 5) | lo.id
 }
 
 #target amd64
-macro MULLO(a:amd64.RAX, b:reg64): (lo:amd64.RAX, _:amd64.RDX) -> {
+macro MULLO(amd64.RAX a, reg64 b): (amd64.RAX lo, amd64.RDX _) -> {
     // mul b, the high half in rdx is thrown away
     u8 rex = (0x48 | (b.id >> 3)) as u8
     u8 modrm = (0xe0 | (b.id & 7)) as u8
@@ -620,13 +620,13 @@ macro MULLO(a:amd64.RAX, b:reg64): (lo:amd64.RAX, _:amd64.RDX) -> {
 }
 
 #target riscv64
-macro MULLO(a:reg, b:reg): (lo:reg) -> {
+macro MULLO(reg a, reg b): (reg lo) -> {
     // mul lo, a, b
     return (1 << 25) | (b.id << 20) | (a.id << 15) | (lo.id << 7) | 0x33
 }
 
 #target arm64
-macro ROTL32(src:reg32, n:imm): (early_out dst:reg32) -> {
+macro ROTL32(reg32 src, imm n): (early_out reg32 dst) -> {
     // lsl dst, src, #n; orr dst, dst, src, lsr #(32 - n)
     @assert(n.val > 0 && n.val < 32, 'n must be 1..31')
     u32 sh = n.val as u32
@@ -636,7 +636,7 @@ macro ROTL32(src:reg32, n:imm): (early_out dst:reg32) -> {
 }
 
 #target amd64
-macro ROTL32(src:reg32, n:imm): (early_out dst:reg32) -> {
+macro ROTL32(reg32 src, imm n): (early_out reg32 dst) -> {
     // mov dst, src; rol dst, n
     @assert(n.val > 0 && n.val < 32, 'n must be 1..31')
     u8 r1 = (0x40 | ((src.id >> 3) << 2) | (dst.id >> 3)) as u8
@@ -647,7 +647,7 @@ macro ROTL32(src:reg32, n:imm): (early_out dst:reg32) -> {
 }
 
 #target riscv64
-macro ROTL32(src:reg, n:imm): (early_out dst:reg, _:riscv64.T6) -> {
+macro ROTL32(reg src, imm n): (early_out reg dst, riscv64.T6 _) -> {
     // slliw dst, src, n; srliw t6, src, 32 - n; or dst, dst, t6
     @assert(n.val > 0 && n.val < 32, 'n must be 1..31')
     u32 sh = n.val as u32
@@ -658,7 +658,7 @@ macro ROTL32(src:reg, n:imm): (early_out dst:reg, _:riscv64.T6) -> {
 }
 
 #target arm64
-macro BNZ(r:reg, target:label) -> {
+macro BNZ(reg r, label target) -> {
     // cbnz r, target
     i64 off = target.offset
     @assert((off & 3) == 0 && @fits_signed(off, 21), 'branch target out of range')
@@ -667,7 +667,7 @@ macro BNZ(r:reg, target:label) -> {
 }
 
 #target amd64
-macro BNZ(r:reg64, target:label) -> {
+macro BNZ(reg64 r, label target) -> {
     // test r, r; jnz rel32, which counts from the end of these 9 bytes
     u8 rex = (0x48 | ((r.id >> 3) << 2) | (r.id >> 3)) as u8
     u8 modrm = (0xc0 | ((r.id & 7) << 3) | (r.id & 7)) as u8
@@ -676,7 +676,7 @@ macro BNZ(r:reg64, target:label) -> {
 }
 
 #target riscv64
-macro BNZ(r:reg, target:label) -> {
+macro BNZ(reg r, label target) -> {
     // bne r, zero, target
     i64 off = target.offset
     @assert((off & 1) == 0 && @fits_signed(off, 13), 'branch target out of range')
@@ -798,20 +798,20 @@ import arch.riscv64
 
 #target linux_amd64
 macro SYSCALL3(
-    num:amd64.RAX, a0:amd64.RDI, a1:amd64.RSI, a2:amd64.RDX
-): (ret:amd64.RAX, _:amd64.RCX, _:amd64.R11) -> {
+    amd64.RAX num, amd64.RDI a0, amd64.RSI a1, amd64.RDX a2
+): (amd64.RAX ret, amd64.RCX _, amd64.R11 _) -> {
     // syscall
     return [0x0f, 0x05]
 }
 
 #target linux_arm64
-macro SYSCALL3(num:arm64.X8, a0:arm64.X0, a1:arm64.X1, a2:arm64.X2): (ret:arm64.X0) -> {
+macro SYSCALL3(arm64.X8 num, arm64.X0 a0, arm64.X1 a1, arm64.X2 a2): (arm64.X0 ret) -> {
     // svc #0
     return 0xd4000001 as u32
 }
 
 #target linux_riscv64
-macro SYSCALL3(num:riscv64.A7, a0:riscv64.A0, a1:riscv64.A1, a2:riscv64.A2): (ret:riscv64.A0) -> {
+macro SYSCALL3(riscv64.A7 num, riscv64.A0 a0, riscv64.A1 a1, riscv64.A2 a2): (riscv64.A0 ret) -> {
     // ecall
     return 0x00000073 as u32
 }
@@ -962,11 +962,11 @@ nax-test/main.x:1:11: encoding macro 'NOP2' requires #target with a single arch
 === test_macro_mixed_kinds
 --- main.x
 macro MIXED {
-    (x:reg) -> quote {
+    (reg x) -> quote {
         $x = ADD $x, 1
     }
 
-    (x:reg, y:reg) -> {
+    (reg x, reg y) -> {
         return [0x90]
     }
 }
@@ -991,7 +991,7 @@ nax-test/main.x:2:7: unknown instruction 'FOO'
 
 === test_macro_builtin_name
 --- main.x
-macro SUB(inout x:reg, n:imm) -> quote {
+macro SUB(inout reg x, imm n) -> quote {
     $x = SUB $x, $n
 }
 
@@ -1074,7 +1074,7 @@ fn main() {
 === test_encoding_macro_no_return[arch=arm64]
 --- main.x
 #target arm64
-macro HINT(n:imm) -> {
+macro HINT(imm n) -> {
     if n.val == 0 {
         return 0xd503201f as u32
     }
@@ -1095,7 +1095,7 @@ nax-test/main.x:2:10: encoding macro 'HINT' returns no machine code
 --- main.x
 // ldr rd, [base, #disp] or ldr rd, [base, index, lsl #3]
 #target arm64
-macro LDX(m:mem): (rd:reg64) -> {
+macro LDX(mem m): (reg64 rd) -> {
     if m.has_index {
         @assert(m.scale == 8, 'scale must be 8')
         return 0xf8607800 | (m.index.id << 16) | (m.base.id << 5) | rd.id
@@ -1121,13 +1121,13 @@ fn main() {
 === test_encoding_macro_assert
 --- main.x
 #target arm64
-macro ADDI(rn:reg, imm:imm): (rd:reg) -> {
+macro ADDI(reg rn, imm imm): (reg rd) -> {
     @assert(imm.val >= 0 && imm.val < 2048, 'imm12 out of range')
     return 0x91000000 | ((imm.val as u32) << 10) | (rn.id << 5) | rd.id
 }
 
 #target amd64
-macro ADDI(rn:reg64, imm:imm): (rd:reg64) -> {
+macro ADDI(reg64 rn, imm imm): (reg64 rd) -> {
     @assert(imm.val >= 0 && imm.val < 2048, 'imm12 out of range')
     u8 rex = (0x48 | ((rd.id >> 3) << 2) | (rn.id >> 3)) as u8
     u8 modrm = (0x84 | ((rd.id & 7) << 3)) as u8
@@ -1137,7 +1137,7 @@ macro ADDI(rn:reg64, imm:imm): (rd:reg64) -> {
 }
 
 #target riscv64
-macro ADDI(rn:reg, imm:imm): (rd:reg) -> {
+macro ADDI(reg rn, imm imm): (reg rd) -> {
     @assert(imm.val >= 0 && imm.val < 2048, 'imm12 out of range')
     return ((imm.val as u32) << 20) | (rn.id << 15) | (rd.id << 7) | 0x13
 }
@@ -1158,7 +1158,7 @@ nax-test/main.x:24:17: imm12 out of range
 import arch.riscv64
 
 #target arm64
-macro ROTL32(src:reg32, n:imm): (early_out dst:reg32) -> {
+macro ROTL32(reg32 src, imm n): (early_out reg32 dst) -> {
     u32 sh = n.val as u32
     u32 lsl = 0x53000000 | (((32 - sh) % 32) << 16) | ((31 - sh) << 10) | (src.id << 5) | dst.id
     u32 orr = 0x2a400000 | (src.id << 16) | ((32 - sh) << 10) | (dst.id << 5) | dst.id
@@ -1166,7 +1166,7 @@ macro ROTL32(src:reg32, n:imm): (early_out dst:reg32) -> {
 }
 
 #target amd64
-macro ROTL32(src:reg32, n:imm): (early_out dst:reg32) -> {
+macro ROTL32(reg32 src, imm n): (early_out reg32 dst) -> {
     u8 r1 = (0x40 | ((src.id >> 3) << 2) | (dst.id >> 3)) as u8
     u8 m1 = (0xc0 | ((src.id & 7) << 3) | (dst.id & 7)) as u8
     u8 r2 = (0x40 | (dst.id >> 3)) as u8
@@ -1175,7 +1175,7 @@ macro ROTL32(src:reg32, n:imm): (early_out dst:reg32) -> {
 }
 
 #target riscv64
-macro ROTL32(src:reg, n:imm): (early_out dst:reg, _:riscv64.T6) -> {
+macro ROTL32(reg src, imm n): (early_out reg dst, riscv64.T6 _) -> {
     u32 sh = n.val as u32
     u32 sll = (sh << 20) | (src.id << 15) | (1 << 12) | (dst.id << 7) | 0x1b
     u32 srl = ((32 - sh) << 20) | (src.id << 15) | (5 << 12) | (31 << 7) | 0x1b
@@ -1200,7 +1200,7 @@ nax-test/main.x:32:16: early_out output 'dst' of macro 'ROTL32' shares a registe
 --- main.x
 // the length of the instruction depends on the label offset, the second pass finds another length
 #target arm64
-macro JUMPY(target:label) -> {
+macro JUMPY(label target) -> {
     if target.offset == 0 {
         return 0xd503201f as u32
     }
@@ -1208,7 +1208,7 @@ macro JUMPY(target:label) -> {
 }
 
 #target amd64
-macro JUMPY(target:label) -> {
+macro JUMPY(label target) -> {
     if target.offset == 0 {
         return [0x90]
     }
@@ -1216,7 +1216,7 @@ macro JUMPY(target:label) -> {
 }
 
 #target riscv64
-macro JUMPY(target:label) -> {
+macro JUMPY(label target) -> {
     if target.offset == 0 {
         return 0x00000013 as u32
     }
