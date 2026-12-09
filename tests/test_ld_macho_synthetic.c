@@ -467,7 +467,7 @@ static void test_codesigned_linkedit_layout(void) {
                    output.dyld_info->lazy_bind_size);
     assert(output.function_starts->dataoff ==
            output.dyld_info->export_off + output.dyld_info->export_size);
-    assert(output.data_in_code->dataoff >=
+    assert(output.data_in_code->dataoff ==
            output.function_starts->dataoff +
                    output.function_starts->datasize);
     assert(output.symtab->symoff >=
