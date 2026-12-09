@@ -2678,7 +2678,14 @@ static int ld_make_function_starts(ld_context_t *ctx, ld_bytes_t *stream) {
         previous = addresses[i];
     }
     free(addresses);
-    if (ld_bytes_u8(stream, 0) != LD_OK) return ld_fail(ctx, LD_IO_ERROR, "out of memory encoding function starts");
+
+    // Include the terminator and alignment bytes in LC_FUNCTION_STARTS.
+    // Apple tools expect the next linkedit table to follow its declared size.
+    const uint8_t padding[8] = {0};
+    size_t padding_size = sizeof(padding) - stream->size % sizeof(padding);
+    if (ld_bytes_put(stream, padding, padding_size) != LD_OK) {
+        return ld_fail(ctx, LD_IO_ERROR, "out of memory encoding function starts");
+    }
     return LD_OK;
 }
 
@@ -3614,7 +3621,6 @@ static int ld_emit_image(ld_context_t *ctx) {
         goto cleanup;
     }
     cursor += linkedit.function_starts.size;
-    cursor = ld_align_up(cursor, 8);
     if (cursor > UINT32_MAX) {
         result = ld_fail(ctx, LD_OUTPUT_ERROR, "linkedit offset is too large");
         goto cleanup;
