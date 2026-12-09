@@ -10,7 +10,11 @@
 #include <stdio.h>
 #include <unistd.h>
 
-void cmd_test_entry(int argc, char **argv) {
+#ifdef __WINDOWS
+#include <process.h>
+#endif
+
+int cmd_test_entry(int argc, char **argv) {
     struct option long_options[] = {
             {"skip", required_argument, NULL, 1},
             {NULL, 0, NULL, 0}};
@@ -38,13 +42,23 @@ void cmd_test_entry(int argc, char **argv) {
 
     if (!build_file || !ends_with(build_file, ".n")) {
         assertf(false, "must specify the compile target with suffix n, example: nax test main.n");
-        return;
+        return EXIT_FAILURE;
     }
 
     build((char *) build_file, false);
 
-    slice_t *args = slice_new();
-    exec_imm(NULL, BUILD_OUTPUT, args);
+#ifdef __WINDOWS
+    // Wait for the test process so its result becomes the CLI exit status.
+    const char *args[] = {BUILD_OUTPUT, NULL};
+    intptr_t status = _spawnv(_P_WAIT, BUILD_OUTPUT, args);
+    if (status == -1) {
+        perror("nax test");
+        return EXIT_FAILURE;
+    }
+    return (int) status;
+#else
+    return exec_imm(NULL, BUILD_OUTPUT, slice_new());
+#endif
 }
 
 #endif //NAX_CMD_TEST_H

@@ -5,6 +5,8 @@
 #include "utils/helper.h"
 #include "utils/slice.h"
 
+#define TEST_EXIT_NAME "$test_exit"
+
 static bool test_skip_name(char *name) {
     if (!TEST_SKIP_LIST || TEST_SKIP_LIST->count == 0) {
         return false;
@@ -286,6 +288,13 @@ static slice_t *test_runner_body(slice_t *tests, int total, int skipped) {
     slice_push(count_body, test_print_multi_stmt("println", count_args));
 
     slice_push(body, test_if_stmt(all_ok_cond, all_body, count_body));
+
+    list_t *exit_args = ct_list_new(sizeof(ast_expr_t));
+    ct_list_push(exit_args, ast_int_expr(0, 0, EXIT_FAILURE));
+    slice_t *failure_body = slice_new();
+    slice_push(failure_body, test_expr_stmt(test_call_expr(test_ident_literal(TEST_EXIT_NAME), exit_args)));
+    ast_expr_t failed_nonzero = test_binary_expr(AST_OP_NE, test_ident_literal("failed"), *ast_int_expr(0, 0, 0));
+    slice_push(body, test_if_stmt(failed_nonzero, failure_body, slice_new()));
     return body;
 }
 
@@ -310,11 +319,39 @@ static ast_fndef_t *test_find_main(module_t *main_package) {
     return NULL;
 }
 
+static void test_append_function(module_t *main_package, char *name, ast_fndef_t *fndef) {
+    fndef->symbol_name = ident_with_prefix(main_package->ident, name);
+    fndef->fn_name = name;
+    fndef->fn_name_with_pkg = fndef->symbol_name;
+
+    symbol_t *s = symbol_table_set(fndef->symbol_name, SYMBOL_FN, fndef, false);
+    assertf(s, "fn '%s' redeclared", fndef->symbol_name);
+
+    ast_stmt_t *stmt = NEW(ast_stmt_t);
+    stmt->assert_type = AST_FNDEF;
+    stmt->value = fndef;
+
+    // injected into the first source part, the analyzer will then analyze it with that file's import scope
+    source_file_t *primary = main_package->sources->take[0];
+    slice_push(primary->stmt_list, stmt);
+}
+
 void test_inject_main(module_t *main_package) {
     int total = 0;
     int skipped = 0;
     slice_t *tests = test_collect_main_tests(main_package, &total, &skipped);
     slice_t *body = test_runner_body(tests, total, skipped);
+
+    // Bind the generated runner directly to libc exit without adding a user-visible import.
+    ast_fndef_t *exit_fndef = ast_fndef_new(main_package, 0, 0);
+    exit_fndef->return_type = type_kind_new(TYPE_VOID);
+    exit_fndef->is_tpl = true;
+    exit_fndef->is_x = true;
+    exit_fndef->linkid = "exit";
+    exit_fndef->params = ct_list_new(sizeof(ast_var_decl_t));
+    ast_var_decl_t status = {.ident = "status", .type = type_kind_new(TYPE_INT32)};
+    ct_list_push(exit_fndef->params, &status);
+    test_append_function(main_package, TEST_EXIT_NAME, exit_fndef);
 
     ast_fndef_t *main_fndef = test_find_main(main_package);
     if (main_fndef) {
@@ -323,26 +360,9 @@ void test_inject_main(module_t *main_package) {
     }
 
     ast_fndef_t *fndef = ast_fndef_new(main_package, 0, 0);
-    fndef->symbol_name = ident_with_prefix(main_package->ident, FN_MAIN_NAME);
-    fndef->fn_name = FN_MAIN_NAME;
-    fndef->fn_name_with_pkg = fndef->symbol_name;
     fndef->return_type = type_kind_new(TYPE_VOID);
-    fndef->return_type.line = 0;
-    fndef->return_type.column = 0;
     fndef->params = ct_list_new(sizeof(ast_var_decl_t));
     fndef->body = body;
     fndef->is_errable = true;
-
-    symbol_t *s = symbol_table_set(fndef->symbol_name, SYMBOL_FN, fndef, false);
-    assertf(s, "fn '%s' redeclared", fndef->symbol_name);
-
-    ast_stmt_t *stmt = NEW(ast_stmt_t);
-    stmt->line = 0;
-    stmt->column = 0;
-    stmt->assert_type = AST_FNDEF;
-    stmt->value = fndef;
-
-    // injected into the first source part, the analyzer will then analyze it with that file's import scope
-    source_file_t *primary = main_package->sources->take[0];
-    slice_push(primary->stmt_list, stmt);
+    test_append_function(main_package, FN_MAIN_NAME, fndef);
 }
