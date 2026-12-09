@@ -134,8 +134,7 @@ int main(int argc, char *argv[]) {
     if (str_equal(first, ARGS_TEST)) {
         argv[1] = argv[0];
         argv += 1;
-        cmd_test_entry(argc - 1, argv);
-        return 0;
+        return cmd_test_entry(argc - 1, argv);
     }
 
     if (str_equal(first, ARGS_SELF_UPDATE)) {

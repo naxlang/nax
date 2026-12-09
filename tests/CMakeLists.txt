@@ -273,6 +273,17 @@ if (WIN32)
     endforeach ()
 endif ()
 
+add_test(NAME test_cli_test_exit_status
+        COMMAND "${CMAKE_COMMAND}"
+                "-DNAX_BIN=$<TARGET_FILE:nax>"
+                "-DNAX_ROOT=${CMAKE_SOURCE_DIR}"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/test_cli_test_exit_status.cmake")
+set_property(TEST test_cli_test_exit_status PROPERTY TIMEOUT 30)
+if (WIN32)
+    set_property(TEST test_cli_test_exit_status PROPERTY ENVIRONMENT_MODIFICATION
+            "PATH=path_list_prepend:${WINDOWS_HOST_TOOLCHAIN_BIN}")
+endif ()
+
 foreach (TEST_SOURCE ${TEST_SOURCES})
     # 获取不带扩展名的文件名作为测试标识
     get_filename_component(TEST_NAME ${TEST_SOURCE} NAME_WE)
