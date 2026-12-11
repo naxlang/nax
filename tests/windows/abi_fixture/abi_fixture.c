@@ -17,7 +17,9 @@ typedef int64_t (*nax_mixed_callback_t)(int64_t, double, int64_t, double,
 
 int64_t c_mixed_slots(int64_t a, double b, int64_t c, double d, int64_t e,
                       double f, int64_t g, double h) {
-    return a + (int64_t) b + c + (int64_t) d + e + (int64_t) f + g +
+    return a * INT64_C(10000000) + (int64_t) b * INT64_C(1000000) +
+           c * INT64_C(100000) + (int64_t) d * INT64_C(10000) +
+           e * INT64_C(1000) + (int64_t) f * INT64_C(100) + g * INT64_C(10) +
            (int64_t) h;
 }
 
