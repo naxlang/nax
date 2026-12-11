@@ -601,6 +601,19 @@ typedef struct {
 
 #define W_CSINC(sz, rd, rn, rm, cond) (0x1a800400U | ((sz) << 31) | ((rm) << 16) | ((cond) << 12) | ((rn) << 5) | (rd))
 
+// A branch immediate is a signed instruction count, measured in 4-byte steps from the branch
+// itself: imm19 spans -2^18 to 2^18-1 instructions (-1 MiB to 1 MiB-4 bytes) and imm26 spans
+// -2^25 to 2^25-1 instructions (-128 MiB to 128 MiB-4 bytes). The masks below keep an out-of-range
+// displacement inside the field instead of rejecting it, so a function larger than the reachable
+// range used to branch into an unrelated instruction. The encoders test this predicate before
+// masking and report the overflow instead.
+#define ARM64_BRANCH_DISP_MIN(bits) (-(1LL << ((bits) - 1)))
+#define ARM64_BRANCH_DISP_MAX(bits) ((1LL << ((bits) - 1)) - 1)
+
+static inline bool arm64_branch_disp_fits(int64_t disp, int bits) {
+    return disp >= ARM64_BRANCH_DISP_MIN(bits) && disp <= ARM64_BRANCH_DISP_MAX(bits);
+}
+
 #define W_B(offset) (0x14000000U | ((offset) & ((1U << 26) - 1)))
 #define W_BR(rn) (0xd61f0000U | ((rn) << 5))
 //#define W_BCC(cond)                                (0x54000000U | (cond))
