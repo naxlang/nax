@@ -670,31 +670,35 @@ fn main() {
 
 === test_out_of_registers[arch=amd64]
 --- main.x
+import arch.amd64
 import libc
 
-asm f(anyptr mem, i64 idx) {
-    i64 R2 = MOV idx
-    anyptr S3 = ADD mem, 28464
-    i16 R3 = LD [S3]
-    anyptr S1 = ADD mem, 7605
-    i16 R4 = LD [S1 + R2 * 1 - 549]
-    i64 R1 = LD [S1 + 2047]
-    i8 v3 = LD [S1 + 87]
-    u64 R0 = LD [S1 + R2 * 4 - 224]
-    u16 S0 = LD [S1 + 238]
-    u8 R5 = LD [S3 + R2 * 4 - 73084]
-    R0 = SHL R0, R0
-    v3 = MUL v3, v3
-    S3 = ADD mem, 49390
+// Keep every allocatable integer register live while an 8-bit multiply needs AL.
+#target linux_amd64, darwin_amd64
+asm f(anyptr mem) {
+    i64 amd64.RAX = LD [mem]
+    i64 amd64.RCX = LD [mem + 8]
+    i64 amd64.RDX = LD [mem + 16]
+    i64 amd64.RSI = LD [mem + 24]
+    i64 amd64.RDI = LD [mem + 32]
+    i64 amd64.R8 = LD [mem + 40]
+    i64 amd64.R9 = LD [mem + 48]
+    i64 amd64.R10 = LD [mem + 56]
+    i64 amd64.R11 = LD [mem + 64]
+    i64 amd64.R12 = LD [mem + 72]
+    i64 amd64.R13 = LD [mem + 80]
+    i64 amd64.R15 = LD [mem + 88]
+    i8 v = LD [mem + 96]
+    v = MUL v, v
     RET
 }
 
 fn main() {
-    anyptr p = libc.malloc(8)
-    f(p, 1)
+    anyptr p = libc.malloc(128)
+    f(p)
 }
 --- output.txt
-nax-test/main.x:3:3: f is out of registers, too many are pinned
+nax-test/main.x:5:7: f is out of registers, too many are pinned
 
 === test_register_declared_late
 --- main.x
