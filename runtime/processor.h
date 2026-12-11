@@ -9,6 +9,7 @@
 #include "runtime.h"
 #include "runtime/memory.h"
 #include "runtime/rtype.h"
+#include "sysmon.h"
 
 #define ASYNC_HANDLE_FREELIST_MAX 1000
 #define ASYNC_HANDLE_FREELIST_MIN 100
@@ -73,8 +74,8 @@ extern uv_key_t tls_coroutine_key;
 // gc 全局 safepoint 标识，通常配合 stw 使用
 
 typedef struct {
-    uint64_t value; // 8 bytes
-    uint8_t pad[120]; // 56 bytes padding
+    _Atomic uint64_t value;
+    uint8_t pad[120];
 } aligned_page_t;
 
 extern __attribute__((aligned(128))) aligned_page_t global_safepoint;
@@ -141,12 +142,20 @@ static inline void _co_yield(n_processor_t *p, coroutine_t *co) {
     p->co_started_at = uv_hrtime();
 }
 
+static inline void processor_enqueue_runnable(n_processor_t *p, coroutine_t *co, bool at_front) {
+    bool was_empty = at_front ? rt_linked_fixalloc_push_heap(&p->runnable_list, co)
+                              : rt_linked_fixalloc_push(&p->runnable_list, co);
+    if (was_empty) {
+        sysmon_notify_runnable();
+    }
+}
+
 static inline void co_ready(coroutine_t *co) {
     if (co->p->status == P_STATUS_EXIT) {
         return;
     }
     co_set_status(co->p, co, CO_STATUS_RUNNABLE);
-    rt_linked_fixalloc_push(&co->p->runnable_list, co);
+    processor_enqueue_runnable(co->p, co, false);
 }
 
 //#define co_ready(co)                                          \
@@ -165,7 +174,7 @@ static inline void co_yield_runnable(n_processor_t *p, coroutine_t *co) {
 
     // syscall -> runnable
     co_set_status(p, co, CO_STATUS_RUNNABLE);
-    rt_linked_fixalloc_push(&p->runnable_list, co);
+    processor_enqueue_runnable(p, co, false);
 
     DEBUGF("[runtime.co_yield_runnable] p_index=%d, co=%p, co_status=%d, will yield", p->index, co,
            co->status);

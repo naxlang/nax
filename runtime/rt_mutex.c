@@ -315,11 +315,7 @@ void rt_mutex_waiter_release(rt_mutex_t *m, bool handoff) {
 
     // 先更新状态避免更新异常
     co_set_status(p, wait_co, CO_STATUS_RUNNABLE);
-    if (handoff) {
-        rt_linked_fixalloc_push_heap(&p->runnable_list, wait_co);
-    } else {
-        rt_linked_fixalloc_push(&p->runnable_list, wait_co);
-    }
+    processor_enqueue_runnable(p, wait_co, handoff);
     // 如果 wait_co->p 和当前 co 在同一个 processor 中调度，则直接让出自己的控制权
     coroutine_t *co = coroutine_get();
     if (handoff && co->p == p) {

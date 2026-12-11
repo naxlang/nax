@@ -903,7 +903,7 @@ static void inject_gc_work_coroutine() {
         coroutine_t *gc_co = rt_coroutine_new((void *) gc_work, FLAG(CO_FLAG_RTFN) | FLAG(CO_FLAG_DIRECT), 0, NULL);
 
         rt_linked_fixalloc_push(&p->co_list, gc_co);
-        rt_linked_fixalloc_push(&p->runnable_list, gc_co);
+        processor_enqueue_runnable(p, gc_co, false);
     }
 
     RDEBUGF("[runtime_gc.inject_gc_work_coroutine] inject gc work coroutine completed");

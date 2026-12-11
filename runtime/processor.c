@@ -77,7 +77,7 @@ NO_OPTIMIZE void co_preempt_yield() {
 
     // 不需要等待，直接设置为 runnable 状态
     co->status = CO_STATUS_RUNNABLE;
-    rt_linked_fixalloc_push(&p->runnable_list, co);
+    processor_enqueue_runnable(p, co, false);
 
     DEBUGF("[runtime.co_preempt_yield] co=%p push and update status success", co);
 
@@ -285,7 +285,7 @@ NO_OPTIMIZE static void coroutine_wrapper() {
         coroutine_t *await_co = co->await_co;
 
         co_set_status(p, await_co, CO_STATUS_RUNNABLE);
-        rt_linked_fixalloc_push(&await_co->p->runnable_list, await_co);
+        processor_enqueue_runnable(await_co->p, await_co, false);
     } else if (co->await_cond) {
         // a thread that runs no coroutine (main in .x) waits in rt_coroutine_await
         pthread_cond_signal(co->await_cond);
@@ -333,6 +333,7 @@ void processor_all_need_stop() {
     //        p->need_stw = stw_time;
     //    }
     global_safepoint.value = uv_hrtime();
+    sysmon_notify_stw();
 }
 
 void processor_all_start() {
@@ -549,7 +550,7 @@ void rt_coroutine_dispatch(coroutine_t *co) {
     processor_wake(select_p);
 
     rt_linked_fixalloc_push(&select_p->co_list, co);
-    rt_linked_fixalloc_push(&select_p->runnable_list, co);
+    processor_enqueue_runnable(select_p, co, false);
 
     DEBUGF("[runtime.rt_coroutine_dispatch] co=%p to p_index=%d, end", co, select_p->index);
 }
