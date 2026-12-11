@@ -18,6 +18,8 @@ if (CMAKE_SYSTEM_NAME STREQUAL "darwin" OR CMAKE_SYSTEM_NAME STREQUAL "linux")
     target_include_directories(test_gc_write_barrier PRIVATE ${CMAKE_SOURCE_DIR})
     set(GC_BARRIER_LIB_DIR "${CMAKE_SOURCE_DIR}/lib/${CMAKE_SYSTEM_NAME}_${CMAKE_SYSTEM_PROCESSOR}")
     if (CMAKE_SYSTEM_NAME STREQUAL "linux")
+        # This test links against the bundled musl libc, which lacks glibc's fortified stdio symbols.
+        target_compile_options(test_gc_write_barrier PRIVATE -U_FORTIFY_SOURCE)
         target_link_options(test_gc_write_barrier PRIVATE -static -nostdlib -no-pie)
         target_link_libraries(test_gc_write_barrier PRIVATE "${GC_BARRIER_LIB_DIR}/crt1.o")
     endif ()
