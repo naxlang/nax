@@ -10,6 +10,19 @@ static bool is_sp(reg_t *reg) {
     return str_equal(reg->name, "sp") && reg->index == sp->index;
 }
 
+/**
+ * A displacement the immediate field cannot hold is rejected here, because W_B/W_BL/W_BCC/W_CBZ/
+ * W_CBNZ mask it into the field: an oversized function would branch to an unrelated instruction
+ * instead of reporting that its target is out of reach.
+ */
+static void asm_branch_disp_assert(int64_t disp, int bits, char *mnemonic) {
+    assertf(arm64_branch_disp_fits(disp, bits),
+            "%s target is %lld bytes away, past the %lld to %lld byte reach of its imm%d field; "
+            "split the function so the branch target stays in range",
+            mnemonic, (long long) (disp * 4), (long long) (ARM64_BRANCH_DISP_MIN(bits) * 4),
+            (long long) (ARM64_BRANCH_DISP_MAX(bits) * 4), bits);
+}
+
 static uint32_t asm_noop(arm64_asm_inst_t *inst) {
     return 0;
 }
@@ -456,6 +469,7 @@ static uint32_t asm_b(arm64_asm_inst_t *inst) {
 
     offset = offset / 4;
 
+    asm_branch_disp_assert(offset, 26, "b");
     return W_B(offset);
 }
 
@@ -475,6 +489,7 @@ static uint32_t asm_bl(arm64_asm_inst_t *inst) {
 
     offset = offset / 4;
 
+    asm_branch_disp_assert(offset, 26, "bl");
     return W_BL(offset);
 }
 
@@ -501,6 +516,7 @@ static uint32_t asm_bcc(arm64_asm_inst_t *inst) {
     }
 
     offset = offset / 4; // 将偏移量调整为指令地址的单位
+    asm_branch_disp_assert(offset, 19, "b.cond");
     return W_BCC(cond, offset);
 }
 
@@ -520,6 +536,7 @@ static uint32_t asm_cbz(arm64_asm_inst_t *inst) {
     }
 
     offset = offset / 4; // 将偏移量调整为指令地址的单位
+    asm_branch_disp_assert(offset, 19, "cbz");
     return W_CBZ(sf, opr1->reg.index, offset);
 }
 
@@ -539,6 +556,7 @@ static uint32_t asm_cbnz(arm64_asm_inst_t *inst) {
     }
 
     offset = offset / 4; // 将偏移量调整为指令地址的单位
+    asm_branch_disp_assert(offset, 19, "cbnz");
     return W_CBNZ(sf, opr1->reg.index, offset);
 }
 

@@ -215,8 +215,44 @@ static void test_fmov_to_imm8() {
     assert(imm8 == 0xFF);
 }
 
+static void test_branch_disp_range() {
+    lir_op_t *op = NEW(lir_op_t);
+    arm64_asm_inst_t *inst;
+
+    // imm19 holds -2^18 to 2^18-1 instructions (1 MiB reach) and imm26 holds -2^25 to 2^25-1
+    // (128 MiB reach). A displacement outside the field is rejected by the encoder instead of
+    // being masked into another target.
+    assert(arm64_branch_disp_fits(0, 19));
+    assert(arm64_branch_disp_fits(ARM64_BRANCH_DISP_MAX(19), 19));
+    assert(arm64_branch_disp_fits(ARM64_BRANCH_DISP_MIN(19), 19));
+    assert(!arm64_branch_disp_fits(ARM64_BRANCH_DISP_MAX(19) + 1, 19));
+    assert(!arm64_branch_disp_fits(ARM64_BRANCH_DISP_MIN(19) - 1, 19));
+
+    assert(arm64_branch_disp_fits(0, 26));
+    assert(arm64_branch_disp_fits(ARM64_BRANCH_DISP_MAX(26), 26));
+    assert(arm64_branch_disp_fits(ARM64_BRANCH_DISP_MIN(26), 26));
+    assert(!arm64_branch_disp_fits(ARM64_BRANCH_DISP_MAX(26) + 1, 26));
+    assert(!arm64_branch_disp_fits(ARM64_BRANCH_DISP_MIN(26) - 1, 26));
+
+    // beq at the farthest imm19 target: 0x547FFFE0 -> E0 FF 7F 54
+    inst = ARM64_INST(R_BEQ, ARM64_IMM(4 * ARM64_BRANCH_DISP_MAX(19)));
+    TEST_EQ(inst, 0xE0, 0xFF, 0x7F, 0x54);
+
+    // cbz x0 at the farthest imm19 target: 0xB47FFFE0 -> E0 FF 7F B4
+    inst = ARM64_INST(R_CBZ, ARM64_REG(x0), ARM64_IMM(4 * ARM64_BRANCH_DISP_MAX(19)));
+    TEST_EQ(inst, 0xE0, 0xFF, 0x7F, 0xB4);
+
+    // b and bl at the farthest imm26 target: 0x15FFFFFF / 0x95FFFFFF
+    inst = ARM64_INST(R_B, ARM64_IMM(4 * ARM64_BRANCH_DISP_MAX(26)));
+    TEST_EQ(inst, 0xFF, 0xFF, 0xFF, 0x15);
+
+    inst = ARM64_INST(R_BL, ARM64_IMM(4 * ARM64_BRANCH_DISP_MAX(26)));
+    TEST_EQ(inst, 0xFF, 0xFF, 0xFF, 0x95);
+}
+
 int main(void) {
     setup();
     test_basic();
     test_fmov_to_imm8();
+    test_branch_disp_range();
 }
