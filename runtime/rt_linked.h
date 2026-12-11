@@ -45,7 +45,8 @@ static inline bool rt_linked_fixalloc_empty(rt_linked_fixalloc_t *l) {
     return result;
 }
 
-static inline void rt_linked_fixalloc_push(rt_linked_fixalloc_t *l, void *value) {
+// Both insertion functions return whether the queue was previously empty.
+static inline bool rt_linked_fixalloc_push(rt_linked_fixalloc_t *l, void *value) {
     assert(l);
 
     pthread_mutex_lock(&l->locker);
@@ -58,13 +59,14 @@ static inline void rt_linked_fixalloc_push(rt_linked_fixalloc_t *l, void *value)
     l->rear->value = value;
 
     l->rear = empty;
-    l->count++;
+    bool was_empty = l->count++ == 0;
 
     pthread_mutex_unlock(&l->locker);
+    return was_empty;
 }
 
 // 尾部永远指向一个空白节点
-static inline void rt_linked_fixalloc_push_heap(rt_linked_fixalloc_t *l, void *value) {
+static inline bool rt_linked_fixalloc_push_heap(rt_linked_fixalloc_t *l, void *value) {
     assert(l);
 
     pthread_mutex_lock(&l->locker);
@@ -77,9 +79,10 @@ static inline void rt_linked_fixalloc_push_heap(rt_linked_fixalloc_t *l, void *v
     new_node->succ = l->head;
     l->head->prev = new_node;
     l->head = new_node;
-    l->count++;
+    bool was_empty = l->count++ == 0;
 
     pthread_mutex_unlock(&l->locker);
+    return was_empty;
 }
 
 static inline void *rt_linked_fixalloc_pop_no_lock(rt_linked_fixalloc_t *l) {

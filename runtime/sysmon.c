@@ -4,10 +4,45 @@
 
 #include "sysmon.h"
 
-#define CO_TIMEOUT (10 * 1000 * 1000) // ns
-#define SYSMON_INTERVAL 5 // ms
-#define GC_EVAL_INTERVAL 100 // ms
-#define GC_EVAL_TICKS (GC_EVAL_INTERVAL / SYSMON_INTERVAL)
+#include "processor.h"
+
+#define CO_TIMEOUT (10 * 1000 * 1000ULL) // ns
+#define SYSMON_INTERVAL (5 * 1000 * 1000ULL) // ns
+#define GC_EVAL_INTERVAL (100 * 1000 * 1000ULL) // ns
+
+static uv_once_t sysmon_once = UV_ONCE_INIT;
+static uv_mutex_t sysmon_lock;
+static uv_cond_t sysmon_cond;
+static bool sysmon_notified;
+static _Atomic bool sysmon_idle;
+
+static void sysmon_init(void) {
+    if (uv_mutex_init(&sysmon_lock) != 0 || uv_cond_init(&sysmon_cond) != 0) {
+        fputs("sysmon: failed to initialize wait state\n", stderr);
+        abort();
+    }
+}
+
+static void sysmon_notify(void) {
+    uv_mutex_lock(&sysmon_lock);
+    // Keep the notification pending even if sysmon has yet to start waiting.
+    if (!sysmon_notified) {
+        sysmon_notified = true;
+        uv_cond_signal(&sysmon_cond);
+    }
+    uv_mutex_unlock(&sysmon_lock);
+}
+
+void sysmon_notify_runnable(void) {
+    if (atomic_load(&sysmon_idle)) {
+        sysmon_notify();
+    }
+}
+
+void sysmon_notify_stw(void) {
+    uv_once(&sysmon_once, sysmon_init);
+    sysmon_notify();
+}
 
 // 等待 1000ms 的时间，如果无法抢占则 deadlock
 #define PREEMPT_TIMEOUT 1000
@@ -230,7 +265,8 @@ static void solo_processor_sysmon() {
     //        DEBUGF("[wait_sysmon.solo] solo_processor_locker unlock");
 }
 
-static void processor_sysmon() {
+static bool processor_sysmon(void) {
+    bool active = false;
     // - 监控长时间被占用的 share processor 进行抢占式调度
     PROCESSOR_FOR(processor_list) {
         if (!p->thread_waked) {
@@ -244,6 +280,7 @@ static void processor_sysmon() {
             DEBUGF("[processor_sysmon] p_index=%d p_status=%d runnable_list.count == 0 cannot preempt, will skip", p->index, p->status);
             continue;
         }
+        active = true;
 
         // running 既 coroutine running
         if (p->status != P_STATUS_RUNNING) {
@@ -289,47 +326,71 @@ static void processor_sysmon() {
                (uint64_t) p->thread_id, p->coroutine, time / 1000 / 1000, co_start_at / 1000 / 1000,
                co->safepoint);
     }
+    return active;
 }
 
-static void on_timer_stop_cb(uv_timer_t *timer) {
-    uv_timer_stop(timer);
-
-    uv_stop(&global_loop);
+static bool sysmon_work_pending(void) {
+    if (global_safepoint.value != 0) {
+        return true;
+    }
+    PROCESSOR_FOR(processor_list) {
+        if (!rt_linked_fixalloc_empty(&p->runnable_list)) {
+            return true;
+        }
+    }
+    return false;
 }
 
-static void wait_sysmon() {
-    int gc_eval_count = GC_EVAL_TICKS;
+static void sysmon_wait_until(uint64_t deadline) {
+    uv_mutex_lock(&sysmon_lock);
+    while (!sysmon_notified) {
+        uint64_t now = uv_hrtime();
+        if (now >= deadline) {
+            break;
+        }
+        uv_cond_timedwait(&sysmon_cond, &sysmon_lock, deadline - now);
+    }
+    sysmon_notified = false;
+    uv_mutex_unlock(&sysmon_lock);
+}
 
-    //    uv_timer_t timer;
-    //    uv_timer_init(&global_loop, &timer);
-
-    // 每 5ms 检查一次超时 coroutine。
+static void wait_sysmon(void *arg) {
+    uint64_t next_gc = uv_hrtime() + GC_EVAL_INTERVAL;
     while (true) {
-        DEBUGF("[wait_sysmon] will processor sysmon ");
-
-        processor_sysmon();
-
-        DEBUGF("[wait_sysmon] sysmon end, will eval gc %ld", gc_eval_count);
-        // - GC 判断 (每 100ms 进行一次)
-        gc_eval_count--;
-        if (gc_eval_count == 0) {
+        uint64_t now = uv_hrtime();
+        if (now >= next_gc) {
+            next_gc = now + GC_EVAL_INTERVAL;
             runtime_eval_gc();
-            gc_eval_count = GC_EVAL_TICKS;
         }
 
-        usleep(SYSMON_INTERVAL * 1000);
-
-        // libuv loop with io 10ms
-        //        uv_timer_start(&timer, on_timer_stop_cb, 10, 0); // 只触发一次
-        //        uv_run(&global_loop, UV_RUN_DEFAULT);
+        bool active = processor_sysmon();
+        atomic_store(&sysmon_idle, !active);
+        // Publish the idle state before checking queues under their locks. An
+        // enqueue concurrent with parking either appears here or signals us.
+        if (!active && sysmon_work_pending()) {
+            atomic_store(&sysmon_idle, false);
+            processor_sysmon();
+            active = true;
+        }
+        uint64_t deadline = next_gc;
+        if (active) {
+            uint64_t next_scan = uv_hrtime() + SYSMON_INTERVAL;
+            if (next_scan < deadline) {
+                deadline = next_scan;
+            }
+        }
+        sysmon_wait_until(deadline);
     }
 }
 
-void wait_sysmond() {
-    uv_thread_t thread_id; // 当前 processor 绑定的 pthread 线程
+void wait_sysmond(void) {
+    uv_once(&sysmon_once, sysmon_init);
+    uv_thread_t thread_id;
 
-    if (uv_thread_create(&thread_id, wait_sysmon, NULL) != 0) {
-        assert(false && "pthread_create failed %s");
+    int result = uv_thread_create(&thread_id, wait_sysmon, NULL);
+    if (result != 0) {
+        fprintf(stderr, "sysmon: failed to start thread: %s\n", uv_strerror(result));
+        abort();
     }
-    DEBUGF("[wait_sysmond] sysmon thread %ld create success", thread_id)
+    DEBUGF("[wait_sysmond] sysmon thread created");
 }
