@@ -2858,6 +2858,29 @@ static type_fn_t *infer_impl_call_rewrite(module_t *m, ast_call_t *call, type_t 
         select_left_type = infer_right_expr(m, &select->left, type_kind_new(TYPE_UNKNOWN));
     }
 
+    if (!left_is_type && select_left_type.kind == TYPE_FN && str_equal(select->key, "deinit")) {
+        INFER_ASSERTF(m->is_x && select_left_type.fn->is_x, "closure deinit is only supported in .x");
+        INFER_ASSERTF(call->args->length == 0, "closure deinit takes no arguments");
+
+        call->left = *ast_ident_expr(call->left.line, call->left.column, "fn_deinit");
+
+        ast_as_expr_t *as_expr = NEW(ast_as_expr_t);
+        as_expr->src = select->left;
+        as_expr->target_type = type_kind_new(TYPE_ANYPTR);
+        ast_expr_t receiver = {
+            .line = select->left.line,
+            .column = select->left.column,
+            .assert_type = AST_EXPR_AS,
+            .value = as_expr,
+        };
+        call->args = ct_list_new(sizeof(ast_expr_t));
+        ct_list_push(call->args, &receiver);
+
+        type_t fn_type = infer_right_expr(m, &call->left, target_type);
+        INFER_ASSERTF(fn_type.kind == TYPE_FN, "closure deinit builtin is not a function");
+        return fn_type.fn;
+    }
+
     type_t extract_type = select_left_type;
     if (select_left_type.kind == TYPE_REF || select_left_type.kind == TYPE_PTR) {
         extract_type = select_left_type.ptr->value_type;
@@ -5292,11 +5315,6 @@ static void infer_fndef(module_t *m, ast_fndef_t *fn) {
     m->current_fn = fn;
     m->current_line = fn->line;
     m->current_column = fn->column;
-
-    // v1 x mode subset: a capturing closure segfaults on the gc env promotion.
-    if (fn->is_x) {
-        INFER_ASSERTF(fn->capture_exprs->length == 0, "closure capture is not supported in .x");
-    }
 
     // rewrite_formals ident
     for (int i = 0; i < fn->params->length; ++i) {

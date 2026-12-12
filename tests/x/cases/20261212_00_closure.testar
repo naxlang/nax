@@ -1,0 +1,127 @@
+=== test_x_closure_return_and_call
+--- main.x
+fn make_adder(int base):fn(int):int {
+    return fn(int value):int {
+        return base + value
+    }
+}
+
+fn apply(fn(int):int callback, int value):int {
+    return callback(value)
+}
+
+fn main() {
+    var add = make_adder(10)
+    println(add(2), apply(add, 3))
+    add.deinit()
+}
+--- output.txt
+12 13
+
+=== test_x_closure_mutable_capture_and_defer
+--- main.x
+fn make_counter(int start):fn():int {
+    var value = start
+    return fn():int {
+        value += 1
+        return value
+    }
+}
+
+fn main() {
+    var counter = make_counter(100)
+    defer counter.deinit()
+    println(counter(), counter())
+}
+--- output.txt
+101 102
+
+=== test_x_closure_nested_capture_lifetime
+--- main.x
+fn make_nested(int start):fn():fn():int {
+    return fn():fn():int {
+        return fn():int {
+            start += 1
+            return start
+        }
+    }
+}
+
+fn main() {
+    var nested = make_nested(200)
+    var next = nested()
+    println(next(), next())
+    next.deinit()
+    nested.deinit()
+}
+--- output.txt
+201 202
+
+=== test_x_closure_pointer_capture
+--- main.x
+fn make_reader(ptr<int> target):fn():int {
+    return fn():int {
+        return *target
+    }
+}
+
+fn main() {
+    var value = 42
+    var target = &value
+    var reader = make_reader(target)
+    *target = 43
+    println(reader())
+    reader.deinit()
+}
+--- output.txt
+43
+
+=== test_x_closure_struct_capture
+--- main.x
+type point_t = struct{
+    int x
+    int y
+}
+
+fn make_sum(point_t point):fn():int {
+    var sum = fn():int {
+        return point.x + point.y
+    }
+    point.x = 100
+    return sum
+}
+
+fn main() {
+    var sum = make_sum(point_t{x: 3, y: 4})
+    println(sum())
+    sum.deinit()
+}
+--- output.txt
+7
+
+=== test_x_closure_named_function_value
+--- main.x
+fn double(int value):int {
+    return value * 2
+}
+
+fn main() {
+    var callback = double
+    println(callback(4))
+    callback.deinit()
+}
+--- output.txt
+8
+
+=== test_x_closure_linkid_function_value
+--- main.x
+#linkid abs
+fn c_abs(i32 value):i32
+
+fn main() {
+    var callback = c_abs
+    println(callback(-3))
+    callback.deinit()
+}
+--- output.txt
+3

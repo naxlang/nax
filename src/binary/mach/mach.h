@@ -283,11 +283,11 @@ mach_put_relocate(mach_context_t *ctx, mach_section_t *apply_section, int32_t of
             case ARM64_RELOC_BRANCH26:
             case ARM64_RELOC_PAGE21:
             case ARM64_RELOC_GOT_LOAD_PAGE21:
-            case ARM64_RELOC_GOT_LOAD_PAGEOFF12:
             case ARM64_RELOC_POINTER_TO_GOT:
             case ARM64_RELOC_TLVP_LOAD_PAGE21:
                 rel->r_pcrel = 1;
                 break;
+            case ARM64_RELOC_GOT_LOAD_PAGEOFF12:
             case ARM64_RELOC_TLVP_LOAD_PAGEOFF12:
             case ARM64_RELOC_ADDEND:
                 // ADDEND 类型通常不需要特殊处理

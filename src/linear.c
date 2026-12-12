@@ -1065,6 +1065,7 @@ static lir_operand_t *linear_var_decl(module_t *m, ast_var_decl_t *var_decl) {
  * @return
  */
 static lir_operand_t *linear_naked_param(module_t *m, ast_ident *ident);
+static lir_operand_t *linear_x_fn_value(module_t *m, ast_fndef_t *fndef, lir_operand_t *target);
 
 static lir_operand_t *linear_ident(module_t *m, ast_expr_t expr, lir_operand_t *target) {
     ast_ident *ident = expr.value;
@@ -1086,11 +1087,13 @@ static lir_operand_t *linear_ident(module_t *m, ast_expr_t expr, lir_operand_t *
     if (s->type == SYMBOL_FN) {
         // 现在 symbol fn 是作为一个 type_fn 值进行传递，所以需要取出其 label 进行处理。
         // 即使是 global fn 也不例外, linear call symbol 已经进行了特殊处理，进不到这里来
-        // a fn used as a value needs fn_new, which gc allocates the closure, so x mode rejects it
-        LINEAR_ASSERTF(!m->is_x, "fn as value is not supported in .x");
+        ast_fndef_t *fndef = s->ast_value;
+
+        if (m->is_x) {
+            return linear_x_fn_value(m, fndef, target);
+        }
 
         // linkident 特殊处理
-        ast_fndef_t *fndef = s->ast_value;
         char *symbol_ident = fndef->symbol_name;
         if (fndef->linkid) {
             symbol_ident = fndef->linkid;
@@ -2864,7 +2867,7 @@ static lir_operand_t *linear_env_access(module_t *m, ast_expr_t expr, lir_operan
         src_ptr = indirect_addr_operand(m, expr.type, src_ptr, 0);
     }
 
-    if (expr.type.storage_kind != STORAGE_KIND_PTR && expr.type.in_heap && !target) {
+    if (!m->is_x && expr.type.storage_kind != STORAGE_KIND_PTR && expr.type.in_heap && !target) {
         return src_ptr;
     }
 
@@ -4073,7 +4076,7 @@ static lir_operand_t *linear_literal(module_t *m, ast_expr_t expr, lir_operand_t
     }
 
     // 面对像 1.tostr() 这样的表达式的时候，需要创建一个堆分配的 target, expr.type 是 int/bool 等等类型
-    if (expr.type.in_heap && !target) {
+    if (!m->is_x && expr.type.in_heap && !target) {
         uint64_t rtype_hash = type_hash(expr.type);
         lir_operand_t *temp_operand = temp_var_operand(m, type_refof(expr.type));
         push_rt_call(m, RT_CALL_GC_MALLOC, temp_operand, 1, int_operand(rtype_hash));
@@ -4183,6 +4186,64 @@ static lir_operand_t *linear_capture_expr(module_t *m, ast_expr_t *expr) {
     return NULL;
 }
 
+static lir_operand_t *linear_x_fn_value(module_t *m, ast_fndef_t *fndef, lir_operand_t *target) {
+    type_t ptr_type = type_kind_new(TYPE_ANYPTR);
+    int64_t count = fndef->capture_exprs->length;
+    int64_t values_offset = sizeof(n_fn_t) + sizeof(envs_t);
+    int64_t copy_offset = values_offset + count * POINTER_SIZE;
+
+    int64_t size = copy_offset;
+    for (int i = 0; i < count; ++i) {
+        ast_expr_t *item = ct_list_value(fndef->capture_exprs, i);
+        if (item->type.storage_kind != STORAGE_KIND_PTR) {
+            size += align_up(item->type.storage_size, POINTER_SIZE);
+        }
+    }
+
+    lir_operand_t *block = temp_var_operand(m, ptr_type);
+    push_rt_call(m, RT_CALL_MALLOC, block, 1, int_operand(size));
+
+    lir_operand_t *envs = lea_operand_pointer(m, indirect_addr_operand(m, ptr_type, block, sizeof(n_fn_t)));
+    OP_PUSH(lir_op_move(indirect_addr_operand(m, ptr_type, block, offsetof(n_fn_t, envs)), envs));
+    lir_operand_t *fn_addr_operand = temp_var_operand(m, ptr_type);
+    char *symbol_ident = fndef->linkid ? fndef->linkid : fndef->symbol_name;
+    OP_PUSH(lir_op_lea(fn_addr_operand, symbol_label_operand(m, symbol_ident)));
+    OP_PUSH(lir_op_move(indirect_addr_operand(m, ptr_type, block, offsetof(n_fn_t, fn_addr)), fn_addr_operand));
+
+    lir_operand_t *values = lea_operand_pointer(m, indirect_addr_operand(m, ptr_type, block, values_offset));
+    OP_PUSH(lir_op_move(indirect_addr_operand(m, ptr_type, envs, offsetof(envs_t, values)), values));
+    OP_PUSH(lir_op_move(indirect_addr_operand(m, type_kind_new(TYPE_UINT64), envs, offsetof(envs_t, length)),
+                        int_operand(count)));
+
+    for (int i = 0; i < count; ++i) {
+        ast_expr_t *item = ct_list_value(fndef->capture_exprs, i);
+        lir_operand_t *value = linear_capture_expr(m, item);
+
+        if (item->assert_type == AST_EXPR_ENV_ACCESS && item->type.storage_kind == STORAGE_KIND_DIR) {
+            value = indirect_addr_operand(m, item->type, value, 0);
+        }
+
+        if (item->type.storage_kind != STORAGE_KIND_PTR) {
+            lir_operand_t *copy_ref = lea_operand_pointer(m, indirect_addr_operand(m, item->type, block, copy_offset));
+            if (item->type.storage_kind == STORAGE_KIND_DIR) {
+                OP_PUSH(lir_op_move(indirect_addr_operand(m, item->type, block, copy_offset), value));
+            } else {
+                linear_super_move(m, item->type, copy_ref, value);
+            }
+
+            value = copy_ref;
+            copy_offset += align_up(item->type.storage_size, POINTER_SIZE);
+        }
+
+        OP_PUSH(lir_op_move(indirect_addr_operand(m, ptr_type, values, i * POINTER_SIZE), value));
+    }
+
+    if (!target) {
+        target = temp_var_operand_with_alloc(m, fndef->type);
+    }
+    return linear_super_move(m, fndef->type, target, block);
+}
+
 /**
  * fndef 到 body 已经编译完成并变成了 label, 此时不需要再递归到 fn body 内部,也不需要调整 m->linear_current
  * 只需要将 fndef 到 env 写入到 fndef->name 对应到 envs 中即可, 返回值则返回函数到唯一 ident 即可
@@ -4198,65 +4259,16 @@ static lir_operand_t *linear_fn_decl(module_t *m, ast_expr_t expr, lir_operand_t
     // var a = fn() {} 类似此时的右值就是 fndef, 此时可以为 fn 创建对应的 closure 了
     ast_fndef_t *fndef = expr.value;
 
+    if (m->is_x) {
+        return linear_x_fn_value(m, fndef, target);
+    }
+
     if (!target) {
         target = temp_var_operand_with_alloc(m, fndef->type);
     }
 
     // symbol label 不能使用 mov 在变量间自由的传递，所以这里将 symbol label 的 addr 加载出来返回
     lir_operand_t *fn_symbol_operand = symbol_label_operand(m, fndef->symbol_name);
-
-    // the go closure of an .x fn lives in one malloc block, which the coroutine frees when the closure returns:
-    // the n_fn_t, its envs_t, the env values, then a copy of each captured value that is not a pointer, which
-    // its env value points to. linear_env_access reads it like a gc env.
-    if (m->is_x && fndef->is_async) {
-        type_t ptr_type = type_kind_new(TYPE_ANYPTR);
-        int64_t count = fndef->capture_exprs->length;
-        int64_t values_offset = sizeof(n_fn_t) + sizeof(envs_t);
-        int64_t copy_offset = values_offset + count * POINTER_SIZE;
-
-        int64_t size = copy_offset;
-        for (int i = 0; i < count; ++i) {
-            ast_expr_t *item = ct_list_value(fndef->capture_exprs, i);
-            if (item->type.storage_kind != STORAGE_KIND_PTR) {
-                size += align_up(item->type.storage_size, POINTER_SIZE);
-            }
-        }
-
-        lir_operand_t *block = temp_var_operand(m, ptr_type);
-        push_rt_call(m, RT_CALL_MALLOC, block, 1, int_operand(size));
-
-        lir_operand_t *envs = lea_operand_pointer(m, indirect_addr_operand(m, ptr_type, block, sizeof(n_fn_t)));
-        OP_PUSH(lir_op_move(indirect_addr_operand(m, ptr_type, block, offsetof(n_fn_t, envs)), envs));
-        lir_operand_t *fn_addr_operand = temp_var_operand(m, ptr_type);
-        OP_PUSH(lir_op_lea(fn_addr_operand, fn_symbol_operand));
-        OP_PUSH(lir_op_move(indirect_addr_operand(m, ptr_type, block, offsetof(n_fn_t, fn_addr)), fn_addr_operand));
-
-        lir_operand_t *values = lea_operand_pointer(m, indirect_addr_operand(m, ptr_type, block, values_offset));
-        OP_PUSH(lir_op_move(indirect_addr_operand(m, ptr_type, envs, offsetof(envs_t, values)), values));
-        OP_PUSH(lir_op_move(indirect_addr_operand(m, type_kind_new(TYPE_UINT64), envs, offsetof(envs_t, length)),
-                            int_operand(count)));
-
-        for (int i = 0; i < count; ++i) {
-            ast_expr_t *item = ct_list_value(fndef->capture_exprs, i);
-            lir_operand_t *value = linear_capture_expr(m, item);
-
-            if (item->type.storage_kind != STORAGE_KIND_PTR) {
-                lir_operand_t *copy_ref = lea_operand_pointer(m, indirect_addr_operand(m, item->type, block, copy_offset));
-                if (item->type.storage_kind == STORAGE_KIND_DIR) {
-                    OP_PUSH(lir_op_move(indirect_addr_operand(m, item->type, block, copy_offset), value));
-                } else {
-                    linear_super_move(m, item->type, copy_ref, value);
-                }
-
-                value = copy_ref;
-                copy_offset += align_up(item->type.storage_size, POINTER_SIZE);
-            }
-
-            OP_PUSH(lir_op_move(indirect_addr_operand(m, ptr_type, values, i * POINTER_SIZE), value));
-        }
-
-        return linear_super_move(m, fndef->type, target, block);
-    }
 
     lir_operand_t *env_operand = int_operand(0);
     if (fndef->capture_exprs->length > 0) {
