@@ -1331,9 +1331,19 @@ static slice_t *arm64_native_lea(closure_t *c, lir_op_t *op) {
     arm64_asm_operand_t *result = lir_operand_trans_arm64(c, op, op->output, operations);
 
     if (op->first->assert_type == LIR_OPERAND_SYMBOL_LABEL || op->first->assert_type == LIR_OPERAND_SYMBOL_VAR) {
-        // 对于符号地址，使用 ADRP 指令加载页地址
-        // ADRP x0, symbol        ; 加载符号的页地址
-        // ADD x0, x0, :lo12:symbol  ; 加载低12位偏移
+        if (!first->symbol.is_local) {
+            // External symbol addresses are loaded through the GOT so imports
+            // can be resolved by dyld instead of requiring a link-time address.
+            arm64_asm_operand_t *got_page = ARM64_SYM(first->symbol.name, first->symbol.is_local,
+                                                      first->symbol.offset, ASM_ARM64_RELOC_GOT_LOAD_PAGE21);
+            arm64_asm_operand_t *got_offset = ARM64_INDIRECT_SYM(&result->reg, first->symbol.name,
+                                                                 ASM_ARM64_RELOC_GOT_LOAD_PAGEOFF12, QWORD);
+            slice_push(operations, ARM64_INST(R_ADRP, result, got_page));
+            slice_push(operations, ARM64_INST(R_LDR, result, got_offset));
+            return operations;
+        }
+
+        // Local symbols have a fixed address within the image and use ADRP+ADD.
         slice_push(operations, ARM64_INST(R_ADRP, result, first));
 
         arm64_asm_operand_t *lo12_symbol_operand = ARM64_SYM(first->symbol.name, first->symbol.is_local,

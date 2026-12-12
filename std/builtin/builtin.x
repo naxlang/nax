@@ -12,6 +12,9 @@ pub fn panic(string msg)
 #linkid rt_assert
 pub fn assert(bool cond)
 
+#linkid free
+pub fn fn_deinit(anyptr closure)
+
 // the panic of an index or slice, a map access or an `as` that a catch right after it gets as an error
 errdef INDEX_OUT_OF_RANGE 'index out of range'
 errdef KEY_NOT_FOUND 'key not found in map'

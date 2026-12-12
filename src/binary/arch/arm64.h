@@ -432,6 +432,10 @@ static inline void elf_arm64_operation_encodings(elf_context_t *ctx, module_t *m
                             // ADD 或其他指令使用 ADD_ABS_LO12_NC
                             reloc_type = R_AARCH64_ADD_ABS_LO12_NC;
                         }
+                    } else if (operand_reloc_type == ASM_ARM64_RELOC_GOT_LOAD_PAGE21) {
+                        reloc_type = R_AARCH64_ADR_GOT_PAGE;
+                    } else if (operand_reloc_type == ASM_ARM64_RELOC_GOT_LOAD_PAGEOFF12) {
+                        reloc_type = R_AARCH64_LD64_GOT_LO12_NC;
                     } else if (operand_reloc_type == ASM_ARM64_RELOC_TLSLE_ADD_TPREL_LO12) {
                         reloc_type = R_AARCH64_TLSLE_ADD_TPREL_LO12;
                         st_type = STT_TLS;
@@ -671,6 +675,10 @@ static void mach_arm64_operation_encodings(mach_context_t *ctx, slice_t *closure
 
                     if (operand_reloc_type == ASM_ARM64_RELOC_LO12) {
                         reloc_type = ARM64_RELOC_PAGEOFF12;
+                    } else if (operand_reloc_type == ASM_ARM64_RELOC_GOT_LOAD_PAGE21) {
+                        reloc_type = ARM64_RELOC_GOT_LOAD_PAGE21;
+                    } else if (operand_reloc_type == ASM_ARM64_RELOC_GOT_LOAD_PAGEOFF12) {
+                        reloc_type = ARM64_RELOC_GOT_LOAD_PAGEOFF12;
                     } else if (operand_reloc_type == ASM_ARM64_RELOC_TLVP_LOAD_PAGE21) {
                         reloc_type = ARM64_RELOC_TLVP_LOAD_PAGE21;
                     } else if (operand_reloc_type == ASM_ARM64_RELOC_TLVP_LOAD_PAGEOFF12) {
