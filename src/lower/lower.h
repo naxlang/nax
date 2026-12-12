@@ -12,7 +12,7 @@ static inline void lower_imm_symbol(closure_t *c, lir_operand_t *imm_operand, li
         key = str_connect("s:", imm->string_value);
     } else {
         // f32 and f64 constants with the same bits, such as 0.0, are not the same constant
-        key = dsprintf("f%d:%ld", imm->kind, imm->int_value);
+        key = dsprintf("f%d:%" PRIu64, imm->kind, imm->uint_value);
     }
 
     asm_global_symbol_t *global_symbol = table_get(c->module->global_symbol_table, key);

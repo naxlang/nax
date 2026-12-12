@@ -674,7 +674,7 @@ import arch.amd64
 import libc
 
 // Keep every allocatable integer register live while an 8-bit multiply needs AL.
-#target linux_amd64, darwin_amd64
+#target linux_amd64, darwin_amd64, windows_amd64
 asm f(anyptr mem) {
     i64 amd64.RAX = LD [mem]
     i64 amd64.RCX = LD [mem + 8]
