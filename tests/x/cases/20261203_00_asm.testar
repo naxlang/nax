@@ -937,12 +937,12 @@ nax-test/main.x:1:15: unknown target 'arm644'
 === test_target_position
 --- main.x
 #target arm64
-var counter = 0
+pub import fmt
 
 fn main() {
 }
 --- output.txt
-nax-test/main.x:2:3: #target can only be applied to asm, macro, inst, fn, type or const
+nax-test/main.x:2:10: #target can only be applied to mod, import, fn, type, const, var, errdef, test, asm, macro or inst
 
 === test_arch_register_needs_target
 --- main.x

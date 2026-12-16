@@ -264,3 +264,74 @@ fn main() {
     let errors = build_errors("var_from_ref_call_and_new_ok", code).await;
     assert!(errors.is_empty(), "expected no analyzer errors, actual: {:?}", errors);
 }
+
+#[tokio::test]
+async fn test_target_label_in_n_mode() {
+    let code = r#"
+#target !windows
+import fmt
+
+#target windows
+import fmt
+
+#target linux
+const OS_VAL = 1
+
+#target darwin
+const OS_VAL = 2
+
+#target windows
+const OS_VAL = 3
+
+#target linux
+int global_flag = 10
+
+#target darwin
+int global_flag = 20
+
+#target windows
+int global_flag = 30
+
+#target linux, darwin
+type plat_t = i64
+
+#target windows
+type plat_t = i64
+
+#target !windows
+#target arm64
+fn pick():int {
+    return 1
+}
+
+#target !windows
+#target !arm64
+fn pick():int {
+    return 2
+}
+
+#target windows
+fn pick():int {
+    return 3
+}
+
+fn main() {
+    plat_t v = (OS_VAL + global_flag + pick()) as plat_t
+    println(fmt.sprintf('%d', v as int))
+}
+"#;
+
+    let errors = build_errors("target_label_n_mode_ok", code).await;
+    assert!(errors.is_empty(), "expected no analyzer errors, actual: {:?}", errors);
+
+    let bad = r#"
+#target bogus_os
+fn f() {}
+"#;
+    let bad_errors = build_errors("target_label_unknown", bad).await;
+    assert!(
+        bad_errors.iter().any(|msg| msg.contains("unknown target 'bogus_os'")),
+        "expected unknown target error, actual: {:?}",
+        bad_errors
+    );
+}

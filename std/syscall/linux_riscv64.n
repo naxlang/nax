@@ -1,3 +1,4 @@
+#target linux_riscv64
 mod syscall
 
 import runtime

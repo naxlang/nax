@@ -410,45 +410,6 @@ fn later():int {
 --- output.txt
 nax-test/mods/a.n:7:2: recycle use type 'modtest.mods.node_t'
 
-=== test_target_variant_membership_mismatch
---- package.toml
-name = "modtest"
-version = "1.0.0"
-type = "bin"
-
---- main.n
-fn main() {
-}
-
---- mods/a.n
-fn a() {}
-
---- mods/mods.n
-mod mods
-
-fn b() {}
-
---- mods/c.n
-fn c() {}
-
---- mods/c.darwin.n
-mod mods
-
-fn c() {}
-
---- mods/c.linux.n
-mod mods
-
-fn c() {}
-
---- mods/c.windows.n
-mod mods
-
-fn c() {}
-
---- output.txt
-nax-test/mods/c.n:1:1: target variants of 'c' must belong to the same module, but nax-test/mods/c.darwin.n declares 'mod mods' and nax-test/mods/c.n declares no mod
-
 === test_file_and_directory_module_collision
 --- package.toml
 name = "modtest"
@@ -476,15 +437,6 @@ fn b() {}
 
 --- mods/c.n
 fn c() {}
-
---- mods/c.darwin.n
-fn c_darwin() {}
-
---- mods/c.linux.n
-fn c_linux() {}
-
---- mods/c.windows.n
-fn c_windows() {}
 
 --- output.txt
 nax-test/mods/a.n:1:1: module modtest.mods is defined by two layouts: nax-test/mods.n (standalone file module) and nax-test/mods/a.n (part of directory module)
@@ -598,3 +550,59 @@ fn layout() {}
 
 --- output.txt
 nax-test/modtest.n:1:1: module modtest requires 'mod modtest' in 'modtest.n'
+
+=== test_target_mod_unknown_target
+--- package.toml
+name = "modtest"
+version = "1.0.0"
+type = "bin"
+
+--- main.n
+fn main() {
+}
+
+--- modtest.n
+mod modtest
+
+--- badtarget/badtarget.n
+mod badtarget
+
+fn b() {}
+
+--- badtarget/bad.n
+#target bogus_os
+mod badtarget
+
+fn c() {}
+
+--- output.txt
+nax-test/badtarget/bad.n:1:9: unknown target 'bogus_os'
+
+=== test_target_mod_inactive_requires_entry_mod
+--- package.toml
+name = "modtest"
+version = "1.0.0"
+type = "bin"
+
+--- main.n
+fn main() {
+}
+
+--- badtarget/bad.n
+mod badtarget
+
+fn c() {}
+
+--- inactivemod/inactivemod.n
+fn b() {}
+
+--- inactivemod/inactive.n
+#target !linux
+#target !darwin
+#target !windows
+mod inactivemod
+
+fn c() {}
+
+--- output.txt
+nax-test/inactivemod/inactivemod.n:1:1: module modtest.inactivemod requires 'mod inactivemod' in 'inactivemod.n'

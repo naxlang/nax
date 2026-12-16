@@ -3,11 +3,28 @@ mod os
 import path
 import syscall
 import libc
+#target !windows
 import libc.dirent
 import runtime
 import io
 
 type signal = u8
+
+#target windows
+#linkid rt_windows_find_first_utf8
+fn windows_find_first(anyptr pattern, anyptr name, u64 capacity): anyptr
+
+#target windows
+#linkid rt_windows_find_next_utf8
+fn windows_find_next(anyptr handle, anyptr name, u64 capacity): i32
+
+#target windows
+#linkid rt_windows_find_close_utf8
+fn windows_find_close(anyptr handle): i32
+
+#target windows
+#linkid GetLastError
+fn windows_last_error(): u32
 
 pub fn args():[string] {
     return libc.std_args()
@@ -15,19 +32,17 @@ pub fn args():[string] {
 
 // read current exe path by read link /proc/self/exe
 fn exe():string! {
-    var buf = vec<u8>.new(0, 4096)
+    var buf = vec<u8>.new(0, 32768)
     var len = syscall.readlink('/proc/self/exe', buf)
-
-    buf = buf.slice(0, len)
-    return buf as string
+    return buf.slice(0, len) as string
 }
 
 fn dirs_sort([string] dirs) {
     var n = dirs.len()
-    for int i = 0; i < n-1; i+=1 {
-        for int j = 0; j < n-i-1; j+=1 {
-            if dirs[j] > dirs[j+1] {
-                (dirs[j], dirs[j+1]) = (dirs[j+1], dirs[j])
+    for int i = 0; i < n - 1; i += 1 {
+        for int j = 0; j < n - i - 1; j += 1 {
+            if dirs[j] > dirs[j + 1] {
+                (dirs[j], dirs[j + 1]) = (dirs[j + 1], dirs[j])
             }
         }
     }
@@ -35,6 +50,7 @@ fn dirs_sort([string] dirs) {
 
 // unsafe ptr
 // The order of return is uncertain
+#target !windows
 pub fn listdir(string path):[string]! {
     [string] result = []
 
@@ -64,6 +80,45 @@ pub fn listdir(string path):[string]! {
     return result
 }
 
+#target windows
+pub fn listdir(string dir_path):[string]! {
+    [string] result = []
+    string pattern = dir_path
+    if pattern == '' {
+        pattern = '.'
+    }
+    pattern = path.join(pattern, '*')
+
+    var name_buf = vec<u8>.new(0, 32768)
+    anyptr handle = windows_find_first(pattern.ref(), name_buf.ref(), name_buf.len() as u64)
+    if handle == 0 {
+        throw io.sys_errset(windows_last_error() as int)
+    }
+
+    for true {
+        var name = runtime.string_new(name_buf.ref())
+        if name != '.' && name != '..' && name != '' {
+            result.push(name)
+        }
+
+        i32 next = windows_find_next(handle, name_buf.ref(), name_buf.len() as u64)
+        if next < 0 {
+            u32 code = windows_last_error()
+            windows_find_close(handle)
+            throw io.sys_errset(code as int)
+        }
+        if next == 0 {
+            break
+        }
+    }
+
+    if windows_find_close(handle) == 0 {
+        throw io.sys_errset(windows_last_error() as int)
+    }
+    dirs_sort(result)
+    return result
+}
+
 // use dir.split(dir, '/')
 // join and syscall.mkdir(dir, mode)
 pub fn mkdirs(string dir, u32 mode):void! {
@@ -75,11 +130,10 @@ pub fn mkdirs(string dir, u32 mode):void! {
         return
     }
 
-    // path not found will create
     var parent_dir = path.dir(dir)
-    mkdirs(parent_dir, mode)
-
-    // parent dir is create, will create dir
+    if parent_dir != dir && parent_dir != '.' {
+        mkdirs(parent_dir, mode)
+    }
     syscall.mkdir(dir, mode)
 }
 

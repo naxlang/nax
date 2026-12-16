@@ -1460,34 +1460,21 @@ static slice_t *build_modules(toml_table_t *package_conf) {
             .module_key = PACKAGE_MAIN_IDENT,
     };
 
-    // the source path given on the command line is first mapped to a logical source slot, then to its owning module
+    // map the entry source path to its owning module
     slice_t *main_sources = slice_new();
     if (package_conf) {
         package_unit_t *pu = package_unit_load(WORKDIR, package_conf);
 
-        if (!package_unit_slot_exists(pu, SOURCE_PATH)) {
+        if (!package_unit_source_exists(pu, SOURCE_PATH)) {
             dump_global_errorf(BUILD_ENTRY, 1, 1, "build entry '%s' is not part of package '%s'", BUILD_ENTRY,
                                pu->package_name);
         }
 
-        char *active = package_unit_slot_active(pu, SOURCE_PATH);
-        if (!active) {
+        module_unit_t *unit = package_unit_find_source(pu, SOURCE_PATH);
+        if (!unit) {
             dump_global_errorf(BUILD_ENTRY, 1, 1, "build entry '%s' is not active for target %s_%s", BUILD_ENTRY,
                                os_to_string(BUILD_OS), arch_to_string(BUILD_ARCH));
         }
-
-        // a plain path selects the active file by the normal target priority;
-        // an explicitly given target-suffixed file must be active for the current target
-        bool explicit_variant = !str_equal(SOURCE_PATH, module_source_slot_key(SOURCE_PATH));
-        if (explicit_variant && !str_equal(active, SOURCE_PATH)) {
-            dump_global_errorf(BUILD_ENTRY, 1, 1,
-                               "build entry '%s' is not active for target %s_%s, active source is '%s'",
-                               BUILD_ENTRY, os_to_string(BUILD_OS), arch_to_string(BUILD_ARCH),
-                               module_source_rel_path(pu->package_dir, active));
-        }
-
-        module_unit_t *unit = package_unit_find_source(pu, SOURCE_PATH);
-        assertf(unit, "build entry '%s' does not belong to any module", BUILD_ENTRY);
 
         main_import.module_unit = unit;
         main_import.module_ident = unit->module_ident;

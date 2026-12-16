@@ -1,10 +1,15 @@
 import os
-import fmt
 import path
+#target !windows
+import fmt
+#target !windows
 import elf
+#target !windows
 import strings
+#target !windows
 import libc.dirent
 
+#target !windows
 fn main():void! {
     var a1 = path.join('/test/hello/world/', './nice.tar.gz')
     println(a1)
@@ -55,4 +60,13 @@ fn main():void! {
 
     // sprintf
     fmt.printf('!%s!%s%s', 'test str', '', 'hello')
+}
+
+#target windows
+fn main():void! {
+    var list = os.listdir('mock')
+    println('list len:', list.len())
+    println(path.exists('./mock'), path.exists('./mock/stat.txt'), path.exists('notfound.txt'))
+    println(path.base('C:/test/hello'))
+    println(path.dir('C:/test/hello'))
 }

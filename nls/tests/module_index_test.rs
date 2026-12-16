@@ -1,6 +1,9 @@
 //! Rule tests for the package module index, kept in sync with the compiler's src/module_index.c.
 
-use nls::module_index::{import_module_path, module_ident_join, module_parent_path, package_unit_load, package_unit_reset, read_mod_decl, source_slot_key};
+use nls::module_index::{
+    eval_target_item, import_module_path, module_ident_join, module_parent_path, package_unit_load,
+    package_unit_reset, read_mod_decl, read_source_header,
+};
 use std::fs;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -36,16 +39,39 @@ fn read_mod_decl_variants() {
     assert_eq!(read_mod_decl("modx codec\n"), None);
     // a mod after an import is not a header
     assert_eq!(read_mod_decl("import fmt\nmod codec\n"), None);
+    // leading #target before mod is part of the header
+    assert_eq!(read_mod_decl("#target linux\nmod codec\n"), Some("codec".to_string()));
+    assert_eq!(read_mod_decl("#target linux\n#target amd64\nmod codec\n"), Some("codec".to_string()));
+    // leading #target before a non-mod declaration is not a mod header
+    assert_eq!(read_mod_decl("#target linux\nfn foo() {}\n"), None);
 }
 
 #[test]
-fn slot_key_strips_target_suffix() {
-    assert_eq!(source_slot_key("/p/os/main.n"), Some("/p/os/main.n".to_string()));
-    assert_eq!(source_slot_key("/p/os/main.darwin.n"), Some("/p/os/main.n".to_string()));
-    assert_eq!(source_slot_key("/p/os/main.windows_amd64.n"), Some("/p/os/main.n".to_string()));
-    // sub is not a valid os, so it stays part of the file name
-    assert_eq!(source_slot_key("/p/os/seed.sub.n"), Some("/p/os/seed.sub.n".to_string()));
-    assert_eq!(source_slot_key("/p/os/readme.md"), None);
+fn target_header_evaluation() {
+    let h = read_source_header("#target linux_amd64, darwin_arm64\nmod plat\n", "darwin", "arm64");
+    assert_eq!(h.mod_ident.as_deref(), Some("plat"));
+    assert!(h.active);
+    assert!(h.errors.is_empty());
+
+    let h = read_source_header("#target linux_amd64\nmod plat\n", "darwin", "arm64");
+    assert_eq!(h.mod_ident.as_deref(), Some("plat"));
+    assert!(!h.active);
+    assert!(h.errors.is_empty());
+
+    let h = read_source_header("#target !windows\n#target arm64\nmod plat\n", "darwin", "arm64");
+    assert!(h.active);
+    assert!(h.errors.is_empty());
+
+    let h = read_source_header("#target !darwin\nmod plat\n", "darwin", "arm64");
+    assert!(!h.active);
+
+    let h = read_source_header("#target bogus\nmod plat\n", "darwin", "arm64");
+    assert!(!h.active);
+    assert!(h.errors.iter().any(|e| e.contains("unknown target 'bogus'")));
+
+    assert_eq!(eval_target_item("darwin_arm64", false, "darwin", "arm64"), Ok(true));
+    assert_eq!(eval_target_item("windows", true, "darwin", "arm64"), Ok(true));
+    assert!(eval_target_item("unknown_os", false, "darwin", "arm64").is_err());
 }
 
 #[test]
@@ -210,41 +236,36 @@ fn nested_package_stops_the_scan() {
 }
 
 #[test]
-fn target_variants_share_one_slot() {
+fn target_mod_filters_active_sources() {
     package_unit_reset();
-    let root = temp_package("variants");
+    let root = temp_package("target_mod_active");
 
     write(&root, "package.toml", "name = \"app\"\n");
     write(&root, "plat/plat.n", "mod plat\n");
-    write(&root, "plat/target.n", "mod plat\n");
-    write(&root, "plat/target.linux.n", "mod plat\n");
-    write(&root, "plat/target.darwin.n", "mod plat\n");
-    write(&root, "plat/target.windows.n", "mod plat\n");
+    write(&root, "plat/linux.n", "#target linux\nmod plat\n");
+    write(&root, "plat/darwin.n", "#target darwin\nmod plat\n");
+    write(&root, "plat/windows.n", "#target windows\nmod plat\n");
 
     let pu = package_unit_load(root.to_str().unwrap(), "app");
     assert!(pu.errors.is_empty(), "unexpected errors: {:?}", pu.errors);
 
-    // the target suffix never enters the ModuleId, 4 variants contribute a single active source
+    // plat.n plus the single active OS part
     let plat = pu.find_module("plat").expect("app.plat");
     assert_eq!(plat.sources.len(), 2, "sources: {:?}", plat.sources);
 }
 
 #[test]
-fn target_variants_must_agree_on_membership() {
+fn inactive_target_mod_still_validates_header_and_multipart_rule() {
     package_unit_reset();
-    let root = temp_package("variant_mismatch");
+    let root = temp_package("target_mod_validation");
 
     write(&root, "package.toml", "name = \"app\"\n");
-    write(&root, "plat/plat.n", "mod plat\n");
-    write(&root, "plat/target.n", "fn target() {}\n");
-    write(&root, "plat/target.linux.n", "mod plat\n");
-    write(&root, "plat/target.darwin.n", "mod plat\n");
-    write(&root, "plat/target.windows.n", "mod plat\n");
+    write(&root, "plat/plat.n", "fn plain() {}\n");
+    write(&root, "plat/other.n", "#target !linux\n#target !darwin\n#target !windows\nmod plat\n");
 
     let pu = package_unit_load(root.to_str().unwrap(), "app");
-    assert!(!pu.errors.is_empty());
     assert!(
-        pu.errors.iter().any(|e| e.message.contains("must belong to the same module")),
+        pu.errors.iter().any(|e| e.message.contains("requires 'mod plat'")),
         "errors: {:?}",
         pu.errors
     );

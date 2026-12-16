@@ -1,3 +1,4 @@
+#target linux_arm64
 mod syscall
 
 import runtime

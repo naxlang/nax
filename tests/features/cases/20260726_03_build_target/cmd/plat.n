@@ -1,5 +1,0 @@
-mod cmd
-
-fn plat():string {
-    return 'plain'
-}

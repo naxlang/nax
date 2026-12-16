@@ -1,0 +1,168 @@
+=== test_n_target_decls
+--- main.n
+#target !windows
+import fmt
+
+#target windows
+import fmt
+
+#target linux
+var g_var = 10
+
+#target darwin
+var g_var = 10
+
+#target windows
+var g_var = 10
+
+#target linux_amd64, darwin_amd64, windows_amd64
+int g_typed = 20
+
+#target linux_arm64, darwin_arm64
+int g_typed = 20
+
+#target linux_riscv64
+int g_typed = 20
+
+#target !windows
+const C_VAL = 30
+
+#target windows
+const C_VAL = 30
+
+#target linux, darwin
+type num_t = i64
+
+#target windows
+type num_t = i64
+
+#target linux
+errdef PLAT_ERR 'plat'
+
+#target darwin
+errdef PLAT_ERR 'plat'
+
+#target windows
+errdef PLAT_ERR 'plat'
+
+#target linux
+const fn ct_num(): u64 {
+    return 40
+}
+
+#target darwin
+const fn ct_num(): u64 {
+    return 40
+}
+
+#target windows
+const fn ct_num(): u64 {
+    return 40
+}
+
+macro get_ct() -> {
+    u64 v = ct_num()
+    return quote { $(v) }
+}
+
+#target !windows
+#target arm64
+fn pick(): num_t {
+    return 1
+}
+
+#target !windows
+#target !arm64
+fn pick(): num_t {
+    return 1
+}
+
+#target windows
+fn pick(): num_t {
+    return 1
+}
+
+fn check_err(): void! {
+    throw PLAT_ERR
+}
+
+fn main() {
+    string msg = ''
+    check_err() catch e {
+        msg = e.msg()
+    }
+    println(fmt.sprintf('%d %d %d %d %d %s', g_var, g_typed, C_VAL, @get_ct(), pick(), msg))
+}
+--- output.txt
+10 20 30 40 1 plat
+
+=== test_n_target_mod_multifile
+--- package.toml
+name = "targetmod"
+version = "1.0.0"
+type = "bin"
+
+--- main.n
+import targetmod.plat
+
+fn main() {
+    println(plat.shared(), plat.os_tag())
+}
+
+--- plat/plat.n
+mod plat
+
+pub fn shared(): string {
+    return 'shared'
+}
+
+--- plat/linux.n
+#target linux
+mod plat
+
+pub fn os_tag(): string {
+    return 'active'
+}
+
+--- plat/darwin.n
+#target darwin
+mod plat
+
+pub fn os_tag(): string {
+    return 'active'
+}
+
+--- plat/windows.n
+#target windows
+mod plat
+
+pub fn os_tag(): string {
+    return 'active'
+}
+--- output.txt
+shared active
+
+=== test_n_target_mod_not_first
+--- package.toml
+name = "targetmod"
+version = "1.0.0"
+type = "bin"
+
+--- main.n
+fn helper() {}
+
+#target linux
+mod targetmod
+
+fn main() {}
+--- output.txt
+nax-test/main.n:4:3: 'mod' declaration must be the first statement of the file
+
+=== test_n_target_unknown
+--- main.n
+#target freebsd
+fn f() {}
+
+fn main() {}
+--- output.txt
+nax-test/main.n:1:16: unknown target 'freebsd'

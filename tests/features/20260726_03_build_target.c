@@ -62,21 +62,32 @@ int main(void) {
     assert_entry_output("buildtarget.n", "target_main", "entry:buildtarget\n");
 
     // the target is the whole of buildtarget.cmd, with main defined in cmd/start.n;
-    // a plain path selects plat.<os>.n by the normal target priority
+    // the active plat_<os>.n file is selected by its leading #target on mod
     assert_entry_output("cmd/cmd.n", "target_cmd_server", "entry:buildtarget.cmd serving variant\n");
     assert_entry_output("cmd/start.n", "target_cmd_start", "entry:buildtarget.cmd serving variant\n");
 
-    // explicitly passing the variant active for the current target points at the same module
+    // explicitly passing an active #target file points at the same module;
+    // passing an inactive #target file fails with a clear target diagnostic
 #ifdef __DARWIN
-    assert_entry_output("cmd/plat.darwin.n", "target_cmd_plat",
+    assert_entry_output("cmd/plat_darwin.n", "target_cmd_plat",
                         "entry:buildtarget.cmd serving variant\n");
-    assert_entry_error("cmd/plat.linux.n", "target_cmd_plat_linux",
-                       "cmd/plat.linux.n:1:1: build entry 'cmd/plat.linux.n' is not active for target "
-                       "darwin_arm64, active source is 'cmd/plat.darwin.n'\n");
+    char *inactive_err = dsprintf("cmd/plat_linux.n:1:1: build entry 'cmd/plat_linux.n' is not active for target %s_%s\n",
+                                  os_to_string(BUILD_OS), arch_to_string(BUILD_ARCH));
+    assert_entry_error("cmd/plat_linux.n", "target_cmd_plat_linux", inactive_err);
 #endif
 #ifdef __LINUX
-    assert_entry_output("cmd/plat.linux.n", "target_cmd_plat",
+    assert_entry_output("cmd/plat_linux.n", "target_cmd_plat",
                         "entry:buildtarget.cmd serving variant\n");
+    char *inactive_err = dsprintf("cmd/plat_darwin.n:1:1: build entry 'cmd/plat_darwin.n' is not active for target %s_%s\n",
+                                  os_to_string(BUILD_OS), arch_to_string(BUILD_ARCH));
+    assert_entry_error("cmd/plat_darwin.n", "target_cmd_plat_darwin", inactive_err);
+#endif
+#ifdef __WINDOWS
+    assert_entry_output("cmd/plat_windows.n", "target_cmd_plat",
+                        "entry:buildtarget.cmd serving variant\n");
+    char *inactive_err = dsprintf("cmd/plat_linux.n:1:1: build entry 'cmd/plat_linux.n' is not active for target %s_%s\n",
+                                  os_to_string(BUILD_OS), arch_to_string(BUILD_ARCH));
+    assert_entry_error("cmd/plat_linux.n", "target_cmd_plat_linux", inactive_err);
 #endif
 
     // a standalone file module builds only itself, a main in a dependency (buildtarget.lib) is not an entry candidate
