@@ -1,0 +1,402 @@
+=== test_x_closure_value_copy
+--- main.x
+fn apply(fn():int f):int {
+    return f()
+}
+
+fn main() {
+    int x = 10
+    var f = fn():int {
+        x += 1
+        return x
+    }
+    x = 20
+    var g = f
+    var a = f()
+    var b = apply(g)
+    var c = f()
+    println(a, b, c, x)
+}
+--- output.txt
+11 11 12 20
+
+=== test_x_stack_closure_returns
+--- main.x
+type pair_t = struct {
+    int x
+    int y
+}
+
+fn make(int base, pair_t p, bool small):fn():int {
+    if small {
+        return fn():int {
+            base += 1
+            return base
+        }
+    }
+    return fn():int {
+        p.x += 1
+        return base + p.x + p.y
+    }
+}
+
+fn main() {
+    var p = pair_t{x: 3, y: 4}
+    var a = make(10, p, true)
+    var b = make(20, p, false)
+    println(a(), b(), a(), b(), p.x)
+}
+--- output.txt
+11 28 12 29 3
+
+=== test_x_stack_closure_forward
+--- main.x
+import "call.x"
+
+fn main() {
+    int base = 10
+    int sum = 0
+    for int i = 0; i < 100; i += 1 {
+        sum += call.forward(fn():int {
+            base += 1
+            return base + i
+        })
+    }
+    println(sum, base)
+}
+--- call.x
+fn twice(fn():int f):int {
+    return f() + f()
+}
+
+pub fn forward(fn():int cb):int {
+    var alias = cb
+    return twice(alias)
+}
+--- output.txt
+12200 10
+
+=== test_x_stack_closure_escape
+--- main.x
+type holder_t = struct {
+    fn():int read
+}
+
+fn make(int value):fn():int {
+    return fn():int { return value }
+}
+
+fn keep(fn():int cb):holder_t {
+    return holder_t{read: cb}
+}
+
+fn save(int value):holder_t {
+    return keep(make(value))
+}
+
+fn main() {
+    var first = save(41)
+    var second = save(42)
+    var local = make(43)
+    println(first.read(), second.read(), local())
+}
+--- output.txt
+41 42 43
+
+=== test_x_stack_closure_indirect
+--- main.x
+fn make(int start):fn():int {
+    return fn():int {
+        start += 1
+        return start
+    }
+}
+
+fn main() {
+    var factory = make
+    var a = factory(10)
+    var b = make(20)
+    println(a(), b(), a())
+}
+--- output.txt
+11 21 12
+
+=== test_x_closure_copy_and_borrow
+--- main.x
+fn make(int start):fn():int {
+    return fn():int {
+        start += 1
+        return start
+    }
+}
+
+fn identity(fn():int cb):fn():int {
+    return cb
+}
+
+fn apply(fn():int cb):int {
+    return cb()
+}
+
+fn forward(fn():int cb):int {
+    return apply(cb)
+}
+
+fn main() {
+    var f = make(10)
+    var g = identity(f)
+    println(f(), g(), apply(f), forward(f), g())
+    g = f
+    println(g(), f(), g())
+}
+--- output.txt
+11 11 12 13 12
+14 14 15
+
+=== test_x_closure_same_signature_capture
+--- main.x
+fn wrap(fn():int cb):fn():int {
+    return fn():int { return cb() + 1 }
+}
+
+fn apply(fn():int cb):int {
+    return cb()
+}
+
+fn main() {
+    int x = 40
+    var f = fn():int {
+        x += 1
+        return x
+    }
+    var g = wrap(f)
+    var h = fn():int { return g() + 1 }
+    println(apply(f), apply(g), apply(h), f(), g(), h(), x)
+}
+--- output.txt
+41 42 43 42 43 44 40
+
+=== test_x_closure_pointer_copy
+--- main.x
+fn main() {
+    int x = 10
+    var p = &x
+    var f = fn():int {
+        *p += 1
+        return *p
+    }
+    var g = f
+    x = 20
+    println(f(), g(), f(), x)
+}
+--- output.txt
+21 22 23 23
+
+=== test_x_closure_field_copy
+--- main.x
+type holder_t = struct {
+    fn():int next
+}
+
+fn store(fn():int cb):holder_t {
+    return holder_t{next: cb}
+}
+
+fn main() {
+    int x = 10
+    var f = fn():int {
+        x += 1
+        return x
+    }
+    var a = store(f)
+    var b = a
+    println(a.next(), a.next(), b.next(), f(), x)
+}
+--- output.txt
+11 12 11 11 10
+
+=== test_x_closure_double_wrap
+--- main.x
+fn wrap(fn():int cb):fn():int {
+    return fn():int { return cb() + 1 }
+}
+fn apply(fn():int cb):int { return cb() }
+fn main() {
+    int x = 40
+    var f = fn():int { return x }
+    var g = wrap(f)
+    var h = wrap(g)
+    println(apply(f), apply(g), apply(h))
+}
+--- output.txt
+40 41 42
+
+=== test_x_closure_double_identity
+--- main.x
+fn identity(fn():int cb):fn():int { return cb }
+fn main() {
+    int x = 40
+    var f = fn():int { return x }
+    var g = fn():int { return f() + 1 }
+    var a = identity(f)
+    var b = identity(g)
+    println(a(), b())
+}
+--- output.txt
+40 41
+
+=== test_x_closure_alias_factory
+--- main.x
+type callback_t = fn():int
+fn make(int x):callback_t { return fn():int { return x } }
+fn wrap(callback_t cb):callback_t {
+    return fn():int { return cb() + 1 }
+}
+fn main() {
+    var f = make(41)
+    var g = wrap(f)
+    println(f(), g())
+}
+--- output.txt
+41 42
+
+=== test_x_closure_capture_alias
+--- main.x
+fn apply(fn():int cb):int {
+    var g = cb
+    return g()
+}
+fn main() {
+    int x = 40
+    var f = fn():int { return x }
+    var g = fn():int { return f() + 1 }
+    println(apply(f), apply(g))
+}
+--- output.txt
+40 41
+
+=== test_x_closure_capture_deferred
+--- main.x
+fn make(int x):fn():int {
+    var f = fn():int {
+        x += 1
+        return x
+    }
+    defer { f() }
+    return f
+}
+fn main() {
+    var f = make(40)
+    println(f())
+}
+--- output.txt
+41
+
+=== test_x_closure_reassign
+--- main.x
+fn make(int x):fn():int { return fn():int {return x} }
+fn main() {
+    int x = 40
+    int y = 2
+    var f = make(x)
+    var g = f
+    g = fn():int { return x + y }
+    println(f(), g())
+}
+--- output.txt
+40 42
+
+=== test_x_closure_recursive_apply
+--- main.x
+fn run(int n, fn():int cb):int {
+    if n == 0 { return cb() }
+    return run(n - 1, cb)
+}
+fn main() {
+    int n = 41
+    var f = fn():int {
+        n += 1
+        return n
+    }
+    println(run(2, f), f())
+}
+--- output.txt
+42 43
+
+=== test_x_closure_independent_slots
+--- main.x
+fn get():int { return 10 }
+
+fn choose(int x, bool small):fn():int {
+    var f = get
+    if small { return f }
+    return fn():int { return f() + x }
+}
+
+fn main() {
+    int x = 40
+    var f = get
+    var g = fn():int { return f() + x }
+    var h = get
+    h = g
+    var a = choose(x, true)
+    var b = choose(x, false)
+    println(f(), g(), h(), a(), b())
+}
+--- output.txt
+10 50 50 10 50
+
+=== test_x_choice_ternary
+--- main.x
+fn choose(int n, bool first):fn():int {
+    var f = fn():int { return n }
+    var g = fn():int { return f() + 1 }
+    return first ? f : g
+}
+fn main() {
+    var a = choose(41, true)
+    var b = choose(41, false)
+    println(a(), b())
+}
+--- output.txt
+41 42
+
+=== test_x_nested_capture_names
+--- main.x
+fn make(int lambda):fn():fn():int {
+    const step = 2
+    return fn():fn():int {
+        return fn():int {
+            lambda += step
+            return lambda
+        }
+    }
+}
+
+fn main() {
+    var outer = make(40)
+    var a = outer()
+    var b = outer()
+    println(a(), a(), b())
+}
+--- output.txt
+42 44 42
+
+=== test_x_stack_closure_abi
+--- main.x
+fn total(int a, int b, int c, int d, int e, int f, int g, int h, int i):fn():int {
+    return fn():int { return a + b + c + d + e + f + g + h + i }
+}
+
+fn small(int n):fn():int {
+    return fn():int { return n }
+}
+
+fn apply(fn():int cb):int { return cb() }
+
+fn main() {
+    var cb = total(1, 2, 3, 4, 5, 6, 7, 8, 9)
+    println(apply(cb), apply(small(42)))
+}
+--- output.txt
+45 42

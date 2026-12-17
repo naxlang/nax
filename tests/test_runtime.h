@@ -2,7 +2,6 @@
 #define NAX_TEST_RUNTIME_H
 
 #include "runtime/memory.h"
-#include "runtime/nutils/fn.h"
 #include "runtime/processor.h"
 #include "runtime/runtime.h"
 

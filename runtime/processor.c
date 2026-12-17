@@ -248,17 +248,12 @@ NO_OPTIMIZE static void coroutine_wrapper() {
     // 调用到用户函数, a nax fn returns errable<void,errset_t>
     n_errable_t result = {0};
     if (co->flag & FLAG(CO_FLAG_RTFN)) {
-        if (co->flag & FLAG(CO_FLAG_DIRECT)) {
-            ((void_fn_t) co->fn)();
-        } else {
-            n_fn_t *runtime_fn = co->fn;
-            ((env_fn_t) runtime_fn->fn_addr)(runtime_fn->envs);
-        }
+        ((void_fn_t) co->fn)();
     } else if (co->flag & FLAG(CO_FLAG_DIRECT)) {
         result = ((errable_fn_t) co->fn)();
     } else {
         n_fn_t *runtime_fn = co->fn;
-        result = ((env_errable_fn_t) runtime_fn->fn_addr)(runtime_fn->envs);
+        result = ((env_errable_fn_t) runtime_fn->fn_addr)(runtime_fn->env);
 
         // a go in .x builds its closure outside the gc heap, in one malloc block the coroutine owns
         if (!in_heap((addr_t) runtime_fn)) {

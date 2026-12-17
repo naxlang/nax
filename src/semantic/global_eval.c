@@ -163,8 +163,9 @@ static void global_eval_precheck_expr(module_t *m, ast_expr_t *expr) {
 }
 
 static void global_eval_write_default(type_t t, uint8_t *dst) {
-    if (t.storage_size > 0) {
-        memset(dst, 0, t.storage_size);
+    int64_t size = type_storage_size(t);
+    if (size > 0) {
+        memset(dst, 0, size);
     }
 
     if (t.kind == TYPE_STRING) {
@@ -176,7 +177,7 @@ static void global_eval_write_default(type_t t, uint8_t *dst) {
 
     if (t.kind == TYPE_VEC) {
         n_vec_t *vec = (n_vec_t *) dst;
-        vec->element_size = t.vec->element_type.storage_size;
+        vec->element_size = type_storage_size(t.vec->element_type);
         vec->hash = type_hash(t);
         return;
     }
@@ -195,7 +196,7 @@ static void global_eval_write_default(type_t t, uint8_t *dst) {
     }
 
     if (t.kind == TYPE_ARR) {
-        int64_t element_size = t.array->element_type.storage_size;
+        int64_t element_size = type_storage_size(t.array->element_type);
         for (int64_t i = 0; i < t.array->length; ++i) {
             global_eval_write_default(t.array->element_type, dst + i * element_size);
         }
@@ -401,13 +402,13 @@ static void global_eval_write_literal(module_t *m, type_t target_type, ast_liter
             null_literal = global_eval_literal_as_u64(m, literal) == 0;
         }
         INFER_ASSERTF(null_literal, "pointer-like global initializer must be null");
-        memset(dst, 0, target_type.storage_size);
+        memset(dst, 0, type_storage_size(target_type));
         return;
     }
 
     if (target_type.kind == TYPE_UNION && target_type.union_->nullable) {
         INFER_ASSERTF(literal->kind == TYPE_NULL, "nullable union global initializer only supports null");
-        memset(dst, 0, target_type.storage_size);
+        memset(dst, 0, type_storage_size(target_type));
         return;
     }
 
@@ -451,7 +452,7 @@ static void global_eval_write_expr(module_t *m, type_t target_type, ast_expr_t *
                           target_type.array->length, array_new->elements->length);
 
             global_eval_write_default(target_type, dst);
-            int64_t element_size = target_type.array->element_type.storage_size;
+            int64_t element_size = type_storage_size(target_type.array->element_type);
             for (int64_t i = 0; i < array_new->elements->length; ++i) {
                 ast_expr_t *item = ct_list_value(array_new->elements, i);
                 global_eval_write_expr(m, target_type.array->element_type, item, dst + i * element_size);
@@ -470,7 +471,7 @@ static void global_eval_write_expr(module_t *m, type_t target_type, ast_expr_t *
                           "array repeat length mismatch, expect=%ld, actual=%ld", target_type.array->length, length);
 
             global_eval_write_default(target_type, dst);
-            int64_t element_size = target_type.array->element_type.storage_size;
+            int64_t element_size = type_storage_size(target_type.array->element_type);
             for (int64_t i = 0; i < target_type.array->length; ++i) {
                 global_eval_write_expr(m, target_type.array->element_type, &repeat_new->default_element,
                                        dst + i * element_size);
@@ -574,7 +575,15 @@ void global_eval(module_t *m) {
 
         var_decl->type = reduction_type(m, var_decl->type);
         INFER_ASSERTF(global_type_confirmed(var_decl->type), "global type not confirmed");
+    }
+}
 
+void global_eval_data(module_t *m) {
+    for (int i = 0; i < m->global_vardef->count; ++i) {
+        ast_vardef_stmt_t *vardef = m->global_vardef->take[i];
+        if (vardef->rel_path) m->rel_path = vardef->rel_path;
+        ast_var_decl_t *var_decl = &vardef->var_decl;
+        var_decl->type.storage_size = type_storage_size(var_decl->type);
         vardef->global_data = mallocz(var_decl->type.storage_size);
         global_eval_write_expr(m, var_decl->type, vardef->right, vardef->global_data);
     }

@@ -28,12 +28,6 @@ extern rtype_t string_ref_rtype;
 // GC_RTYPE(TYPE_STRUCT, 4, TYPE_GC_SCAN, TYPE_GC_SCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN);
 extern rtype_t errort_trace_rtype;
 
-// GC_RTYPE(TYPE_GC_ENV, 2, TYPE_GC_SCAN, TYPE_GC_NOSCAN);
-extern rtype_t envs_rtype;
-
-// GC_RTYPE(TYPE_GC_ENV_VALUE, 1, TYPE_GC_SCAN)
-extern rtype_t env_value_rtype;
-
 //  GC_RTYPE(TYPE_STRING, 2, TYPE_GC_SCAN, TYPE_GC_NOSCAN)
 extern rtype_t std_arg_rtype;
 
@@ -42,8 +36,6 @@ extern rtype_t os_env_rtype;
 
 // GC_RTYPE(TYPE_VEC, 6, TYPE_GC_SCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN)
 extern rtype_t vec_rtype;
-
-extern rtype_t fn_rtype;
 
 // Backing arrays of STORAGE_KIND_PTR values contain pointer-sized slots, not
 // inline copies of the objects described by their element rtypes.
@@ -143,14 +135,6 @@ static inline void builtin_rtype_init() {
                                   TYPE_GC_NOSCAN, TYPE_GC_NOSCAN);
     sc_map_put_64v(&rt_rtype_map, errort_trace_rtype.hash, &errort_trace_rtype);
 
-    // 初始化环境变量 rtype
-    envs_rtype = GC_RTYPE(TYPE_GC_ENV, 2, TYPE_GC_SCAN, TYPE_GC_NOSCAN);
-    sc_map_put_64v(&rt_rtype_map, envs_rtype.hash, &envs_rtype);
-
-    // 初始化环境变量值 rtype
-    env_value_rtype = GC_RTYPE(TYPE_GC_ENV_VALUE, 1, TYPE_GC_SCAN);
-    sc_map_put_64v(&rt_rtype_map, env_value_rtype.hash, &env_value_rtype);
-
     // 初始化标准参数 rtype
     std_arg_rtype = GC_RTYPE(TYPE_STRING, 2, TYPE_GC_SCAN, TYPE_GC_NOSCAN);
 
@@ -160,9 +144,6 @@ static inline void builtin_rtype_init() {
     // 初始化向量 rtype
     vec_rtype = GC_RTYPE(TYPE_VEC, 6, TYPE_GC_SCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN,
                          TYPE_GC_NOSCAN);
-
-    // 初始化函数 rtype
-    fn_rtype = GC_RTYPE(TYPE_FN, 2, TYPE_GC_SCAN, TYPE_GC_NOSCAN);
 }
 
 

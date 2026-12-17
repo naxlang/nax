@@ -349,12 +349,6 @@ void interface_casting(n_interface_t *out, n_vtable_t *vtable, void *value_ref) 
            out->value.i64_value, out->value.ptr_value);
 }
 
-/**
- * union 参考 env 中的 upvalue 处理超过 8byte 的数据
- * @param input_rtype_hash
- * @param value
- * @return
- */
 void union_casting(n_union_t *out, int64_t input_rtype_hash, void *value_ref) {
     assert(out && "union_casting out is null");
     // - 根据 input_rtype_hash 找到对应的

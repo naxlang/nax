@@ -20,12 +20,6 @@ rtype_t string_ref_rtype = {0};
 // GC_RTYPE(TYPE_STRUCT, 4, TYPE_GC_SCAN, TYPE_GC_SCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN);
 rtype_t errort_trace_rtype = {0};
 
-// GC_RTYPE(TYPE_GC_ENV, 2, TYPE_GC_SCAN, TYPE_GC_NOSCAN);
-rtype_t envs_rtype = {0};
-
-// GC_RTYPE(TYPE_GC_ENV_VALUE, 1, TYPE_GC_SCAN)
-rtype_t env_value_rtype = {0};
-
 //  GC_RTYPE(TYPE_STRING, 2, TYPE_GC_SCAN, TYPE_GC_NOSCAN)
 rtype_t std_arg_rtype = {0};
 
@@ -34,11 +28,6 @@ rtype_t os_env_rtype = {0};
 
 // GC_RTYPE(TYPE_VEC, 6, TYPE_GC_SCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN)
 rtype_t vec_rtype = {0};
-
-//   GC_RTYPE(TYPE_GC_FN, 12, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN,
-// TYPE_GC_NOSCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN,
-// TYPE_GC_SCAN);
-rtype_t fn_rtype = {0};
 
 rtype_t pointer_slot_rtype = {0};
 

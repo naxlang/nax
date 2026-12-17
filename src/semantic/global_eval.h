@@ -4,5 +4,6 @@
 #include "src/types.h"
 
 void global_eval(module_t *m);
+void global_eval_data(module_t *m);
 
 #endif // NAX_SRC_SEMANTIC_GLOBAL_EVAL_H_

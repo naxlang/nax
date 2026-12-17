@@ -8,13 +8,7 @@ pub type cstr = anyptr
 pub fn string.to_cstr(*self):cstr
 
 pub fn to_cfn(anyptr closure):anyptr {
-    type fn_t = struct{
-        anyptr envs
-        anyptr addr
-    }
-
-    var c = closure as ptr<fn_t>
-    return c.addr
+    return *(closure as ptr<anyptr>)
 }
 
 pub const AF_INET = 2

@@ -109,6 +109,32 @@ fn main() {
 }
 ```
 
+### Closures
+
+An `.x` closure captures local variables by value when it is created. Assignment and return copy its current state. A synchronous callback parameter borrows the caller's closure, so `apply(f)` and `f()` advance the same counter while `g` has its own count.
+
+```js
+// main.x
+fn counter(int n):fn():int {
+    return fn():int {
+        n += 1
+        return n
+    }
+}
+
+fn apply(fn():int f):int {
+    return f()
+}
+
+fn main() {
+    var f = counter(10)
+    var g = f
+    println(f(), apply(f), g()) // 11 12 11
+}
+```
+
+Ordinary `.x` closures store their captures inline and have no `.deinit()` method. To share external data, capture a pointer and keep its target alive through every call. In `.n`, closures share the captured variables.
+
 ## Documentation  
   
 Quick start https://naxlang.org/docs/get-started

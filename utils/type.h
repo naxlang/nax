@@ -126,14 +126,9 @@ typedef enum {
 
     TYPE_IDENT,
 
-
-    TYPE_GC_ENV,
-    TYPE_GC_ENV_VALUE,
-    TYPE_GC_ENV_VALUES,
-
     // the vectors of the asm mode by lane type, and v128 for raw bits. The 256 and 512 bit vectors
     // list the same lanes in the same order, VECTOR_KINDS apart
-    TYPE_I8X16,
+    TYPE_I8X16 = 42,
     TYPE_U8X16,
     TYPE_I16X8,
     TYPE_U16X8,
@@ -171,8 +166,8 @@ typedef enum {
 #define VECTOR_KINDS (TYPE_V128 - TYPE_I8X16 + 1)
 
 typedef enum {
-    STORAGE_KIND_IND = 1, // indirect: ptr -> stack/heap, struct/array/union
-    STORAGE_KIND_PTR, // pointer: ptr/ref/vec/map/fn...
+    STORAGE_KIND_IND = 1, // indirect: struct/array/union/fn
+    STORAGE_KIND_PTR, // pointer: ptr/ref/chan
     STORAGE_KIND_DIR, // direct: int/float/bool
 } storage_kind_t;
 
@@ -187,10 +182,6 @@ typedef enum {
 } type_ident_kind;
 
 static string type_kind_str[] = {
-    [TYPE_GC_ENV] = "env",
-    [TYPE_GC_ENV_VALUE] = "env_value",
-    [TYPE_GC_ENV_VALUES] = "env_values",
-
     [TYPE_ARR] = "arr",
 
     [TYPE_ANY] = "any",
@@ -534,14 +525,21 @@ struct type_enum_t {
     list_t *properties; // enum_property_t 列表
 };
 
-/**
- * type_fn_t 是什么样的结构？怎么存储在堆内存中?
- * NO, fn 并不存储在堆中，而是存储在 .text section 中。
- * type_fn_t f 指向的函数是 text 中的虚拟地址。f() 本质上是调用 call 指令进行 rip 指针的跳转
- * 所以其 reflect size = 8 且 gc_bits = 1
- * type_fn_t 在堆内存中仅仅是一个指针数据，指向堆内存, 这里的数据就是编译器前端的一个类型描述
- */
+// Only values stored in the same slot need a common representation.
+typedef struct fn_layout_t {
+    struct fn_layout_t *parent;
+    int64_t size;
+    int id;
+} fn_layout_t;
+
+static inline fn_layout_t *fn_layout_root(fn_layout_t *layout) {
+    if (layout->parent) layout->parent = fn_layout_root(layout->parent);
+    return layout->parent ? layout->parent : layout;
+}
+
 struct type_fn_t {
+    fn_layout_t *layout;
+    bool call_only; // This parameter only invokes the supplied callback.
     char *fn_name; // 可选的函数名称，并不是所有的函数类型都能改得到函数名称
     type_t return_type;
     list_t *param_types; // type_t
@@ -615,18 +613,8 @@ typedef struct {
 } n_chan_t;
 
 typedef struct {
-    value_casting value;
-    void *ref;
-} upvalue_t;
-
-typedef struct {
-    void **values;
-    uint64_t length;
-} envs_t;
-
-typedef struct {
-    envs_t *envs;
     addr_t fn_addr;
+    uint8_t env[];
 } n_fn_t;
 
 // 指针在 64位系统中占用的大小就是 8byte = 64bit
@@ -798,7 +786,7 @@ int64_t type_tuple_offset(type_tuple_t *t, uint64_t index);
  */
 static inline bool kind_in_heap(type_kind kind) {
     assert(kind > 0);
-    return kind == TYPE_GC_ENV || kind == TYPE_FN || kind == TYPE_COROUTINE_T || kind == TYPE_CHAN;
+    return kind == TYPE_COROUTINE_T || kind == TYPE_CHAN;
 }
 
 static inline bool is_vec_u8(type_t t) {
@@ -936,7 +924,7 @@ static inline storage_kind_t type_storage_kind(type_t t) {
         return STORAGE_KIND_DIR;
     }
 
-    if (t.kind == TYPE_STRING || t.kind == TYPE_VEC || t.kind == TYPE_MAP || t.kind == TYPE_SET) {
+    if (t.kind == TYPE_FN || t.kind == TYPE_STRING || t.kind == TYPE_VEC || t.kind == TYPE_MAP || t.kind == TYPE_SET) {
         return STORAGE_KIND_IND;
     }
 
@@ -977,7 +965,7 @@ static inline int64_t type_storage_size(type_t t) {
     }
 
     if (t.kind == TYPE_STRUCT || t.kind == TYPE_ARR || t.kind == TYPE_UNION || t.kind == TYPE_TUPLE ||
-        t.kind == TYPE_TAGGED_UNION || t.kind == TYPE_ENUM) {
+        t.kind == TYPE_TAGGED_UNION || t.kind == TYPE_ENUM || t.kind == TYPE_FN) {
         return type_sizeof(t);
     }
 
@@ -1003,6 +991,17 @@ static inline list_t *type_abi_struct(type_t t) {
         for (int i = 0; i < t.tuple->elements->length; ++i) {
             type_t *elem = (type_t *) ct_list_value(t.tuple->elements, i);
             ct_list_push(result, elem);
+        }
+        return result;
+    }
+
+    if (t.kind == TYPE_FN) {
+        type_t word = type_kind_new(TYPE_UINT64);
+        ct_list_push(result, &word);
+        int64_t bytes = type_sizeof(t) - sizeof(n_fn_t);
+        if (bytes > 0) {
+            type_t env = bytes == POINTER_SIZE ? word : type_array_new(TYPE_UINT64, bytes / POINTER_SIZE);
+            ct_list_push(result, &env);
         }
         return result;
     }
@@ -1175,8 +1174,7 @@ static inline bool is_gc_alloc(type_kind kind) {
            kind == TYPE_PTR ||
            kind == TYPE_ANYPTR ||
            kind == TYPE_COROUTINE_T ||
-           kind == TYPE_CHAN ||
-           kind == TYPE_FN;
+           kind == TYPE_CHAN;
 }
 
 /**

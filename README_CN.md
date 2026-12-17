@@ -106,6 +106,32 @@ fn main() {
 }
 ```
 
+### 闭包
+
+`.x` 闭包在创建时按值捕获局部变量。赋值和返回会复制闭包当前的状态。同步回调参数借用调用者的闭包，所以 `apply(f)` 和 `f()` 修改同一个计数器，`g` 则独立计数。
+
+```js
+// main.x
+fn counter(int n):fn():int {
+    return fn():int {
+        n += 1
+        return n
+    }
+}
+
+fn apply(fn():int f):int {
+    return f()
+}
+
+fn main() {
+    var f = counter(10)
+    var g = f
+    println(f(), apply(f), g()) // 11 12 11
+}
+```
+
+普通 `.x` 闭包的捕获值直接存放在闭包里，闭包没有 `.deinit()` 方法。要共享外部数据，可以捕获指针，并确保它指向的数据在每次调用时仍然有效。`.n` 闭包会共享捕获的变量。
+
 ## 文档  
 
 快速开始 https://naxlang.org/cn/docs/get-started

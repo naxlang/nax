@@ -20,14 +20,14 @@ fn main() {
             i += 1
         }
 
-        assert(runtime.malloc_bytes() > 100000 && runtime.malloc_bytes() < 200000) // 144xxx
+        // Each vector element holds the entry and a reference to the cash variable.
+        assert(@sizeof(fn(int):int) == 16)
         assert(atms[10](10) == 990)
         assert(atms[599](100) == 900)
         assert(atms[999](200) == 800)
 
         runtime.gc()
         co.sleep(500) // wait gc finish
-        assert(runtime.malloc_bytes() > 100000 && runtime.malloc_bytes() < 200000)
         assert(atms[10](10) == 980)
         assert(atms[599](100) == 800)
         assert(atms[999](200) == 600)
@@ -37,6 +37,6 @@ fn main() {
 
     runtime.gc()
     co.sleep(1000)
-    println(runtime.malloc_bytes())
-    assert(runtime.malloc_bytes() < 2500)
+    assert(runtime.malloc_bytes() < 4096)
+    println('ok')
 }

@@ -10,8 +10,6 @@
 #define HTTP_PARSER_BUF_SIZE 4096
 #define HTTP_PARSER_HEADER_LIMIT 100
 
-typedef void (*handler_fn)();
-
 typedef struct {
     void *next;
 } freenode_t;
@@ -38,11 +36,11 @@ typedef struct {
 * 不能改变顺序
 */
 typedef struct {
-    handler_fn handler;
     n_string_t addr;
     n_int_t port;
     n_map_t routers[8]; // void* 描述是否不太对？
     inner_http_server_t *inner;
+    n_fn_t handler;
 } n_http_server_t;
 
 /**

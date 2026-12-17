@@ -118,12 +118,6 @@
 
 #define RT_CALL_ITERATOR_TAKE_VALUE "iterator_take_value"
 
-#define RT_CALL_FN_NEW "fn_new"
-
-#define RT_CALL_ENV_NEW "env_new"
-#define RT_CALL_ENV_ASSIGN_REF "env_assign_ref" // 实际代码位置对 env 的访问
-#define RT_CALL_ENV_ELEMENT_VALUE "env_element_value" // heap addr
-
 #define RT_CALL_STRING_TO_VEC "rt_string_to_vec_out"
 #define RT_CALL_VEC_TO_STRING "rt_vec_to_string_out"
 #define RT_CALL_STRING_CONCAT "rt_string_concat_out"
@@ -259,9 +253,7 @@ static inline bool is_rtcall(string target) {
            str_equal(target, RT_CALL_UNION_CASTING) || str_equal(target, RT_CALL_UNION_IS) ||
            str_equal(target, RT_CALL_UNION_ASSERT) || str_equal(target, RT_CALL_PTR_ASSERT) ||
            str_equal(target, RT_CALL_ITERATOR_NEXT_KEY) || str_equal(target, RT_CALL_ITERATOR_NEXT_VALUE) ||
-           str_equal(target, RT_CALL_ITERATOR_TAKE_VALUE) || str_equal(target, RT_CALL_FN_NEW) ||
-           str_equal(target, RT_CALL_ENV_NEW) ||
-           str_equal(target, RT_CALL_ENV_ASSIGN_REF) || str_equal(target, RT_CALL_ENV_ELEMENT_VALUE) ||
+           str_equal(target, RT_CALL_ITERATOR_TAKE_VALUE) ||
            str_equal(target, RT_CALL_STRING_CONCAT) || str_equal(target, RT_CALL_STRING_TO_VEC) ||
            str_equal(target, RT_CALL_VEC_TO_STRING) || str_equal(target, RT_CALL_VEC_SLICE) ||
            str_equal(target, RT_CALL_STRING_EE) || str_equal(target, RT_CALL_STRING_NE) ||
@@ -364,12 +356,22 @@ static inline lir_operand_t *operand_new(lir_operand_type_t type, void *value) {
     return operand;
 }
 
-/**
- * 符号使用
- * @param ident
- * @param type
- * @return
- */
+// Inference resolves inline closure sizes after the initial type reduction.
+static inline type_t lir_type(type_t t) {
+    if (t.storage_kind == STORAGE_KIND_IND) {
+        int64_t size = type_storage_size(t);
+        if (size != t.storage_size || !t.abi_struct) {
+            t.storage_size = size;
+            t.abi_struct = type_abi_struct(t);
+            for (int i = 0; t.abi_struct && i < t.abi_struct->length; ++i) {
+                type_t *field = ct_list_value(t.abi_struct, i);
+                *field = lir_type(*field);
+            }
+        }
+    }
+    return t;
+}
+
 static inline lir_var_t *lir_var_new(module_t *m, char *ident) {
     lir_var_t *var = NEW(lir_var_t);
     var->ident = ident;
@@ -382,7 +384,7 @@ static inline lir_var_t *lir_var_new(module_t *m, char *ident) {
     assertf(s->type == SYMBOL_VAR, "symbol=%s type not var", ident);
 
     ast_var_decl_t *global_var = s->ast_value;
-    var->type = global_var->type;
+    var->type = lir_type(global_var->type);
     var->flag |= type_kind_trans_alloc(global_var->type.map_imm_kind);
 
     return var;
@@ -936,6 +938,7 @@ static inline lir_op_t *lir_stack_alloc(closure_t *c, type_t t, lir_operand_t *d
     assert(dst_operand->assert_type == LIR_OPERAND_VAR);
     assert(t.storage_kind == STORAGE_KIND_IND);
 
+    t = lir_type(t);
     int64_t size = t.storage_size;
     if (size == 0) {
         size = 1; // 和 reflect_type 对应，并且分配合适的空间
