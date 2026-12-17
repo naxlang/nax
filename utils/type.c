@@ -112,6 +112,10 @@ int64_t type_sizeof(type_t t) {
         return POINTER_SIZE;
     }
 
+    if (t.kind == TYPE_FN) {
+        return t.fn && t.fn->env ? type_struct_sizeof(t.fn->env) : POINTER_SIZE;
+    }
+
     if (t.kind == TYPE_STRUCT) {
         int64_t size = type_struct_sizeof(t.struct_);
         return size;
@@ -238,7 +242,11 @@ int64_t type_alignof(type_t t) {
         return POINTER_SIZE;
     }
 
-    if (t.kind == TYPE_STRING || t.kind == TYPE_VEC || t.kind == TYPE_MAP || t.kind == TYPE_SET) {
+    if (t.kind == TYPE_FN && t.fn && t.fn->env) {
+        return type_struct_alignof(t.fn->env);
+    }
+
+    if (t.kind == TYPE_FN || t.kind == TYPE_STRING || t.kind == TYPE_VEC || t.kind == TYPE_MAP || t.kind == TYPE_SET) {
         return POINTER_SIZE;
     }
 

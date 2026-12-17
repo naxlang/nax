@@ -106,6 +106,38 @@ fn main() {
 }
 ```
 
+### 闭包
+
+`.n` 和 `.x` 中，每个带捕获的闭包表达式都有独立的具体类型。捕获字段按普通结构体布局，传参和返回遵循结构体 ABI。`fn():int` 形参会按实参的具体类型特化，默认按值传递。
+
+`.x` 按值捕获。要直接修改原闭包 `f`，把 `&f` 传给 `ptr<fn():int>` 参数。`.n` 中，闭包副本通过 GC 管理的共享变量保留可变状态，只读标量直接存入闭包。
+
+```js
+// main.x
+fn counter(int n):fn():int {
+    return fn():int {
+        n += 1
+        return n
+    }
+}
+
+fn apply(fn():int f):int {
+    return f()
+}
+
+fn apply_ptr(ptr<fn():int> f):int {
+    return (*f)()
+}
+
+fn main() {
+    var f = counter(10)
+    println(apply(f), apply(f), f()) // 11 11 11
+    println(apply_ptr(&f), f())       // 12 13
+}
+```
+
+重新赋值和各个返回分支都要求闭包的具体类型一致。结构体可以使用 `F callback` 这样的泛型字段保存具体类型。HTTP 路由通过显式接口把不同类型的回调存入同一张表。
+
 ## 文档  
 
 快速开始 https://naxlang.org/cn/docs/get-started

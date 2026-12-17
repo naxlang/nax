@@ -10,6 +10,37 @@
 #include "src/error.h"
 
 static type_t reduction_type_visited(module_t *m, type_t t, struct sc_map_s64 *visited);
+static type_t infer_with_target(module_t *m, ast_expr_t *expr, type_t target_type, bool bind);
+static void infer_captures(module_t *m, ast_fndef_t *fn);
+static void infer_factory(module_t *caller, ast_fndef_t *fn);
+
+// Only a declared callback is an implicit type parameter. An explicit generic
+// parameter such as vec<T>.push(T value) is fixed by its existing substitution.
+static bool declares_callback(type_t t) {
+    if (t.kind == TYPE_PTR) t = t.ptr->value_type;
+    if (t.kind == TYPE_IDENT && t.ident_kind != TYPE_IDENT_GENERICS_PARAM) {
+        symbol_t *symbol = symbol_table_get_noref(t.ident);
+        if (symbol && symbol->type == SYMBOL_TYPE) t = ((ast_typedef_stmt_t *) symbol->ast_value)->type_expr;
+    }
+    return t.kind == TYPE_FN;
+}
+
+static type_fn_t *callback_type(type_t t) {
+    if (t.kind == TYPE_PTR || t.kind == TYPE_REF) t = t.ptr->value_type;
+    return t.kind == TYPE_FN ? t.fn : NULL;
+}
+
+// A signature constrains a new binding. Once bound, its concrete type is fixed.
+static type_t bind_callback(type_t expected, type_t actual) {
+    if (expected.kind == TYPE_PTR && actual.kind == TYPE_PTR) {
+        return type_ptrof(bind_callback(expected.ptr->value_type, actual.ptr->value_type));
+    }
+    if (expected.kind != TYPE_FN || actual.kind != TYPE_FN || expected.fn->env) return expected;
+    expected.fn = COPY_NEW(type_fn_t, expected.fn);
+    expected.fn->env = actual.fn->env;
+    expected.fn->return_type = bind_callback(expected.fn->return_type, actual.fn->return_type);
+    return expected;
+}
 
 // A fn returning errable<T,E> is errable with error type E. `T!` is shorthand for errable<T,errset_t>.
 void infer_errable_return(module_t *m, type_fn_t *fn) {
@@ -36,7 +67,7 @@ static list_t *infer_struct_properties(module_t *m, type_struct_t *type_struct, 
 
 static type_t infer_call(module_t *m, ast_call_t *call, type_t target_type, bool check_errable);
 
-static void infer_call_args(module_t *m, ast_call_t *call, type_fn_t *target_type_fn);
+static type_fn_t *infer_call_args(module_t *m, ast_call_t *call, type_fn_t *target_type_fn);
 
 static void infer_fndef(module_t *m, ast_fndef_t *fn);
 
@@ -528,6 +559,8 @@ bool type_compare_visited(type_t dst, type_t src, table_t *visited) {
     }
 
 
+    if (dst.kind == TYPE_FN && src.kind == TYPE_FN && dst.fn->env != src.fn->env) return false;
+
     // TYPE_IDENT_DEF 采用名义类型比较：ident + args
     bool dst_nominal = (dst.ident_kind == TYPE_IDENT_DEF && dst.kind != TYPE_UNION);
     bool src_nominal = (src.ident_kind == TYPE_IDENT_DEF && src.kind != TYPE_UNION);
@@ -784,7 +817,10 @@ static table_t *generics_args_table(module_t *m, ast_fndef_t *temp_fn, ast_call_
             bool is_spread = call->spread && (i == call->args->length - 1);
 
             ast_expr_t *arg = ct_list_value(call->args, i);
+            // A nested generic call still needs its caller's type arguments.
+            m->infer_type_args_stack = stash_stack;
             type_t arg_type = infer_right_expr(m, arg, type_kind_new(TYPE_UNKNOWN));
+            m->infer_type_args_stack = NULL;
 
             type_t *formal_type = select_generics_fn_param(temp_fn, i + formal_param_offset, is_spread);
             INFER_ASSERTF(formal_type, "too many arguments");
@@ -921,43 +957,6 @@ static char *generics_args_hash(module_t *m, list_t *generics_params, table_t *a
     return itoa(hash_string(str));
 }
 
-/**
- * 所有的 fndef 都将从这里进入，一旦 reduction 完成，就能基于 param 快速计算出唯一标识
- * @param m
- * @param fndef
- * @param t
- */
-static bool rewrite_local_fndef(module_t *m, ast_fndef_t *fndef) {
-    //已经注册并改写完毕，不需要重复改写
-    if (fndef->generics_args_hash) {
-        return true;
-    }
-
-    // local fn 直接适用 parent 的 hash 即可, 这么做也是为了兼容 generic 的情况
-    // 否则 local fn 根据不会存在同名的情况, 另外 local fn 的调用作用域仅仅在当前函数内
-    assert(fndef->global_parent);
-    assert(strlen(fndef->global_parent->generics_args_hash) > 0);
-
-    fndef->generics_args_hash = fndef->global_parent->generics_args_hash;
-
-    // 如果 local fndef 引用了外部环境，是一个 closure, closure name 同样寻要基于 params hash 进行改写, 并将新的 symbol
-    // 写入到全局符号表中
-    if (fndef->jit_closure_name) {
-        fndef->jit_closure_name = str_connect_by(fndef->jit_closure_name, fndef->generics_args_hash,
-                                                 GEN_REWRITE_SEPARATOR);
-
-        ast_var_decl_t *var_decl = NEW(ast_var_decl_t);
-        var_decl->ident = fndef->jit_closure_name;
-        var_decl->type = fndef->type;
-        symbol_table_set(fndef->jit_closure_name, SYMBOL_VAR, var_decl, true);
-    }
-
-    fndef->symbol_name = str_connect_by(fndef->symbol_name, fndef->generics_args_hash, GEN_REWRITE_SEPARATOR);
-
-    symbol_table_set(fndef->symbol_name, SYMBOL_FN, fndef, fndef->is_local);
-    return true;
-}
-
 static char *rewrite_ident_use(module_t *m, char *old) {
     assert(m->current_fn);
     if (!m->current_fn->generics_args_hash) {
@@ -1064,6 +1063,8 @@ static type_t infer_binary(module_t *m, ast_binary_expr_t *expr, type_t target_t
     }
 
     // +/-/*/ ，由做表达式的类型决定, 并且如果左右表达式类型不一致，则抛出异常
+    // A numeric operand inherits the type of a captured variable, never its storage.
+    if (is_number(left_target_type.kind)) left_target_type.in_heap = false;
     type_t left_type = infer_right_expr(m, &expr->left, left_target_type);
     INFER_ASSERTF(left_type.kind != TYPE_UNKNOWN, "unknown binary expr left type");
 
@@ -1071,6 +1072,7 @@ static type_t infer_binary(module_t *m, ast_binary_expr_t *expr, type_t target_t
     if (left_type.kind != TYPE_UNION && left_type.kind != TYPE_ANY) {
         right_target_type = left_type;
     }
+    if (is_number(right_target_type.kind)) right_target_type.in_heap = false;
     type_t right_type = infer_right_expr(m, &expr->right, right_target_type);
 
     // left type 和 right type 必须相同
@@ -1163,6 +1165,11 @@ static type_t infer_as_expr(module_t *m, ast_expr_t *expr) {
         return target_type;
     }
 
+    // A capturing closure is its fields, so its code address means nothing without them. libc.to_cfn reads
+    // the first word of the value, which would be a captured field.
+    INFER_ASSERTF(!(as_expr->src.type.kind == TYPE_FN && as_expr->src.type.fn->env && target_type.kind == TYPE_ANYPTR),
+                  "cannot cast a capturing closure to anyptr, take its address with &closure");
+
     // 任意类型都可以 as anyptr
     if (!is_float(as_expr->src.type.kind) && target_type.kind == TYPE_ANYPTR) {
         return target_type;
@@ -1228,6 +1235,11 @@ static type_t infer_as_expr(module_t *m, ast_expr_t *expr) {
         }
 
         return target_type;
+    }
+
+    if (target_type.kind == TYPE_FN && as_expr->src.type.kind == TYPE_FN) {
+        target_type = reduction_type(m, bind_callback(target_type, as_expr->src.type));
+        as_expr->target_type = target_type;
     }
 
     // 任意类型都可以转换为 typedef ident 类型，只要原始 kind 类型匹配即可.
@@ -1302,12 +1314,13 @@ static bool type_holds_gc_value(type_t t) {
         case TYPE_MAP:
         case TYPE_SET:
         case TYPE_REF:
-        case TYPE_FN:
         case TYPE_CHAN:
         case TYPE_COROUTINE_T:
         case TYPE_ANY:
         case TYPE_INTERFACE:
             return true;
+        case TYPE_FN:
+            return !t.fn->is_x || (t.fn->env && type_holds_gc_value((type_t) {.kind = TYPE_STRUCT, .struct_ = t.fn->env}));
         case TYPE_ARR:
             return type_holds_gc_value(t.array->element_type);
         case TYPE_TUPLE:
@@ -1354,7 +1367,20 @@ static bool type_holds_gc_value(type_t t) {
 static type_t infer_async(module_t *m, ast_expr_t *expr, type_t target_type) {
     ast_macro_async_t *co_expr = expr->value;
 
-    type_fn_t *type_fn = infer_call_left(m, co_expr->origin_call, type_kind_new(TYPE_UNKNOWN));
+    // Generic calls need the types of the copied arguments to select an instance.
+    ast_call_t *origin = co_expr->origin_call;
+    if (origin->left.assert_type == AST_EXPR_IDENT) {
+        symbol_t *symbol = symbol_table_get_noref(((ast_ident *) origin->left.value)->literal);
+        if (symbol && symbol->type == SYMBOL_FN && ((ast_fndef_t *) symbol->ast_value)->is_generics &&
+            !origin->generics_args) {
+            for (int i = 0; i < co_expr->args_copy_stmts->count; ++i) {
+                ast_stmt_t *stmt = co_expr->args_copy_stmts->take[i];
+                ast_vardef_stmt_t *arg = stmt->value;
+                arg->var_decl.type = infer_right_expr(m, arg->right, type_kind_new(TYPE_UNKNOWN));
+            }
+        }
+    }
+    type_fn_t *type_fn = infer_call_left(m, origin, type_kind_new(TYPE_UNKNOWN));
 
     // go is the only way .x calls .n. the arguments and the result cross in memory the gc does not see
     if (m->is_x) {
@@ -1378,7 +1404,7 @@ static type_t infer_async(module_t *m, ast_expr_t *expr, type_t target_type) {
         ast_stmt_t *stmt = co_expr->args_copy_stmts->take[i];
         assert(stmt->assert_type == AST_STMT_VARDEF);
         ast_vardef_stmt_t *vardef = stmt->value;
-        bool is_spread = co_expr->origin_call->spread && (i == co_expr->origin_call->args->length - 1);
+        bool is_spread = origin->spread && (i == origin->args->length - 1);
         type_t *arg_type = select_fn_param(type_fn, i, is_spread);
         vardef->var_decl.type = *arg_type;
     }
@@ -1391,89 +1417,46 @@ static type_t infer_async(module_t *m, ast_expr_t *expr, type_t target_type) {
 
     infer_right_expr(m, co_expr->flag_expr, type_kind_new(TYPE_INT));
 
-    // check infer call
-    if (m->is_x) {
-        // the call runs in the go closure, which is .n code, so it is not a call from the .x fn
-        infer_call_args(m, co_expr->origin_call, type_fn);
-        co_expr->origin_call->return_type = type_fn->return_type;
-    } else {
-        infer_call(m, co_expr->origin_call, type_kind_new(TYPE_UNKNOWN), false);
-    }
-
-    // check origin
-    type_t fn_type = co_expr->origin_call->left.type;
-
-    assert(fn_type.kind == TYPE_FN);
-    co_expr->return_type = fn_type.fn->return_type;
+    // The call runs inside the .n coroutine entry, even when launched by .x.
+    type_fn = infer_call_args(m, origin, type_fn);
+    origin->return_type = type_fn->return_type;
+    co_expr->return_type = type_fn->return_type;
     // the runtime takes the error of a coroutine from the errable<void,errset_t> its fn returns, so only
     // a fn():void! runs without a wrapping closure
     bool is_errable_void = false;
-    if (is_errable_return(fn_type.fn)) {
+    if (is_errable_return(type_fn)) {
         is_errable_void = errable_value_type(co_expr->return_type).kind == TYPE_VOID &&
                           str_equal(errable_error_type(co_expr->return_type).ident, ERRSET_IDENT);
         co_expr->return_type = errable_value_type(co_expr->return_type);
     }
 
     // 快速线路: 无参数，无返回值处理，无挟持外部变量，可以作为纯函数进行快速 coroutine 触发
-    if (m->fake_stmt_expr && is_errable_void && co_expr->origin_call->args->length == 0 &&
-        co_expr->closure_fn_void->capture_exprs->length == 0) {
-        // 清空两个 fn body, 避免 infer void 异常
-        co_expr->closure_fn->body = slice_new();
-        co_expr->closure_fn_void->body = slice_new();
+    ast_expr_t *callee = &origin->left;
+    if (m->fake_stmt_expr && is_errable_void && origin->args->length == 0 &&
+        callee->assert_type == AST_EXPR_IDENT &&
+        symbol_table_get(((ast_ident *) callee->value)->literal)->type == SYMBOL_FN) {
         return type_kind_new(TYPE_UNKNOWN);
     }
 
     // -------------------------------------------- 消除 ast_async_t, 直接改造成 call async----------------------------------------------------------
-    ast_expr_t first_arg = {0};
 
     // a go statement in .x keeps no future, .x code could never free one it does not hold
     bool x_stmt = m->is_x && m->fake_stmt_expr == expr;
 
-    // 如果原有的 go xxx() 没有参数和返回值，则直接使用原有版本的 origin call 传递给 async, 不需要包裹
-    // .x keeps the closure: a fn used as a value needs fn_new, which allocates from the gc
-    if (!m->is_x && is_errable_void && co_expr->origin_call->args->length == 0) {
-        first_arg = co_expr->origin_call->left; // 直接使用 left call fn ident, 而不是使用闭包
-
-        // 清空两个 fn body, 避免 infer void 异常
-        co_expr->closure_fn->body = slice_new();
-        co_expr->closure_fn_void->body = slice_new();
-    } else {
-        infer_fn_decl(m, co_expr->closure_fn, type_kind_new(TYPE_UNKNOWN));
-        infer_fn_decl(m, co_expr->closure_fn_void, type_kind_new(TYPE_UNKNOWN));
-
-        first_arg = (ast_expr_t){
-            .line = expr->line,
-            .column = expr->column,
-            .assert_type = AST_FNDEF,
-            .type = co_expr->closure_fn->type,
-            .target_type = co_expr->closure_fn->type,
-        };
-
-        // without a future the result has nowhere to go, so the void closure drops it
-        if (co_expr->return_type.kind == TYPE_VOID || x_stmt) {
-            first_arg.value = co_expr->closure_fn_void;
-
-            // 清空 closure_fn body, 避免 infer 异常, linear 才会剔除多余的 closure
-            co_expr->closure_fn->body = slice_new();
-        } else {
-            first_arg.value = co_expr->closure_fn;
-        }
-    }
-
+    // Only coroutine entries cross the runtime boundary with a code pointer.
+    bool discard = co_expr->return_type.kind == TYPE_VOID || x_stmt;
+    ast_fndef_t *entry = discard ? co_expr->closure_fn_void : co_expr->closure_fn;
+    infer_fn_decl(m, entry, type_kind_new(TYPE_UNKNOWN));
+    infer_captures(m, entry);
+    ast_expr_t first_arg = {
+        .line = expr->line,
+        .column = expr->column,
+        .assert_type = AST_FNDEF,
+        .type = type_kind_new(TYPE_ANYPTR),
+        .value = entry,
+    };
     char *async_ident = BUILTIN_CALL_ASYNC;
-    if (m->is_x) {
-        // the closure is .n code, an xfn param cannot take it, so it goes to std/builtin/coroutine.x as a pointer
-        ast_as_expr_t *as_expr = NEW(ast_as_expr_t);
-        as_expr->src = first_arg;
-        as_expr->target_type = type_kind_new(TYPE_ANYPTR);
-        first_arg = (ast_expr_t) {
-                .line = expr->line,
-                .column = expr->column,
-                .assert_type = AST_EXPR_AS,
-                .value = as_expr,
-        };
-        async_ident = x_stmt ? BUILTIN_CALL_X_GO : BUILTIN_CALL_X_ASYNC;
-    }
+    if (m->is_x) async_ident = x_stmt ? BUILTIN_CALL_X_GO : BUILTIN_CALL_X_ASYNC;
 
     ast_call_t *call_expr = NEW(ast_call_t);
     call_expr->left = *ast_ident_expr(expr->line, expr->column, async_ident);
@@ -1779,6 +1762,13 @@ static type_t infer_unary(module_t *m, ast_unary_expr_t *expr, type_t target_typ
         INFER_ASSERTF(expr->operand.assert_type != AST_EXPR_LITERAL && expr->operand.assert_type != AST_CALL,
                       "cannot load address of an literal or call");
 
+        if (m->is_x && expr->operand.assert_type == AST_EXPR_IDENT && operand_type.storage_kind == STORAGE_KIND_DIR) {
+            ast_ident *id = expr->operand.value;
+            symbol_t *s = symbol_table_get(id->literal);
+            if (s->is_local && s->type == SYMBOL_VAR) {
+                ((ast_var_decl_t *) s->ast_value)->address_taken = true;
+            }
+        }
         return type_ptrof(operand_type);
     }
 
@@ -1819,7 +1809,7 @@ static type_t infer_ternary(module_t *m, ast_ternary_expr_t *expr, type_t target
                   type_format(cond_type));
 
     // Infer consequent with target_type hint
-    type_t cons_type = infer_right_expr(m, &expr->consequent, target_type);
+    type_t cons_type = infer_with_target(m, &expr->consequent, target_type, true);
 
     // Infer alternate with consequent type as hint for type unification
     type_t alt_type = infer_right_expr(m, &expr->alternate, cons_type);
@@ -1864,7 +1854,9 @@ static type_t infer_ident(module_t *m, ast_ident *ident) {
         if (fndef->is_generics) {
             INFER_ASSERTF(false, "generics fn `%s` cannot be passed as ident", fndef->fn_name)
         }
-        return infer_fn_decl(m, fndef, type_kind_new(TYPE_UNKNOWN));
+        infer_fn_decl(m, fndef, type_kind_new(TYPE_UNKNOWN));
+        infer_factory(m, fndef);
+        return fndef->type;
     }
 
     // an errset is a global name, linear turns it into its id
@@ -2457,7 +2449,21 @@ static type_t infer_select_expr(module_t *m, ast_expr_t *expr) {
     exit(1);
 }
 
-static void infer_call_args(module_t *m, ast_call_t *call, type_fn_t *target_type_fn) {
+static ast_fndef_t *specialize_fn(module_t *m, ast_fndef_t *base, char *symbol_name, char *args_hash,
+                                  table_t *args_table, list_t *callback_args);
+
+static ast_fndef_t *known_function(ast_expr_t *expr) {
+    if (expr->type.fn->env) return symbol_table_get_noref(expr->type.fn->env->ident)->ast_value;
+    if (expr->assert_type == AST_FNDEF) return expr->value;
+    if (expr->assert_type != AST_EXPR_IDENT) return NULL;
+    ast_ident *id = expr->value;
+    symbol_t *symbol = symbol_table_get_noref(id->literal);
+    if (symbol->type == SYMBOL_FN) return symbol->ast_value;
+    if (symbol->type == SYMBOL_VAR) return ((ast_var_decl_t *) symbol->ast_value)->bound_fn;
+    return NULL;
+}
+
+static type_fn_t *infer_call_args(module_t *m, ast_call_t *call, type_fn_t *target_type_fn) {
     // 由于支持 fndef is_rest 语言，所以实参的数量大于等于形参的数量
     if (!target_type_fn->is_rest && !target_type_fn->is_c_variadic &&
         call->args->length > target_type_fn->param_types->length) {
@@ -2478,6 +2484,8 @@ static void infer_call_args(module_t *m, ast_call_t *call, type_fn_t *target_typ
                       "spread operator '...' requires a function with rest parameters")
     }
 
+    ast_fndef_t *base = call->left.type.kind == TYPE_FN ? known_function(&call->left) : NULL;
+    char *key = NULL;
     for (int i = 0; i < call->args->length; ++i) {
         bool is_spread = call->spread && (i == call->args->length - 1);
 
@@ -2522,11 +2530,29 @@ static void infer_call_args(module_t *m, ast_call_t *call, type_fn_t *target_typ
             continue;
         }
 
-        // first param from formal
-        type_t *formal_type = select_fn_param(target_type_fn, i, is_spread);
-
-        infer_right_expr(m, arg, *formal_type);
+        type_t *formal = select_fn_param(target_type_fn, i, is_spread);
+        // Each declared callback binds independently, including ptr<fn(...)>.
+        bool bind = false;
+        if (base && base->callback_template && i < base->params->length) {
+            ast_var_decl_t *original = ct_list_value(base->callback_template->params, i);
+            bind = declares_callback(original->type);
+        }
+        type_t actual = infer_with_target(m, arg, *formal, bind);
+        if (!bind || type_compare(*formal, actual)) continue;
+        if (!key) key = base->symbol_name;
+        key = dsprintf("%s.%d.%" PRId64, key, i, type_hash(actual));
     }
+    if (!key) return target_type_fn;
+
+    char *hash = itoa(hash_string(key));
+    char *name = str_connect_by(base->callback_template->symbol_name, hash, GEN_REWRITE_SEPARATOR);
+    ast_fndef_t *special = specialize_fn(m, base, name, hash, base->generics_args_table, call->args);
+    if (!target_type_fn->env) {
+        call->left = *ast_ident_expr(call->left.line, call->left.column, special->symbol_name);
+    }
+    call->left.type = special->type;
+    infer_factory(m, special);
+    return special->type.fn;
 }
 
 static ast_fndef_t *generics_special_fn(module_t *m, ast_call_t *call, type_t target_type, ast_fndef_t *temp_fn) {
@@ -2541,17 +2567,15 @@ static ast_fndef_t *generics_special_fn(module_t *m, ast_call_t *call, type_t ta
     char *args_hash = generics_args_hash(m, temp_fn->generics_params, args_table);
     char *symbol_name = str_connect_by(temp_fn->symbol_name, args_hash, GEN_REWRITE_SEPARATOR);
 
-    // 在没有基于类型约束产生重载的情况下，temp_fn 就是 tpl_fn
-    // 在存在重载的情况下, 应该基于 arg_hash 查找具体类型的 tpl_fn
-    // is_singleton_tpl 应该废弃，无论什么情况都进行 tpl_fn 的 clone, 避免泛型约束展开时的冲突问题
-    ast_fndef_t *tpl_fn = temp_fn;
-    //    bool is_singleton_tpl = false;
+    // A constrained overload may supply the template for these type arguments.
     symbol_t *symbol = symbol_table_get(symbol_name);
-    if (symbol) {
-        tpl_fn = symbol->ast_value;
-        //        is_singleton_tpl = true;
-    }
+    ast_fndef_t *tpl_fn = symbol ? symbol->ast_value : temp_fn;
+    return specialize_fn(m, tpl_fn, symbol_name, args_hash, args_table, NULL);
+}
 
+static ast_fndef_t *specialize_fn(module_t *m, ast_fndef_t *base, char *symbol_name, char *args_hash,
+                                  table_t *args_table, list_t *callback_args) {
+    ast_fndef_t *tpl_fn = callback_args ? base->callback_template : base;
     if (tpl_fn->generics_hash_table == NULL) {
         tpl_fn->generics_hash_table = table_new();
     }
@@ -2561,17 +2585,23 @@ static ast_fndef_t *generics_special_fn(module_t *m, ast_call_t *call, type_t ta
         return special_fn;
     }
 
-    // local_children 关系也已经重新构建, analyzer_global 用于辅助 local_children 重建
-    m->analyzer_global = NULL;
-
     special_fn = ast_fndef_copy(m, tpl_fn);
-    special_fn->impl_type = tpl_fn->impl_type;
 
     // 分配泛型参数，此时泛型函数中的 type_param 还没有进行特化处理
     table_set(tpl_fn->generics_hash_table, args_hash, special_fn);
 
     special_fn->generics_args_hash = args_hash;
     special_fn->generics_args_table = args_table;
+    for (int i = 0; i < special_fn->params->length; ++i) {
+        ast_var_decl_t *param = ct_list_value(special_fn->params, i);
+        if (!declares_callback(param->type)) continue;
+        if (!callback_args) {
+            special_fn->callback_template = tpl_fn;
+            break;
+        }
+        ast_expr_t *arg = ct_list_value(callback_args, i);
+        if (callback_type(arg->type)) param->type = arg->type;
+    }
 
     // rewrite special fn
     special_fn->symbol_name = symbol_name;
@@ -2589,13 +2619,23 @@ static ast_fndef_t *generics_special_fn(module_t *m, ast_call_t *call, type_t ta
     // 基于 args_table 进行类型特化，包含 special_fn 和 child
     stack_push(m->infer_type_args_stack, special_fn->generics_args_table);
     infer_fn_decl(m, special_fn, type_kind_new(TYPE_UNKNOWN));
+    if (callback_args && base->type.fn->env) {
+        // A specialized local callback uses the original fields with its own entry.
+        special_fn->captures = base->captures;
+        special_fn->type.fn->env = COPY_NEW(type_struct_t, base->type.fn->env);
+        special_fn->type.fn->env->ident = symbol_name;
+        special_fn->type = reduction_type(m, special_fn->type);
+    }
     assert(m->temp_worklist);
     linked_push(m->temp_worklist, special_fn);
 
     for (int k = 0; k < special_fn->local_children->count; ++k) {
         ast_fndef_t *child = special_fn->local_children->take[k];
-        rewrite_local_fndef(m, child);
-        infer_fn_decl(m, child, type_kind_new(TYPE_UNKNOWN));
+        // Each specialized body owns its local function symbols.
+        child->generics_args_table = args_table;
+        child->generics_args_hash = args_hash;
+        child->symbol_name = str_connect_by(child->symbol_name, args_hash, GEN_REWRITE_SEPARATOR);
+        symbol_table_set(child->symbol_name, SYMBOL_FN, child, true);
     }
 
     stack_pop(m->infer_type_args_stack);
@@ -2858,29 +2898,6 @@ static type_fn_t *infer_impl_call_rewrite(module_t *m, ast_call_t *call, type_t 
         select_left_type = infer_right_expr(m, &select->left, type_kind_new(TYPE_UNKNOWN));
     }
 
-    if (!left_is_type && select_left_type.kind == TYPE_FN && str_equal(select->key, "deinit")) {
-        INFER_ASSERTF(m->is_x && select_left_type.fn->is_x, "closure deinit is only supported in .x");
-        INFER_ASSERTF(call->args->length == 0, "closure deinit takes no arguments");
-
-        call->left = *ast_ident_expr(call->left.line, call->left.column, "fn_deinit");
-
-        ast_as_expr_t *as_expr = NEW(ast_as_expr_t);
-        as_expr->src = select->left;
-        as_expr->target_type = type_kind_new(TYPE_ANYPTR);
-        ast_expr_t receiver = {
-            .line = select->left.line,
-            .column = select->left.column,
-            .assert_type = AST_EXPR_AS,
-            .value = as_expr,
-        };
-        call->args = ct_list_new(sizeof(ast_expr_t));
-        ct_list_push(call->args, &receiver);
-
-        type_t fn_type = infer_right_expr(m, &call->left, target_type);
-        INFER_ASSERTF(fn_type.kind == TYPE_FN, "closure deinit builtin is not a function");
-        return fn_type.fn;
-    }
-
     type_t extract_type = select_left_type;
     if (select_left_type.kind == TYPE_REF || select_left_type.kind == TYPE_PTR) {
         extract_type = select_left_type.ptr->value_type;
@@ -3048,17 +3065,10 @@ static type_fn_t *infer_call_left(module_t *m, ast_call_t *call, type_t target_t
     return left_type.fn;
 }
 
-/**
- * self.foo()
- * 由于重载的存在，对参数的 compare 变成了基于 type 的 search 的过程
- * 如果找不到目标函数则说明 key 不存在或者没有找到匹配的函数类型
- * @param call
- * @return
- */
 static type_t infer_call(module_t *m, ast_call_t *call, type_t target_type, bool check_errable) {
     type_fn_t *type_fn = infer_call_left(m, call, target_type);
     assert(type_fn);
-    infer_call_args(m, call, type_fn);
+    type_fn = infer_call_args(m, call, type_fn);
 
     call->return_type = type_fn->return_type;
 
@@ -3224,11 +3234,14 @@ static void infer_vardef(module_t *m, ast_vardef_stmt_t *stmt) {
     }
 
     assert(stmt->right);
-    type_t right_type = infer_right_expr(m, stmt->right, stmt->var_decl.type);
+    type_t right_type = infer_with_target(m, stmt->right, stmt->var_decl.type, true);
     INFER_ASSERTF(right_type.kind != TYPE_VOID, "cannot assign void to var")
+    if (!stmt->var_decl.written && right_type.kind == TYPE_FN && !right_type.fn->env) {
+        stmt->var_decl.bound_fn = known_function(stmt->right);
+    }
 
     // 需要进行类型推断
-    if (stmt->var_decl.type.kind == TYPE_UNKNOWN) {
+    if (stmt->var_decl.type.kind == TYPE_UNKNOWN || callback_type(right_type)) {
         INFER_ASSERTF(type_confirmed(right_type), "stmt right type not confirmed");
 
         stmt->var_decl.type = right_type;
@@ -3419,7 +3432,14 @@ static void infer_return(module_t *m, ast_return_stmt_t *stmt) {
     }
 
     if (stmt->expr != NULL) {
-        infer_right_expr(m, stmt->expr, expect_type);
+        ast_fndef_t *fn = m->current_fn;
+        if (fn->return_type.kind == TYPE_FN && !fn->return_bound) {
+            fn->return_type = infer_with_target(m, stmt->expr, expect_type, true);
+            fn->type.fn->return_type = fn->return_type;
+            fn->return_bound = true;
+        } else {
+            infer_right_expr(m, stmt->expr, expect_type);
+        }
     } else {
         INFER_ASSERTF(expect_type.kind == TYPE_VOID, "fn expect return type: %s, but got void",
                       type_format(expect_type));
@@ -3437,7 +3457,7 @@ static void infer_ret(module_t *m, ast_ret_stmt_t *stmt) {
     if (target_type->kind != TYPE_VOID) {
         type_t new_handle_type = infer_right_expr(m, &stmt->expr, *target_type);
         if (target_type->kind == TYPE_UNKNOWN) {
-            *target_type = new_handle_type; // 类型推断
+            *target_type = new_handle_type;
         }
     } else {
         // void 同样需要 infer
@@ -3502,10 +3522,8 @@ static type_t infer_literal(module_t *m, ast_expr_t *expr, type_t target_type) {
 }
 
 static type_t infer_env_access(module_t *m, ast_env_access_t *expr) {
-    ast_ident ident = {
-        .literal = expr->unique_ident,
-    };
-    return infer_ident(m, &ident);
+    ast_capture_t *capture = ct_list_value(m->current_fn->captures, expr->index);
+    return capture->source->type;
 }
 
 static void infer_throw(module_t *m, ast_throw_stmt_t *throw_stmt) {
@@ -3850,7 +3868,11 @@ static type_t infer_expr(module_t *m, ast_expr_t *expr, type_t target_type, type
         }
         case AST_FNDEF: {
             // literal casting
-            return infer_fn_decl(m, expr->value, target_type);
+            ast_fndef_t *fn = expr->value;
+            infer_fn_decl(m, fn, target_type);
+            infer_captures(m, fn);
+            infer_factory(m, fn);
+            return fn->type;
         }
         case AST_EXPR_LITERAL: {
             // literal casting
@@ -3955,8 +3977,23 @@ static ast_expr_t as_to_interface(module_t *m, ast_expr_t *expr, type_t interfac
     INFER_ASSERTF(!m->is_x || expr->type.storage_kind == STORAGE_KIND_PTR,
                   "converting a value to an interface is not supported in .x, use a pointer such as &value");
 
-    // auto as to interface, expr as interface_union, will handle in linear
-    return ast_type_as(*expr, interface_type);
+    ast_expr_t cast = ast_type_as(*expr, interface_type);
+    // A generic receiver (e.g. a route holding a concrete callback) needs its
+    // specialized methods before the linker can populate the interface vtable.
+    if (src_type.args && src_type.args->length) {
+        ast_as_expr_t *as = cast.value;
+        ast_call_t call = {.generics_args = src_type.args};
+        for (int i = 0; i < iface->elements->length; ++i) {
+            type_t *element = ct_list_value(iface->elements, i);
+            char *name = impl_symbol_name_new(src_type.ident, element->fn->fn_name);
+            ast_fndef_t *method = sc_map_get_sv(&typedef_stmt->method_table, name);
+            assert(method);
+            if (!method->is_generics) continue;
+            ast_fndef_t *impl = generics_special_fn(m, &call, type_kind_new(TYPE_UNKNOWN), method);
+            as->impl_args_hash = impl->generics_args_hash;
+        }
+    }
+    return cast;
 }
 
 /**
@@ -3968,7 +4005,7 @@ static ast_expr_t as_to_interface(module_t *m, ast_expr_t *expr, type_t interfac
  * @param expr
  * @return
  */
-static type_t infer_right_expr(module_t *m, ast_expr_t *expr, type_t target_type) {
+static type_t infer_with_target(module_t *m, ast_expr_t *expr, type_t target_type, bool bind) {
     SET_LINE_COLUMN(expr);
 
     // 避免重复 reduction
@@ -4019,11 +4056,23 @@ static type_t infer_right_expr(module_t *m, ast_expr_t *expr, type_t target_type
         *expr = ast_type_as(*expr, target_type);
     }
 
+    if (bind && callback_type(target_type) && callback_type(expr->type)) {
+        target_type = bind_callback(target_type, expr->type);
+    }
     if (!type_compare(target_type, expr->type)) {
+        if (callback_type(target_type) && callback_type(expr->type) &&
+            callback_type(target_type)->env != callback_type(expr->type)->env) {
+            INFER_ASSERTF(false, "a closure has its own concrete type and cannot be used as '%s', use a generic type parameter%s",
+                          type_format(target_type), m->is_x ? "" : " or an interface");
+        }
         INFER_ASSERTF(false, "type inconsistency, expect=%s, actual=%s", type_format(target_type),
                       type_format(expr->type));
     }
     return expr->type;
+}
+
+static type_t infer_right_expr(module_t *m, ast_expr_t *expr, type_t target_type) {
+    return infer_with_target(m, expr, target_type, false);
 }
 
 type_t infer_global_expr(module_t *m, ast_expr_t *expr, type_t target_type) {
@@ -4505,7 +4554,6 @@ STATUS_DONE:
     }
 
     if (type_can_size(t)) {
-        // register rtype
         ct_register_rtype(t);
     }
 
@@ -4577,6 +4625,19 @@ static type_t infer_fn_decl(module_t *m, ast_fndef_t *fndef, type_t target_type)
         }
     }
 
+    // Keep the original body for callback instantiation. A local template owns
+    // its own children, just like a top-level generic function.
+    if (fndef->body && !fndef->is_asm && (fndef->is_local || !fndef->generics_args_hash)) {
+        for (int i = 0; i < fndef->params->length; ++i) {
+            ast_var_decl_t *param = ct_list_value(fndef->params, i);
+            if (!declares_callback(param->type)) continue;
+            ast_fndef_t source = *fndef;
+            source.is_local = false;
+            fndef->callback_template = ast_fndef_copy(m, &source);
+            break;
+        }
+    }
+
     // 对 fndef 进行类型还原
     type_fn_t *type_fn = NEW(type_fn_t);
     type_fn->fn_name = fndef->fn_name;
@@ -4593,9 +4654,7 @@ static type_t infer_fn_decl(module_t *m, ast_fndef_t *fndef, type_t target_type)
 
     for (int i = 0; i < fndef->params->length; ++i) {
         ast_var_decl_t *param = ct_list_value(fndef->params, i);
-        param->type.status = REDUCTION_STATUS_UNDO;
         param->type = reduction_type(m, param->type);
-
         if (fndef->is_impl && !fndef->is_static && fndef->self_kind != PARAM_SELF_NULL && i == 0) {
             if (param->type.storage_kind != STORAGE_KIND_PTR) {
                 // DIR/IND
@@ -4628,6 +4687,7 @@ static type_t infer_fn_decl(module_t *m, ast_fndef_t *fndef, type_t target_type)
     type_fn->is_rest = fndef->rest_param;
     type_fn->is_c_variadic = fndef->c_variadic;
     type_t result = type_new(TYPE_FN, type_fn);
+    result.abi_struct = type_abi_struct(result);
     result.status = REDUCTION_STATUS_DONE;
 
     if (target_type.kind != TYPE_UNKNOWN) {
@@ -5304,7 +5364,70 @@ static void infer_asm_body(module_t *m, ast_fndef_t *fn) {
     }
 }
 
+// Field order is the lexical capture order. Nested closures forward the same
+// shared cell, so mutating a captured variable is visible to all its readers.
+static void infer_captures(module_t *m, ast_fndef_t *fn) {
+    if (fn->type.fn->env || (!fn->captures->length && !fn->is_async)) return;
+    type_struct_t *env = NEW(type_struct_t);
+    env->ident = fn->symbol_name;
+    env->properties = ct_list_new(sizeof(struct_property_t));
+    if (fn->is_async) {
+        struct_property_t entry = {.name = "entry", .type = type_kind_new(TYPE_UINT64)};
+        ct_list_push(env->properties, &entry);
+    }
+    int64_t offset = fn->is_async ? sizeof(n_fn_t) : 0;
+    for (int i = 0; i < fn->captures->length; ++i) {
+        ast_capture_t *capture = ct_list_value(fn->captures, i);
+        ast_expr_t *source = capture->source;
+        type_t type = infer_left_expr(m, source);
+        if (source->assert_type == AST_EXPR_ENV_ACCESS) {
+            ast_env_access_t *access = source->value;
+            ast_capture_t *parent = ct_list_value(m->current_fn->captures, access->index);
+            capture->shared = parent->shared;
+        } else if (!m->is_x) {
+            ast_ident *ident = source->value;
+            ast_var_decl_t *var = symbol_table_get(ident->literal)->ast_value;
+            if (var->written) {
+                var->shared_capture = true;
+                var->type.in_heap = true;
+                capture->shared = true;
+            }
+        }
+        if (capture->shared) type = type_refof(type);
+        capture->offset = align_up(offset, type.align);
+        offset = capture->offset + type.storage_size;
+        struct_property_t field = {.name = itoa(i), .type = type, .align = type.align};
+        ct_list_push(env->properties, &field);
+    }
+    fn->type.fn->env = env;
+    fn->type = reduction_type(m, fn->type);
+}
+
+// The caller needs a factory's concrete return ABI before inferring its own locals.
+static void infer_factory(module_t *caller, ast_fndef_t *fn) {
+    if (fn->return_type.kind != TYPE_FN || fn->body_inferred || !fn->body) return;
+    module_t *m = fn->module;
+    ast_fndef_t *parent = m->current_fn;
+    linked_t *worklist = m->temp_worklist;
+    char *path = m->rel_path;
+    int line = m->current_line, column = m->current_column;
+    void *fake = m->fake_stmt_expr;
+    m->fake_stmt_expr = NULL;
+    m->temp_worklist = caller->temp_worklist;
+    if (fn->generics_args_table) stack_push(m->infer_type_args_stack, fn->generics_args_table);
+    infer_fndef(m, fn);
+    if (fn->generics_args_table) stack_pop(m->infer_type_args_stack);
+    m->current_fn = parent;
+    m->temp_worklist = worklist;
+    m->rel_path = path;
+    m->current_line = line;
+    m->current_column = column;
+    m->fake_stmt_expr = fake;
+}
+
 static void infer_fndef(module_t *m, ast_fndef_t *fn) {
+    if (fn->body_inferred) return;
+    fn->body_inferred = true;
     // a module may consist of several source parts, so error paths follow the file declaring this fn
     if (fn->rel_path) {
         m->rel_path = fn->rel_path;
@@ -5320,31 +5443,6 @@ static void infer_fndef(module_t *m, ast_fndef_t *fn) {
     for (int i = 0; i < fn->params->length; ++i) {
         ast_var_decl_t *var_decl = ct_list_value(fn->params, i);
         rewrite_var_decl(m, var_decl);
-    }
-
-    if (fn->jit_closure_name) {
-        symbol_t *symbol = symbol_table_get(fn->jit_closure_name);
-        INFER_ASSERTF(symbol, "fn var ident %s not found", fn->jit_closure_name);
-        INFER_ASSERTF(symbol->type == SYMBOL_VAR, "symbol type not expected");
-
-        ast_var_decl_t *var_decl = symbol->ast_value;
-        var_decl->type = fn->type;
-    }
-
-    // env 表达式类型还原
-    for (int i = 0; i < fn->capture_exprs->length; ++i) {
-        ast_expr_t *env_expr = ct_list_value(fn->capture_exprs, i);
-        infer_left_expr(m, env_expr);
-
-        // 闭包引用变量全都在栈里面分配
-        if (env_expr->assert_type == AST_EXPR_IDENT) {
-            ast_ident *ident = env_expr->value;
-            symbol_t *s = symbol_table_get(ident->literal);
-            if (s->type == SYMBOL_VAR) {
-                ast_var_decl_t *symbol_var = s->ast_value;
-                symbol_var->type.in_heap = true;
-            }
-        }
     }
 
     // body infer
@@ -5379,12 +5477,7 @@ void pre_infer(module_t *m) {
             continue;
         }
 
-        // fndef 可能是，依旧不影响进行 reduction, type_param 跳过即可
         infer_fn_decl(m, fndef, type_kind_new(TYPE_UNKNOWN));
-        // infer child
-        for (int j = 0; j < fndef->local_children->count; ++j) {
-            infer_fn_decl(m, fndef->local_children->take[j], type_kind_new(TYPE_UNKNOWN));
-        }
     }
 
     // - TODO 遍历 all typedefs 进行处理, 包括 reduction + rtype push.
@@ -5442,6 +5535,8 @@ void infer(module_t *m) {
 
         for (int j = 0; j < fn->local_children->count; ++j) {
             ast_fndef_t *child = fn->local_children->take[j];
+            // Only the selected coroutine wrapper and its children are inferred at the creation site.
+            if (child->type.status != REDUCTION_STATUS_DONE) continue;
             child->module->temp_worklist = infer_worklist;
             infer_fndef(child->module, child);
 

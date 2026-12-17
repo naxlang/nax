@@ -49,8 +49,6 @@ extern table_t *symbol_table;
 
 extern slice_t *symbol_fn_list;
 
-extern slice_t *symbol_closure_list;
-
 extern slice_t *symbol_var_list;
 
 extern slice_t *symbol_typedef_list;

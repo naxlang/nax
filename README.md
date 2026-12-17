@@ -109,6 +109,38 @@ fn main() {
 }
 ```
 
+### Closures
+
+In `.n` and `.x`, every capturing closure expression has its own concrete type. Its fields follow the ordinary struct layout and calling convention. A `fn():int` parameter specializes to each callback’s concrete type. Passing or returning a closure copies the value.
+
+`.x` captures by value. Pass `&f` to a `ptr<fn():int>` parameter to update `f` in place. In `.n`, copies share mutable variables through GC-managed cells. Read-only scalars are stored inline.
+
+```js
+// main.x
+fn counter(int n):fn():int {
+    return fn():int {
+        n += 1
+        return n
+    }
+}
+
+fn apply(fn():int f):int {
+    return f()
+}
+
+fn apply_ptr(ptr<fn():int> f):int {
+    return (*f)()
+}
+
+fn main() {
+    var f = counter(10)
+    println(apply(f), apply(f), f()) // 11 11 11
+    println(apply_ptr(&f), f())       // 12 13
+}
+```
+
+Reassignment and all return paths must agree on one concrete type. A generic field such as `F callback` preserves that type. HTTP routes use an explicit interface to store different callback types together.
+
 ## Documentation  
   
 Quick start https://naxlang.org/docs/get-started

@@ -202,7 +202,7 @@ static inline void on_read_cb(uv_stream_t *handle, ssize_t nread, const uv_buf_t
     uv_read_stop(handle);
 
     conn->n_server->inner->coroutine_count += 1;
-    coroutine_t *conn_co = rt_coroutine_new(conn->n_server->handler, 0, NULL, conn);
+    coroutine_t *conn_co = rt_coroutine_new(conn->n_server->handler, FLAG(CO_FLAG_DIRECT), NULL, conn);
     rt_coroutine_dispatch(conn_co);
 }
 

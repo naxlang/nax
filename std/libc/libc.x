@@ -7,14 +7,10 @@ pub type cstr = anyptr
 #linkid rt_string_ref
 pub fn string.to_cstr(*self):cstr
 
+// The code address of a plain fn value, e.g. `to_cfn(handler as anyptr)`. A capturing closure cannot be cast to
+// anyptr, because C has nowhere to pass its captured fields.
 pub fn to_cfn(anyptr closure):anyptr {
-    type fn_t = struct{
-        anyptr envs
-        anyptr addr
-    }
-
-    var c = closure as ptr<fn_t>
-    return c.addr
+    return *(closure as ptr<anyptr>)
 }
 
 pub const AF_INET = 2

@@ -10,7 +10,6 @@ extern wchar_t **CommandLineToArgvW(const wchar_t *command_line,
 #endif
 
 #include "nutils/http.h"
-#include "runtime/nutils/fn.h"
 #include "runtime/nutils/nutils.h"
 #include "sysmon.h"
 
@@ -37,10 +36,6 @@ void fn_depend_init(bool use_t0) {
     // - heap memory init
     memory_init();
     RDEBUGF("[fn_depend_init] memory init success");
-
-    // - env closure
-    env_upvalue_table = table_new();
-    mutex_init(&env_upvalue_locker, false);
 
     sched_init(use_t0);
     RDEBUGF("[fn_depend_init] sched init success");

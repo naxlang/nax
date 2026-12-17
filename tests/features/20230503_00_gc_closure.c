@@ -1,9 +1,8 @@
 #include "tests/test.h"
-#include <stdio.h>
 
 static void test_basic() {
     char *raw = exec_output();
-    printf("%s", raw);
+    assert_string_equal(raw, "ok\n");
 }
 
 int main(void) {

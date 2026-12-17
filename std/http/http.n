@@ -74,6 +74,23 @@ const separation2 = '\r\n\r\n'
 
 pub type callback_fn = fn(request_t, ref<response_t>):void!
 
+// Routes can store handlers with different capture types.
+type route = interface {
+    fn handle(request_t req, ref<response_t> res):void!
+}
+
+type route_t<F>:route = struct {
+    F callback
+}
+
+fn route_t<F>.handle(*self, request_t req, ref<response_t> res):void! {
+    self.callback(req, res)
+}
+
+fn new_route<F>(F callback):route {
+    return route_t<F>{callback: callback}
+}
+
 fn callback_notfound(request_t req, ref<response_t> res):void! {
     res.status = 404
     res.message = 'Not Found'
@@ -85,7 +102,7 @@ pub type server_t = struct{
     fn():void! handler_fn
     string addr
     int port
-    [{string:callback_fn};8] routers
+    [{string:route};8] routers
 
     anyptr inner
 }
@@ -128,10 +145,10 @@ fn server_t.all(&self, string path, callback_fn callback) {
 
 fn server_t.router_register(&self, int routes_type, string path, callback_fn callback) {
     assert(routes_type <= 7 && routes_type >= 0)
-    self.routers[routes_type][path] = callback
+    self.routers[routes_type][path] = new_route(callback)
 }
 
-fn server_t.find_callback(&self, u8 method, string path):callback_fn {
+fn server_t.find_callback(&self, u8 method, string path):route {
     int routes_type = match method {
         HTTP_GET -> ROUTES_GET
         HTTP_POST -> ROUTES_POST
@@ -153,7 +170,7 @@ fn server_t.find_callback(&self, u8 method, string path):callback_fn {
     }
 
     return all_routes['/'] catch e {
-       return callback_notfound as callback_fn
+       return new_route(callback_notfound)
     }
 }
 
@@ -230,7 +247,7 @@ fn conn_handler():void! {
     var res = response_new()
 
     var handler = conn.server.find_callback(req.method, req.path)
-    handler(req, res) catch e {
+    handler.handle(req, res) catch e {
         res.status = 500
         res.send('Internal error')
     }

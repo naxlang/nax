@@ -13,12 +13,11 @@ fn apply(fn(int):int callback, int value):int {
 fn main() {
     var add = make_adder(10)
     println(add(2), apply(add, 3))
-    add.deinit()
 }
 --- output.txt
 12 13
 
-=== test_x_closure_mutable_capture_and_defer
+=== test_x_closure_mutable_capture
 --- main.x
 fn make_counter(int start):fn():int {
     var value = start
@@ -30,7 +29,6 @@ fn make_counter(int start):fn():int {
 
 fn main() {
     var counter = make_counter(100)
-    defer counter.deinit()
     println(counter(), counter())
 }
 --- output.txt
@@ -51,8 +49,6 @@ fn main() {
     var nested = make_nested(200)
     var next = nested()
     println(next(), next())
-    next.deinit()
-    nested.deinit()
 }
 --- output.txt
 201 202
@@ -71,7 +67,6 @@ fn main() {
     var reader = make_reader(target)
     *target = 43
     println(reader())
-    reader.deinit()
 }
 --- output.txt
 43
@@ -94,7 +89,6 @@ fn make_sum(point_t point):fn():int {
 fn main() {
     var sum = make_sum(point_t{x: 3, y: 4})
     println(sum())
-    sum.deinit()
 }
 --- output.txt
 7
@@ -108,7 +102,6 @@ fn double(int value):int {
 fn main() {
     var callback = double
     println(callback(4))
-    callback.deinit()
 }
 --- output.txt
 8
@@ -121,7 +114,6 @@ fn c_abs(i32 value):i32
 fn main() {
     var callback = c_abs
     println(callback(-3))
-    callback.deinit()
 }
 --- output.txt
 3

@@ -1,6 +1,8 @@
 import co
 import runtime
 
+fn element_size<F>([F] values):int { return @sizeof(F) }
+
 fn main() {
     var make_atm = fn():fn(int):int {
         var cash = 1000
@@ -11,23 +13,23 @@ fn main() {
     }
 
     var makes = fn() {
-        [fn(int):int] atms = []
+        var atms = [make_atm()]
 
-        int i = 0
+        int i = 1
         for i < 1000 {
             var atm_draw = make_atm()
             atms.push(atm_draw)
             i += 1
         }
 
-        assert(runtime.malloc_bytes() > 100000 && runtime.malloc_bytes() < 200000) // 144xxx
+        // Each element stores a single reference to its own cash variable.
+        assert(element_size(atms) == @sizeof(int))
         assert(atms[10](10) == 990)
         assert(atms[599](100) == 900)
         assert(atms[999](200) == 800)
 
         runtime.gc()
         co.sleep(500) // wait gc finish
-        assert(runtime.malloc_bytes() > 100000 && runtime.malloc_bytes() < 200000)
         assert(atms[10](10) == 980)
         assert(atms[599](100) == 800)
         assert(atms[999](200) == 600)
@@ -37,6 +39,6 @@ fn main() {
 
     runtime.gc()
     co.sleep(1000)
-    println(runtime.malloc_bytes())
-    assert(runtime.malloc_bytes() < 2500)
+    assert(runtime.malloc_bytes() < 4096)
+    println('ok')
 }

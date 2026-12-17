@@ -253,27 +253,6 @@ void analyzer_import(module_t *m, ast_import_t *import) {
     analyzer_import_bind_unit(m, import, unit);
 }
 
-static type_t analyzer_type_fn(ast_fndef_t *fndef) {
-    type_fn_t *f = NEW(type_fn_t);
-    f->fn_name = fndef->fn_name;
-    f->param_types = ct_list_new(sizeof(type_t));
-    f->return_type = fndef->return_type;
-    for (int i = 0; i < fndef->params->length; ++i) {
-        ast_var_decl_t *var = ct_list_value(fndef->params, i);
-        ct_list_push(f->param_types, &var->type);
-    }
-    f->is_rest = fndef->rest_param;
-    f->is_c_variadic = fndef->c_variadic;
-    f->is_errable = fndef->is_errable;
-    f->is_x = fndef->is_x;
-    type_t result = type_new(TYPE_FN, f);
-    result.status = REDUCTION_STATUS_UNDO;
-
-    fndef->type = result;
-
-    return result;
-}
-
 /**
  * type 不像 var 一样可以通过 env 引入进来，type 只有作用域的概念
  * 如果在当前文件的作用域中没有找到当前 type 则返回 NULL, 外部需要根据该符号进行判断
@@ -594,12 +573,7 @@ static void analyzer_type(module_t *m, type_t *t) {
 
             // 可选的右值解析
             if (item->right) {
-                // cannot contains ast_fndef 标识
-                m->analyzer_has_fndef = false;
                 analyzer_expr(m, item->right);
-
-                ANALYZER_ASSERTF(m->analyzer_has_fndef == false,
-                                 "struct field default value cannot be a fn def, use fn def ident instead");
             }
         }
     }
@@ -765,16 +739,6 @@ static void analyzer_end_scope(module_t *m) {
             break;
         }
 
-        if (local->is_capture && local->type != SYMBOL_FN) {
-            symbol_t *s = symbol_table_get(local->unique_ident);
-            assert(s);
-            assert(s->type == SYMBOL_VAR);
-            ast_var_decl_t *var_decl = s->ast_value;
-            var_decl->be_capture = true;
-
-            slice_push(m->analyzer_current->fndef->be_capture_locals, local);
-        }
-
         // 从 locals 中移除该变量
         slice_remove(locals, index);
     }
@@ -873,8 +837,38 @@ static void analyzer_if(module_t *m, ast_if_stmt_t *if_stmt) {
     analyzer_end_scope(m);
 }
 
+// Mark the original declaration even when the write goes through an enclosing
+// closure. The complete body (including defer) is analyzed before capture layout.
+static void mark_written(ast_expr_t *expr) {
+    if (expr->assert_type == AST_EXPR_TUPLE_DESTR) {
+        ast_tuple_destr_t *tuple = expr->value;
+        for (int i = 0; i < tuple->elements->length; ++i) {
+            mark_written(ct_list_value(tuple->elements, i));
+        }
+        return;
+    }
+    // A write to a field or an element changes the variable that holds it.
+    while (expr->assert_type == AST_EXPR_SELECT || expr->assert_type == AST_EXPR_ACCESS) {
+        expr = expr->assert_type == AST_EXPR_SELECT ? &((ast_expr_select_t *) expr->value)->left
+                                                   : &((ast_access_t *) expr->value)->left;
+    }
+    char *name;
+    if (expr->assert_type == AST_EXPR_IDENT) {
+        name = ((ast_ident *) expr->value)->literal;
+    } else if (expr->assert_type == AST_EXPR_ENV_ACCESS) {
+        name = ((ast_env_access_t *) expr->value)->unique_ident;
+    } else {
+        return;
+    }
+    symbol_t *symbol = symbol_table_get_noref(name);
+    if (symbol && symbol->is_local && symbol->type == SYMBOL_VAR) {
+        ((ast_var_decl_t *) symbol->ast_value)->written = true;
+    }
+}
+
 static void analyzer_assign(module_t *m, ast_assign_stmt_t *assign) {
     analyzer_expr(m, &assign->left);
+    mark_written(&assign->left);
     analyzer_expr(m, &assign->right);
 }
 
@@ -986,18 +980,10 @@ static void analyzer_call_args(module_t *m, ast_call_t *call) {
     }
 }
 
-/**
- * 函数的递归自调用分为两种类型，一种是包含名称的函数递归自调用, 一种是不包含名称的函数递归自调用。
- * 对于第一种形式， global ident 一定能够找到该 fn 进行调用。
- *
- * 现在是较为复杂的第二种情况(self 关键字现在已经被占用了，所以无法使用),
- * 也就是闭包 fn 的自调用。这
- * @param m
- * @param call
- */
 static void analyzer_call(module_t *m, ast_call_t *call) {
-    // 函数地址 unique 改写
     analyzer_expr(m, &call->left);
+    // A method may take its receiver by address, e.g. vec.push, so the receiver counts as written.
+    if (call->left.assert_type == AST_EXPR_SELECT) mark_written(&call->left);
 
     // 泛型参数和实参
     analyzer_call_args(m, call);
@@ -1126,23 +1112,12 @@ static void analyzer_var_tuple_destr_stmt(module_t *m, ast_var_tuple_def_stmt_t 
     analyzer_var_tuple_destr(m, stmt->tuple_destr);
 }
 
-static analyzer_fndef_t *analyzer_current_init(module_t *m, ast_fndef_t *fndef) {
-    analyzer_fndef_t *new = NEW(analyzer_fndef_t);
-    new->locals = slice_new();
-    new->frees = slice_new();
-    new->free_table = table_new();
-
-    new->scope_depth = 0;
-
-    fndef->capture_exprs = ct_list_new(sizeof(ast_expr_t));
-    fndef->be_capture_locals = slice_new();
-    new->fndef = fndef;
-
-    // 继承关系
-    new->parent = m->analyzer_current;
-    m->analyzer_current = new;
-
-    return m->analyzer_current;
+static void analyzer_current_init(module_t *m, ast_fndef_t *fndef) {
+    analyzer_fndef_t *current = NEW(analyzer_fndef_t);
+    current->locals = slice_new();
+    current->fndef = fndef;
+    current->parent = m->analyzer_current;
+    m->analyzer_current = current;
 }
 
 // every asm label gets a lir label of its own
@@ -1480,18 +1455,8 @@ static void analyzer_global_fndef(module_t *m, ast_fndef_t *fndef) {
         }
     }
 
-    // 函数形参处理
     for (int i = 0; i < fndef->params->length; ++i) {
-        ast_var_decl_t *param = ct_list_value(fndef->params, i);
-
-        // type 中引用了 typedef ident 到话,同样需要更新引用
-        analyzer_type(m, &param->type);
-
-        // 注册(param->ident 此时已经随 param->type 一起写入到了 symbol 中)
-        local_ident_t *param_local = local_ident_new(m, SYMBOL_VAR, param, param->ident);
-
-        // 将 ast 中到 param->ident 进行改写
-        param->ident = param_local->unique_ident;
+        analyzer_var_decl(m, ct_list_value(fndef->params, i), false);
     }
 
     // tpl fn 没有 fn body
@@ -1502,6 +1467,8 @@ static void analyzer_global_fndef(module_t *m, ast_fndef_t *fndef) {
     }
 
     analyzer_end_scope(m);
+    m->analyzer_current = NULL;
+    m->analyzer_global = NULL;
 }
 
 static void analyzer_catch(module_t *m, ast_catch_t *catch_expr) {
@@ -1581,22 +1548,6 @@ static void analyzer_is_expr(module_t *m, ast_is_expr_t *is_expr) {
     }
 }
 
-/**
- * env 中仅包含自由变量，不包含 function 原有的形参,且其还是形参的一部分
- *
- * fn<void(int, int)> foo = void (int a, int b) {
- *
- * }
- *
- * 函数此时有两个名称,所以需要添加两次符号表
- * 其中 foo 属于 var[code == fn]
- * bar 属于 label
- * fn(int, int) foo = fn bar(int a, int b) {
- *
- * }
- * @param fndef
- * @return
- */
 static void analyzer_local_fndef(module_t *m, ast_fndef_t *fndef) {
     ANALYZER_ASSERTF(m->analyzer_global, "closure fn cannot appear in global initializer");
     if (!m->analyzer_global) {
@@ -1621,194 +1572,53 @@ static void analyzer_local_fndef(module_t *m, ast_fndef_t *fndef) {
     // 更新 m->analyzer_current
     analyzer_current_init(m, fndef);
 
-    // 函数名称重复声明检测
-    if (fndef->symbol_name == NULL) {
-        fndef->symbol_name = ANONYMOUS_FN_NAME;
-        fndef->fn_name = ANONYMOUS_FN_NAME;
-        fndef->fn_name_with_pkg = ident_with_prefix(m->ident, ANONYMOUS_FN_NAME);
-    } else {
-        analyzer_redeclare_check(m, fndef->symbol_name, 0);
-    }
-
-    // 当前 fn 内部作用域中注册当前 fn 的 symbol_name 主要用于递归调用, 由于不确定符号的具体类型，所以暂时不注册到符号表中
-    string unique_ident = var_unique_ident(m, fndef->symbol_name);
-    local_ident_t *fn_local = NEW(local_ident_t);
-    fn_local->ident = fndef->symbol_name;
-    fn_local->unique_ident = unique_ident;
-    fn_local->depth = m->analyzer_current->scope_depth;
-    fn_local->decl = fndef;
-    fn_local->type = SYMBOL_FN;
-    slice_push(m->analyzer_current->locals, fn_local);
-    fndef->symbol_name = fn_local->unique_ident;
+    // A closure expression has one code symbol. Its value belongs to the enclosing expression.
+    fndef->fn_name = ANONYMOUS_FN_NAME;
+    fndef->fn_name_with_pkg = ident_with_prefix(m->ident, fndef->fn_name);
+    fndef->symbol_name = var_unique_ident(m, fndef->fn_name);
+    symbol_table_set(fndef->symbol_name, SYMBOL_FN, fndef, true);
 
     analyzer_type(m, &fndef->return_type);
 
     // 开启一个新的 function 作用域
     analyzer_begin_scope(m);
 
-    // 函数形参处理
     for (int i = 0; i < fndef->params->length; ++i) {
-        ast_var_decl_t *param = ct_list_value(fndef->params, i);
-
-        // type 中引用了 typedef ident 到话,同样需要更新引用
-        analyzer_type(m, &param->type);
-
-        // 注册(param->ident 此时已经随 param->type 一起写入到了 symbol 中)
-        local_ident_t *param_local = local_ident_new(m, SYMBOL_VAR, param, param->ident);
-
-        // 将 ast 中到 param->ident 进行改写
-        param->ident = param_local->unique_ident;
+        analyzer_var_decl(m, ct_list_value(fndef->params, i), false);
     }
-
-    // 分析请求体 block, 其中进行了对外部变量的捕获并改写, 以及 local var 名称 unique
     analyzer_body(m, fndef->body);
-
-    int free_var_count = 0;
-
-    // m->analyzer_current free > 0 表示当前函数引用了外部的环境，此时该函数将被编译成一个 closure
-    for (int i = 0; i < m->analyzer_current->frees->count; ++i) {
-        // free 中包含了当前环境引用对外部对环境变量.这是基于定义域而不是调用栈对
-        // 如果想要访问到当前 fndef, 则一定已经经过了当前 fndef 的定义域
-        free_ident_t *free_var = m->analyzer_current->frees->take[i];
-        if (free_var->type != SYMBOL_VAR) {
-            // fn label 可以直接全局访问到，不需要做 env assign
-            continue;
-        }
-        free_var_count++;
-
-        // 封装成 ast_expr 更利于 compiler
-        ast_expr_t expr = {
-            .line = fndef->line,
-            .column = fndef->column,
-        };
-
-        // local 表示引用的 fn 是在 fndef->parent 的 local 变量，而不是自己的 local
-        if (free_var->is_local) {
-            // ast_ident 表达式
-            expr.assert_type = AST_EXPR_IDENT;
-            expr.value = ast_new_ident(free_var->ident);
-        } else {
-            // ast_env_index 表达式, 这里时 parent 再次引用了 parent env 到意思
-            expr.assert_type = AST_EXPR_ENV_ACCESS;
-            ast_env_access_t *env_access = NEW(ast_env_access_t);
-            env_access->index = free_var->env_index;
-            env_access->unique_ident = free_var->ident;
-            expr.value = env_access;
-        }
-
-        ct_list_push(fndef->capture_exprs, &expr);
-    }
-
     analyzer_end_scope(m);
-
-    // - 退出当前 current
     m->analyzer_current = m->analyzer_current->parent;
-
-    // 如果当前函数是顶层层函数，退出后 m->analyzer_current is null
-    // 不过顶层函数也不存在 closure 引用的情况，直接注册到符号表中退出就行了
-    if (free_var_count > 0) {
-        assert(m->analyzer_current);
-
-        fndef->jit_closure_name = fndef->symbol_name;
-        fndef->symbol_name = var_ident_with_index(m, str_connect(fndef->symbol_name, "_closure")); // 二进制中的 label name
-
-        // 符号表内容修改为 var_decl
-        ast_var_decl_t *var_decl = NEW(ast_var_decl_t);
-        var_decl->type = analyzer_type_fn(fndef);
-        var_decl->ident = fndef->jit_closure_name;
-
-        symbol_table_set(fndef->jit_closure_name, SYMBOL_VAR, var_decl, true);
-        symbol_table_set(fndef->symbol_name, SYMBOL_FN, fndef, true);
-
-        // 原始名称不变, 可以被 analyzer_resolve 寻找到
-        local_ident_t *parent_var_local = NEW(local_ident_t);
-        parent_var_local->ident = fn_local->ident;
-        parent_var_local->unique_ident = var_decl->ident;
-        parent_var_local->depth = m->analyzer_current->scope_depth;
-        parent_var_local->decl = var_decl;
-        parent_var_local->type = SYMBOL_VAR;
-        slice_push(m->analyzer_current->locals, parent_var_local);
-    } else {
-        // 符号就是普通的 symbol fn 符号，现在可以注册到符号表中了
-        symbol_table_set(fndef->symbol_name, SYMBOL_FN, fndef, true);
-
-        if (m->analyzer_current) {
-            // 仅加入到作用域，符号表就不需要重复添加了
-            local_ident_t *parent_fn_local = NEW(local_ident_t);
-            parent_fn_local->ident = fn_local->ident;
-            parent_fn_local->unique_ident = fn_local->unique_ident;
-            parent_fn_local->depth = m->analyzer_current->scope_depth;
-            parent_fn_local->decl = fn_local->decl;
-            parent_fn_local->type = SYMBOL_FN;
-            slice_push(m->analyzer_current->locals, parent_fn_local);
-        }
-    }
 }
 
-/**
- * @param current
- * @param is_local
- * @param index
- * @param ident
- * @return
- */
-static int analyzer_push_free(analyzer_fndef_t *current, bool is_local, int index, string ident, symbol_type_t type) {
-    // if exists, return exists index
-    free_ident_t *free = table_get(current->free_table, ident);
-    if (free) {
-        return free->index;
+// Resolve the parent expression first. Each intervening closure captures it once.
+static local_ident_t *analyzer_resolve_local(analyzer_fndef_t *current, ast_expr_t *expr) {
+    ast_ident *ident = expr->value;
+    for (int i = current->locals->count - 1; i >= 0; --i) {
+        local_ident_t *local = current->locals->take[i];
+        if (!local_ident_match(local, ident->literal, ident->mark)) continue;
+        ident->literal = local->unique_ident;
+        return local;
     }
 
-    // 新增 free
-    free = NEW(free_ident_t);
-    free->is_local = is_local;
-    free->env_index = index;
-    free->ident = ident;
-    free->type = type;
-    int free_index = slice_push(current->frees, free);
-    free->index = free_index;
-    table_set(current->free_table, ident, free);
+    if (!current->parent) return NULL;
+    local_ident_t *local = analyzer_resolve_local(current->parent, expr);
+    if (!local || local->type != SYMBOL_VAR) return local;
 
-    return free_index;
-}
-
-/**
- * 返回 top scope ident index
- * @param current
- * @param ident
- * @return
- */
-static int8_t analyzer_resolve_free(analyzer_fndef_t *current, char **ident, uint32_t mark, symbol_type_t *type) {
-    if (current->parent == NULL) {
-        return -1;
+    if (!current->captures) current->captures = table_new();
+    ast_env_access_t *access = table_get(current->captures, local->unique_ident);
+    if (!access) {
+        list_t *captures = current->fndef->captures;
+        access = NEW(ast_env_access_t);
+        access->unique_ident = local->unique_ident;
+        access->index = captures->length;
+        table_set(current->captures, access->unique_ident, access);
+        ast_capture_t capture = {.source = COPY_NEW(ast_expr_t, expr)};
+        ct_list_push(captures, &capture);
     }
-
-    slice_t *locals = current->parent->locals;
-    for (int i = locals->count - 1; i >= 0; --i) {
-        local_ident_t *local = locals->take[i];
-
-        // 在父级作用域找到对应的 ident
-        if (local_ident_match(local, *ident, mark)) {
-            local->is_capture = true;
-            *ident = local->unique_ident;
-            *type = local->type;
-
-            // fn(没有被 closure) 不需要 push 到 free index 中，可以直接在全局符号表中找到相应的 fn
-            if (local->type == SYMBOL_FN) {
-                return -1;
-            }
-            return (int8_t) analyzer_push_free(current, true, i, *ident, *type);
-        }
-    }
-
-    // 一级 parent 没有找到，则继续向上 parent 递归查询
-    int8_t parent_free_index = analyzer_resolve_free(current->parent, ident, mark, type);
-    if (parent_free_index >= 0) {
-        // 在更高级的某个 parent 中找到了符号，则在 current 中添加对逃逸变量的引用处理
-        return (int8_t) analyzer_push_free(current, false, parent_free_index, *ident, *type);
-    }
-
-    return -1;
+    expr->assert_type = AST_EXPR_ENV_ACCESS;
+    expr->value = access;
+    return local;
 }
 
 static bool analyzer_local_ident(module_t *m, ast_expr_t *expr) {
@@ -1818,46 +1628,7 @@ static bool analyzer_local_ident(module_t *m, ast_expr_t *expr) {
     ident->mark = temp->mark;
     ident->source = temp->source;
     expr->value = ident;
-
-
-    // 当前 analyzer 位于 global analyzer, 可能是结构体的右侧值的 anazlyer。
-    if (!m->analyzer_current) {
-        return false;
-    }
-
-    // - 在当前函数作用域中查找变量定义(local 是有清理逻辑的，一旦离开作用域就会被清理, 所以这里不用担心使用了下一级的
-    // local)
-    slice_t *locals = m->analyzer_current->locals;
-    for (int i = locals->count - 1; i >= 0; --i) {
-        local_ident_t *local = locals->take[i];
-        if (local_ident_match(local, ident->literal, ident->mark)) {
-            ident->literal = local->unique_ident;
-            return true;
-        }
-    }
-
-
-    // - 非本地作用域变量则查找父仅查找, 如果是自由变量则使用 env[free_var_index] 进行改写
-    symbol_type_t type = SYMBOL_VAR;
-    int8_t free_var_index = analyzer_resolve_free(m->analyzer_current, &ident->literal, ident->mark, &type);
-    if (type == SYMBOL_FN) {
-        return true;
-    } else if (free_var_index >= 0) {
-        if (type == SYMBOL_VAR) {
-            // 如果使用的 ident 是逃逸的变量，则需要使用 access_env 代替
-            // 假如 foo 是外部变量，则 foo 改写成 env[free_var_index] 从而达到闭包的效果
-            expr->assert_type = AST_EXPR_ENV_ACCESS;
-            ast_env_access_t *env_access = NEW(ast_env_access_t);
-            env_access->index = free_var_index;
-            // 外部到 ident 可能已经修改了名字,这里进行冗于记录
-            env_access->unique_ident = ident->literal;
-            expr->value = env_access;
-        }
-
-        return true;
-    }
-
-    return false;
+    return m->analyzer_current && analyzer_resolve_local(m->analyzer_current, expr);
 }
 
 static bool analyzer_as_star_or_builtin_ident(module_t *m, analyzer_scope_t *scope, ast_ident *ident) {
@@ -2247,6 +2018,7 @@ static void analyzer_binary(module_t *m, ast_expr_t *expr) {
 static void analyzer_unary(module_t *m, ast_expr_t *expr) {
     ast_unary_expr_t *unary_expr = expr->value;
     analyzer_expr(m, &unary_expr->operand);
+    if (unary_expr->op == AST_OP_LA) mark_written(&unary_expr->operand);
 
     analyzer_constant_folding(m, expr);
 }
@@ -2623,7 +2395,6 @@ static void analyzer_expr(module_t *m, ast_expr_t *expr) {
             return analyzer_async_expr(m, expr->value);
         }
         case AST_FNDEF: {
-            assertf(!m->analyzer_has_fndef, "");
             return analyzer_local_fndef(m, expr->value);
         }
         default:

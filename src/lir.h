@@ -118,12 +118,6 @@
 
 #define RT_CALL_ITERATOR_TAKE_VALUE "iterator_take_value"
 
-#define RT_CALL_FN_NEW "fn_new"
-
-#define RT_CALL_ENV_NEW "env_new"
-#define RT_CALL_ENV_ASSIGN_REF "env_assign_ref" // 实际代码位置对 env 的访问
-#define RT_CALL_ENV_ELEMENT_VALUE "env_element_value" // heap addr
-
 #define RT_CALL_STRING_TO_VEC "rt_string_to_vec_out"
 #define RT_CALL_VEC_TO_STRING "rt_vec_to_string_out"
 #define RT_CALL_STRING_CONCAT "rt_string_concat_out"
@@ -259,9 +253,7 @@ static inline bool is_rtcall(string target) {
            str_equal(target, RT_CALL_UNION_CASTING) || str_equal(target, RT_CALL_UNION_IS) ||
            str_equal(target, RT_CALL_UNION_ASSERT) || str_equal(target, RT_CALL_PTR_ASSERT) ||
            str_equal(target, RT_CALL_ITERATOR_NEXT_KEY) || str_equal(target, RT_CALL_ITERATOR_NEXT_VALUE) ||
-           str_equal(target, RT_CALL_ITERATOR_TAKE_VALUE) || str_equal(target, RT_CALL_FN_NEW) ||
-           str_equal(target, RT_CALL_ENV_NEW) ||
-           str_equal(target, RT_CALL_ENV_ASSIGN_REF) || str_equal(target, RT_CALL_ENV_ELEMENT_VALUE) ||
+           str_equal(target, RT_CALL_ITERATOR_TAKE_VALUE) ||
            str_equal(target, RT_CALL_STRING_CONCAT) || str_equal(target, RT_CALL_STRING_TO_VEC) ||
            str_equal(target, RT_CALL_VEC_TO_STRING) || str_equal(target, RT_CALL_VEC_SLICE) ||
            str_equal(target, RT_CALL_STRING_EE) || str_equal(target, RT_CALL_STRING_NE) ||
@@ -364,12 +356,6 @@ static inline lir_operand_t *operand_new(lir_operand_type_t type, void *value) {
     return operand;
 }
 
-/**
- * 符号使用
- * @param ident
- * @param type
- * @return
- */
 static inline lir_var_t *lir_var_new(module_t *m, char *ident) {
     lir_var_t *var = NEW(lir_var_t);
     var->ident = ident;

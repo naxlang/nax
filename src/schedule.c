@@ -594,7 +594,18 @@ static void schedule_block(closure_t *c, basic_block_t *block) {
         if (schedule_is_fixed(op)) {
             // 遇到固定指令：先调度当前 segment，再添加固定指令
             if (segment->count > 0) {
+                // RETURN implicitly reads the ABI result registers. Keep the final
+                // writes after temporaries that may be allocated to those registers.
+                int end = segment->count;
+                if (op->code == LIR_OPCODE_RETURN) {
+                    while (segment->count) {
+                        lir_op_t *last = segment->take[segment->count - 1];
+                        if (!last->output || last->output->assert_type != LIR_OPERAND_REG) break;
+                        segment->count--;
+                    }
+                }
                 schedule_segment(c, block, segment, result);
+                for (int i = segment->count; i < end; ++i) slice_push(result, segment->take[i]);
                 segment->count = 0; // 清空 segment
             }
             // 固定指令直接加入结果

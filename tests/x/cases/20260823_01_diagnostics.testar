@@ -121,3 +121,14 @@ fn main() {
 
 --- output.txt
 nax-test/main.x:16:13: converting a value to an interface is not supported in .x, use a pointer such as &value
+
+=== test_x_closure_has_no_deinit
+--- main.x
+fn main() {
+    int n = 42
+    var f = fn():int { return n }
+    f.deinit()
+}
+
+--- output.txt
+nax-test/main.x:4:5: no field named 'deinit' found in type 'xfn(...):int(i64)'

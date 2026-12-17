@@ -181,10 +181,10 @@ fn future_t<T:void>.await():void!
 ## fn async
 
 ```
-fn async<T>(fn():void! function, int flag):ref<future_t<T>>
+fn async<T>(anyptr function, int flag):ref<future_t<T>>
 ```
 
-异步执行函数并返回 future。
+编译器将协程入口传给该函数。可以通过 `go` 或 `@async` 启动协程。
 
 ## fn co_return
 

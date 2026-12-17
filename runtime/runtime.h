@@ -168,7 +168,6 @@ static inline bool user_main_is_fn(void) {
 #define WAIT_LONG_TIME 100 // ms
 
 typedef void (*void_fn_t)();
-typedef void (*env_fn_t)(void *envs);
 
 // errable<T,errset_t>, which a nax fn returns and so does a C fn bound as T!: the tag, then the value
 // or, when it failed, the errset. n_errable_t holds a value of up to 8 bytes, n_errable_vec_t a vec or a

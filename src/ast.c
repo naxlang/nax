@@ -1032,26 +1032,17 @@ list_t *ast_fn_formals_copy(module_t *m, list_t *temp_formals) {
     return formals;
 }
 
-/**
- * 深度 copy, GG
- * @return
- */
 ast_fndef_t *ast_fndef_copy(module_t *m, ast_fndef_t *temp) {
     ast_fndef_t *fndef = COPY_NEW(ast_fndef_t, temp);
-    fndef->symbol_name = temp->symbol_name;
-    fndef->linkid = temp->linkid;
-    fndef->jit_closure_name = temp->jit_closure_name;
     fndef->return_type = type_copy(m, temp->return_type);
     fndef->params = ast_fn_formals_copy(m, temp->params);
     fndef->type = type_copy(m, temp->type);
-    fndef->capture_exprs = temp->capture_exprs;
-    fndef->fn_name = temp->fn_name;
-    fndef->fn_name_with_pkg = temp->fn_name_with_pkg;
-    fndef->rel_path = temp->rel_path;
-    fndef->column = temp->column;
-    fndef->line = temp->line;
-    fndef->is_test = temp->is_test;
-    fndef->test_name = temp->test_name;
+    fndef->captures = ct_list_new(sizeof(ast_capture_t));
+    for (int i = 0; i < temp->captures->length; ++i) {
+        ast_capture_t *capture = ct_list_value(temp->captures, i);
+        ast_capture_t copy = {.source = ast_expr_copy(m, capture->source)};
+        ct_list_push(fndef->captures, &copy);
+    }
 
     fndef->is_generics = false;
     fndef->global_parent = NULL;

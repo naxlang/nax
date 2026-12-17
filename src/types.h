@@ -116,27 +116,12 @@ typedef struct ast_fndef_t ast_fndef_t; // 既可以是 expression,也可以是 
 typedef struct module_t module_t;
 typedef struct ast_stmt_t ast_stmt_t;
 
-/**
- * free_var 是在 parent function 作用域中被使用,但是被捕获存放在了 current function free_vars 中,
- * 所以这里的 is_local 指的是在 parent 中的位置
- * 如果 is_local 为 true 则 index 为 parent.locals[index]
- * 如果 is_local 为 false 则 index 为参数 env[index]
- */
-typedef struct {
-    bool is_local;
-    int env_index; // env_index
-    string ident;
-    uint64_t index; // free in frees index
-    uint8_t type;
-} free_ident_t;
-
 typedef struct {
     uint8_t type;
     void *decl; // ast_var_decl,ast_type_decl_stmt,ast_new_fn
     string ident; // 原始名称
     string unique_ident; // 唯一名称
     int depth; // 变量声明的深度，如果变量的 depth == depth 则说明同一作用域下重复声明
-    bool is_capture; // 是否被捕获(是否被下级引用)
 
     // Macro hygiene as in Rust: a variable is seen only by names written in the same macro
     // expansion (mark), the caller's own code has mark 0. Constants, types and functions are seen
@@ -156,9 +141,7 @@ typedef struct analyzer_fndef_t {
     // 当前函数内的块作用域深度(基于当前函数,所以初始值为 0, 用于块作用域判定)
     uint8_t scope_depth;
 
-    // 使用了当前函数作用域之外的变量
-    slice_t *frees; // analyzer_free_ident_t*
-    table_t *free_table; // analyzer_free_ident_t*
+    table_t *captures; // unique ident -> ast_env_access_t*
 } analyzer_fndef_t;
 
 typedef struct {
@@ -253,13 +236,6 @@ struct module_t {
 
     // analyzer defer 语义检查，>0 表示当前位于 defer block 内
     int64_t in_defer_block_depth;
-
-
-    /**
-     * analyzer 时判断 expr 是否存在 fndef
-     */
-    bool analyzer_has_fndef;
-
 
     // analyzer
     analyzer_fndef_t *analyzer_current;

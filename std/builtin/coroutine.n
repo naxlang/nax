@@ -8,7 +8,7 @@ pub type future_t<T> = struct{
     anyptr co
 }
 
-pub fn async<T>(fn():void! function, int flag):ref<future_t<T>> {
+pub fn async<T>(anyptr function, int flag):ref<future_t<T>> {
     var fu = new future_t<T>()
     fu.size = @sizeof(T)
     if fu.size > 0 {
@@ -18,7 +18,7 @@ pub fn async<T>(fn():void! function, int flag):ref<future_t<T>> {
 
     // Establish mutually binding relationships, so even if the coroutine exits,
     // the related result/error will also be bound to the future to prevent being garbage collected.
-    fu.co = utils.coroutine_async(function as anyptr, flag, fu as anyptr)
+    fu.co = utils.coroutine_async(function, flag, fu as anyptr)
 
     return fu
 }

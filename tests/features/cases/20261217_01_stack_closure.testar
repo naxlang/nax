@@ -1,0 +1,298 @@
+=== test_n_closure_alias_call
+--- main.n
+fn apply(fn():int f):int {
+    return f()
+}
+
+fn main() {
+    int x = 10
+    var f = fn():int {
+        x += 1
+        return x
+    }
+    x = 20
+    var g = f
+    var a = f()
+    var b = apply(g)
+    var c = f()
+    println(a, b, c, x)
+}
+--- output.txt
+21 22 23 23
+
+=== test_stack_closure_shared
+--- main.n
+import runtime
+
+fn apply(fn():int cb):int {
+    return cb()
+}
+
+fn make(int start):fn():int {
+    return fn():int {
+        start += 1
+        return start
+    }
+}
+
+fn main() {
+    int value = 10
+    var add = fn():int {
+        value += 1
+        return value
+    }
+    var read = fn():int { return value }
+    println(apply(add), read(), apply(add), value)
+    // Reusing one shared variable creates no per-closure heap objects.
+    var before = runtime.malloc_bytes()
+    for int i = 0; i < 1000; i += 1 {
+        var get = fn():int { return value }
+        assert(get() == 12)
+    }
+    assert(runtime.malloc_bytes() - before < 4096)
+    // Each factory call needs one independent shared int.
+    before = runtime.malloc_bytes()
+    int sum = 0
+    for int i = 0; i < 1000; i += 1 {
+        var next = make(i)
+        sum += apply(next)
+    }
+    assert(runtime.malloc_bytes() - before < 1000 * @sizeof(int) + 4096)
+    println(sum)
+}
+--- output.txt
+11 11 12 12
+500500
+
+=== test_stack_closure_gc
+--- main.n
+import runtime
+import co
+
+fn scalar(int base):fn():int {
+    return fn():int { return base }
+}
+fn make(string text, int base):fn():int {
+    var nums = [base, base + 1]
+    return fn():int {
+        return text.len() + nums[1]
+    }
+}
+
+fn main() {
+    var a = scalar(12)
+    var b = make('ab' + 'cd', 20)
+    runtime.gc()
+    co.sleep(100)
+    println(a(), b())
+}
+--- output.txt
+12 25
+
+=== test_stack_closure_shared_escape
+--- main.n
+import runtime
+import co
+
+fn pair(int value):fn(bool):int {
+    var increment = fn():int {
+        value += 1
+        return value
+    }
+    var read = fn():int { return value }
+    return fn(bool change):int {
+        if change { return increment() }
+        return read()
+    }
+}
+
+fn main() {
+    var access = pair(30)
+    runtime.gc()
+    co.sleep(100)
+    println(access(false), access(true), access(false))
+}
+--- output.txt
+30 31 31
+
+=== test_stack_closure_aggregate
+--- main.n
+import runtime
+import co
+
+type state_t = struct {
+    string name
+    int count
+}
+
+fn make(int n):fn():string {
+    var state = state_t{name: 'key', count: n}
+    for i in 0..n {
+        state.name += '!'
+    }
+    return fn():string {
+        state.count += 1
+        state.name += '.'
+        return state.name
+    }
+}
+
+fn main() {
+    var a = make(2)
+    var b = make(5)
+    runtime.gc()
+    co.sleep(100)
+    println(a(), b(), a())
+}
+--- output.txt
+key!!. key!!!!!. key!!..
+
+=== test_stack_closure_defer
+--- main.n
+fn make(int start):fn():int {
+    defer {
+        start += 10
+    }
+    return fn():int {
+        start += 1
+        return start
+    }
+}
+
+fn main() {
+    var first = make(1)
+    var second = make(2)
+    println(first(), second(), first())
+}
+--- output.txt
+12 13 13
+
+=== test_stack_closure_catch_return
+--- main.n
+type callback_t = fn():int
+
+fn missing():int {
+    return 42
+}
+
+fn find({string:callback_t} callbacks):callback_t {
+    return callbacks['key'] catch e {
+        return missing as callback_t
+    }
+}
+
+fn main() {
+    {string:callback_t} callbacks = {}
+    var cb = find(callbacks)
+    println(cb())
+}
+--- output.txt
+42
+
+=== test_n_readonly_scalar
+--- main.n
+import runtime
+fn make(int n):fn():int { return fn():int { return n } }
+fn main() {
+    var before = runtime.malloc_bytes()
+    int total = 0
+    for int i = 0; i < 1000; i += 1 {
+        var f = make(i)
+        total += f()
+    }
+    assert(runtime.malloc_bytes() - before < 4096)
+    println(total)
+}
+--- output.txt
+499500
+
+=== test_n_different_returns
+--- main.n
+fn choose(int n, bool first):fn():int {
+    if first { return fn():int { return n } }
+    return fn():int { return n + 1 }
+}
+fn main() {}
+--- output.txt
+nax-test/main.n:3:30: a closure has its own concrete type and cannot be used as 'fn(...):int(i64)', use a generic type parameter or an interface
+
+=== test_n_capture_writes
+--- main.n
+type state_t = struct { int n }
+fn make(int n):fn():int {
+    var read = fn():int { return n }
+    defer { n += 1 }
+    return read
+}
+fn main() {
+    int x = 0
+    int y = 0
+    var read = fn():int { return x + y }
+    (x, y) = (10, 20)
+    var f = make(10)
+    var state = new state_t(n = 10)
+    var outer = fn():fn():int { return fn():int { return state.n } }
+    var inner = outer()
+    state = new state_t(n = 20)
+    println(read(), f(), inner())
+}
+--- output.txt
+30 11 20
+
+=== test_n_aggregate_mutation_shared
+--- main.n
+type state_t = struct {
+    int n
+    [int] items
+}
+type counter_t = struct { int n }
+fn counter_t.inc(*self) { self.n += 1 }
+
+fn main() {
+    state_t s = state_t{n: 1, items: [1]}
+    [int] v = [1, 2]
+    counter_t c = counter_t{n: 0}
+    [int;2] arr = [1, 2]
+    var read = fn():int { return s.n + s.items[0] + v[0] + c.n + arr[1] }
+    s.n = 10
+    s.items[0] = 20
+    v[0] = 30
+    c.inc()
+    arr[1] = 100
+    var vlen = fn():int { return v.len() }
+    v.push(3)
+    println(read(), vlen())
+}
+--- output.txt
+161 3
+
+=== test_n_aggregate_readonly_no_cell
+--- main.n
+import runtime
+fn make(string name, [int] items):fn():int {
+    return fn():int { return name.len() + items.len() }
+}
+fn make_ro(string name):fn():string {
+    return fn():string { return name + '!' }
+}
+fn main() {
+    var before = runtime.malloc_bytes()
+    for int i = 0; i < 1000; i += 1 {
+        var f = make_ro('abc')
+    }
+    assert(runtime.malloc_bytes() - before < 4096)
+    println(make('abc', [1, 2])(), make_ro('x')())
+}
+--- output.txt
+5 x!
+
+=== test_n_capturing_closure_as_anyptr
+--- main.n
+import libc
+fn main() {
+    int n = 1
+    var f = fn():int { return n }
+    var p = libc.to_cfn(f as anyptr)
+}
+--- output.txt
+nax-test/main.n:5:25: cannot cast a capturing closure to anyptr, take its address with &closure

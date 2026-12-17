@@ -22,6 +22,7 @@ static inline int64_t rtype_tagged_union_gc_bits(int64_t gc_bits_offset, int64_t
 static inline rtype_t reflect_type(type_t t);
 
 static inline int64_t type_hash(type_t t) {
+    if (t.kind == TYPE_FN && t.fn->env) return hash_string(t.fn->env->ident);
     if (t.ident_kind == TYPE_IDENT_DEF || t.ident_kind == TYPE_IDENT_INTERFACE || t.ident_kind == TYPE_IDENT_UNKNOWN) { // 存在 ident 优先基于 ident 计算 hash, 而不是递归解析
         assert(t.ident);
         // TODO param? hash TODO TODO
@@ -494,26 +495,53 @@ static inline rtype_t rtype_any(type_t t) {
     return rtype;
 }
 
-/**
- * 无法分片 fn 是否是 closure, 所以统一都进行扫描, runtime 可以根据 fn 的地址判断是否需要进一步扫描
- * hash = type_kind + params hash + return_type hash
- * @param t
- * @return
- */
+// Plain function pointers contain code only. Captures have the GC map of their fields.
 static inline rtype_t rtype_fn(type_t t) {
+    int64_t size = t.storage_size;
     rtype_t rtype = {
-            .gc_heap_size = POINTER_SIZE * 2,
-            .last_ptr = POINTER_SIZE,
+            .gc_heap_size = size,
             .hash = type_hash(t),
             .kind = TYPE_FN,
-            .malloc_gc_bits_offset = -1,
+            .malloc_gc_bits_offset = data_put(NULL, calc_gc_bits_size(size, POINTER_SIZE)),
             .hashes_offset = -1,
     };
-
-    rtype.malloc_gc_bits_offset = data_put(NULL, calc_gc_bits_size(rtype.gc_heap_size, POINTER_SIZE));
-    bitmap_set(CTDATA(rtype.malloc_gc_bits_offset), 0);
-
+    int64_t offset = 0;
+    if (t.fn->env) rtype.last_ptr = rtype_struct_gc_bits(rtype.malloc_gc_bits_offset, &offset, t.fn->env);
     return rtype;
+}
+
+// Arrays, tuples and structs use the same GC map for each embedded value.
+static inline int64_t rtype_value_gc_bits(int64_t gc_bits_offset, int64_t *offset, type_t t) {
+    switch (t.kind) {
+        case TYPE_FN:
+            if (t.fn->env) return rtype_struct_gc_bits(gc_bits_offset, offset, t.fn->env);
+            *offset += POINTER_SIZE;
+            return 0;
+        case TYPE_STRUCT:
+            return rtype_struct_gc_bits(gc_bits_offset, offset, t.struct_);
+        case TYPE_ARR:
+            return rtype_array_gc_bits(gc_bits_offset, offset, t.array);
+        case TYPE_TUPLE:
+            return rtype_tuple_gc_bits(gc_bits_offset, offset, t.tuple);
+        case TYPE_UNION:
+        case TYPE_ANY:
+            return rtype_union_gc_bits(gc_bits_offset, offset, t.storage_size);
+        case TYPE_TAGGED_UNION:
+            return rtype_tagged_union_gc_bits(gc_bits_offset, offset, t.storage_size);
+        case TYPE_STRING:
+        case TYPE_VEC:
+        case TYPE_MAP:
+        case TYPE_SET:
+        case TYPE_INTERFACE:
+            return rtype_builtin_gc_bits(gc_bits_offset, offset, t);
+        default: {
+            int64_t bit_index = *offset / POINTER_SIZE;
+            *offset += t.storage_size;
+            if (!type_is_pointer_heap(t)) return 0;
+            bitmap_set(CTDATA(gc_bits_offset), bit_index);
+            return *offset;
+        }
+    }
 }
 
 static inline int64_t rtype_array_gc_bits(int64_t gc_bits_offset, int64_t *offset, type_array_t *t) {
@@ -521,30 +549,7 @@ static inline int64_t rtype_array_gc_bits(int64_t gc_bits_offset, int64_t *offse
     int64_t last_ptr_offset = 0;
 
     for (int i = 0; i < t->length; ++i) {
-        int64_t last_ptr_temp_offset = 0;
-        if (t->element_type.kind == TYPE_STRUCT) {
-            last_ptr_temp_offset = rtype_struct_gc_bits(gc_bits_offset, offset, t->element_type.struct_);
-        } else if (t->element_type.kind == TYPE_ARR) {
-            last_ptr_temp_offset = rtype_array_gc_bits(gc_bits_offset, offset, t->element_type.array);
-        } else if (t->element_type.kind == TYPE_TUPLE) {
-            last_ptr_temp_offset = rtype_tuple_gc_bits(gc_bits_offset, offset, t->element_type.tuple);
-        } else if (t->element_type.kind == TYPE_UNION || t->element_type.kind == TYPE_ANY) {
-            last_ptr_temp_offset = rtype_union_gc_bits(gc_bits_offset, offset, t->element_type.storage_size);
-        } else if (t->element_type.kind == TYPE_TAGGED_UNION) {
-            last_ptr_temp_offset = rtype_tagged_union_gc_bits(gc_bits_offset, offset, t->element_type.storage_size);
-        } else if (t->element_type.kind == TYPE_STRING || t->element_type.kind == TYPE_VEC || t->element_type.kind == TYPE_MAP ||
-                   t->element_type.kind == TYPE_SET || t->element_type.kind == TYPE_INTERFACE) {
-            last_ptr_temp_offset = rtype_builtin_gc_bits(gc_bits_offset, offset, t->element_type);
-        } else {
-            int64_t bit_index = *offset / POINTER_SIZE;
-            if (type_is_pointer_heap(t->element_type)) {
-                bitmap_set(CTDATA(gc_bits_offset), bit_index);
-            }
-
-            *offset += t->element_type.storage_size;
-            last_ptr_temp_offset = *offset;
-        }
-
+        int64_t last_ptr_temp_offset = rtype_value_gc_bits(gc_bits_offset, offset, t->element_type);
         if (last_ptr_temp_offset > last_ptr_offset) {
             last_ptr_offset = last_ptr_temp_offset;
         }
@@ -694,33 +699,7 @@ static inline int64_t rtype_struct_gc_bits(int64_t gc_bits_offset, int64_t *offs
         // 属性基础地址对齐
         *offset = align_up(*offset, p->type.align);
 
-        int64_t last_ptr_temp_offset = 0;
-        if (p->type.kind == TYPE_STRUCT) {
-            last_ptr_temp_offset = rtype_struct_gc_bits(gc_bits_offset, offset, p->type.struct_);
-        } else if (p->type.kind == TYPE_ARR) {
-            last_ptr_temp_offset = rtype_array_gc_bits(gc_bits_offset, offset, p->type.array);
-        } else if (p->type.kind == TYPE_TUPLE) {
-            last_ptr_temp_offset = rtype_tuple_gc_bits(gc_bits_offset, offset, p->type.tuple);
-        } else if (p->type.kind == TYPE_UNION || p->type.kind == TYPE_ANY) {
-            last_ptr_temp_offset = rtype_union_gc_bits(gc_bits_offset, offset, p->type.storage_size);
-        } else if (p->type.kind == TYPE_TAGGED_UNION) {
-            last_ptr_temp_offset = rtype_tagged_union_gc_bits(gc_bits_offset, offset, p->type.storage_size);
-        } else if (p->type.kind == TYPE_STRING || p->type.kind == TYPE_VEC || p->type.kind == TYPE_MAP ||
-                   p->type.kind == TYPE_SET || p->type.kind == TYPE_INTERFACE) {
-            last_ptr_temp_offset = rtype_builtin_gc_bits(gc_bits_offset, offset, p->type);
-        } else {
-            int64_t size = p->type.storage_size; // 等待存储的 struct size
-            // 这里就是存储位置
-            int64_t bit_index = *offset / POINTER_SIZE;
-
-            *offset += size;
-            bool is_ptr = type_is_pointer_heap(p->type);
-            if (is_ptr) {
-                bitmap_set(CTDATA(gc_bits_offset), bit_index);
-                last_ptr_temp_offset = *offset;
-            }
-        }
-
+        int64_t last_ptr_temp_offset = rtype_value_gc_bits(gc_bits_offset, offset, p->type);
         if (last_ptr_temp_offset > last_ptr_offset) {
             last_ptr_offset = last_ptr_temp_offset;
         }
@@ -745,32 +724,7 @@ static inline int64_t rtype_tuple_gc_bits(int64_t gc_bits_offset, int64_t *offse
 
         *offset = align_up(*offset, element_align);
 
-        int64_t last_ptr_temp_offset = 0;
-        if (element->kind == TYPE_STRUCT) {
-            last_ptr_temp_offset = rtype_struct_gc_bits(gc_bits_offset, offset, element->struct_);
-        } else if (element->kind == TYPE_ARR) {
-            last_ptr_temp_offset = rtype_array_gc_bits(gc_bits_offset, offset, element->array);
-        } else if (element->kind == TYPE_TUPLE) {
-            last_ptr_temp_offset = rtype_tuple_gc_bits(gc_bits_offset, offset, element->tuple);
-        } else if (element->kind == TYPE_UNION || element->kind == TYPE_ANY) {
-            last_ptr_temp_offset = rtype_union_gc_bits(gc_bits_offset, offset, element->storage_size);
-        } else if (element->kind == TYPE_TAGGED_UNION) {
-            last_ptr_temp_offset = rtype_tagged_union_gc_bits(gc_bits_offset, offset, element->storage_size);
-        } else if (element->kind == TYPE_STRING || element->kind == TYPE_VEC || element->kind == TYPE_MAP ||
-                   element->kind == TYPE_SET || element->kind == TYPE_INTERFACE) {
-            last_ptr_temp_offset = rtype_builtin_gc_bits(gc_bits_offset, offset, *element);
-        } else {
-            int64_t size = element->storage_size;
-            int64_t bit_index = *offset / POINTER_SIZE;
-
-            *offset += size;
-            bool is_ptr = type_is_pointer_heap(*element);
-            if (is_ptr) {
-                bitmap_set(CTDATA(gc_bits_offset), bit_index);
-                last_ptr_temp_offset = *offset;
-            }
-        }
-
+        int64_t last_ptr_temp_offset = rtype_value_gc_bits(gc_bits_offset, offset, *element);
         if (last_ptr_temp_offset > last_ptr_offset) {
             last_ptr_offset = last_ptr_temp_offset;
         }
