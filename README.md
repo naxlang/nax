@@ -109,37 +109,30 @@ fn main() {
 }
 ```
 
-### Closures
-
-In `.n` and `.x`, every capturing closure expression has its own concrete type. Its fields follow the ordinary struct layout and calling convention. A `fn():int` parameter specializes to each callback’s concrete type. Passing or returning a closure copies the value.
-
-`.x` captures by value. Pass `&f` to a `ptr<fn():int>` parameter to update `f` in place. In `.n`, copies share mutable variables through GC-managed cells. Read-only scalars are stored inline.
+Built-in cross-platform asm and `inst` custom assembly instructions. The commonly used asm instructions are all built in and can be used directly.
 
 ```js
 // main.x
-fn counter(int n):fn():int {
-    return fn():int {
-        n += 1
-        return n
+#target amd64
+inst ROR {
+    (amd64.RAX x, imm n):(amd64.RAX r) -> {
+        return [0x48, 0xc1, 0xc8, n.val as u8]
+    }
+    (amd64.RAX x, amd64.RCX n):(amd64.RAX r) -> {
+        return [0x48, 0xd3, 0xc8]
     }
 }
 
-fn apply(fn():int f):int {
-    return f()
-}
-
-fn apply_ptr(ptr<fn():int> f):int {
-    return (*f)()
+asm rotate(u64 x, u64 n):u64 {
+    a = ROR x, n // the count in a register
+    b = ROR a, 8 // the count as an immediate
+    RET b
 }
 
 fn main() {
-    var f = counter(10)
-    println(apply(f), apply(f), f()) // 11 11 11
-    println(apply_ptr(&f), f())       // 12 13
+    println(rotate(65536, 4))
 }
 ```
-
-Reassignment and all return paths must agree on one concrete type. A generic field such as `F callback` preserves that type. HTTP routes use an explicit interface to store different callback types together.
 
 ## Documentation  
   
@@ -243,7 +236,6 @@ Development Guide https://github.com/naxlang/nax/blob/master/DEVELOPMENT.md
 
 Contribution Guide https://naxlang.org/docs/contribute
 
-TODO  https://github.com/naxlang/nax/issues/131
   
 ## License  
   
