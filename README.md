@@ -109,7 +109,7 @@ fn main() {
 }
 ```
 
-`.x` also has inline `asm` functions. An instruction `asm` does not provide can be declared with `inst` by its machine code, and an `asm` function calls it like a built-in instruction.
+Built-in cross-platform asm and `inst` custom assembly instructions. The commonly used asm instructions are all built in and can be used directly.
 
 ```js
 // main.x
