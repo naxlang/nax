@@ -109,17 +109,41 @@ fn main() {
 }
 ```
 
-`.x` also has inline `asm` functions. The body is written in Nax's portable instruction set and compiled to the native instructions of each target.
+`.x` also has inline `asm` functions. `inst` defines a custom instruction by its machine encoding, one definition per target, and an `asm` function uses it like any other instruction.
 
 ```js
 // main.x
-asm add(i64 a, i64 b): i64 {
-    c = ADD a, b
-    RET c
+// inst defines an instruction by its machine encoding, one definition per target.
+#target arm64
+inst INC1(reg x):(reg r) -> {
+    // add r, x, #1
+    return 0x91000400 | (x.id << 5) | r.id
+}
+
+#target amd64
+inst INC1(reg64 x):(reg64 r) -> {
+    // mov r, x; inc r
+    u8 rex1 = (0x48 | ((x.id >> 3) << 2) | (r.id >> 3)) as u8
+    u8 modrm1 = (0xc0 | ((x.id & 7) << 3) | (r.id & 7)) as u8
+    u8 rex2 = (0x48 | (r.id >> 3)) as u8
+    u8 modrm2 = (0xc0 | (r.id & 7)) as u8
+    return [rex1, 0x89, modrm1, rex2, 0xff, modrm2]
+}
+
+#target riscv64
+inst INC1(reg x):(reg r) -> {
+    // addi r, x, 1
+    return (1 << 20) | (x.id << 15) | (r.id << 7) | 0x13
+}
+
+asm add_one(i64 a, i64 b): i64 {
+    r = ADD a, b
+    r = INC1 r
+    RET r
 }
 
 fn main() {
-    println(add(40, 2)) // 42
+    println(add_one(20, 21)) // 42
 }
 ```
 
