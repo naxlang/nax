@@ -181,7 +181,7 @@ Wait for the future to complete (void return type).
 ## fn async
 
 ```
-fn async<T>(fn():void! function, int flag):ref<future_t<T>>
+fn async<T>(anyptr function, int flag):ref<future_t<T>>
 ```
 
 Execute a function asynchronously and return a future.

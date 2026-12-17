@@ -837,8 +837,33 @@ static void analyzer_if(module_t *m, ast_if_stmt_t *if_stmt) {
     analyzer_end_scope(m);
 }
 
+// Mark the original declaration even when the write goes through an enclosing
+// closure. The complete body (including defer) is analyzed before capture layout.
+static void mark_written(ast_expr_t *expr) {
+    if (expr->assert_type == AST_EXPR_TUPLE_DESTR) {
+        ast_tuple_destr_t *tuple = expr->value;
+        for (int i = 0; i < tuple->elements->length; ++i) {
+            mark_written(ct_list_value(tuple->elements, i));
+        }
+        return;
+    }
+    char *name;
+    if (expr->assert_type == AST_EXPR_IDENT) {
+        name = ((ast_ident *) expr->value)->literal;
+    } else if (expr->assert_type == AST_EXPR_ENV_ACCESS) {
+        name = ((ast_env_access_t *) expr->value)->unique_ident;
+    } else {
+        return;
+    }
+    symbol_t *symbol = symbol_table_get_noref(name);
+    if (symbol && symbol->is_local && symbol->type == SYMBOL_VAR) {
+        ((ast_var_decl_t *) symbol->ast_value)->written = true;
+    }
+}
+
 static void analyzer_assign(module_t *m, ast_assign_stmt_t *assign) {
     analyzer_expr(m, &assign->left);
+    mark_written(&assign->left);
     analyzer_expr(m, &assign->right);
 }
 
@@ -951,11 +976,7 @@ static void analyzer_call_args(module_t *m, ast_call_t *call) {
 }
 
 static void analyzer_call(module_t *m, ast_call_t *call) {
-    analyzer_fndef_t *current = m->analyzer_current;
-    ast_expr_t *saved = current ? current->callee : NULL;
-    if (current) current->callee = &call->left;
     analyzer_expr(m, &call->left);
-    if (current) current->callee = saved;
 
     // 泛型参数和实参
     analyzer_call_args(m, call);
@@ -1569,9 +1590,6 @@ static local_ident_t *analyzer_resolve_local(analyzer_fndef_t *current, ast_expr
     for (int i = current->locals->count - 1; i >= 0; --i) {
         local_ident_t *local = current->locals->take[i];
         if (!local_ident_match(local, ident->literal, ident->mark)) continue;
-        if (current->fndef->is_x && local->type == SYMBOL_VAR && current->callee != expr) {
-            ((ast_var_decl_t *) local->decl)->used_as_value = true;
-        }
         ident->literal = local->unique_ident;
         return local;
     }
@@ -1992,6 +2010,7 @@ static void analyzer_binary(module_t *m, ast_expr_t *expr) {
 static void analyzer_unary(module_t *m, ast_expr_t *expr) {
     ast_unary_expr_t *unary_expr = expr->value;
     analyzer_expr(m, &unary_expr->operand);
+    if (unary_expr->op == AST_OP_LA) mark_written(&unary_expr->operand);
 
     analyzer_constant_folding(m, expr);
 }

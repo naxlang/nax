@@ -525,21 +525,9 @@ struct type_enum_t {
     list_t *properties; // enum_property_t 列表
 };
 
-// Only values stored in the same slot need a common representation.
-typedef struct fn_layout_t {
-    struct fn_layout_t *parent;
-    int64_t size;
-    int id;
-} fn_layout_t;
-
-static inline fn_layout_t *fn_layout_root(fn_layout_t *layout) {
-    if (layout->parent) layout->parent = fn_layout_root(layout->parent);
-    return layout->parent ? layout->parent : layout;
-}
-
 struct type_fn_t {
-    fn_layout_t *layout;
-    bool call_only; // This parameter only invokes the supplied callback.
+    // A capturing function has a unique entry symbol and stores only its fields.
+    type_struct_t *env;
     char *fn_name; // 可选的函数名称，并不是所有的函数类型都能改得到函数名称
     type_t return_type;
     list_t *param_types; // type_t
@@ -973,6 +961,9 @@ static inline int64_t type_storage_size(type_t t) {
 }
 
 static inline list_t *type_abi_struct(type_t t) {
+    if (t.kind == TYPE_FN && t.fn->env) {
+        t = (type_t) {.kind = TYPE_STRUCT, .struct_ = t.fn->env};
+    }
     list_t *result = ct_list_new(sizeof(type_t));
 
     if (t.kind == TYPE_STRUCT) {
@@ -998,11 +989,6 @@ static inline list_t *type_abi_struct(type_t t) {
     if (t.kind == TYPE_FN) {
         type_t word = type_kind_new(TYPE_UINT64);
         ct_list_push(result, &word);
-        int64_t bytes = type_sizeof(t) - sizeof(n_fn_t);
-        if (bytes > 0) {
-            type_t env = bytes == POINTER_SIZE ? word : type_array_new(TYPE_UINT64, bytes / POINTER_SIZE);
-            ct_list_push(result, &env);
-        }
         return result;
     }
 

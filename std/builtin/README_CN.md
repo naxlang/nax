@@ -181,7 +181,7 @@ fn future_t<T:void>.await():void!
 ## fn async
 
 ```
-fn async<T>(fn():void! function, int flag):ref<future_t<T>>
+fn async<T>(anyptr function, int flag):ref<future_t<T>>
 ```
 
 异步执行函数并返回 future。

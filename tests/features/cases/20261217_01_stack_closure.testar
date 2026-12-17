@@ -69,10 +69,10 @@ fn main() {
 import runtime
 import co
 
-fn make(string text, int base, bool small):fn():int {
-    if small {
-        return fn():int { return base }
-    }
+fn scalar(int base):fn():int {
+    return fn():int { return base }
+}
+fn make(string text, int base):fn():int {
     var nums = [base, base + 1]
     return fn():int {
         return text.len() + nums[1]
@@ -80,8 +80,8 @@ fn make(string text, int base, bool small):fn():int {
 }
 
 fn main() {
-    var a = make('hi', 12, true)
-    var b = make('ab' + 'cd', 20, false)
+    var a = scalar(12)
+    var b = make('ab' + 'cd', 20)
     runtime.gc()
     co.sleep(100)
     println(a(), b())
@@ -94,20 +94,23 @@ fn main() {
 import runtime
 import co
 
-fn pair(int value, [fn():int] saved):fn():int {
-    saved[0] = fn():int {
+fn pair(int value):fn(bool):int {
+    var increment = fn():int {
         value += 1
         return value
     }
-    return fn():int { return value }
+    var read = fn():int { return value }
+    return fn(bool change):int {
+        if change { return increment() }
+        return read()
+    }
 }
 
 fn main() {
-    [fn():int] saved = [fn():int { return 0 }]
-    var read = pair(30, saved)
+    var access = pair(30)
     runtime.gc()
     co.sleep(100)
-    println(read(), saved[0](), read())
+    println(access(false), access(true), access(false))
 }
 --- output.txt
 30 31 31
@@ -185,3 +188,30 @@ fn main() {
 }
 --- output.txt
 42
+
+=== test_n_readonly_scalar
+--- main.n
+import runtime
+fn make(int n):fn():int { return fn():int { return n } }
+fn main() {
+    var before = runtime.malloc_bytes()
+    int total = 0
+    for int i = 0; i < 1000; i += 1 {
+        var f = make(i)
+        total += f()
+    }
+    assert(runtime.malloc_bytes() - before < 4096)
+    println(total)
+}
+--- output.txt
+499500
+
+=== test_n_different_returns
+--- main.n
+fn choose(int n, bool first):fn():int {
+    if first { return fn():int { return n } }
+    return fn():int { return n + 1 }
+}
+fn main() {}
+--- output.txt
+nax-test/main.n:3:30: different concrete closure types for 'fn(...):int(i64)'

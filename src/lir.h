@@ -356,22 +356,6 @@ static inline lir_operand_t *operand_new(lir_operand_type_t type, void *value) {
     return operand;
 }
 
-// Inference resolves inline closure sizes after the initial type reduction.
-static inline type_t lir_type(type_t t) {
-    if (t.storage_kind == STORAGE_KIND_IND) {
-        int64_t size = type_storage_size(t);
-        if (size != t.storage_size || !t.abi_struct) {
-            t.storage_size = size;
-            t.abi_struct = type_abi_struct(t);
-            for (int i = 0; t.abi_struct && i < t.abi_struct->length; ++i) {
-                type_t *field = ct_list_value(t.abi_struct, i);
-                *field = lir_type(*field);
-            }
-        }
-    }
-    return t;
-}
-
 static inline lir_var_t *lir_var_new(module_t *m, char *ident) {
     lir_var_t *var = NEW(lir_var_t);
     var->ident = ident;
@@ -384,7 +368,7 @@ static inline lir_var_t *lir_var_new(module_t *m, char *ident) {
     assertf(s->type == SYMBOL_VAR, "symbol=%s type not var", ident);
 
     ast_var_decl_t *global_var = s->ast_value;
-    var->type = lir_type(global_var->type);
+    var->type = global_var->type;
     var->flag |= type_kind_trans_alloc(global_var->type.map_imm_kind);
 
     return var;
@@ -938,7 +922,6 @@ static inline lir_op_t *lir_stack_alloc(closure_t *c, type_t t, lir_operand_t *d
     assert(dst_operand->assert_type == LIR_OPERAND_VAR);
     assert(t.storage_kind == STORAGE_KIND_IND);
 
-    t = lir_type(t);
     int64_t size = t.storage_size;
     if (size == 0) {
         size = 1; // 和 reflect_type 对应，并且分配合适的空间

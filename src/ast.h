@@ -212,6 +212,7 @@ typedef struct {
 typedef struct {
     type_t target_type;
     ast_expr_t *union_tag;
+    char *impl_args_hash; // Specialized receiver used by an interface vtable.
 
     ast_expr_t src;
 } ast_as_expr_t;
@@ -437,7 +438,9 @@ typedef struct {
 
     bool is_pub; // module 外可见, 默认 false
 
-    bool used_as_value; // Used outside the callee position of a direct call.
+    ast_fndef_t *bound_fn; // Statically known callback target of an immutable local.
+    bool written; // Assigned or addressed anywhere in the lexical scope.
+    bool shared_capture; // The variable lives in a shared .n cell.
     bool address_taken; // A local scalar with an explicit address needs a stable slot across SSA definitions.
     char *storage_ident; // Address of the stack slot (.x) or shared cell (.n).
     uint32_t mark; // the macro expansion the name was written in, 0 outside macros, see local_ident_t
@@ -851,6 +854,8 @@ struct ast_fndef_t {
     // 记录当前 tpl fn 接受的泛型参数组合，避免重复生成 special fn
     table_t *generics_hash_table;
     ast_fndef_t *callback_template;
+    bool body_inferred;
+    bool return_bound;
 
     // infer call 时具体为 generics_params 分配的 args, 不需要单独初始化
     table_t *generics_args_table;
@@ -926,15 +931,9 @@ struct ast_fndef_t {
     module_t *module; // module 绑定
 };
 
-// Capture offsets are relative to the environment following the code pointer.
-static inline int64_t capture_offset(ast_fndef_t *fn, int index) {
-    if (!fn->module->is_x) return index * POINTER_SIZE;
-    int64_t offset = 0;
-    for (int i = 0; i < index; ++i) {
-        ast_expr_t *item = ct_list_value(fn->capture_exprs, i);
-        offset += align_up(type_sizeof(item->type), POINTER_SIZE);
-    }
-    return offset;
+static inline struct_property_t *capture_field(ast_fndef_t *fn, int index) {
+    // Only the coroutine runtime needs a code pointer in front of the fields.
+    return ct_list_value(fn->type.fn->env->properties, index + fn->is_async);
 }
 
 ast_ident *ast_new_ident(char *literal);

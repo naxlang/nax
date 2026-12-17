@@ -27,13 +27,14 @@ type pair_t = struct {
     int y
 }
 
-fn make(int base, pair_t p, bool small):fn():int {
-    if small {
-        return fn():int {
-            base += 1
-            return base
-        }
+fn counter(int base):fn():int {
+    return fn():int {
+        base += 1
+        return base
     }
+}
+
+fn make(int base, pair_t p):fn():int {
     return fn():int {
         p.x += 1
         return base + p.x + p.y
@@ -42,8 +43,8 @@ fn make(int base, pair_t p, bool small):fn():int {
 
 fn main() {
     var p = pair_t{x: 3, y: 4}
-    var a = make(10, p, true)
-    var b = make(20, p, false)
+    var a = counter(10)
+    var b = make(20, p)
     println(a(), b(), a(), b(), p.x)
 }
 --- output.txt
@@ -78,25 +79,21 @@ pub fn forward(fn():int cb):int {
 
 === test_x_stack_closure_escape
 --- main.x
-type holder_t = struct {
-    fn():int read
+type holder_t<F> = struct {
+    F read
 }
 
 fn make(int value):fn():int {
     return fn():int { return value }
 }
 
-fn keep(fn():int cb):holder_t {
-    return holder_t{read: cb}
-}
-
-fn save(int value):holder_t {
-    return keep(make(value))
+fn save<F>(F cb):holder_t<F> {
+    return holder_t<F>{read: cb}
 }
 
 fn main() {
-    var first = save(41)
-    var second = save(42)
+    var first = save(make(41))
+    var second = save(make(42))
     var local = make(43)
     println(first.read(), second.read(), local())
 }
@@ -121,7 +118,7 @@ fn main() {
 --- output.txt
 11 21 12
 
-=== test_x_closure_copy_and_borrow
+=== test_x_closure_parameter_copy
 --- main.x
 fn make(int start):fn():int {
     return fn():int {
@@ -150,8 +147,8 @@ fn main() {
     println(g(), f(), g())
 }
 --- output.txt
-11 11 12 13 12
-14 14 15
+11 11 12 12 12
+12 12 13
 
 === test_x_closure_same_signature_capture
 --- main.x
@@ -174,7 +171,23 @@ fn main() {
     println(apply(f), apply(g), apply(h), f(), g(), h(), x)
 }
 --- output.txt
-41 42 43 42 43 44 40
+41 42 43 41 42 43 40
+
+=== test_x_callback_parameters_have_independent_types
+--- main.x
+fn sum(fn():int first, fn():int second):int {
+    return first() + second()
+}
+
+fn main() {
+    int first = 40
+    int second = 2
+    var a = fn():int { return first }
+    var b = fn():int { return second }
+    println(sum(a, b))
+}
+--- output.txt
+42
 
 === test_x_closure_pointer_copy
 --- main.x
@@ -194,12 +207,12 @@ fn main() {
 
 === test_x_closure_field_copy
 --- main.x
-type holder_t = struct {
-    fn():int next
+type holder_t<F> = struct {
+    F next
 }
 
-fn store(fn():int cb):holder_t {
-    return holder_t{next: cb}
+fn store<F>(F cb):holder_t<F> {
+    return holder_t<F>{next: cb}
 }
 
 fn main() {
@@ -304,7 +317,7 @@ fn main() {
     println(f(), g())
 }
 --- output.txt
-40 42
+nax-test/main.x:7:31: different concrete closure types for 'xfn(...):int(i64)'
 
 === test_x_closure_recursive_apply
 --- main.x
@@ -321,37 +334,26 @@ fn main() {
     println(run(2, f), f())
 }
 --- output.txt
-42 43
+42 42
 
 === test_x_closure_independent_slots
 --- main.x
-fn get():int { return 10 }
-
-fn choose(int x, bool small):fn():int {
-    var f = get
-    if small { return f }
-    return fn():int { return f() + x }
-}
-
+fn both(fn():int a, fn():int b):int { return a() + b() }
 fn main() {
     int x = 40
-    var f = get
-    var g = fn():int { return f() + x }
-    var h = get
-    h = g
-    var a = choose(x, true)
-    var b = choose(x, false)
-    println(f(), g(), h(), a(), b())
+    int y = 1
+    var f = fn():int { return x }
+    var g = fn():int { return y + 1 }
+    println(both(f, g), both(g, f))
 }
 --- output.txt
-10 50 50 10 50
+42 42
 
 === test_x_choice_ternary
 --- main.x
+fn make(int n):fn():int { return fn():int { return n } }
 fn choose(int n, bool first):fn():int {
-    var f = fn():int { return n }
-    var g = fn():int { return f() + 1 }
-    return first ? f : g
+    return first ? make(n) : make(n + 1)
 }
 fn main() {
     var a = choose(41, true)
@@ -360,6 +362,70 @@ fn main() {
 }
 --- output.txt
 41 42
+
+=== test_x_different_returns
+--- main.x
+fn choose(int n, bool first):fn():int {
+    if first { return fn():int { return n } }
+    return fn():int { return n + 1 }
+}
+fn main() {}
+--- output.txt
+nax-test/main.x:3:30: different concrete closure types for 'xfn(...):int(i64)'
+
+=== test_x_pointer_callback
+--- main.x
+fn apply(ptr<fn():int> cb):int { return (*cb)() }
+fn invoke<F>(ptr<F> cb):int { return (*cb)() }
+fn main() {
+    int n = 10
+    fn():int f = fn():int {
+        n += 1
+        return n
+    }
+    ptr<fn():int> p = &f
+    println(apply(p), invoke(p), (*p)(), apply(&f), f())
+}
+--- output.txt
+11 12 13 14 15
+
+=== test_n_calls_x_factory
+--- main.n
+import "lib.x"
+fn main() {
+    var f = lib.counter(10)
+    println(lib.apply(f), lib.apply(f), f(), lib.inc(&f), f())
+}
+--- lib.x
+pub fn counter(int n):fn():int {
+    return fn():int {
+        n += 1
+        return n
+    }
+}
+pub fn apply(fn():int f):int { return f() }
+pub fn inc(ptr<fn():int> f):int { return (*f)() }
+--- output.txt
+11 11 11 12 13
+
+=== test_x_go_n_closure_copy
+--- main.x
+import "lib.n"
+fn main() {
+    int n = 10
+    var f = fn():int {
+        n += 1
+        return n
+    }
+    var fu = go lib.apply(f)
+    var result = fu.await() catch e { -1 }
+    fu.deinit()
+    println(result, f())
+}
+--- lib.n
+pub fn apply<F>(F cb):int { return cb() + cb() }
+--- output.txt
+23 11
 
 === test_x_nested_capture_names
 --- main.x

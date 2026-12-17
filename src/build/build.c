@@ -1323,7 +1323,6 @@ static void build_init(char *build_entry) {
     assertf(!dir_exists(SOURCE_PATH), "build output='%s' cannot be a directory", BUILD_OUTPUT);
 
     // type ct_rtype_table
-    infer_layout_init();
     ct_rtype_table = table_new();
     ct_rtype_list = ct_list_new(sizeof(rtype_t));
     ct_rtype_data = NULL;
@@ -1707,8 +1706,6 @@ static void build_compiler(slice_t *modules) {
 
         infer(m);
     }
-
-    infer_layout_finish();
 
     // infer + compiler
     for (int i = 0; i < modules->count; ++i) {

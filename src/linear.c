@@ -965,8 +965,7 @@ static void linear_bind_local_storage(module_t *m, ast_var_decl_t *var_decl, boo
     }
 
     // Local aggregates already have storage from linear_var_decl.
-    if (!symbol_var->type.in_heap || symbol_var->type.storage_kind == STORAGE_KIND_PTR ||
-        (!is_param && symbol_var->type.storage_kind == STORAGE_KIND_IND)) {
+    if (!symbol_var->shared_capture || (!is_param && symbol_var->type.storage_kind == STORAGE_KIND_IND)) {
         return;
     }
 
@@ -989,7 +988,7 @@ static void linear_bind_local_storage(module_t *m, ast_var_decl_t *var_decl, boo
     // - mov src 则是原始数据
     lir_operand_t *src = lir_var_operand(m, var_decl->ident);
     lir_operand_t *dst = heap_operand;
-    if (var_decl->type.storage_kind == STORAGE_KIND_DIR) {
+    if (var_decl->type.storage_kind != STORAGE_KIND_IND) {
         dst = indirect_addr_operand(m, var_decl->type, heap_operand, 0);
     }
 
@@ -1217,8 +1216,10 @@ static lir_operand_t *linear_env_slot(module_t *m, ast_expr_t expr) {
     closure_t *c = m->current_closure;
     ast_env_access_t *access = expr.value;
     type_t t = expr.type;
-    int64_t offset = capture_offset(c->fndef, access->index);
-    if (!m->is_x && t.storage_kind != STORAGE_KIND_PTR) {
+    struct_property_t *field = capture_field(c->fndef, access->index);
+    int64_t offset = type_struct_offset(c->fndef->type.fn->env, field->name);
+    if (c->fndef->is_async) offset -= sizeof(n_fn_t);
+    if (field->type.kind == TYPE_REF && field->type.ptr != t.ptr) {
         lir_operand_t *ref = temp_var_operand(m, t.storage_kind == STORAGE_KIND_IND ? t : type_refof(t));
         OP_PUSH(lir_op_move(ref, indirect_addr_operand(m, type_kind_new(TYPE_ANYPTR), c->env_operand, offset)));
         return t.storage_kind == STORAGE_KIND_IND ? ref : indirect_addr_operand(m, t, ref, 0);
@@ -1513,7 +1514,7 @@ static void linear_vardef(module_t *m, ast_vardef_stmt_t *stmt) {
     bool direct_heap_array_init = stmt->right->assert_type == AST_EXPR_ARRAY_NEW &&
                                   stmt->var_decl.type.in_heap &&
                                   stmt->var_decl.type.array->element_type.storage_kind == STORAGE_KIND_DIR;
-    if (direct_heap_array_init || (m->is_x && stmt->right->assert_type == AST_FNDEF)) {
+    if (direct_heap_array_init || stmt->right->assert_type == AST_FNDEF) {
         linear_expr(m, *stmt->right, dst);
     } else {
         lir_operand_t *src = linear_expr(m, *stmt->right, NULL);
@@ -1840,7 +1841,7 @@ static void linear_return(module_t *m, ast_return_stmt_t *ast) {
     if (ast->expr != NULL) {
         // Snapshot the closure before deferred calls can mutate its environment.
         lir_operand_t *dst = NULL;
-        if (m->is_x && c->fndef->return_type.kind == TYPE_FN) {
+        if (c->fndef->return_type.kind == TYPE_FN) {
             for (stack_node *node = c->defer_scopes->top->next; node; node = node->next) {
                 linear_defer_scope_t *scope = node->value;
                 if (scope->defer_stmts->count > 0) {
@@ -2110,7 +2111,13 @@ static lir_operand_t *linear_call_impl(module_t *m, ast_expr_t expr, lir_operand
         // global ident call optimize to 'call symbol'
         fn_target = global_fn_symbol(m, call->left);
         if (!fn_target) {
-            fn_target = linear_expr(m, call->left, NULL);
+            // Calling through (*p) must use the pointed-to fields in place.
+            ast_unary_expr_t *unary = call->left.assert_type == AST_EXPR_UNARY ? call->left.value : NULL;
+            if (unary && unary->op == AST_OP_IA) {
+                fn_target = linear_expr(m, unary->operand, NULL);
+            } else {
+                fn_target = linear_expr(m, call->left, NULL);
+            }
         } else {
             is_global_fn = true;
         }
@@ -2181,10 +2188,6 @@ static lir_operand_t *linear_call_impl(module_t *m, ast_expr_t expr, lir_operand
         // 普通情况参数处理
         ast_expr_t *actual_expr = ct_list_value(call->args, i);
         lir_operand_t *actual_operand = linear_expr(m, *actual_expr, NULL);
-        if (actual_expr->type.kind == TYPE_FN && actual_expr->type.fn->is_x) {
-            actual_operand = lea_operand_pointer(m, actual_operand);
-        }
-
         // a register an asm body names goes in as it is: the argument moves before a call are one parallel
         // move, the allocator reads every source before it writes an argument register
         bool asm_reg = m->current_closure->fndef->is_asm && actual_operand->assert_type == LIR_OPERAND_REG;
@@ -2215,11 +2218,15 @@ static lir_operand_t *linear_call_impl(module_t *m, ast_expr_t expr, lir_operand
     }
 
 
-    if (!is_global_fn) {
+    if (!is_global_fn && type_fn->env) {
+        lir_operand_t *env = temp_var_operand(m, type_kind_new(TYPE_ANYPTR));
+        OP_PUSH(lir_op_move(env, fn_target));
+        slice_push(args, env);
+        fn_target = symbol_label_operand(m, type_fn->env->ident);
+    } else if (!is_global_fn) {
         type_t ptr = type_kind_new(TYPE_ANYPTR);
         lir_operand_t *entry = temp_var_operand(m, ptr);
-        OP_PUSH(lir_op_move(entry, indirect_addr_operand(m, ptr, fn_target, offsetof(n_fn_t, fn_addr))));
-        slice_push(args, lea_operand_pointer(m, indirect_addr_operand(m, ptr, fn_target, offsetof(n_fn_t, env))));
+        OP_PUSH(lir_op_move(entry, indirect_addr_operand(m, ptr, fn_target, 0)));
         fn_target = entry;
     }
 
@@ -2590,7 +2597,7 @@ static lir_operand_t *linear_vec_access(module_t *m, ast_expr_t expr, lir_operan
             //            target = temp_var_operand_with_alloc(m, expr.type);
             assert(src->assert_type == LIR_OPERAND_VAR);
             lir_var_t *src_var = src->value;
-            src_var->type = lir_type(expr.type);
+            src_var->type = expr.type;
         }
     }
 
@@ -2688,7 +2695,7 @@ static lir_operand_t *linear_array_access(module_t *m, ast_expr_t expr, lir_oper
             //            target = temp_var_operand_with_alloc(m, expr.type);
             assert(item_target->assert_type == LIR_OPERAND_VAR);
             lir_var_t *item_var = item_target->value;
-            item_var->type = lir_type(expr.type);
+            item_var->type = expr.type;
         }
     }
 
@@ -2823,7 +2830,7 @@ static lir_operand_t *linear_map_access(module_t *m, ast_expr_t expr, lir_operan
         if (target == NULL) {
             assert(value_target->assert_type == LIR_OPERAND_VAR);
             lir_var_t *src_var = value_target->value;
-            src_var->type = lir_type(expr.type);
+            src_var->type = expr.type;
         }
     }
 
@@ -2928,7 +2935,7 @@ static lir_operand_t *linear_struct_select(module_t *m, ast_expr_t expr, lir_ope
         lir_var_t *src_var = src->value;
 
         // 调整为 expr.type
-        src_var->type = lir_type(expr.type);
+        src_var->type = expr.type;
     }
 
     return linear_super_move(m, expr.type, target, src);
@@ -2964,7 +2971,7 @@ static lir_operand_t *linear_tuple_access(module_t *m, ast_expr_t expr, lir_oper
         lir_var_t *src_var = src->value;
 
         // 调整为 expr.type
-        src_var->type = lir_type(expr.type);
+        src_var->type = expr.type;
     }
 
     return linear_super_move(m, ast->element_type, target, src);
@@ -3281,7 +3288,7 @@ static lir_operand_t *linear_is_expr(module_t *m, ast_expr_t expr, lir_operand_t
  * share one per module.
  */
 static char *linear_interface_vtable(module_t *m, ast_typedef_stmt_t *typedef_stmt, char *type_ident,
-                                     uint64_t rtype_hash, type_interface_t *interface_type) {
+                                     uint64_t rtype_hash, type_interface_t *interface_type, char *impl_args_hash) {
     slice_t *fn_idents = slice_new();
     char *key = str_connect("v:", itoa(rtype_hash));
     for (int i = 0; i < interface_type->elements->length; ++i) {
@@ -3295,6 +3302,11 @@ static char *linear_interface_vtable(module_t *m, ast_typedef_stmt_t *typedef_st
 
         ast_fndef_t *ast_fndef = sc_map_get_sv(&typedef_stmt->method_table, fn_ident);
         assert(ast_fndef);
+        if (ast_fndef->is_generics && impl_args_hash) {
+            ast_fndef = table_get(ast_fndef->generics_hash_table, impl_args_hash);
+            assert(ast_fndef);
+            fn_ident = ast_fndef->symbol_name;
+        }
         symbol_t *fn_symbol = symbol_table_get(fn_ident);
         assert(fn_symbol);
 
@@ -3644,7 +3656,7 @@ static lir_operand_t *linear_as_expr(module_t *m, ast_expr_t expr, lir_operand_t
         // an interface with no methods still needs the rtype, so every conversion has a vtable
         lir_symbol_var_t *vtable_symbol = NEW(lir_symbol_var_t);
         vtable_symbol->ident = linear_interface_vtable(m, typedef_stmt, src_type.ident, src_rtype_hash,
-                                                       interface_type);
+                                                       interface_type, as_expr->impl_args_hash);
         vtable_symbol->t = type_kind_new(TYPE_ANYPTR);
         lir_operand_t *vtable_ref = temp_var_operand(m, type_kind_new(TYPE_ANYPTR));
         OP_PUSH(lir_op_lea(vtable_ref, operand_new(LIR_OPERAND_SYMBOL_VAR, vtable_symbol)));
@@ -4049,42 +4061,38 @@ static lir_operand_t *linear_literal(module_t *m, ast_expr_t expr, lir_operand_t
     exit(1);
 }
 
-// The entry and its captures form one relocatable value. No pointer into
-// the creating stack frame is stored in it.
 static lir_operand_t *linear_fn_value(module_t *m, ast_fndef_t *fn, lir_operand_t *target) {
     type_t ptr = type_kind_new(TYPE_ANYPTR);
-    int64_t size = type_sizeof(fn->type);
-    if (fn->is_async && m->is_x) {
-        // The coroutine takes ownership of this entry and frees it on completion.
+    if (fn->is_async) {
+        // The coroutine owns its entry beyond the lifetime of the launching frame.
         target = temp_var_operand(m, ptr);
-        push_rt_call(m, RT_CALL_MALLOC, target, 1, int_operand(size));
+        if (m->is_x) {
+            push_rt_call(m, RT_CALL_MALLOC, target, 1, int_operand(type_sizeof(fn->type)));
+        } else {
+            push_rt_call(m, RT_CALL_GC_MALLOC, target, 1, int_operand(type_hash(fn->type)));
+        }
     } else if (!target) {
         target = temp_var_operand_with_alloc(m, fn->type);
     }
-    lir_operand_t *addr = temp_var_operand(m, ptr);
-    OP_PUSH(lir_op_lea(addr, symbol_label_operand(m, fn->linkid ? fn->linkid : fn->symbol_name)));
-    OP_PUSH(lir_op_move(indirect_addr_operand(m, ptr, target, 0), addr));
-
-    int64_t offset = sizeof(n_fn_t);
+    if (!fn->type.fn->env || fn->is_async) {
+        lir_operand_t *addr = temp_var_operand(m, ptr);
+        OP_PUSH(lir_op_lea(addr, symbol_label_operand(m, fn->linkid ? fn->linkid : fn->symbol_name)));
+        OP_PUSH(lir_op_move(indirect_addr_operand(m, ptr, target, 0), addr));
+    }
     for (int i = 0; i < fn->capture_exprs->length; ++i) {
         ast_expr_t *item = ct_list_value(fn->capture_exprs, i);
+        struct_property_t *field = capture_field(fn, i);
+        int64_t offset = type_struct_offset(fn->type.fn->env, field->name);
         lir_operand_t *src = linear_expr(m, *item, NULL);
-        type_t t = item->type;
-        if (!m->is_x) {
-            if (t.storage_kind == STORAGE_KIND_DIR) {
-                assert(src->assert_type == LIR_OPERAND_INDIRECT_ADDR);
-                src = ((lir_indirect_addr_t *) src->value)->base;
-            }
-            t = ptr;
+        type_t t = field->type;
+        if (t.kind == TYPE_REF && t.ptr != item->type.ptr && item->type.storage_kind != STORAGE_KIND_IND) {
+            assert(src->assert_type == LIR_OPERAND_INDIRECT_ADDR);
+            src = ((lir_indirect_addr_t *) src->value)->base;
         }
         lir_operand_t *dst = indirect_addr_operand(m, t, target, offset);
         if (t.storage_kind == STORAGE_KIND_IND) dst = lea_operand_pointer(m, dst);
         linear_super_move(m, t, dst, src);
-        offset += align_up(type_sizeof(t), POINTER_SIZE);
     }
-    // Inactive capture slots must not keep stale GC roots alive.
-    assert(offset <= size);
-    linear_default_empty_stack(m, target, offset, size - offset);
     return target;
 }
 
@@ -4867,17 +4875,6 @@ static lir_operand_t *linear_expr(module_t *m, ast_expr_t expr, lir_operand_t *t
     linear_expr_fn fn = expr_fn_table[expr.assert_type];
     assertf(fn, "ast right not support");
 
-    // A branch or assignment can place a small closure in a larger inline slot.
-    // Copy only the actual value, then clear the inactive tail of the slot.
-    if (expr.type.kind == TYPE_FN && expr.type.fn->is_x && expr.target_type.kind == TYPE_FN &&
-        type_sizeof(expr.type) < type_sizeof(expr.target_type)) {
-        if (!target) target = temp_var_operand_with_alloc(m, expr.target_type);
-        lir_operand_t *src = fn(m, expr, target);
-        if (src != target) linear_super_move(m, expr.type, target, src);
-        int64_t size = type_sizeof(expr.type);
-        linear_default_empty_stack(m, target, size, type_sizeof(expr.target_type) - size);
-        return target;
-    }
     return fn(m, expr, target);
 }
 
@@ -4908,7 +4905,6 @@ static closure_t *linear_fndef(module_t *m, ast_fndef_t *fndef) {
     }
 
     // 创建 closure, 并写入到 m module 中
-    fndef->return_type = lir_type(fndef->return_type);
     closure_t *c = lir_closure_new(fndef);
     // 互相关联关系
     m->current_closure = c;
@@ -4928,12 +4924,10 @@ static closure_t *linear_fndef(module_t *m, ast_fndef_t *fndef) {
         assert(var_decl->type.status == REDUCTION_STATUS_DONE);
 
         lir_var_t *param = lir_var_new(m, var_decl->ident);
-        // A synchronous .x callback borrows the caller's closure.
-        if (param->type.kind == TYPE_FN && param->type.fn->is_x) param->type = type_ptrof(param->type);
         slice_push(params, param);
     }
 
-    // Indirect calls pass the address of the inline captures after the declared parameters.
+    // The concrete entry receives the address of its fields after the declared parameters.
     if (fndef->capture_exprs->length > 0) {
         char *env_symbol = str_connect(fndef->symbol_name, ".env");
         lir_operand_t *env = unique_var_operand(m, type_kind_new(TYPE_ANYPTR), env_symbol);

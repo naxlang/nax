@@ -8,9 +8,6 @@
 #include "src/types.h"
 
 
-void infer_layout_init(void);
-void infer_layout_finish(void);
-
 void pre_infer(module_t *m);
 
 void infer(module_t *m);

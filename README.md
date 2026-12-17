@@ -111,7 +111,7 @@ fn main() {
 
 ### Closures
 
-An `.x` closure captures local variables by value when it is created. Assignment and return copy its current state. A synchronous callback parameter borrows the caller's closure, so `apply(f)` and `f()` advance the same counter while `g` has its own count.
+In `.n` and `.x`, each capturing closure has its own concrete struct type. The captured fields follow the struct layout and ABI. Passing or returning a closure copies its value. `.n` shares mutable captures through GC-managed cells and stores read-only captures inline. `.x` copies all captures. A function parameter declared as `fn():int` specializes to the concrete closure type at each call, so separate callback parameters can have different captures. Use `ptr<fn():int>` and `(*callback)()` when a function must mutate the caller's closure in place.
 
 ```js
 // main.x
@@ -129,11 +129,11 @@ fn apply(fn():int f):int {
 fn main() {
     var f = counter(10)
     var g = f
-    println(f(), apply(f), g()) // 11 12 11
+    println(f(), apply(f), g()) // 11 11 11
 }
 ```
 
-Ordinary `.x` closures store their captures inline and have no `.deinit()` method. To share external data, capture a pointer and keep its target alive through every call. In `.n`, closures share the captured variables.
+Closure types must match when assigning or returning values. To hold different closure types in one runtime-selected value, declare an interface with a call method and store the closures in types that implement it.
 
 ## Documentation  
   

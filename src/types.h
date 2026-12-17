@@ -137,7 +137,6 @@ typedef struct analyzer_fndef_t {
     struct analyzer_fndef_t *parent;
 
     ast_fndef_t *fndef;
-    struct ast_expr_t *callee;
     slice_t *locals; // local_ident
     // 当前函数内的块作用域深度(基于当前函数,所以初始值为 0, 用于块作用域判定)
     uint8_t scope_depth;
