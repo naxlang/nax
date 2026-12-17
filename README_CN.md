@@ -106,41 +106,28 @@ fn main() {
 }
 ```
 
-`.x` 还支持内联 `asm` 函数。`inst` 通过机器码编码定义自定义指令，每个目标平台一份定义，`asm` 函数中可以像普通指令一样使用。
+`.x` 还支持内联 `asm` 函数。`asm` 没有提供的指令可以用 `inst` 通过机器码声明，在 `asm` 函数中像内置指令一样调用。
 
 ```js
 // main.x
-// inst defines an instruction by its machine encoding, one definition per target.
-#target arm64
-inst INC1(reg x):(reg r) -> {
-    // add r, x, #1
-    return 0x91000400 | (x.id << 5) | r.id
-}
-
 #target amd64
-inst INC1(reg64 x):(reg64 r) -> {
-    // mov r, x; inc r
-    u8 rex1 = (0x48 | ((x.id >> 3) << 2) | (r.id >> 3)) as u8
-    u8 modrm1 = (0xc0 | ((x.id & 7) << 3) | (r.id & 7)) as u8
-    u8 rex2 = (0x48 | (r.id >> 3)) as u8
-    u8 modrm2 = (0xc0 | (r.id & 7)) as u8
-    return [rex1, 0x89, modrm1, rex2, 0xff, modrm2]
+inst ROR {
+    (amd64.RAX x, imm n):(amd64.RAX r) -> {
+        return [0x48, 0xc1, 0xc8, n.val as u8]
+    }
+    (amd64.RAX x, amd64.RCX n):(amd64.RAX r) -> {
+        return [0x48, 0xd3, 0xc8]
+    }
 }
 
-#target riscv64
-inst INC1(reg x):(reg r) -> {
-    // addi r, x, 1
-    return (1 << 20) | (x.id << 15) | (r.id << 7) | 0x13
-}
-
-asm add_one(i64 a, i64 b): i64 {
-    r = ADD a, b
-    r = INC1 r
-    RET r
+asm rotate(u64 x, u64 n):u64 {
+    a = ROR x, n // the count in a register
+    b = ROR a, 8 // the count as an immediate
+    RET b
 }
 
 fn main() {
-    println(add_one(20, 21)) // 42
+    println(rotate(65536, 4))
 }
 ```
 
