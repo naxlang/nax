@@ -209,7 +209,7 @@ linear_inline_arr_element_addr_not_check(module_t *m, lir_operand_t *arr_target,
         index_target = temp_index_target;
     }
 
-    int64_t element_size = type_storage_size(arr_type.array->element_type);
+    int64_t element_size = arr_type.array->element_type.storage_size;
 
     // 计算偏移量: index * element_size
     lir_operand_t *offset_target = temp_var_operand(m, type_kind_new(TYPE_INT));
@@ -251,7 +251,7 @@ linear_inline_arr_element_addr(module_t *m, lir_operand_t *arr_target, lir_opera
     linear_index_out(m, index_target, length_target, catch_label);
     OP_PUSH(lir_op_label(end_label_ident, true));
 
-    int64_t element_size = type_storage_size(arr_type.array->element_type);
+    int64_t element_size = arr_type.array->element_type.storage_size;
 
     // 计算偏移量: index * element_size
     lir_operand_t *offset_target = temp_var_operand(m, type_kind_new(TYPE_INT));
@@ -289,7 +289,7 @@ linear_inline_vec_element_addr_no_check(module_t *m, lir_operand_t *vec_target, 
                                                       offsetof(n_vec_t, length));
     OP_PUSH(lir_op_move(length_target, length_src));
 
-    int64_t element_size = type_storage_size(vec_element_type);
+    int64_t element_size = vec_element_type.storage_size;
 
     // 计算偏移量: index * element_size
     lir_operand_t *offset = temp_var_operand(m, type_kind_new(TYPE_INT));
@@ -347,7 +347,7 @@ linear_inline_vec_element_addr(module_t *m, lir_operand_t *vec_target, lir_opera
     linear_index_out(m, index_target, length_target, catch_label);
     OP_PUSH(lir_op_label(end_label_ident, true));
 
-    int64_t element_size = type_storage_size(vec_element_type);
+    int64_t element_size = vec_element_type.storage_size;
 
     // 计算偏移量: index * element_size
     lir_operand_t *offset = temp_var_operand(m, type_kind_new(TYPE_INT));
@@ -381,7 +381,7 @@ static lir_operand_t *linear_super_move(module_t *m, type_t t, lir_operand_t *ds
         return src;
     }
 
-    if (t.storage_kind == STORAGE_KIND_IND && type_storage_size(t) > 0) {
+    if (t.storage_kind == STORAGE_KIND_IND && t.storage_size > 0) {
         // 如果 dst 或者 src 是 global symbol, 则需要通过 lea 指令加载到 var 中
         if (dst->assert_type == LIR_OPERAND_SYMBOL_VAR) {
             lir_operand_t *dst_ref = temp_var_operand(m, type_kind_new(TYPE_ANYPTR));
@@ -399,7 +399,7 @@ static lir_operand_t *linear_super_move(module_t *m, type_t t, lir_operand_t *ds
         if (src->assert_type == LIR_OPERAND_INDIRECT_ADDR) {
         }
 
-        linked_t *temps = lir_memory_mov(m, type_storage_size(t), dst, src);
+        linked_t *temps = lir_memory_mov(m, t.storage_size, dst, src);
         linked_concat(m->current_closure->operations, temps);
         return dst;
     }
@@ -525,7 +525,7 @@ linear_default_vec(module_t *m, type_t t, lir_operand_t *target) {
     OP_PUSH(lir_op_move(data_dst, int_operand(0)));
     OP_PUSH(lir_op_move(len_dst, int_operand(0)));
     OP_PUSH(lir_op_move(cap_dst, int_operand(0)));
-    OP_PUSH(lir_op_move(elem_size_dst, int_operand(type_storage_size(t.vec->element_type))));
+    OP_PUSH(lir_op_move(elem_size_dst, int_operand(t.vec->element_type.storage_size)));
     OP_PUSH(lir_op_move(hash_dst, int_operand(type_hash(t))));
     OP_PUSH(lir_op_move(allocator_dst, int_operand(0)));
     return target;
@@ -567,7 +567,7 @@ linear_unsafe_vec_new(module_t *m, type_t t, uint64_t len, lir_operand_t *target
 
     OP_PUSH(lir_op_move(len_dst, int_operand(len)));
     OP_PUSH(lir_op_move(cap_dst, int_operand(len)));
-    OP_PUSH(lir_op_move(elem_size_dst, int_operand(type_storage_size(t.vec->element_type))));
+    OP_PUSH(lir_op_move(elem_size_dst, int_operand(t.vec->element_type.storage_size)));
     OP_PUSH(lir_op_move(hash_dst, int_operand(type_hash(t))));
     OP_PUSH(lir_op_move(allocator_dst, int_operand(0)));
 
@@ -602,7 +602,7 @@ linear_stack_vec_new(module_t *m, type_t t, uint64_t len, lir_operand_t *target)
 
     OP_PUSH(lir_op_move(len_dst, int_operand(len)));
     OP_PUSH(lir_op_move(cap_dst, int_operand(len)));
-    OP_PUSH(lir_op_move(elem_size_dst, int_operand(type_storage_size(t.vec->element_type))));
+    OP_PUSH(lir_op_move(elem_size_dst, int_operand(t.vec->element_type.storage_size)));
     OP_PUSH(lir_op_move(hash_dst, int_operand(type_hash(t))));
     OP_PUSH(lir_op_move(allocator_dst, int_operand(0)));
 
@@ -658,7 +658,7 @@ static lir_operand_t *linear_default_arr(module_t *m, type_t array_type, lir_ope
     if (!target) {
         target = temp_var_operand_with_alloc(m, array_type);
     }
-    uint64_t element_size = type_storage_size(array_type.array->element_type);
+    uint64_t element_size = array_type.array->element_type.storage_size;
 
     if (array_type.array->element_type.storage_kind != STORAGE_KIND_DIR) {
         for (int i = 0; i < array_type.array->length; i++) {
@@ -673,7 +673,7 @@ static lir_operand_t *linear_default_arr(module_t *m, type_t array_type, lir_ope
             linear_default_operand(m, array_type.array->element_type, item_target);
         }
     } else {
-        linear_default_empty_stack(m, target, 0, type_storage_size(array_type));
+        linear_default_empty_stack(m, target, 0, array_type.storage_size);
     }
     return target;
 }
@@ -783,7 +783,7 @@ static lir_operand_t *linear_default_tuple(module_t *m, type_t t, lir_operand_t 
     for (int i = 0; i < t.tuple->elements->length; ++i) {
         type_t *element = ct_list_value(t.tuple->elements, i);
 
-        int64_t element_size = type_storage_size(*element);
+        int64_t element_size = element->storage_size;
         int64_t element_align = element->align;
 
         // tuple 和 struct 一样需要对齐，不然没法做 gc_bits
@@ -1120,7 +1120,7 @@ static lir_operand_t *linear_value_ref(module_t *module, lir_operand_t *operand)
  */
 static void linear_write_barrier_rtype(module_t *m, type_t t, lir_operand_t *dst_ref, lir_operand_t *src) {
     lir_operand_t *src_ref = linear_value_ref(m, src);
-    push_rt_call(m, RT_CALL_WRITE_BARRIER_RTYPE, NULL, 4, dst_ref, src_ref, int_operand(type_storage_size(t)),
+    push_rt_call(m, RT_CALL_WRITE_BARRIER_RTYPE, NULL, 4, dst_ref, src_ref, int_operand(t.storage_size),
                  int_operand(type_hash(t)));
 }
 
@@ -1216,10 +1216,10 @@ static lir_operand_t *linear_env_slot(module_t *m, ast_expr_t expr) {
     closure_t *c = m->current_closure;
     ast_env_access_t *access = expr.value;
     type_t t = expr.type;
-    struct_property_t *field = capture_field(c->fndef, access->index);
-    int64_t offset = type_struct_offset(c->fndef->type.fn->env, field->name);
+    ast_capture_t *capture = ct_list_value(c->fndef->captures, access->index);
+    int64_t offset = capture->offset;
     if (c->fndef->is_async) offset -= sizeof(n_fn_t);
-    if (field->type.kind == TYPE_REF && field->type.ptr != t.ptr) {
+    if (capture->shared) {
         lir_operand_t *ref = temp_var_operand(m, t.storage_kind == STORAGE_KIND_IND ? t : type_refof(t));
         OP_PUSH(lir_op_move(ref, indirect_addr_operand(m, type_kind_new(TYPE_ANYPTR), c->env_operand, offset)));
         return t.storage_kind == STORAGE_KIND_IND ? ref : indirect_addr_operand(m, t, ref, 0);
@@ -1388,7 +1388,7 @@ static void linear_tuple_destr(module_t *m, ast_tuple_destr_t *destr, lir_operan
     for (int i = 0; i < destr->elements->length; ++i) {
         ast_expr_t *element = ct_list_value(destr->elements, i);
 
-        int64_t element_size = type_storage_size(element->type);
+        int64_t element_size = element->type.storage_size;
         int64_t element_align = element->type.align;
 
         offset = align_up(offset, element_align);
@@ -1446,7 +1446,7 @@ static void linear_var_tuple_destr(module_t *m, ast_tuple_destr_t *destr, lir_op
     for (int i = 0; i < destr->elements->length; ++i) {
         // 这里的 element 指的是左侧值的 element(一般都是 ident, 或者 access/select)
         ast_expr_t *element = ct_list_value(destr->elements, i);
-        int64_t element_size = type_storage_size(element->type);
+        int64_t element_size = element->type.storage_size;
 
         int64_t element_align = element->type.align;
 
@@ -2956,7 +2956,7 @@ static lir_operand_t *linear_tuple_access(module_t *m, ast_expr_t expr, lir_oper
     // may be symbol_var
     lir_operand_t *tuple_target = linear_expr(m, ast->left, NULL);
     type_t t = ast->left.type;
-    uint64_t item_size = type_storage_size(ast->element_type);
+    uint64_t item_size = ast->element_type.storage_size;
     if (t.kind == TYPE_REF || t.kind == TYPE_PTR) {
         t = t.ptr->value_type;
     }
@@ -3054,7 +3054,7 @@ static lir_operand_t *linear_tuple_new(module_t *m, ast_expr_t expr, lir_operand
     for (int i = 0; i < ast->elements->length; ++i) {
         ast_expr_t *element = ct_list_value(ast->elements, i);
 
-        int64_t element_size = type_storage_size(element->type);
+        int64_t element_size = element->type.storage_size;
         int64_t element_align = element->type.align;
 
         // tuple 和 struct 一样需要对齐，不然没法做 gc_bits
@@ -3192,7 +3192,7 @@ static lir_operand_t *linear_sizeof_expr(module_t *m, ast_expr_t expr, lir_opera
         target = temp_var_operand_with_alloc(m, expr.type);
     }
 
-    uint64_t size = type_storage_size(ast->target_type);
+    uint64_t size = ast->target_type.storage_size;
 
     OP_PUSH(lir_op_move(target, int_operand(size)));
     return target;
@@ -3302,7 +3302,8 @@ static char *linear_interface_vtable(module_t *m, ast_typedef_stmt_t *typedef_st
 
         ast_fndef_t *ast_fndef = sc_map_get_sv(&typedef_stmt->method_table, fn_ident);
         assert(ast_fndef);
-        if (ast_fndef->is_generics && impl_args_hash) {
+        if (ast_fndef->is_generics) {
+            assert(impl_args_hash);
             ast_fndef = table_get(ast_fndef->generics_hash_table, impl_args_hash);
             assert(ast_fndef);
             fn_ident = ast_fndef->symbol_name;
@@ -3383,8 +3384,8 @@ static lir_operand_t *linear_as_expr(module_t *m, ast_expr_t expr, lir_operand_t
     }
 
     uint64_t src_rtype_hash = type_hash(as_expr->src.type);
-    uint64_t target_size = type_storage_size(as_expr->target_type);
-    uint64_t src_size = type_storage_size(as_expr->src.type);
+    uint64_t target_size = as_expr->target_type.storage_size;
+    uint64_t src_size = as_expr->src.type.storage_size;
 
     // 数值类型转换
     if (is_integer(as_expr->target_type.kind) &&
@@ -3706,7 +3707,7 @@ static lir_operand_t *linear_as_expr(module_t *m, ast_expr_t expr, lir_operand_t
     // anybody to anyptr
     if (as_expr->target_type.kind == TYPE_ANYPTR) {
         // 如果类型长度匹配直接进行 mov 即可, arr/struct 则直接 move point 即可
-        if (as_expr->src.type.storage_kind == STORAGE_KIND_DIR && type_storage_size(as_expr->src.type) < POINTER_SIZE) {
+        if (as_expr->src.type.storage_kind == STORAGE_KIND_DIR && as_expr->src.type.storage_size < POINTER_SIZE) {
             push_rt_call(m, RT_CALL_ANYPTR_CASTING, target, 1, src_operand);
         } else {
             // the address of a stack struct or array, as a & gives it
@@ -3723,7 +3724,7 @@ static lir_operand_t *linear_as_expr(module_t *m, ast_expr_t expr, lir_operand_t
         assertf(as_expr->src.type.kind != TYPE_FLOAT64, "anyptr cannot casting to float");
         assertf(as_expr->src.type.kind != TYPE_FLOAT32, "anyptr cannot casting to float");
 
-        if (type_storage_size(as_expr->target_type) < POINTER_SIZE) {
+        if (as_expr->target_type.storage_size < POINTER_SIZE) {
             push_rt_call(m, RT_CALL_CASTING_TO_ANYPTR, target, 1, src_operand);
         } else {
             OP_PUSH(lir_op_move(target, src_operand));
@@ -4067,7 +4068,7 @@ static lir_operand_t *linear_fn_value(module_t *m, ast_fndef_t *fn, lir_operand_
         // The coroutine owns its entry beyond the lifetime of the launching frame.
         target = temp_var_operand(m, ptr);
         if (m->is_x) {
-            push_rt_call(m, RT_CALL_MALLOC, target, 1, int_operand(type_sizeof(fn->type)));
+            push_rt_call(m, RT_CALL_MALLOC, target, 1, int_operand(fn->type.storage_size));
         } else {
             push_rt_call(m, RT_CALL_GC_MALLOC, target, 1, int_operand(type_hash(fn->type)));
         }
@@ -4079,17 +4080,16 @@ static lir_operand_t *linear_fn_value(module_t *m, ast_fndef_t *fn, lir_operand_
         OP_PUSH(lir_op_lea(addr, symbol_label_operand(m, fn->linkid ? fn->linkid : fn->symbol_name)));
         OP_PUSH(lir_op_move(indirect_addr_operand(m, ptr, target, 0), addr));
     }
-    for (int i = 0; i < fn->capture_exprs->length; ++i) {
-        ast_expr_t *item = ct_list_value(fn->capture_exprs, i);
-        struct_property_t *field = capture_field(fn, i);
-        int64_t offset = type_struct_offset(fn->type.fn->env, field->name);
-        lir_operand_t *src = linear_expr(m, *item, NULL);
+    for (int i = 0; i < fn->captures->length; ++i) {
+        ast_capture_t *capture = ct_list_value(fn->captures, i);
+        struct_property_t *field = ct_list_value(fn->type.fn->env->properties, i + fn->is_async);
+        lir_operand_t *src = linear_expr(m, *capture->source, NULL);
         type_t t = field->type;
-        if (t.kind == TYPE_REF && t.ptr != item->type.ptr && item->type.storage_kind != STORAGE_KIND_IND) {
+        if (capture->shared && capture->source->type.storage_kind != STORAGE_KIND_IND) {
             assert(src->assert_type == LIR_OPERAND_INDIRECT_ADDR);
             src = ((lir_indirect_addr_t *) src->value)->base;
         }
-        lir_operand_t *dst = indirect_addr_operand(m, t, target, offset);
+        lir_operand_t *dst = indirect_addr_operand(m, t, target, capture->offset);
         if (t.storage_kind == STORAGE_KIND_IND) dst = lea_operand_pointer(m, dst);
         linear_super_move(m, t, dst, src);
     }
@@ -4432,7 +4432,7 @@ static lir_operand_t *linear_asm_operand(module_t *m, ast_expr_t *expr) {
         }
         case AST_MACRO_EXPR_SIZEOF: {
             ast_macro_sizeof_expr_t *ast = expr->value;
-            return integer_operand((int64_t) type_storage_size(ast->target_type), expr->type.map_imm_kind);
+            return integer_operand((int64_t) ast->target_type.storage_size, expr->type.map_imm_kind);
         }
         case AST_MACRO_EXPR_OFFSETOF: {
             ast_macro_offsetof_expr_t *ast = expr->value;
@@ -4928,7 +4928,7 @@ static closure_t *linear_fndef(module_t *m, ast_fndef_t *fndef) {
     }
 
     // The concrete entry receives the address of its fields after the declared parameters.
-    if (fndef->capture_exprs->length > 0) {
+    if (fndef->captures->length > 0) {
         char *env_symbol = str_connect(fndef->symbol_name, ".env");
         lir_operand_t *env = unique_var_operand(m, type_kind_new(TYPE_ANYPTR), env_symbol);
         slice_push(params, env->value);

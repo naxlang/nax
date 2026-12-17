@@ -579,14 +579,3 @@ void global_eval(module_t *m) {
         global_eval_write_expr(m, var_decl->type, vardef->right, vardef->global_data);
     }
 }
-
-void global_eval_data(module_t *m) {
-    for (int i = 0; i < m->global_vardef->count; ++i) {
-        ast_vardef_stmt_t *vardef = m->global_vardef->take[i];
-        if (vardef->rel_path) m->rel_path = vardef->rel_path;
-        ast_var_decl_t *var_decl = &vardef->var_decl;
-        var_decl->type.storage_size = type_storage_size(var_decl->type);
-        vardef->global_data = mallocz(var_decl->type.storage_size);
-        global_eval_write_expr(m, var_decl->type, vardef->right, vardef->global_data);
-    }
-}

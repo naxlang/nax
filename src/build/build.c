@@ -1711,7 +1711,6 @@ static void build_compiler(slice_t *modules) {
     for (int i = 0; i < modules->count; ++i) {
         module_t *m = modules->take[i];
 
-        global_eval_data(m);
         // 编译为 lir
         linear(m);
 

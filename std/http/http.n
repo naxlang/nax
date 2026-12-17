@@ -99,12 +99,12 @@ fn callback_notfound(request_t req, ref<response_t> res):void! {
 
 #runtime_use n_http_server_t
 pub type server_t = struct{
+    fn():void! handler_fn
     string addr
     int port
     [{string:route};8] routers
 
     anyptr inner
-    fn():void! handler_fn
 }
 
 fn server_t.acquire_response(&self) {

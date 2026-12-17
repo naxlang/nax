@@ -36,11 +36,11 @@ typedef struct {
 * 不能改变顺序
 */
 typedef struct {
+    errable_fn_t handler;
     n_string_t addr;
     n_int_t port;
     n_map_t routers[8]; // void* 描述是否不太对？
     inner_http_server_t *inner;
-    n_fn_t handler;
 } n_http_server_t;
 
 /**

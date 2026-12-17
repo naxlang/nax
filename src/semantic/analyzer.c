@@ -1601,12 +1601,13 @@ static local_ident_t *analyzer_resolve_local(analyzer_fndef_t *current, ast_expr
     if (!current->captures) current->captures = table_new();
     ast_env_access_t *access = table_get(current->captures, local->unique_ident);
     if (!access) {
-        list_t *captures = current->fndef->capture_exprs;
+        list_t *captures = current->fndef->captures;
         access = NEW(ast_env_access_t);
         access->unique_ident = local->unique_ident;
         access->index = captures->length;
         table_set(current->captures, access->unique_ident, access);
-        ct_list_push(captures, expr);
+        ast_capture_t capture = {.source = COPY_NEW(ast_expr_t, expr)};
+        ct_list_push(captures, &capture);
     }
     expr->assert_type = AST_EXPR_ENV_ACCESS;
     expr->value = access;

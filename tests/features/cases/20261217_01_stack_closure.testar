@@ -218,6 +218,7 @@ nax-test/main.n:3:30: different concrete closure types for 'fn(...):int(i64)'
 
 === test_n_capture_writes
 --- main.n
+type state_t = struct { int n }
 fn make(int n):fn():int {
     var read = fn():int { return n }
     defer { n += 1 }
@@ -229,7 +230,11 @@ fn main() {
     var read = fn():int { return x + y }
     (x, y) = (10, 20)
     var f = make(10)
-    println(read(), f())
+    var state = new state_t(n = 10)
+    var outer = fn():fn():int { return fn():int { return state.n } }
+    var inner = outer()
+    state = new state_t(n = 20)
+    println(read(), f(), inner())
 }
 --- output.txt
-30 11
+30 11 20

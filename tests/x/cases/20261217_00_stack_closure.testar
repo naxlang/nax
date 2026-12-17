@@ -361,16 +361,18 @@ fn main() {
 
 === test_x_closure_independent_slots
 --- main.x
-fn both(fn():int a, fn():int b):int { return a() + b() }
+fn both(fn():int a, fn():int b):int { return 10 * a() + b() }
 fn main() {
     int x = 40
     int y = 1
     var f = fn():int { return x }
     var g = fn():int { return y + 1 }
-    println(both(f, g), both(g, f))
+    var call = both
+    var alias = call
+    println(both(f, g), call(g, f), alias(f, g))
 }
 --- output.txt
-42 42
+402 60 402
 
 === test_x_choice_ternary
 --- main.x

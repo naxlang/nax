@@ -2,10 +2,9 @@ import co
 import runtime
 
 fn make_callback(int value):fn():int {
-    var captured = value
     return fn():int {
-        captured += 0
-        return captured
+        value += 1
+        return value
     }
 }
 
@@ -51,10 +50,10 @@ fn main():void! {
     var callback_trash = build_callbacks(2048, -10000, make_callback(-10000))
     var channel_trash = build_open_channels(1024)
 
-    assert(small_callbacks[1]() == 1001)
-    assert(small_callbacks[63]() == 1063)
-    assert(header_callbacks[1]() == 2001)
-    assert(header_callbacks[63]() == 2063)
+    assert(small_callbacks[1]() == 1002)
+    assert(small_callbacks[63]() == 1064)
+    assert(header_callbacks[1]() == 2002)
+    assert(header_callbacks[63]() == 2064)
 
     assert(small_channels[7].is_closed())
     assert(small_channels[63].is_closed())

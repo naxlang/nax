@@ -172,7 +172,7 @@ struct ast_stmt_t {
     void *value;
 };
 
-typedef struct ast_expr_t {
+typedef struct {
     int line;
     int column;
     char *macro; // the macro whose expansion produced the node, named at the end of its errors
@@ -839,6 +839,12 @@ typedef struct {
     bool is_pub; // module 外可见, 默认 false
 } ast_typedef_stmt_t;
 
+typedef struct {
+    ast_expr_t *source; // Expression in the enclosing function.
+    int64_t offset;
+    bool shared;
+} ast_capture_t;
+
 // 这里包含 body, 所以属于 def
 struct ast_fndef_t {
     // 可执行文件中的 label, symbol 中表现为 FN 类型，但是如果 fn 引用了外部的环境，则不能直接调用该 fn, 需要将 fn 关联的环境一起传递进来
@@ -869,10 +875,7 @@ struct ast_fndef_t {
     type_t impl_type;
     ast_param_self_kind_t self_kind;
 
-    // ast_expr, 当前 fn body 中引用的外部的环境
-    // 这是 parent 视角中的表达式，在 parent 中创建 child fn 时，如果发现 child fn 引用当前作用域中的变量
-    // 则需要将当前作用域中的变量打包成 env 丢给 child fn
-    list_t *capture_exprs;
+    list_t *captures; // ast_capture_t, in lexical order
 
     type_t type; // 类型冗余一份
 
@@ -930,11 +933,6 @@ struct ast_fndef_t {
     int line;
     module_t *module; // module 绑定
 };
-
-static inline struct_property_t *capture_field(ast_fndef_t *fn, int index) {
-    // Only the coroutine runtime needs a code pointer in front of the fields.
-    return ct_list_value(fn->type.fn->env->properties, index + fn->is_async);
-}
 
 ast_ident *ast_new_ident(char *literal);
 
@@ -1117,7 +1115,7 @@ static inline ast_fndef_t *ast_fndef_new(module_t *m, int line, int column) {
     fndef->generics_params = NULL;
     fndef->is_impl = false;
     fndef->is_x = m->is_x;
-    fndef->capture_exprs = ct_list_new(sizeof(ast_expr_t));
+    fndef->captures = ct_list_new(sizeof(ast_capture_t));
 
     return fndef;
 }

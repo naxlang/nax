@@ -77,7 +77,7 @@ static int64_t type_tuple_sizeof(type_tuple_t *t) {
     int64_t max_align = 0;
     for (int i = 0; i < t->elements->length; ++i) {
         type_t *element = ct_list_value(t->elements, i);
-        int64_t element_size = type_sizeof(*element);
+        int64_t element_size = element->storage_size;
         int64_t element_align = element->align;
         if (element_align > max_align) {
             max_align = element_align;
@@ -147,7 +147,7 @@ int64_t type_sizeof(type_t t) {
         if (t.union_ && t.union_->elements && t.union_->elements->length > 0) {
             for (int i = 0; i < t.union_->elements->length; ++i) {
                 type_t *element = ct_list_value(t.union_->elements, i);
-                int64_t element_size = type_sizeof(*element);
+                int64_t element_size = element->storage_size;
                 if (element_size > max_size) {
                     max_size = element_size;
                 }
@@ -165,7 +165,7 @@ int64_t type_sizeof(type_t t) {
         if (t.tagged_union && t.tagged_union->elements && t.tagged_union->elements->length > 0) {
             for (int i = 0; i < t.tagged_union->elements->length; ++i) {
                 tagged_union_element_t *element = ct_list_value(t.tagged_union->elements, i);
-                int64_t element_size = type_sizeof(element->type);
+                int64_t element_size = element->type.storage_size;
                 if (element_size > max_size) {
                     max_size = element_size;
                 }
@@ -412,7 +412,7 @@ uint64_t type_struct_offset(type_struct_t *s, char *key) {
     for (int i = 0; i < s->properties->length; ++i) {
         struct_property_t *p = ct_list_value(s->properties, i);
 
-        int64_t field_size = type_sizeof(p->type);
+        int64_t field_size = p->type.storage_size;
         int64_t field_align = p->type.align;
 
         offset = align_up(offset, field_align);
@@ -443,7 +443,7 @@ int64_t type_tuple_offset(type_tuple_t *t, uint64_t index) {
     for (int i = 0; i < t->elements->length; ++i) {
         type_t *element = ct_list_value(t->elements, i);
 
-        int64_t element_size = type_sizeof(*element);
+        int64_t element_size = element->storage_size;
         int64_t element_align = element->align;
 
         offset = align_up(offset, element_align);

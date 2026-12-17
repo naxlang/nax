@@ -1037,7 +1037,12 @@ ast_fndef_t *ast_fndef_copy(module_t *m, ast_fndef_t *temp) {
     fndef->return_type = type_copy(m, temp->return_type);
     fndef->params = ast_fn_formals_copy(m, temp->params);
     fndef->type = type_copy(m, temp->type);
-    fndef->capture_exprs = ast_list_expr_copy(m, temp->capture_exprs);
+    fndef->captures = ct_list_new(sizeof(ast_capture_t));
+    for (int i = 0; i < temp->captures->length; ++i) {
+        ast_capture_t *capture = ct_list_value(temp->captures, i);
+        ast_capture_t copy = {.source = ast_expr_copy(m, capture->source)};
+        ct_list_push(fndef->captures, &copy);
+    }
 
     fndef->is_generics = false;
     fndef->global_parent = NULL;
