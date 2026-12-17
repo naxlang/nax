@@ -214,7 +214,7 @@ fn choose(int n, bool first):fn():int {
 }
 fn main() {}
 --- output.txt
-nax-test/main.n:3:30: different concrete closure types for 'fn(...):int(i64)'
+nax-test/main.n:3:30: a closure has its own concrete type and cannot be used as 'fn(...):int(i64)', use a generic type parameter or an interface
 
 === test_n_capture_writes
 --- main.n

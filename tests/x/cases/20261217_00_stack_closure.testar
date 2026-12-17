@@ -340,7 +340,7 @@ fn main() {
     println(f(), g())
 }
 --- output.txt
-nax-test/main.x:7:31: different concrete closure types for 'xfn(...):int(i64)'
+nax-test/main.x:7:31: a closure has its own concrete type and cannot be used as 'xfn(...):int(i64)', use a generic type parameter
 
 === test_x_closure_recursive_apply
 --- main.x
@@ -396,7 +396,7 @@ fn choose(int n, bool first):fn():int {
 }
 fn main() {}
 --- output.txt
-nax-test/main.x:3:30: different concrete closure types for 'xfn(...):int(i64)'
+nax-test/main.x:3:30: a closure has its own concrete type and cannot be used as 'xfn(...):int(i64)', use a generic type parameter
 
 === test_x_pointer_callback
 --- main.x

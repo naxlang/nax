@@ -4062,7 +4062,8 @@ static type_t infer_with_target(module_t *m, ast_expr_t *expr, type_t target_typ
     if (!type_compare(target_type, expr->type)) {
         if (callback_type(target_type) && callback_type(expr->type) &&
             callback_type(target_type)->env != callback_type(expr->type)->env) {
-            INFER_ASSERTF(false, "different concrete closure types for '%s'", type_format(target_type));
+            INFER_ASSERTF(false, "a closure has its own concrete type and cannot be used as '%s', use a generic type parameter%s",
+                          type_format(target_type), m->is_x ? "" : " or an interface");
         }
         INFER_ASSERTF(false, "type inconsistency, expect=%s, actual=%s", type_format(target_type),
                       type_format(expr->type));
