@@ -215,3 +215,21 @@ fn choose(int n, bool first):fn():int {
 fn main() {}
 --- output.txt
 nax-test/main.n:3:30: different concrete closure types for 'fn(...):int(i64)'
+
+=== test_n_capture_writes
+--- main.n
+fn make(int n):fn():int {
+    var read = fn():int { return n }
+    defer { n += 1 }
+    return read
+}
+fn main() {
+    int x = 0
+    int y = 0
+    var read = fn():int { return x + y }
+    (x, y) = (10, 20)
+    var f = make(10)
+    println(read(), f())
+}
+--- output.txt
+30 11

@@ -173,18 +173,41 @@ fn main() {
 --- output.txt
 41 42 43 41 42 43 40
 
-=== test_x_callback_parameters_have_independent_types
+=== test_x_local_callback_parameters
 --- main.x
-fn sum(fn():int first, fn():int second):int {
-    return first() + second()
-}
-
 fn main() {
-    int first = 40
-    int second = 2
-    var a = fn():int { return first }
-    var b = fn():int { return second }
-    println(sum(a, b))
+    int x = 40
+    int y = 2
+    var first = fn():int { return x }
+    var second = fn():int { return y }
+    var apply = fn(fn():int cb):int { return cb() + y }
+    println(apply(first), apply(second))
+}
+--- output.txt
+42 4
+
+=== test_x_packed_capture_fields
+--- main.x
+fn pack(u8 a, u8 b, i16 c, i32 d):fn():int {
+    return fn():int { return (a as int) + (b as int) + (c as int) + (d as int) }
+}
+fn size<F>(F f):int { return @sizeof(F) }
+fn apply(fn():int f):int { return f() }
+fn main() {
+    var f = pack(1, 2, 3, 4)
+    println(size(f), apply(f), f())
+}
+--- output.txt
+8 10 10
+
+=== test_x_nested_generic_factory
+--- main.x
+fn wrap<F>(F cb):fn():int { return fn():int { return cb() + 1 } }
+fn main() {
+    int x = 40
+    var f = fn():int { return x }
+    var g = wrap(wrap(f))
+    println(g())
 }
 --- output.txt
 42

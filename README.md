@@ -111,7 +111,9 @@ fn main() {
 
 ### Closures
 
-In `.n` and `.x`, each capturing closure has its own concrete struct type. The captured fields follow the struct layout and ABI. Passing or returning a closure copies its value. `.n` shares mutable captures through GC-managed cells and stores read-only captures inline. `.x` copies all captures. A function parameter declared as `fn():int` specializes to the concrete closure type at each call, so separate callback parameters can have different captures. Use `ptr<fn():int>` and `(*callback)()` when a function must mutate the caller's closure in place.
+In `.n` and `.x`, every capturing closure expression has its own concrete type. Its fields follow the ordinary struct layout and calling convention. A `fn():int` parameter specializes to each callback’s concrete type. Passing or returning a closure copies the value.
+
+`.x` captures by value. Pass `&f` to a `ptr<fn():int>` parameter to update `f` in place. In `.n`, copies share mutable variables through GC-managed cells. Read-only scalars are stored inline.
 
 ```js
 // main.x
@@ -126,14 +128,18 @@ fn apply(fn():int f):int {
     return f()
 }
 
+fn apply_ptr(ptr<fn():int> f):int {
+    return (*f)()
+}
+
 fn main() {
     var f = counter(10)
-    var g = f
-    println(f(), apply(f), g()) // 11 11 11
+    println(apply(f), apply(f), f()) // 11 11 11
+    println(apply_ptr(&f), f())       // 12 13
 }
 ```
 
-Closure types must match when assigning or returning values. To hold different closure types in one runtime-selected value, declare an interface with a call method and store the closures in types that implement it.
+Reassignment and all return paths must agree on one concrete type. A generic field such as `F callback` preserves that type. HTTP routes use an explicit interface to store different callback types together.
 
 ## Documentation  
   

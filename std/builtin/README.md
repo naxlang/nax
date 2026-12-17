@@ -184,7 +184,7 @@ Wait for the future to complete (void return type).
 fn async<T>(anyptr function, int flag):ref<future_t<T>>
 ```
 
-Execute a function asynchronously and return a future.
+The compiler passes a coroutine entry to this helper. Use `go` or `@async` to start a coroutine.
 
 ## fn co_return
 
