@@ -847,6 +847,11 @@ static void mark_written(ast_expr_t *expr) {
         }
         return;
     }
+    // A write to a field or an element changes the variable that holds it.
+    while (expr->assert_type == AST_EXPR_SELECT || expr->assert_type == AST_EXPR_ACCESS) {
+        expr = expr->assert_type == AST_EXPR_SELECT ? &((ast_expr_select_t *) expr->value)->left
+                                                   : &((ast_access_t *) expr->value)->left;
+    }
     char *name;
     if (expr->assert_type == AST_EXPR_IDENT) {
         name = ((ast_ident *) expr->value)->literal;
@@ -977,6 +982,8 @@ static void analyzer_call_args(module_t *m, ast_call_t *call) {
 
 static void analyzer_call(module_t *m, ast_call_t *call) {
     analyzer_expr(m, &call->left);
+    // A method may take its receiver by address, e.g. vec.push, so the receiver counts as written.
+    if (call->left.assert_type == AST_EXPR_SELECT) mark_written(&call->left);
 
     // 泛型参数和实参
     analyzer_call_args(m, call);

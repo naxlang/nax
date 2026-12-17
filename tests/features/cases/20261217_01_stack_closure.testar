@@ -238,3 +238,61 @@ fn main() {
 }
 --- output.txt
 30 11 20
+
+=== test_n_aggregate_mutation_shared
+--- main.n
+type state_t = struct {
+    int n
+    [int] items
+}
+type counter_t = struct { int n }
+fn counter_t.inc(*self) { self.n += 1 }
+
+fn main() {
+    state_t s = state_t{n: 1, items: [1]}
+    [int] v = [1, 2]
+    counter_t c = counter_t{n: 0}
+    [int;2] arr = [1, 2]
+    var read = fn():int { return s.n + s.items[0] + v[0] + c.n + arr[1] }
+    s.n = 10
+    s.items[0] = 20
+    v[0] = 30
+    c.inc()
+    arr[1] = 100
+    var vlen = fn():int { return v.len() }
+    v.push(3)
+    println(read(), vlen())
+}
+--- output.txt
+161 3
+
+=== test_n_aggregate_readonly_no_cell
+--- main.n
+import runtime
+fn make(string name, [int] items):fn():int {
+    return fn():int { return name.len() + items.len() }
+}
+fn make_ro(string name):fn():string {
+    return fn():string { return name + '!' }
+}
+fn main() {
+    var before = runtime.malloc_bytes()
+    for int i = 0; i < 1000; i += 1 {
+        var f = make_ro('abc')
+    }
+    assert(runtime.malloc_bytes() - before < 4096)
+    println(make('abc', [1, 2])(), make_ro('x')())
+}
+--- output.txt
+5 x!
+
+=== test_n_capturing_closure_as_anyptr
+--- main.n
+import libc
+fn main() {
+    int n = 1
+    var f = fn():int { return n }
+    var p = libc.to_cfn(f as anyptr)
+}
+--- output.txt
+nax-test/main.n:5:25: cannot cast a capturing closure to anyptr, take its address with &closure

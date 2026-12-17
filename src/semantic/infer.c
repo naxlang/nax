@@ -1165,6 +1165,11 @@ static type_t infer_as_expr(module_t *m, ast_expr_t *expr) {
         return target_type;
     }
 
+    // A capturing closure is its fields, so its code address means nothing without them. libc.to_cfn reads
+    // the first word of the value, which would be a captured field.
+    INFER_ASSERTF(!(as_expr->src.type.kind == TYPE_FN && as_expr->src.type.fn->env && target_type.kind == TYPE_ANYPTR),
+                  "cannot cast a capturing closure to anyptr, take its address with &closure");
+
     // 任意类型都可以 as anyptr
     if (!is_float(as_expr->src.type.kind) && target_type.kind == TYPE_ANYPTR) {
         return target_type;
@@ -5381,7 +5386,7 @@ static void infer_captures(module_t *m, ast_fndef_t *fn) {
         } else if (!m->is_x) {
             ast_ident *ident = source->value;
             ast_var_decl_t *var = symbol_table_get(ident->literal)->ast_value;
-            if (var->written || (type.storage_kind == STORAGE_KIND_IND && type.kind != TYPE_FN)) {
+            if (var->written) {
                 var->shared_capture = true;
                 var->type.in_heap = true;
                 capture->shared = true;
