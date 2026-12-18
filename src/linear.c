@@ -4571,13 +4571,6 @@ static void linear_asm_inst(module_t *m, ast_asm_inst_t *inst) {
         out = linear_asm_operand(m, ((ast_asm_dst_t *) inst->dsts->take[0])->expr);
     }
 
-    // a body that moves SP reaches its slots through FP
-    reg_t *sp_reg = reg_asm_generic("SP", TYPE_UINT64);
-    if (out && out->assert_type == LIR_OPERAND_REG && ((reg_t *) out->value)->index == sp_reg->index &&
-        !(((reg_t *) out->value)->flag & FLAG(LIR_FLAG_ALLOC_FLOAT))) {
-        c->asm_moves_sp = true;
-    }
-
     switch (def->kind) {
         case ASM_NOP:
             return;
@@ -4688,9 +4681,6 @@ static void linear_asm_macro(module_t *m, ast_asm_inst_t *inst) {
     m->current_column = inst->column;
     closure_t *c = m->current_closure;
     ast_macro_arm_t *arm = inst->arm;
-
-    // the machine code of a macro may move SP
-    c->asm_moves_sp = true;
 
     lir_raw_asm_t *raw = NEW(lir_raw_asm_t);
     raw->def = inst->macro;

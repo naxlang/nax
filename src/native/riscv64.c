@@ -1229,16 +1229,6 @@ static slice_t *riscv64_native_return(closure_t *c, lir_op_t *op) {
         return operations;
     }
 
-    // an asm body that moved sp puts it back where the prologue left it: fp - stack_offset
-    if (c->asm_moves_sp) {
-        if (c->stack_offset > 2047) {
-            riscv64_mov_imm(op, operations, RO_REG(T6), c->stack_offset);
-            slice_push(operations, RISCV64_INST(RV_SUB, RO_REG(R_SP), RO_REG(R_FP), RO_REG(T6)));
-        } else {
-            slice_push(operations, RISCV64_INST(RV_ADDI, RO_REG(R_SP), RO_REG(R_FP), RO_IMM(-c->stack_offset)));
-        }
-    }
-
     // 恢复 callee-saved 寄存器 (逆序)
     for (int i = c->callee_saved->count - 1; i >= 0; --i) {
         reg_t *reg = c->callee_saved->take[i];

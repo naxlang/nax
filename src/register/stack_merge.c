@@ -225,7 +225,7 @@ static int64_t layout(int count, merge_item_t *items) {
 
 void stack_merge(closure_t *c) {
     int count = c->stack_aggs->count;
-    // an asm body lays out its own slots, #naked and a body that moves sp are asm too
+    // an asm body lays out its own slots, #naked is asm too
     if (count < 2 || c->fndef->is_asm) {
         return;
     }

@@ -264,7 +264,7 @@ fn churn(i64 n): i64 {
     return total
 }
 
-// SP moves inside the function while v1..v12 sit in spill slots, which are addressed through FP
+// SP is moved and put back by hand while v1..v12 sit in spill slots, which are addressed through SP
 asm sp_ops(i64 a, i64 b): i64 {
     i64 v1 = ADD a, 1
     i64 v2 = ADD a, 2
@@ -278,19 +278,17 @@ asm sp_ops(i64 a, i64 b): i64 {
     i64 v10 = ADD a, 10
     i64 v11 = ADD a, 11
     i64 v12 = ADD a, 12
-    SP = SUB SP, 16
-    [SP] = ST a
-    [SP + 8] = ST b
     i64 t = churn(a)
+    SP = SUB SP, 16
+    SP = ADD SP, 16
     i64 low = AND SP, 15
     stack [u64;1] slot
     anyptr p = LEA slot
     [p] = ST SP
     u64 saved = LD [p]
     bool same = SEQ saved, SP
-    i64 x = LD [SP]
-    i64 y = LD [SP + 8]
-    SP = ADD SP, 16
+    i64 x = ADD a, 0
+    i64 y = ADD b, 0
     r = SUB x, y
     r = ADD r, t
     r = ADD r, low

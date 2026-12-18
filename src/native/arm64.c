@@ -227,11 +227,6 @@ lir_operand_trans_arm64(closure_t *c, lir_op_t *op, lir_operand_t *operand, slic
         int64_t sp_offset = c->stack_offset - (-stack->slot);
         result = ARM64_INDIRECT(sp, sp_offset, 0, mem_size); // 0 表示非 pre/post index
 
-        // an asm body that moves sp addresses its slots from fp, which is sp + stack_offset
-        if (c->asm_moves_sp) {
-            result = ARM64_INDIRECT(fp, stack->slot, 0, mem_size);
-        }
-
         // ARM64 使用 [fp, #offset] 形式访问栈
         //        result = ARM64_INDIRECT(fp, stack->slot, 0, mem_size); // 0 表示非 pre/post index
     } else if (operand->assert_type == LIR_OPERAND_INDIRECT_ADDR) {
@@ -746,12 +741,6 @@ static slice_t *arm64_native_return(closure_t *c, lir_op_t *op) {
     if (c->fndef->is_naked) {
         slice_push(operations, ARM64_INST(R_RET));
         return operations;
-    }
-
-    // an asm body that moved sp gets it back from fp
-    if (c->asm_moves_sp) {
-        arm64_asm_operand_t *frame_operand = arm64_imm_operand(op, operations, c->stack_offset);
-        slice_push(operations, ARM64_INST(R_SUB, ARM64_REG(sp), ARM64_REG(fp), frame_operand));
     }
 
     // 恢复 callee-saved 寄存器 (逆序)
