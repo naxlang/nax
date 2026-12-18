@@ -532,6 +532,20 @@ static void macro_expand_call(module_t *m, table_t *module_table, ast_macro_call
         return macro_inst_call(m, call, def);
     }
     MACRO_ASSERTF(!call->dsts, call, "macro '%s' is not an inst", call->ident);
+    if (call->inst_form) {
+        // only an inst is written as NAME operands, a macro keeps the @ so it reads apart from an instruction
+        char *args = "";
+        for (int i = 0; i < call->args->count; ++i) {
+            slice_t *tokens = call->args->take[i];
+            char *arg = "";
+            for (int j = 0; j < tokens->count; ++j) {
+                arg = dsprintf("%s%s", arg, ((token_t *) tokens->take[j])->literal);
+            }
+            args = i == 0 ? arg : dsprintf("%s, %s", args, arg);
+        }
+        char *at = call->qualifier ? dsprintf("%s.@%s", call->qualifier, call->ident) : dsprintf("@%s", call->ident);
+        MACRO_ASSERTF(false, call, "macro '%s' must be called as %s(%s)", written, at, args);
+    }
 
     uint32_t mark = ++macro_mark_seq;
     // hygiene: the template tokens carry the mark, the analyzer resolves variables by it

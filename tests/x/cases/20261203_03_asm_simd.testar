@@ -223,13 +223,19 @@ fn main() {
 --- main.x
 // the 32 bit lane rotation of chacha20, 16 is one rev32, the other counts a shl and a usra
 #target arm64
-inst VROTL32(vreg src, imm n):(vreg dst) -> {
+inst VROTL32(vreg src, imm n):(vreg dst, arm64.V31 _) -> {
     if n.val == 16 {
         // rev32 dst.8h, src.8h
         return 0x6e600800 | (src.id << 5) | dst.id
     }
     // shl dst.4s, src.4s, #n; usra dst.4s, src.4s, #(32 - n)
     u32 shl = 0x4f005400 | (((32 + n.val) as u32) << 16) | (src.id << 5) | dst.id
+    if dst.id == src.id {
+        // the shl would overwrite src: ushr v31.4s, src.4s, #(32 - n); shl dst.4s, src.4s, #n; orr dst, dst, v31
+        u32 ushr = 0x6f000400 | (((32 + n.val) as u32) << 16) | (src.id << 5) | 31
+        u32 orr = 0x4ea01c00 | (31 << 16) | (dst.id << 5) | dst.id
+        return [ushr, shl, orr]
+    }
     u32 usra = 0x6f001400 | (((32 + n.val) as u32) << 16) | (src.id << 5) | dst.id
     return [shl, usra]
 }

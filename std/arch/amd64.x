@@ -7,9 +7,14 @@ pub inst RDTSC():(amd64.EAX lo, amd64.EDX hi) -> {
     return [0x0f, 0x31]
 }
 
-// rd = rn * rm: mov rd, rn; imul rd, rm
+// rd = rn * rm: mov rd, rn; imul rd, rm. When rd is rm the mov would overwrite it, then it is imul rd, rn
 #target amd64
 pub inst IMUL64(reg64 rn, reg64 rm):(reg64 rd) -> {
+    if rd.id == rm.id {
+        u8 rex = (0x48 | ((rd.id >> 3) << 2) | (rn.id >> 3)) as u8
+        u8 modrm = (0xc0 | ((rd.id & 7) << 3) | (rn.id & 7)) as u8
+        return [rex, 0x0f, 0xaf, modrm]
+    }
     u8 rex1 = (0x48 | ((rn.id >> 3) << 2) | (rd.id >> 3)) as u8
     u8 modrm1 = (0xc0 | ((rn.id & 7) << 3) | (rd.id & 7)) as u8
     u8 rex2 = (0x48 | ((rd.id >> 3) << 2) | (rm.id >> 3)) as u8

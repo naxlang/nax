@@ -289,7 +289,7 @@ fn main() {
 import "util.x"
 
 asm clamp_pair(i64 a, i64 b): i64 {
-    util.clamp_zero a
+    util.@clamp_zero(a)
     util.@clamp_zero(b)
     r = ADD a, b
     r = util.INC1 r
@@ -330,7 +330,7 @@ pub inst INC1(reg x):(reg r) -> {
 --- output.txt
 6 5
 
-=== test_macro_instruction_form
+=== test_macro_at_call
 --- main.x
 macro ADD_TO(reg x, imm n) -> quote {
     $x = ADD $x, $n
@@ -340,10 +340,10 @@ macro ADD_IMM(imm n, reg x) -> quote {
     $x = ADD $x, $n
 }
 
-// a template calls a macro like an instruction too
+// a template calls a macro with @ too
 macro ADD_TWICE(reg x, imm n) -> quote {
-    ADD_TO $x, $n
-    ADD_TO $x, $n
+    @ADD_TO($x, $n)
+    @ADD_TO($x, $n)
 }
 
 macro BUMP() -> quote {
@@ -355,19 +355,19 @@ asm twice(i64 v): i64 {
     RET r
 }
 
-// a macro called as an instruction is the call @NAME(...), among declarations, copies, calls and labels
+// a macro is always the call @NAME(...), among declarations, copies, calls and labels
 asm run(i64 a): i64 {
     i64 S1 = 0
     i64 t = a
-    ADD_TO t, 5
+    @ADD_TO(t, 5)
     @ADD_TO(t, 1)
-    ADD_TWICE t, 2
-    ADD_IMM -3, t
-    BUMP
+    @ADD_TWICE(t, 2)
+    @ADD_IMM(-3, t)
+    @BUMP()
     @BUMP()
     i64 u = twice(t)
     BLE u, 100, small
-    ADD_TO u, -100
+    @ADD_TO(u, -100)
 small:
     r = ADD u, S1
     RET r
@@ -462,19 +462,22 @@ inst FMADD(freg rn, freg rm, freg ra):(freg rd) -> {
 }
 
 #target amd64
-inst FMADD(freg rn, freg rm, freg ra):(freg rd) -> {
-    u8 r1 = (0x40 | ((rd.id >> 3) << 2) | (rn.id >> 3)) as u8
-    u8 m1 = (0xc0 | ((rd.id & 7) << 3) | (rn.id & 7)) as u8
-    u8 r2 = (0x40 | ((rd.id >> 3) << 2) | (rm.id >> 3)) as u8
-    u8 m2 = (0xc0 | ((rd.id & 7) << 3) | (rm.id & 7)) as u8
-    u8 r3 = (0x40 | ((rd.id >> 3) << 2) | (ra.id >> 3)) as u8
-    u8 m3 = (0xc0 | ((rd.id & 7) << 3) | (ra.id & 7)) as u8
+inst FMADD(freg rn, freg rm, freg ra):(freg rd, amd64.XMM15 _) -> {
+    // rd may be rn, rm or ra: the sum is built in xmm15, then copied to rd
+    u8 r1 = (0x40 | (15 >> 3 << 2) | (rn.id >> 3)) as u8
+    u8 m1 = (0xc0 | ((15 & 7) << 3) | (rn.id & 7)) as u8
+    u8 r2 = (0x40 | (15 >> 3 << 2) | (rm.id >> 3)) as u8
+    u8 m2 = (0xc0 | ((15 & 7) << 3) | (rm.id & 7)) as u8
+    u8 r3 = (0x40 | (15 >> 3 << 2) | (ra.id >> 3)) as u8
+    u8 m3 = (0xc0 | ((15 & 7) << 3) | (ra.id & 7)) as u8
+    u8 r4 = (0x40 | ((rd.id >> 3) << 2) | (15 >> 3)) as u8
+    u8 m4 = (0xc0 | ((rd.id & 7) << 3) | (15 & 7)) as u8
     if rd.size == 8 {
-        // movapd rd, rn; mulsd rd, rm; addsd rd, ra
-        return [0x66, r1, 0x0f, 0x28, m1, 0xf2, r2, 0x0f, 0x59, m2, 0xf2, r3, 0x0f, 0x58, m3]
+        // movapd xmm15, rn; mulsd xmm15, rm; addsd xmm15, ra; movapd rd, xmm15
+        return [0x66, r1, 0x0f, 0x28, m1, 0xf2, r2, 0x0f, 0x59, m2, 0xf2, r3, 0x0f, 0x58, m3, 0x66, r4, 0x0f, 0x28, m4]
     }
-    // movaps rd, rn; mulss rd, rm; addss rd, ra
-    return [r1, 0x0f, 0x28, m1, 0xf3, r2, 0x0f, 0x59, m2, 0xf3, r3, 0x0f, 0x58, m3]
+    // movaps xmm15, rn; mulss xmm15, rm; addss xmm15, ra; movaps rd, xmm15
+    return [r1, 0x0f, 0x28, m1, 0xf3, r2, 0x0f, 0x59, m2, 0xf3, r3, 0x0f, 0x58, m3, r4, 0x0f, 0x28, m4]
 }
 
 #target riscv64
@@ -571,11 +574,16 @@ inst MULIN(reg rn, reg rm):(reg rd) -> {
 
 #target amd64
 inst MULIN(reg64 rn, reg64 rm):(reg64 rd) -> {
-    // mov rd, rn; imul rd, rm
+    // mov rd, rn; imul rd, rm, and when rd is rm, the mov would overwrite it: imul rd, rn
     u8 rex1 = (0x48 | ((rn.id >> 3) << 2) | (rd.id >> 3)) as u8
     u8 modrm1 = (0xc0 | ((rn.id & 7) << 3) | (rd.id & 7)) as u8
     u8 rex2 = (0x48 | ((rd.id >> 3) << 2) | (rm.id >> 3)) as u8
     u8 modrm2 = (0xc0 | ((rd.id & 7) << 3) | (rm.id & 7)) as u8
+    if rd.id == rm.id {
+        u8 rex3 = (0x48 | ((rd.id >> 3) << 2) | (rn.id >> 3)) as u8
+        u8 modrm3 = (0xc0 | ((rd.id & 7) << 3) | (rn.id & 7)) as u8
+        return [rex3, 0x0f, 0xaf, modrm3]
+    }
     return [rex1, 0x89, modrm1, rex2, 0x0f, 0xaf, modrm2]
 }
 
@@ -587,9 +595,15 @@ inst MULIN(reg rn, reg rm):(reg rd) -> {
 
 #target arm64
 inst UMUL(reg a, reg b):(reg lo, reg hi) -> {
-    // mul lo, a, b; umulh hi, a, b
+    // mul lo, a, b; umulh hi, a, b, and when lo is a or b the mul would overwrite an input: the high half
+    // goes through x16 (the scratch register of the compiler), umulh x16, a, b; mul lo, a, b; mov hi, x16
     u32 mul = 0x9b007c00 | (b.id << 16) | (a.id << 5) | lo.id
     u32 umulh = 0x9bc07c00 | (b.id << 16) | (a.id << 5) | hi.id
+    if lo.id == a.id || lo.id == b.id {
+        u32 umulh16 = 0x9bc07c00 | (b.id << 16) | (a.id << 5) | 16
+        u32 mov = 0xaa0003e0 | (16 << 16) | hi.id
+        return [umulh16, mul, mov]
+    }
     return [mul, umulh]
 }
 
@@ -602,10 +616,16 @@ inst UMUL(amd64.RAX a, reg64 b):(amd64.RAX lo, amd64.RDX hi) -> {
 }
 
 #target riscv64
-inst UMUL(reg a, reg b):(reg lo, reg hi) -> {
-    // mul lo, a, b; mulhu hi, a, b
+inst UMUL(reg a, reg b):(reg lo, reg hi, riscv64.T6 _) -> {
+    // mul lo, a, b; mulhu hi, a, b, and when lo is a or b the mul would overwrite an input: the high half
+    // goes through t6, mulhu t6, a, b; mul lo, a, b; mv hi, t6
     u32 mul = (1 << 25) | (b.id << 20) | (a.id << 15) | (lo.id << 7) | 0x33
     u32 mulhu = (1 << 25) | (b.id << 20) | (a.id << 15) | (3 << 12) | (hi.id << 7) | 0x33
+    if lo.id == a.id || lo.id == b.id {
+        u32 mulhu6 = (1 << 25) | (b.id << 20) | (a.id << 15) | (3 << 12) | (31 << 7) | 0x33
+        u32 mv = (31 << 15) | (hi.id << 7) | 0x13
+        return [mulhu6, mul, mv]
+    }
     return [mul, mulhu]
 }
 
@@ -631,12 +651,10 @@ inst MULLO(reg a, reg b):(reg lo) -> {
 
 #target arm64
 inst ROTL32(reg32 src, imm n):(reg32 dst) -> {
-    // lsl dst, src, #n; orr dst, dst, src, lsr #(32 - n)
+    // ror dst, src, #(32 - n): one instruction, dst may be src
     @assert(n.val > 0 && n.val < 32, 'n must be 1..31')
     u32 sh = n.val as u32
-    u32 lsl = 0x53000000 | (((32 - sh) % 32) << 16) | ((31 - sh) << 10) | (src.id << 5) | dst.id
-    u32 orr = 0x2a400000 | (src.id << 16) | ((32 - sh) << 10) | (dst.id << 5) | dst.id
-    return [lsl, orr]
+    return 0x13800000 | (src.id << 16) | ((32 - sh) << 10) | (src.id << 5) | dst.id
 }
 
 #target amd64
@@ -652,13 +670,13 @@ inst ROTL32(reg32 src, imm n):(reg32 dst) -> {
 
 #target riscv64
 inst ROTL32(reg src, imm n):(reg dst, riscv64.T6 _) -> {
-    // slliw dst, src, n; srliw t6, src, 32 - n; or dst, dst, t6
+    // srliw t6, src, 32 - n; slliw dst, src, n; or dst, dst, t6: src is read before dst is written
     @assert(n.val > 0 && n.val < 32, 'n must be 1..31')
     u32 sh = n.val as u32
     u32 sll = (sh << 20) | (src.id << 15) | (1 << 12) | (dst.id << 7) | 0x1b
     u32 srl = ((32 - sh) << 20) | (src.id << 15) | (5 << 12) | (31 << 7) | 0x1b
     u32 orr = (31 << 20) | (dst.id << 15) | (6 << 12) | (dst.id << 7) | 0x33
-    return [sll, srl, orr]
+    return [srl, sll, orr]
 }
 
 #target arm64
@@ -1001,7 +1019,7 @@ macro NOP1() -> {
 }
 
 asm f(): i64 {
-    NOP1
+    @NOP1()
     i64 r = 1
     RET r
 }
@@ -1010,7 +1028,48 @@ fn main() {
     println(f())
 }
 --- output.txt
-nax-test/main.x:7:8: macro 'NOP1' must return code made by quote
+nax-test/main.x:7:9: macro 'NOP1' must return code made by quote
+
+=== test_macro_instruction_form_refused
+--- main.x
+// a macro is called with @, the instruction form is for an inst
+macro inc_twice(reg x) -> quote {
+    $x = ADD $x, 1
+    $x = ADD $x, 1
+}
+
+asm f(i64 a): i64 {
+    inc_twice a
+    RET a
+}
+
+fn main() {
+    println(f(1))
+}
+--- output.txt
+nax-test/main.x:8:13: macro 'inc_twice' must be called as @inc_twice(a)
+
+=== test_macro_template_instruction_form_refused
+--- main.x
+macro inc(reg x) -> quote {
+    $x = ADD $x, 1
+}
+
+macro inc_twice(reg x) -> quote {
+    inc $x
+    inc $x
+}
+
+asm f(i64 a): i64 {
+    @inc_twice(a)
+    RET a
+}
+
+fn main() {
+    println(f(1))
+}
+--- output.txt
+nax-test/main.x:6:7: macro 'inc' must be called as @inc(a)
 
 === test_macro_instruction_unknown
 --- main.x
@@ -1189,16 +1248,14 @@ fn main() {
 --- output.txt
 nax-test/main.x:24:16: imm12 out of range
 
-=== test_inst_output_shares_input
+=== test_inst_output_shares_input_register
 --- main.x
 import arch.riscv64
 
 #target arm64
 inst ROTL32(reg32 src, imm n):(reg32 dst) -> {
     u32 sh = n.val as u32
-    u32 lsl = 0x53000000 | (((32 - sh) % 32) << 16) | ((31 - sh) << 10) | (src.id << 5) | dst.id
-    u32 orr = 0x2a400000 | (src.id << 16) | ((32 - sh) << 10) | (dst.id << 5) | dst.id
-    return [lsl, orr]
+    return 0x13800000 | (src.id << 16) | ((32 - sh) << 10) | (src.id << 5) | dst.id
 }
 
 #target amd64
@@ -1216,10 +1273,10 @@ inst ROTL32(reg src, imm n):(reg dst, riscv64.T6 _) -> {
     u32 sll = (sh << 20) | (src.id << 15) | (1 << 12) | (dst.id << 7) | 0x1b
     u32 srl = ((32 - sh) << 20) | (src.id << 15) | (5 << 12) | (31 << 7) | 0x1b
     u32 orr = (31 << 20) | (dst.id << 15) | (6 << 12) | (dst.id << 7) | 0x33
-    return [sll, srl, orr]
+    return [srl, sll, orr]
 }
 
-// R1 is on both sides of the inst, but an output never shares an input register
+// R1 is on both sides of the inst
 asm f(u32 v): u32 {
     u32 R1 = MOV v
     R1 = ROTL32 R1, 8
@@ -1230,7 +1287,7 @@ fn main() {
     println(f(1))
 }
 --- output.txt
-nax-test/main.x:32:15: output 'dst' of inst 'ROTL32' shares a register with input 'src'
+256
 
 === test_label_macro_length_change
 --- main.x

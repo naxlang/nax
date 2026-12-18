@@ -512,6 +512,7 @@ typedef struct {
     char *rel_path; // the file of the call, an error at the call is reported there
     int line;
     int column;
+    uint64_t fixed_outputs; // bit i is set when output i is a register the inst declares by name, or clobbers
 } lir_raw_asm_t;
 
 // 目前仅支持 var 的 copy

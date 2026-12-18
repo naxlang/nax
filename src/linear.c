@@ -4677,14 +4677,11 @@ static void linear_asm_inst(module_t *m, ast_asm_inst_t *inst) {
     }
 }
 
-static bool linear_asm_same_reg(lir_operand_t *a, lir_operand_t *b) {
-    return a->assert_type == LIR_OPERAND_REG && b->assert_type == LIR_OPERAND_REG && reg_equals(a->value, b->value);
-}
-
 /**
  * An inst call is one RAW_ASM op, the assembler runs the inst on the registers its operands get. A fixed
  * register input is loaded right before the op, a fixed register output is read right after it, a clobbered
- * register is an output nobody reads. No output shares a register with an input, see interval_raw_output.
+ * register is an output nobody reads. An output in a register the inst names takes it from before the op, any
+ * other output may share a register with an input: the body of the inst handles that (compare the ids).
  */
 static void linear_asm_macro(module_t *m, ast_asm_inst_t *inst) {
     m->current_line = inst->line;
@@ -4755,7 +4752,9 @@ static void linear_asm_macro(module_t *m, ast_asm_inst_t *inst) {
         reg_t *fixed = reg_find_fixed(output->constraint);
         // a clobbered register is an output nobody reads, a short fixed interval at the op
         if (str_equal(output->ident, "_")) {
-            slice_push(outputs, linear_asm_hw_operand(fixed, type_kind_new(TYPE_UINT64)));
+            raw->fixed_outputs |= 1ULL << outputs->count;
+            type_t clobber_type = type_kind_new((fixed->flag & FLAG(LIR_FLAG_ALLOC_FLOAT)) ? TYPE_FLOAT64 : TYPE_UINT64);
+            slice_push(outputs, linear_asm_hw_operand(fixed, clobber_type));
             continue;
         }
 
@@ -4766,19 +4765,12 @@ static void linear_asm_macro(module_t *m, ast_asm_inst_t *inst) {
         lir_operand_t *target = linear_asm_operand(m, dst->expr);
         if (fixed) {
             lir_operand_t *reg = linear_asm_hw_operand(fixed, dst->expr->type);
+            raw->fixed_outputs |= 1ULL << outputs->count;
             slice_push(outputs, reg);
             slice_push(stores, lir_op_move(target, reg));
             continue;
         }
 
-        // the body may write an output before it reads all inputs, a register named on both sides is refused
-        m->current_line = inst->line;
-        m->current_column = inst->column;
-        for (int j = 0; j < inputs->count; ++j) {
-            LINEAR_ASSERTF(!linear_asm_same_reg(target, inputs->take[j]),
-                           "output '%s' of inst '%s' shares a register with input '%s'", output->ident,
-                           inst->macro->ident, ((ast_macro_param_t *) arm->params->take[j])->ident);
-        }
         slice_push(outputs, target);
     }
 

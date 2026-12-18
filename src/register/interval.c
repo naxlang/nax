@@ -66,16 +66,19 @@ static interval_t *_interval_child_at(interval_t *i, int op_id, bool is_input) {
  * @param i
  * @return
  */
-// a register an inst writes, its body may write it before it reads all inputs
-static bool interval_raw_output(lir_op_t *op, lir_operand_t *operand) {
+// a register the inst declares by name (amd64.RDX hi, riscv64.T6 _): the body may use it before it reads all
+// inputs, so it is live while the op reads them and no input shares it. Any other output may share an input
+// register, the body of the inst handles that
+static bool interval_raw_fixed_output(lir_op_t *op, lir_operand_t *operand) {
     if (op->code != LIR_OPCODE_RAW_ASM) {
         return false;
     }
 
+    lir_raw_asm_t *raw = op->raw;
     slice_t *outputs = op->second->value;
-    for (int i = 0; i < outputs->count; ++i) {
+    for (int i = 0; i < outputs->count && i < 64; ++i) {
         if (outputs->take[i] == operand) {
-            return true;
+            return (raw->fixed_outputs >> i) & 1;
         }
     }
     return false;
@@ -763,8 +766,8 @@ void interval_build(closure_t *c) {
                     continue;
                 }
 
-                // an output of an inst is live while the op reads its inputs, so no input shares its register
-                int def_from = interval_raw_output(op, operand) ? op->id - 1 : op->id;
+                // see interval_raw_fixed_output
+                int def_from = interval_raw_fixed_output(op, operand) ? op->id - 1 : op->id;
 
                 // first range 为 null,表示仅定义，后续并未使用(倒叙遍历，所以应该先遇到使用)
                 if (interval->first_range == NULL) {
