@@ -96,12 +96,9 @@ static void linear_posthandle(closure_t *c, slice_t *origin_blocks) {
         //        }
     }
 
-    // 收集函数中使用的 callee-saved 寄存器
-    bool seen[UINT8_MAX];
-    memset(seen, 0, sizeof(seen));
-
-    // an asm body, by hardware register: a narrow view such as w19 or r14d saves its whole register, and so
-    // does a register the allocator never hands out, such as the coroutine register x27 or r14
+    // 收集函数中使用的 callee-saved 寄存器, by hardware register: a narrow view such as w19 or r14d saves its whole
+    // register, and so does a register the allocator never hands out, such as the move temporary rbx or x28 and the
+    // coroutine register an asm body names
     bool seen_hw[2][UINT8_MAX];
     memset(seen_hw, 0, sizeof(seen_hw));
 
@@ -114,14 +111,6 @@ static void linear_posthandle(closure_t *c, slice_t *origin_blocks) {
             slice_t *regs = extract_all_operands(op, FLAG(LIR_OPERAND_REG));
             for (int j = 0; j < regs->count; ++j) {
                 reg_t *reg = ((lir_operand_t *) regs->take[j])->value;
-                if (!c->fndef->is_asm) {
-                    if ((reg->flag & FLAG(LIR_FLAG_CALLEE_SAVED)) && reg->alloc_id > 0 && !seen[reg->alloc_id]) {
-                        seen[reg->alloc_id] = true;
-                        slice_push(c->callee_saved, reg);
-                    }
-                    continue;
-                }
-
                 reg_t *whole = covert_alloc_reg(reg);
                 if (!whole || !(whole->flag & FLAG(LIR_FLAG_CALLEE_SAVED))) {
                     continue;

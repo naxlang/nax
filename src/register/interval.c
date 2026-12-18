@@ -470,6 +470,43 @@ static bool insert_remat_ops(basic_block_t *block, int insert_id, interval_t *in
 }
 
 /**
+ * The register a move goes through when it cannot go directly, no value is ever allocated to it
+ */
+static lir_operand_t *move_tmp_operand(lir_operand_t *orig_src) {
+    lir_flag_t alloc_type;
+    uint8_t size;
+    if (orig_src->assert_type == LIR_OPERAND_REG) {
+        reg_t *reg = orig_src->value;
+        alloc_type = reg->flag & FLAG(LIR_FLAG_ALLOC_FLOAT) ? LIR_FLAG_ALLOC_FLOAT : LIR_FLAG_ALLOC_INT;
+        size = reg->size;
+    } else {
+        type_t src_type = lir_operand_type(orig_src);
+        alloc_type = type_kind_trans_alloc(src_type.map_imm_kind);
+        size = type_value_size(src_type);
+    }
+
+    bool is_float_reg = alloc_type == LIR_FLAG_ALLOC_FLOAT;
+    int tmp_reg_index;
+    if (BUILD_ARCH == ARCH_AMD64) {
+        tmp_reg_index = is_float_reg ? xmm15->index : rbx->index;
+    } else if (BUILD_ARCH == ARCH_ARM64) {
+        if (BUILD_OS == OS_DARWIN) {
+            tmp_reg_index = is_float_reg ? v16->index : x28->index;
+        } else {
+            tmp_reg_index = is_float_reg ? v16->index : x18->index;
+        }
+    } else if (BUILD_ARCH == ARCH_RISCV64) {
+        tmp_reg_index = is_float_reg ? r_f31->index : T5->index;
+    } else {
+        assert(false);
+    }
+
+    reg_t *tmp_reg = reg_select2(tmp_reg_index, alloc_type, size);
+    assert(tmp_reg);
+    return operand_new(LIR_OPERAND_REG, tmp_reg);
+}
+
+/**
  * 同一个 id 可能需要插入多个值，此时按先后顺序插入
  * @param block
  * @param insert_id
@@ -498,13 +535,23 @@ static void block_insert_mov(basic_block_t *block, int insert_id, interval_t *sr
             var_replace(src, src_i);
         }
 
-        lir_op_t *mov_op = lir_op_move(dst, src);
-        mov_op->id = insert_id;
-        mov_op->resolve_char = resolve_char;
-        linked_insert_before(block->operations, LINKED_NODE(), mov_op);
+        // no instruction moves stack to stack, a spilled phi result takes a spilled value through the move temporary
+        lir_op_t *moves[2] = {lir_op_move(dst, src), NULL};
+        if (src->assert_type == LIR_OPERAND_STACK && dst->assert_type == LIR_OPERAND_STACK) {
+            lir_operand_t *tmp = move_tmp_operand(operand_new(LIR_OPERAND_VAR, src_i->var));
+            moves[0] = lir_op_move(tmp, src);
+            moves[1] = lir_op_move(dst, tmp);
+        }
 
-        if (block->first_op == LINKED_NODE()) {
-            block->first_op = LINKED_NODE()->prev;
+        bool is_first = block->first_op == LINKED_NODE();
+        for (int i = 0; i < 2 && moves[i]; ++i) {
+            moves[i]->id = insert_id;
+            moves[i]->resolve_char = resolve_char;
+            linked_insert_before(block->operations, LINKED_NODE(), moves[i]);
+        }
+
+        if (is_first) {
+            block->first_op = moves[1] ? LINKED_NODE()->prev->prev : LINKED_NODE()->prev;
         }
         return;
     }
@@ -1624,7 +1671,6 @@ void resolve_mappings(closure_t *c, resolver_t *r) {
         for (int i = 0; i < r->from_list->count; ++i) {
             interval_t *from = r->from_list->take[i];
             interval_t *to = r->to_list->take[i];
-            assert(!(from->spilled && to->spilled) && "cannot move stack to stack");
 
             if (resolve_blocked(block_regs, from, to)) {
                 // this interval cannot be processed now because target is not free
@@ -1838,60 +1884,9 @@ move_one(closure_t *c, int i, slice_t *src, slice_t *src2, slice_t *dst, slice_t
                 // We save the first source operand that conflicts
                 lir_op_t *move_op = moves->take[j];
                 lir_operand_t *src_opd = first_conflict ? src->take[j] : src2->take[j];
-                int type_kind = TYPE_INT;
-
                 // Get type from the original instruction's operand
                 lir_operand_t *orig_src = first_conflict ? move_op->first : move_op->second;
-                if (orig_src->assert_type == LIR_OPERAND_VAR) {
-                    lir_var_t *var = orig_src->value;
-                    type_kind = var->type.map_imm_kind;
-                } else if (orig_src->assert_type == LIR_OPERAND_REG) {
-                    reg_t *reg = orig_src->value;
-                    if (reg->flag & FLAG(LIR_FLAG_ALLOC_FLOAT)) {
-                        type_kind = TYPE_FLOAT;
-                    }
-                } else if (orig_src->assert_type == LIR_OPERAND_STACK) {
-                    type_kind = TYPE_INT;
-                } else if (orig_src->assert_type == LIR_OPERAND_INDIRECT_ADDR) {
-                    lir_indirect_addr_t *addr = orig_src->value;
-                    type_kind = addr->type.map_imm_kind;
-                }
-
-                assert(type_kind > 0);
-
-                int tmp_reg_index;
-                if (BUILD_ARCH == ARCH_AMD64) {
-                    tmp_reg_index = is_float(type_kind) ? xmm15->index : rbx->index;
-                } else if (BUILD_ARCH == ARCH_ARM64) {
-                    if (BUILD_OS == OS_DARWIN) {
-                        tmp_reg_index = is_float(type_kind) ? v16->index : x28->index;
-                    } else {
-                        tmp_reg_index = is_float(type_kind) ? v16->index : x18->index;
-                    }
-                } else if (BUILD_ARCH == ARCH_RISCV64) {
-                    tmp_reg_index = is_float(type_kind) ? r_f31->index : T5->index;
-                } else {
-                    assert(false);
-                }
-
-                lir_flag_t alloc_type = LIR_FLAG_ALLOC_INT;
-                uint8_t size = 0;
-                if (orig_src->assert_type == LIR_OPERAND_REG) {
-                    reg_t *reg = orig_src->value;
-                    if (reg->flag & FLAG(LIR_FLAG_ALLOC_FLOAT)) {
-                        alloc_type = LIR_FLAG_ALLOC_FLOAT;
-                    }
-                    size = reg->size;
-                } else {
-                    type_t src_type = lir_operand_type(orig_src);
-                    if (is_float(src_type.map_imm_kind)) {
-                        alloc_type = LIR_FLAG_ALLOC_FLOAT;
-                    }
-                    size = type_value_size(src_type);
-                }
-                reg_t *tmp_reg = reg_select2(tmp_reg_index, alloc_type, size);
-                assert(tmp_reg);
-                lir_operand_t *tmp_operand = operand_new(LIR_OPERAND_REG, tmp_reg);
+                lir_operand_t *tmp_operand = move_tmp_operand(orig_src);
 
                 // instruction: tmp <- src[j] (save the source value before dst[i] overwrites it)
                 lir_op_t *tmp_mov = lir_op_move(tmp_operand, orig_src);
