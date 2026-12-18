@@ -2472,7 +2472,7 @@ impl<'a> Typesys<'a> {
         }
 
         // 构造异步调用
-        let first_arg = if is_errable_void && async_expr.origin_call.args.is_empty() {
+        let mut first_arg = if is_errable_void && async_expr.origin_call.args.is_empty() {
             // 如果没有返回值和参数，直接使用原始函数
             let left = async_expr.origin_call.left.clone();
 
@@ -2506,6 +2506,10 @@ impl<'a> Typesys<'a> {
                 node: AstNode::FnDef(closure_fn.clone()),
             })
         };
+
+        // like the compiler, the entry of a coroutine is typed anyptr: only a code pointer crosses the runtime boundary
+        first_arg.type_ = Type::new(TypeKind::Anyptr);
+        first_arg.target_type = Type::new(TypeKind::Anyptr);
 
         // typesys 阶段需要保证所有的 ident 都包含 symbol_id, 需要从 global scope 中找到 async 对应的 symbol_id
         let symbol_id = self
