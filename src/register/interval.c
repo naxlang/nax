@@ -617,6 +617,9 @@ void interval_build(closure_t *c) {
         interval->assigned = reg_id;
         assertf(reg->flag & (FLAG(LIR_FLAG_ALLOC_FLOAT) | FLAG(LIR_FLAG_ALLOC_INT)), "reg must be alloc float or int");
         interval->alloc_type = reg->flag & FLAG(LIR_FLAG_ALLOC_FLOAT) ? LIR_FLAG_ALLOC_FLOAT : LIR_FLAG_ALLOC_INT;
+        // a register lives from where it is written to where it is read, across blocks like a var
+        interval->var = NEW(lir_var_t);
+        interval->var->ident = reg->name;
         table_set(c->interval_table, reg->name, interval);
     }
 
@@ -748,24 +751,22 @@ void interval_build(closure_t *c) {
                     continue;
                 }
 
-                int def_from = op->id;
-
                 // first range 为 null,表示仅定义，后续并未使用(倒叙遍历，所以应该先遇到使用)
                 if (interval->first_range == NULL) {
-                    interval_add_range(c, interval, def_from, op->id + 1);
+                    interval_add_range(c, interval, op->id, op->id + 1);
                 } else {
                     // 范围缩写
                     if (interval->first_range->from < op->id) {
-                        interval->first_range->from = def_from;
+                        interval->first_range->from = op->id;
                     } else {
                         // 同样是仅定义未使用，或者重复定义(reg 情况)
-                        interval_add_range(c, interval, def_from, op->id + 1); // 进
+                        interval_add_range(c, interval, op->id, op->id + 1); // 进
                     }
                 }
 
+                live_remove(live_table, lives, interval->var);
                 if (!interval->fixed) {
-                    assertf(operand->assert_type == LIR_OPERAND_VAR, "only var can be lives");
-                    live_remove(live_table, lives, interval->var);
+                    assertf(operand->assert_type == LIR_OPERAND_VAR, "only var has use positions");
                     interval_add_use_pos(c, interval, op->id, alloc_kind_of_def(c, op, operand->value));
                 }
             }
@@ -787,11 +788,11 @@ void interval_build(closure_t *c) {
                 // 添加基于 block from 的 range
                 interval_add_range(c, interval, block_from, op->id);
 
+                // phi body 一定是在当前 block 的起始位置,上面已经进行了特殊处理 merge live，所以这里不需要添加 live
+                // 在当前块中使用，但是没有在当前块中定义，则必定是入口活跃的
+                live_add(live_table, lives, interval->var);
                 if (!interval->fixed) {
-                    assertf(operand->assert_type == LIR_OPERAND_VAR, "only var can be lives");
-                    // phi body 一定是在当前 block 的起始位置,上面已经进行了特殊处理 merge live，所以这里不需要添加 live
-                    // 在当前块中使用，但是没有在当前块中定义，则必定是入口活跃的
-                    live_add(live_table, lives, interval->var);
+                    assertf(operand->assert_type == LIR_OPERAND_VAR, "only var has use positions");
                     interval_add_use_pos(c, interval, op->id, alloc_kind_of_use(c, op, operand->value));
                 }
             }
@@ -828,7 +829,7 @@ void interval_build(closure_t *c) {
         block->alloc_live_in = lives;
     }
 
-    // a register named by an asm body keeps its value between any two lines, nothing else gets it
+    // #naked asm saves no callee-saved register, so the compiler gives none of them to a value
     if (c->asm_regs->count > 0) {
         basic_block_t *first = c->blocks->take[0];
         basic_block_t *last = c->blocks->take[c->blocks->count - 1];

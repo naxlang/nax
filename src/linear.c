@@ -4281,19 +4281,6 @@ static lir_operand_t *linear_asm_hw_operand(reg_t *reg, type_t t) {
     return operand;
 }
 
-/**
- * A register an asm line names keeps its value between any two lines, the allocator gives it to no
- * variable in the whole function
- */
-static lir_operand_t *linear_asm_reg_operand(module_t *m, reg_t *reg, type_t t) {
-    lir_operand_t *operand = linear_asm_hw_operand(reg, t);
-    reg_t *alloc_reg = covert_alloc_reg(operand->value);
-    if (alloc_reg && alloc_reg->alloc_id > 0) {
-        slice_push(m->current_closure->asm_regs, alloc_reg);
-    }
-    return operand;
-}
-
 // the register parameter index of #naked asm arrives in, NULL when it arrives on the stack
 static reg_t *linear_naked_param_reg(ast_fndef_t *fndef, int index) {
     int ints = 0;
@@ -4328,7 +4315,7 @@ static lir_operand_t *linear_naked_param(module_t *m, ast_ident *ident) {
 
         reg_t *reg = linear_naked_param_reg(fndef, i);
         LINEAR_ASSERTF(reg, "#naked asm parameter '%s' is passed on the stack", var_display_ident(param->ident));
-        return linear_asm_reg_operand(m, reg, param->type);
+        return linear_asm_hw_operand(reg, param->type);
     }
     return NULL;
 }
@@ -4368,14 +4355,14 @@ static lir_operand_t *linear_asm_reg(module_t *m, ast_expr_t *expr, type_t t) {
             LINEAR_ASSERTF(reg_vector_parts(t.kind) == 1, "%s does not fit register '%s'", type_format(t), reg->name);
             hw = reg_select(hw->index, t.kind);
         }
-        return linear_asm_reg_operand(m, hw, t);
+        return linear_asm_hw_operand(hw, t);
     }
 
     reg_t *hw = reg_asm_generic(reg->name, t.map_imm_kind);
     if (hw) {
         SET_LINE_COLUMN(expr);
         linear_naked_param_clash(m, reg->name, hw);
-        return linear_asm_reg_operand(m, hw, t);
+        return linear_asm_hw_operand(hw, t);
     }
 
     // a generic register outside the table of this arch is a variable of the function

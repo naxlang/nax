@@ -688,6 +688,18 @@ asm f(anyptr mem) {
     i64 amd64.R15 = LD [mem + 88]
     i8 v = LD [mem + 96]
     v = MUL v, v
+    [mem] = ST amd64.RAX
+    [mem] = ST amd64.RCX
+    [mem] = ST amd64.RDX
+    [mem] = ST amd64.RSI
+    [mem] = ST amd64.RDI
+    [mem] = ST amd64.R8
+    [mem] = ST amd64.R9
+    [mem] = ST amd64.R10
+    [mem] = ST amd64.R11
+    [mem] = ST amd64.R12
+    [mem] = ST amd64.R13
+    [mem] = ST amd64.R15
     RET
 }
 
