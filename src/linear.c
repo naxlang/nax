@@ -4673,8 +4673,8 @@ static void linear_asm_inst(module_t *m, ast_asm_inst_t *inst) {
 /**
  * An inst call is one RAW_ASM op, the assembler runs the inst on the registers its operands get. A fixed
  * register input is loaded right before the op, a fixed register output is read right after it, a clobbered
- * register is an output nobody reads. An output in a register the inst names takes it from before the op, any
- * other output may share a register with an input: the body of the inst handles that (compare the ids).
+ * register is an output nobody reads. An output may share a register with an input, the body of the inst
+ * handles that (compare the ids of the operands).
  */
 static void linear_asm_macro(module_t *m, ast_asm_inst_t *inst) {
     m->current_line = inst->line;
@@ -4742,7 +4742,6 @@ static void linear_asm_macro(module_t *m, ast_asm_inst_t *inst) {
         reg_t *fixed = reg_find_fixed(output->constraint);
         // a clobbered register is an output nobody reads, a short fixed interval at the op
         if (str_equal(output->ident, "_")) {
-            raw->fixed_outputs |= 1ULL << outputs->count;
             type_t clobber_type = type_kind_new((fixed->flag & FLAG(LIR_FLAG_ALLOC_FLOAT)) ? TYPE_FLOAT64 : TYPE_UINT64);
             slice_push(outputs, linear_asm_hw_operand(fixed, clobber_type));
             continue;
@@ -4755,7 +4754,6 @@ static void linear_asm_macro(module_t *m, ast_asm_inst_t *inst) {
         lir_operand_t *target = linear_asm_operand(m, dst->expr);
         if (fixed) {
             lir_operand_t *reg = linear_asm_hw_operand(fixed, dst->expr->type);
-            raw->fixed_outputs |= 1ULL << outputs->count;
             slice_push(outputs, reg);
             slice_push(stores, lir_op_move(target, reg));
             continue;
