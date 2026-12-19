@@ -124,8 +124,8 @@ void riscv64_reg_init() {
 
     r_x28 = reg_new("t3", 28, LIR_FLAG_ALLOC_INT, QWORD, 22); // t3: Temporary (Caller)
     r_x29 = reg_new("t4", 29, LIR_FLAG_ALLOC_INT, QWORD, 23); // t4: Temporary (Caller)
-    r_x30 = reg_new("t5", 30, LIR_FLAG_ALLOC_INT, QWORD, 0); // t5: Temporary (Caller)
-    r_x31 = reg_new("t6", 31, LIR_FLAG_ALLOC_INT, QWORD, 0); // t6: Temporary (Caller)
+    r_x30 = reg_new("t5", 30, LIR_FLAG_ALLOC_INT, QWORD, 24); // t5: Temporary (Caller)
+    r_x31 = reg_new("t6", 31, LIR_FLAG_ALLOC_INT, QWORD, 25); // t6: Temporary (Caller)
 
     // 32-bit general-purpose registers initialization
     r_x0w = reg_new("zerow", 0, 0, DWORD, 0);
@@ -215,7 +215,7 @@ void riscv64_reg_init() {
     r_f28 = reg_new("f28", 28, LIR_FLAG_ALLOC_FLOAT, QWORD, f_offset + 29); // ft8: FP temporary (Caller)
     r_f29 = reg_new("f29", 29, LIR_FLAG_ALLOC_FLOAT, QWORD, f_offset + 30); // ft9: FP temporary (Caller)
     r_f30 = reg_new("f30", 30, LIR_FLAG_ALLOC_FLOAT, QWORD, f_offset + 31); // ft10: FP temporary (Caller)
-    r_f31 = reg_new("f31", 31, LIR_FLAG_ALLOC_FLOAT, QWORD, 0); // ft11: FP temporary (Caller)
+    r_f31 = reg_new("f31", 31, LIR_FLAG_ALLOC_FLOAT, QWORD, f_offset + 32); // ft11: FP temporary (Caller)
 
     // 32-bit floating-point registers initialization
     r_f0s = reg_new("f0s", 0, LIR_FLAG_ALLOC_FLOAT, DWORD, 0);

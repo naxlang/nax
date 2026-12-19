@@ -1180,20 +1180,6 @@ static bool analyzer_asm_is_sp(ast_expr_t *expr) {
     return str_equal(reg->name, "SP") || str_equal(reg->name, "RSP");
 }
 
-static bool analyzer_asm_is_fp(ast_expr_t *expr) {
-    if (expr->assert_type != AST_EXPR_ASM_REG) {
-        return false;
-    }
-
-    ast_asm_reg_t *reg = expr->value;
-    if (!reg->arch) {
-        return str_equal(reg->name, "FP");
-    }
-
-    return str_equal(reg->name, "RBP") || str_equal(reg->name, "X29") || str_equal(reg->name, "FP") ||
-           (str_equal(reg->arch, "riscv64") && str_equal(reg->name, "S0"));
-}
-
 static void analyzer_asm_operand(module_t *m, ast_fndef_t *fndef, ast_expr_t *expr);
 
 /**
@@ -1269,6 +1255,17 @@ static void analyzer_asm_operand(module_t *m, ast_fndef_t *fndef, ast_expr_t *ex
     }
 
     analyzer_expr(m, expr);
+}
+
+// the parameters and results of #naked asm are registers, not variables
+static void analyzer_naked_regs(module_t *m, ast_fndef_t *fndef, list_t *decls) {
+    for (int i = 0; i < decls->length; ++i) {
+        ast_var_decl_t *decl = ct_list_value(decls, i);
+        analyzer_type(m, &decl->type);
+        analyzer_asm_operand(m, fndef, decl->reg);
+        ANALYZER_ASSERTF(decl->reg->assert_type == AST_EXPR_ASM_REG, "#naked asm passes registers, '%s' is not one",
+                         decl->ident);
+    }
 }
 
 static void analyzer_asm_label_ref(module_t *m, ast_expr_t *expr, table_t *labels) {
@@ -1363,7 +1360,6 @@ static void analyzer_asm_stmt(module_t *m, ast_fndef_t *fndef, ast_stmt_t *stmt,
 
         analyzer_asm_operand(m, fndef, dst->expr);
         SET_LINE_COLUMN(dst->expr);
-        ANALYZER_ASSERTF(fndef->is_naked || !analyzer_asm_is_fp(dst->expr), "FP is read-only outside #naked asm");
     }
 }
 
@@ -1455,8 +1451,13 @@ static void analyzer_global_fndef(module_t *m, ast_fndef_t *fndef) {
         }
     }
 
-    for (int i = 0; i < fndef->params->length; ++i) {
-        analyzer_var_decl(m, ct_list_value(fndef->params, i), false);
+    if (fndef->is_naked) {
+        analyzer_naked_regs(m, fndef, fndef->params);
+        analyzer_naked_regs(m, fndef, fndef->naked_results);
+    } else {
+        for (int i = 0; i < fndef->params->length; ++i) {
+            analyzer_var_decl(m, ct_list_value(fndef->params, i), false);
+        }
     }
 
     // tpl fn 没有 fn body

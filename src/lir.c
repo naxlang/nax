@@ -16,7 +16,6 @@ closure_t *lir_closure_new(ast_fndef_t *fndef) {
     c->asm_operations = slice_new();
     c->asm_build_temps = slice_new();
     c->asm_symbols = slice_new();
-    c->asm_regs = slice_new();
     c->local_imm_table = table_new();
     c->entry = NULL;
     c->var_defs = slice_new();
@@ -98,7 +97,16 @@ linked_t *lir_memory_mov(module_t *m, uint64_t size, lir_operand_t *dst, lir_ope
             linked_push(result, lir_op_move(temp, src));
             src = temp;
         }
-        linked_push(result, lir_op_memcpy(dst, src, size));
+        slice_t *inputs = slice_new();
+        slice_push(inputs, dst);
+        slice_push(inputs, src);
+        if (size > LIR_MEMCPY_UNROLL_MAX) {
+            lir_operand_t *count = temp_var_operand(m, type_kind_new(TYPE_UINT64));
+            linked_push(result, lir_op_move(count, int_operand(size / lir_memcpy_step())));
+            slice_push(inputs, count);
+        }
+        lir_operand_t *data = temp_var_operand(m, type_kind_new(BUILD_ARCH == ARCH_RISCV64 ? TYPE_FLOAT64 : TYPE_V128));
+        linked_push(result, lir_op_memcpy(inputs, data, size));
         return result;
     }
 

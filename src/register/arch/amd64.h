@@ -160,9 +160,9 @@ extern reg_t *zmm13;
 extern reg_t *zmm14;
 extern reg_t *zmm15;
 
-#define AMD64_ALLOC_INT_REG_COUNT 13;
-#define AMD64_ALLOC_FLOAT_REG_COUNT 15;
-#define AMD64_ALLOC_REG_COUNT 13 + 15;
+#define AMD64_ALLOC_INT_REG_COUNT 14;
+#define AMD64_ALLOC_FLOAT_REG_COUNT 16;
+#define AMD64_ALLOC_REG_COUNT 14 + 16;
 #define AMD64_STACK_ALIGN_SIZE 16
 
 reg_t *amd64_reg_asm(char *name, type_kind kind);

@@ -276,6 +276,17 @@ static void set_pos(int *list, uint8_t index, int position) {
 }
 
 
+// a phi is the only op that shares the position of its block's label
+static bool is_label_position(closure_t *c, int position) {
+    SLICE_FOR(c->blocks) {
+        basic_block_t *block = SLICE_VALUE(c->blocks);
+        if (OP(linked_first(block->operations))->id == position) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // an asm function that pins most of the registers can leave a value no register to live in
 static void allocate_out_of_registers(closure_t *c) {
     if (c->fndef->is_asm) {
@@ -298,7 +309,10 @@ static void spill_interval(closure_t *c, allocate_t *a, interval_t *i, int befor
     if (before_pos > i->first_range->from) {
         // spill current before current first use position
         split_pos = interval_find_optimal_split_pos(c, i, before_pos);
-        child = interval_split_at(c, i, split_pos);
+        // i may itself start at that position (it was split there before), then all of it spills
+        if (split_pos > i->first_range->from) {
+            child = interval_split_at(c, i, split_pos);
+        }
     }
 
     /**
@@ -670,8 +684,13 @@ bool allocate_block_reg(closure_t *c, allocate_t *a) {
         //  则不可能出现，所有的 use_pos min <  first_use + 1, 必定是 use pos min(下一条指令) > first_use + 1, 即使 id = 6 指令是 call, 同样如此
         //  并不影响 id = 4 的位置拿一个寄存器来用。 call 指令并不会添加 use_pos, 只是添加了 range, 此时所有的物理寄存器被 block，
         if (first_use->kind == ALLOC_KIND_MUST && first_use->value == first_from) {
-            allocate_out_of_registers(c);
-            assert(false && "cannot spill and spilt current, use_pos collect exception");
+            // a phi result is written at the label of its block and only read later, when no register is free there
+            // it starts on the stack and the resolver moves each predecessor's value to its slot
+            if (!is_label_position(c, first_from)) {
+                allocate_out_of_registers(c);
+                assert(false && "cannot spill and spilt current, use_pos collect exception");
+            }
+            first_use->kind = ALLOC_KIND_SHOULD;
         }
 
         //  active/inactive interval 的下一个 pos 都早于 current first use pos, 所以最好直接 spill 整个 current

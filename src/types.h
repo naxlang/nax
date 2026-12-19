@@ -555,7 +555,7 @@ typedef struct lir_op_t {
     lir_operand_t *output; // 参数3
     int id; // 编号, 也就是寄存器分配期间的 position, 一般都是顺序编码的
     char resolve_char;
-    bool raw_call; // `CALL f` in an asm body: the call instruction alone, no abi, no register clobber
+    bool raw_call; // `CALL f(R5, R8)` in an asm body: the call instruction alone, no abi, no register clobber
 
     int line;
     int column;
@@ -656,8 +656,19 @@ typedef struct closure_t {
     bool exists_sp;
 
     slice_t *callee_saved; // 记录函数中使用的 callee-saved 寄存器 (reg_t*)
-    slice_t *asm_regs; // reg_t*, the registers an asm body names, fixed for the whole function
-    bool asm_moves_sp; // the asm body writes SP or runs an inst, its slots are reached through FP
+
+    // the scratch registers native takes for the op it generates, see scratch_reg
+    uint64_t *reg_taken; // by op id, the allocation ids an interval holds there
+    int reg_taken_count;
+    int64_t lend_slot; // a cell per scratch where a lent register waits, 0 until a lend needs it
+    bool lend_missing; // a lend found no lend_slot, native generates the function again with one
+    basic_block_t *scratch_block;
+    lir_op_t *scratch_op;
+    bool scratch_taken_known;
+    uint64_t scratch_taken;
+    reg_t *scratch[2][2]; // [is_float][n]
+    bool scratch_lent[2][2];
+
     bool asm_wide_vector; // the asm body writes a ymm or zmm, vzeroupper goes before RET and CALL
 
     ast_fndef_t *fndef;

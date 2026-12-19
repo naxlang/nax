@@ -108,3 +108,130 @@ stack backtrace:
 		at nax-test/main.n:5:20
 1:	main.main
 		at nax-test/main.n:27:22
+
+=== test_loop_values_outnumber_registers
+--- main.n
+// more values live around the loop than there are registers, so some phi results start on the stack
+fn f(u64 n):u64 {
+    u64 i = 0
+    u64 s0 = 0
+    u64 s1 = 1
+    u64 s2 = 2
+    u64 s3 = 3
+    u64 s4 = 4
+    u64 s5 = 5
+    u64 s6 = 6
+    u64 s7 = 7
+    u64 s8 = 8
+    u64 s9 = 9
+    u64 s10 = 10
+    u64 s11 = 11
+    u64 s12 = 12
+    u64 s13 = 13
+    u64 s14 = 14
+    u64 s15 = 15
+    u64 s16 = 16
+    u64 s17 = 17
+    u64 s18 = 18
+    u64 s19 = 19
+    u64 s20 = 20
+    u64 s21 = 21
+    u64 s22 = 22
+    u64 s23 = 23
+    u64 s24 = 24
+    u64 s25 = 25
+    u64 s26 = 26
+    u64 s27 = 27
+    u64 s28 = 28
+    u64 s29 = 29
+    for i < n {
+        s0 = s0 + i
+        s1 = s1 + i
+        s2 = s2 + i
+        s3 = s3 + i
+        s4 = s4 + i
+        s5 = s5 + i
+        s6 = s6 + i
+        s7 = s7 + i
+        s8 = s8 + i
+        s9 = s9 + i
+        s10 = s10 + i
+        s11 = s11 + i
+        s12 = s12 + i
+        s13 = s13 + i
+        s14 = s14 + i
+        s15 = s15 + i
+        s16 = s16 + i
+        s17 = s17 + i
+        s18 = s18 + i
+        s19 = s19 + i
+        s20 = s20 + i
+        s21 = s21 + i
+        s22 = s22 + i
+        s23 = s23 + i
+        s24 = s24 + i
+        s25 = s25 + i
+        s26 = s26 + i
+        s27 = s27 + i
+        s28 = s28 + i
+        s29 = s29 + i
+        i += 1
+    }
+    u64 r = 0
+    r = r + s0
+    r = r + s1
+    r = r + s2
+    r = r + s3
+    r = r + s4
+    r = r + s5
+    r = r + s6
+    r = r + s7
+    r = r + s8
+    r = r + s9
+    r = r + s10
+    r = r + s11
+    r = r + s12
+    r = r + s13
+    r = r + s14
+    r = r + s15
+    r = r + s16
+    r = r + s17
+    r = r + s18
+    r = r + s19
+    r = r + s20
+    r = r + s21
+    r = r + s22
+    r = r + s23
+    r = r + s24
+    r = r + s25
+    r = r + s26
+    r = r + s27
+    r = r + s28
+    r = r + s29
+    return r
+}
+
+fn main() {
+    println(f(5))
+}
+
+--- output.txt
+735
+
+=== test_float_constant_after_call
+--- main.n
+// the float constants are live across the call, the allocator reloads them from their symbols
+fn work(int i):int {
+    return i * 3
+}
+
+fn main() {
+    f64 total = 0.0
+    for int i = 0; i < 10; i += 1 {
+        total += 1.25 * work(i) as f64
+        total += 2.5
+    }
+    println(total)
+}
+--- output.txt
+193.750000

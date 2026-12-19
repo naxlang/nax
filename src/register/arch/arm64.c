@@ -90,32 +90,30 @@ void arm64_reg_init() {
     x13 = reg_new("x13", 13, LIR_FLAG_ALLOC_INT, QWORD, 14);
     x14 = reg_new("x14", 14, LIR_FLAG_ALLOC_INT, QWORD, 15);
     x15 = reg_new("x15", 15, LIR_FLAG_ALLOC_INT, QWORD, 16);
-    x16 = reg_new("x16", 16, LIR_FLAG_ALLOC_INT, QWORD, 0); // native 保留临时寄存器
-    x17 = reg_new("x17", 17, LIR_FLAG_ALLOC_INT, QWORD, 17);
-    x18 = reg_new("x18", 18, LIR_FLAG_ALLOC_INT, QWORD, 0); // macos 保留
-    x19 = reg_new("x19", 19, LIR_FLAG_ALLOC_INT, QWORD, 18);
+    x16 = reg_new("x16", 16, LIR_FLAG_ALLOC_INT, QWORD, 17);
+    x17 = reg_new("x17", 17, LIR_FLAG_ALLOC_INT, QWORD, 18);
+    // x18 is the platform register of darwin
+    uint8_t n = 19;
+    x18 = reg_new("x18", 18, LIR_FLAG_ALLOC_INT, QWORD, BUILD_OS == OS_DARWIN ? 0 : n++);
+    x19 = reg_new("x19", 19, LIR_FLAG_ALLOC_INT, QWORD, n++);
     x19->flag |= FLAG(LIR_FLAG_CALLEE_SAVED);
-    x20 = reg_new("x20", 20, LIR_FLAG_ALLOC_INT, QWORD, 19);
+    x20 = reg_new("x20", 20, LIR_FLAG_ALLOC_INT, QWORD, n++);
     x20->flag |= FLAG(LIR_FLAG_CALLEE_SAVED);
-    x21 = reg_new("x21", 21, LIR_FLAG_ALLOC_INT, QWORD, 20);
+    x21 = reg_new("x21", 21, LIR_FLAG_ALLOC_INT, QWORD, n++);
     x21->flag |= FLAG(LIR_FLAG_CALLEE_SAVED);
-    x22 = reg_new("x22", 22, LIR_FLAG_ALLOC_INT, QWORD, 21);
+    x22 = reg_new("x22", 22, LIR_FLAG_ALLOC_INT, QWORD, n++);
     x22->flag |= FLAG(LIR_FLAG_CALLEE_SAVED);
-    x23 = reg_new("x23", 23, LIR_FLAG_ALLOC_INT, QWORD, 22);
+    x23 = reg_new("x23", 23, LIR_FLAG_ALLOC_INT, QWORD, n++);
     x23->flag |= FLAG(LIR_FLAG_CALLEE_SAVED);
-    x24 = reg_new("x24", 24, LIR_FLAG_ALLOC_INT, QWORD, 23);
+    x24 = reg_new("x24", 24, LIR_FLAG_ALLOC_INT, QWORD, n++);
     x24->flag |= FLAG(LIR_FLAG_CALLEE_SAVED);
-    x25 = reg_new("x25", 25, LIR_FLAG_ALLOC_INT, QWORD, 24);
+    x25 = reg_new("x25", 25, LIR_FLAG_ALLOC_INT, QWORD, n++);
     x25->flag |= FLAG(LIR_FLAG_CALLEE_SAVED);
-    x26 = reg_new("x26", 26, LIR_FLAG_ALLOC_INT, QWORD, 25);
+    x26 = reg_new("x26", 26, LIR_FLAG_ALLOC_INT, QWORD, n++);
     x26->flag |= FLAG(LIR_FLAG_CALLEE_SAVED);
     x27 = reg_new("x27", 27, LIR_FLAG_ALLOC_INT, QWORD, 0); // current coroutine
     x27->flag |= FLAG(LIR_FLAG_CALLEE_SAVED);
-    if (BUILD_OS == OS_DARWIN) {
-        x28 = reg_new("x28", 28, LIR_FLAG_ALLOC_INT, QWORD, 0); // Darwin parallel move temporary
-    } else {
-        x28 = reg_new("x28", 28, LIR_FLAG_ALLOC_INT, QWORD, 26);
-    }
+    x28 = reg_new("x28", 28, LIR_FLAG_ALLOC_INT, QWORD, n);
     x28->flag |= FLAG(LIR_FLAG_CALLEE_SAVED);
     x29 = reg_new("x29", 29, 0, QWORD, 0); // FP, 不参与分配
     x30 = reg_new("x30", 30, 0, QWORD, 0); // LR, 不参与分配
@@ -162,7 +160,7 @@ void arm64_reg_init() {
     xzr = reg_new("xzr", 31, 0, QWORD, 0);
     wzr = reg_new("wzr", 31, 0, DWORD, 0);
 
-    int f_index = BUILD_OS == OS_DARWIN ? 25 : 26;
+    int f_index = n;
 
     // 浮点寄存器
     v0 = reg_new("v0", 0, LIR_FLAG_ALLOC_FLOAT, OWORD, f_index + 1);
@@ -189,22 +187,22 @@ void arm64_reg_init() {
     v14->flag |= FLAG(LIR_FLAG_CALLEE_SAVED);
     v15 = reg_new("v15", 15, LIR_FLAG_ALLOC_FLOAT, OWORD, f_index + 16);
     v15->flag |= FLAG(LIR_FLAG_CALLEE_SAVED);
-    v16 = reg_new("v16", 16, LIR_FLAG_ALLOC_FLOAT, OWORD, 0); // 预留给 native 使用
-    v17 = reg_new("v17", 17, LIR_FLAG_ALLOC_FLOAT, OWORD, f_index + 17);
-    v18 = reg_new("v18", 18, LIR_FLAG_ALLOC_FLOAT, OWORD, f_index + 18);
-    v19 = reg_new("v19", 19, LIR_FLAG_ALLOC_FLOAT, OWORD, f_index + 19);
-    v20 = reg_new("v20", 20, LIR_FLAG_ALLOC_FLOAT, OWORD, f_index + 20);
-    v21 = reg_new("v21", 21, LIR_FLAG_ALLOC_FLOAT, OWORD, f_index + 21);
-    v22 = reg_new("v22", 22, LIR_FLAG_ALLOC_FLOAT, OWORD, f_index + 22);
-    v23 = reg_new("v23", 23, LIR_FLAG_ALLOC_FLOAT, OWORD, f_index + 23);
-    v24 = reg_new("v24", 24, LIR_FLAG_ALLOC_FLOAT, OWORD, f_index + 24);
-    v25 = reg_new("v25", 25, LIR_FLAG_ALLOC_FLOAT, OWORD, f_index + 25);
-    v26 = reg_new("v26", 26, LIR_FLAG_ALLOC_FLOAT, OWORD, f_index + 26);
-    v27 = reg_new("v27", 27, LIR_FLAG_ALLOC_FLOAT, OWORD, f_index + 27);
-    v28 = reg_new("v28", 28, LIR_FLAG_ALLOC_FLOAT, OWORD, f_index + 28);
-    v29 = reg_new("v29", 29, LIR_FLAG_ALLOC_FLOAT, OWORD, f_index + 29);
-    v30 = reg_new("v30", 30, LIR_FLAG_ALLOC_FLOAT, OWORD, f_index + 30);
-    v31 = reg_new("v31", 31, LIR_FLAG_ALLOC_FLOAT, OWORD, f_index + 31);
+    v16 = reg_new("v16", 16, LIR_FLAG_ALLOC_FLOAT, OWORD, f_index + 17);
+    v17 = reg_new("v17", 17, LIR_FLAG_ALLOC_FLOAT, OWORD, f_index + 18);
+    v18 = reg_new("v18", 18, LIR_FLAG_ALLOC_FLOAT, OWORD, f_index + 19);
+    v19 = reg_new("v19", 19, LIR_FLAG_ALLOC_FLOAT, OWORD, f_index + 20);
+    v20 = reg_new("v20", 20, LIR_FLAG_ALLOC_FLOAT, OWORD, f_index + 21);
+    v21 = reg_new("v21", 21, LIR_FLAG_ALLOC_FLOAT, OWORD, f_index + 22);
+    v22 = reg_new("v22", 22, LIR_FLAG_ALLOC_FLOAT, OWORD, f_index + 23);
+    v23 = reg_new("v23", 23, LIR_FLAG_ALLOC_FLOAT, OWORD, f_index + 24);
+    v24 = reg_new("v24", 24, LIR_FLAG_ALLOC_FLOAT, OWORD, f_index + 25);
+    v25 = reg_new("v25", 25, LIR_FLAG_ALLOC_FLOAT, OWORD, f_index + 26);
+    v26 = reg_new("v26", 26, LIR_FLAG_ALLOC_FLOAT, OWORD, f_index + 27);
+    v27 = reg_new("v27", 27, LIR_FLAG_ALLOC_FLOAT, OWORD, f_index + 28);
+    v28 = reg_new("v28", 28, LIR_FLAG_ALLOC_FLOAT, OWORD, f_index + 29);
+    v29 = reg_new("v29", 29, LIR_FLAG_ALLOC_FLOAT, OWORD, f_index + 30);
+    v30 = reg_new("v30", 30, LIR_FLAG_ALLOC_FLOAT, OWORD, f_index + 31);
+    v31 = reg_new("v31", 31, LIR_FLAG_ALLOC_FLOAT, OWORD, f_index + 32);
 
     // 64位 浮点寄存器(不需要处理 f_index)
     d0 = reg_new("d0", 0, LIR_FLAG_ALLOC_FLOAT, QWORD, 0);

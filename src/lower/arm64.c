@@ -217,23 +217,10 @@ static linked_t *arm64_lower_ternary(closure_t *c, lir_op_t *op) {
     return list;
 }
 
+// the safepoint loads the preempt flag in x16 and branches on it, the allocator keeps x16 free there
 static linked_t *arm64_lower_safepoint(closure_t *c, lir_op_t *op) {
     linked_t *list = linked_new();
-
-
-    // 创建临时寄存器存储标志地址
-    //    lir_operand_t *result_reg;
-    //    if (BUILD_OS == OS_DARWIN) {
-    //        result_reg = lir_reg_operand(x0->index, TYPE_ANYPTR);
-    //    } else {
-    //        result_reg = lir_reg_operand(x28->index, TYPE_ANYPTR);
-    //    }
-    //    op->output = result_reg;
-
-    // 增加 label continue
-    linked_push(list, op);
-
-
+    linked_push(list, lir_op_new(op->code, NULL, NULL, operand_new(LIR_OPERAND_REG, x16)));
     return list;
 }
 

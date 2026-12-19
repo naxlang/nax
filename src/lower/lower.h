@@ -68,16 +68,9 @@ static inline void lower_imm_symbol(closure_t *c, lir_operand_t *imm_operand, li
 
             linked_push(symbol_operations, lir_op_nop_def(local_var_operand));
 
-            if (BUILD_ARCH == ARCH_AMD64) {
-                linked_push(var->remat_ops, lir_op_move(local_var_operand, operand_new(LIR_OPERAND_SYMBOL_VAR, symbol_var)));
-            } else {
-                // remat 模板使用固定寄存器
-                reg_t *fixed_reg = (BUILD_ARCH == ARCH_ARM64) ? x16 : T6;
-                lir_operand_t *reg_operand = lir_reg_operand(fixed_reg->index, type_kind_new(TYPE_ANYPTR));
-                linked_push(var->remat_ops, lir_op_lea(reg_operand, operand_new(LIR_OPERAND_SYMBOL_VAR, symbol_var)));
-                lir_operand_t *indirect_src = indirect_addr_operand(c->module, type_kind_new(imm->kind), lir_reg_operand(fixed_reg->index, type_kind_new(TYPE_ANYPTR)), 0);
-                linked_push(var->remat_ops, lir_op_move(local_var_operand, indirect_src)); // copy 到 var 里面看起来不是这么多合理。
-            }
+            // the allocator reloads the constant from its symbol, native finds a register for the address where the
+            // load needs one
+            linked_push(var->remat_ops, lir_op_move(local_var_operand, operand_new(LIR_OPERAND_SYMBOL_VAR, symbol_var)));
             table_set(c->local_imm_table, key, local_var_operand);
         }
     }

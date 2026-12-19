@@ -794,9 +794,20 @@ static inline lir_op_t *lir_op_lea(lir_operand_t *dst, lir_operand_t *src) {
     return lir_op_new(LIR_OPCODE_LEA, src, NULL, dst);
 }
 
-// dst and src hold the addresses, both are uses: nothing is defined, the memory behind dst is written
-static inline lir_op_t *lir_op_memcpy(lir_operand_t *dst, lir_operand_t *src, uint64_t size) {
-    lir_op_t *op = lir_op_new(LIR_OPCODE_MEMCPY, dst, src, NULL);
+// a MEMCPY up to this size is unrolled, a larger one is a loop that copies lir_memcpy_step() bytes a turn
+#define LIR_MEMCPY_UNROLL_MAX 256
+
+static inline int64_t lir_memcpy_step() {
+    return BUILD_ARCH == ARCH_RISCV64 ? 32 : 16;
+}
+
+/**
+ * MEMCPY (dst, src[, count]) -> data: dst and src hold the addresses, count the turns of the loop a copy larger than
+ * LIR_MEMCPY_UNROLL_MAX takes. The bytes go through data, the register the allocator gives it, the memory behind dst
+ * is written
+ */
+static inline lir_op_t *lir_op_memcpy(slice_t *inputs, lir_operand_t *data, uint64_t size) {
+    lir_op_t *op = lir_op_new(LIR_OPCODE_MEMCPY, operand_new(LIR_OPERAND_ARGS, inputs), NULL, data);
     op->addend = int_operand(size);
     return op;
 }

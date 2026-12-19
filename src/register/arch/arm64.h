@@ -42,8 +42,8 @@ extern reg_t *s16, *s17, *s18, *s19, *s20, *s21, *s22, *s23;
 extern reg_t *s24, *s25, *s26, *s27, *s28, *s29, *s30, *s31;
 
 // the float ids follow the integer ones, v0..v15 and v17..v31 are 31 ids, v31 is the last one
-#define ARM64_ALLOC_REG_COUNT 27 + 31;
-#define DARWIN_ARM64_ALLOC_REG_COUNT 26 + 31;
+#define ARM64_ALLOC_REG_COUNT 29 + 32;
+#define DARWIN_ARM64_ALLOC_REG_COUNT 28 + 32;
 
 #define ARM64_STACK_ALIGN_SIZE 16
 

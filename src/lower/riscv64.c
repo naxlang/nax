@@ -112,6 +112,33 @@ static linked_t *riscv64_lower_symbol_var(closure_t *c, lir_op_t *op) {
  * 根据RISC-V规范处理比较指令
  * RISC-V中的比较通常通过分支指令或者set指令实现
  */
+// the set a float compare branch takes its condition from
+static lir_opcode_t riscv64_branch_scc(lir_opcode_t code) {
+    switch (code) {
+        case LIR_OPCODE_BEE:
+            return LIR_OPCODE_SEE;
+        case LIR_OPCODE_BNE:
+            return LIR_OPCODE_SNE;
+        case LIR_OPCODE_BLT:
+            return LIR_OPCODE_SLT;
+        case LIR_OPCODE_BGE:
+            return LIR_OPCODE_SGE;
+        case LIR_OPCODE_BGT:
+            return LIR_OPCODE_SGT;
+        case LIR_OPCODE_BLE:
+            return LIR_OPCODE_SLE;
+        case LIR_OPCODE_BULT:
+            return LIR_OPCODE_USLT;
+        case LIR_OPCODE_BUGE:
+            return LIR_OPCODE_USGE;
+        case LIR_OPCODE_BUGT:
+            return LIR_OPCODE_USGT;
+        default:
+            assert(code == LIR_OPCODE_BULE);
+            return LIR_OPCODE_USLE;
+    }
+}
+
 static linked_t *riscv64_lower_cmp(closure_t *c, lir_op_t *op) {
     linked_t *list = linked_new();
 
@@ -120,8 +147,19 @@ static linked_t *riscv64_lower_cmp(closure_t *c, lir_op_t *op) {
         op->first = riscv64_convert_use_var(c, list, op->first);
     }
 
-    if (!lir_operand_in_reg(op->second) && op->second->assert_type != LIR_OPERAND_IMM) {
+    // a branch compares two registers, an immediate 0 is the zero register
+    bool zero = op->second->assert_type == LIR_OPERAND_IMM && ((lir_imm_t *) op->second->value)->int_value == 0;
+    if (!lir_operand_in_reg(op->second) &&
+        (op->second->assert_type != LIR_OPERAND_IMM || (lir_op_branch_cmp(op) && !zero))) {
         op->second = riscv64_convert_use_var(c, list, op->second);
+    }
+
+    // a float compare branches on the int its set gives
+    if (lir_op_branch_cmp(op) && is_float(lir_operand_type(op->first).map_imm_kind)) {
+        lir_operand_t *flag = temp_var_operand_with_alloc(c->module, type_kind_new(TYPE_INT64));
+        linked_push(list, lir_op_new(riscv64_branch_scc(op->code), op->first, op->second, flag));
+        linked_push(list, lir_op_new(LIR_OPCODE_BNE, flag, int_operand(0), op->output));
+        return list;
     }
 
     linked_push(list, op);
@@ -184,11 +222,10 @@ static linked_t *riscv64_lower_ternary(closure_t *c, lir_op_t *op) {
 /**
  * 处理安全点指令
  */
+// the safepoint loads the preempt flag in t6 and branches on it, the allocator keeps t6 free there
 static linked_t *riscv64_lower_safepoint(closure_t *c, lir_op_t *op) {
     linked_t *list = linked_new();
-
-    linked_push(list, op);
-
+    linked_push(list, lir_op_new(op->code, NULL, NULL, operand_new(LIR_OPERAND_REG, T6)));
     return list;
 }
 

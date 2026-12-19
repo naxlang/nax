@@ -918,8 +918,7 @@ linked_t *amd64_lower_call(closure_t *c, lir_op_t *op) {
     if (is_abi_struct_like(call_result_type)) {
         // 无论如何，先生成 call 指令
         slice_t *output_regs = slice_new();
-        slice_push(output_regs, lo_src_reg->value); // 不能延后处理，会导致 flag 设置异常！
-        lir_operand_t *new_output = lir_reset_operand(operand_new(LIR_OPERAND_REGS, output_regs), LIR_FLAG_OUTPUT);
+        slice_push(output_regs, lo_src_reg->value);
 
         lir_operand_t *hi_src_reg;
         type_kind hi_kind;
@@ -934,6 +933,8 @@ linked_t *amd64_lower_call(closure_t *c, lir_op_t *op) {
             slice_push(output_regs, hi_src_reg->value);
         }
 
+        // the call writes every return register, the operand is copied here, so all of them are pushed first
+        lir_operand_t *new_output = lir_reset_operand(operand_new(LIR_OPERAND_REGS, output_regs), LIR_FLAG_OUTPUT);
         linked_push(result, lir_op_with_pos(LIR_OPCODE_CALL, op->first, op->second, new_output, op->line, op->column));
 
         // 从 reg 中将返回值 mov 到 call_result 上

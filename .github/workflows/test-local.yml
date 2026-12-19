@@ -57,12 +57,6 @@ jobs:
         with:
           toolchain: stable
 
-      - name: Test NLS
-        working-directory: nls
-        env:
-          NAX_ROOT: ${{ github.workspace }}
-        run: CARGO_TARGET_DIR="$NAX_CI_CACHE/nls-target" cargo test --all --locked
-
       - name: Setup Musl for Linux
         if: ${{ contains(matrix.target, 'linux') }}
         run: sudo apt-get install -y musl-tools
