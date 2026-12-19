@@ -444,6 +444,7 @@ typedef struct {
     bool address_taken; // A local scalar with an explicit address needs a stable slot across SSA definitions.
     char *storage_ident; // Address of the stack slot (.x) or shared cell (.n).
     uint32_t mark; // the macro expansion the name was written in, 0 outside macros, see local_ident_t
+    ast_expr_t *reg; // #naked asm: the register a parameter or a result is in
 } ast_var_decl_t;
 
 typedef struct {
@@ -899,6 +900,7 @@ struct ast_fndef_t {
     bool is_x; // the fn belongs to an .x module (x mode)
     bool is_asm; // declared with asm, the body is asm statements
     bool is_naked; // #naked asm: no prologue, no epilogue and no abi moves
+    list_t *naked_results; // ast_var_decl_t, #naked asm: the registers its results are in
     table_t *asm_reg_types; // asm: register name -> type_t*, the registers `T REG =` gave a type
     table_t *asm_reg_mentions; // asm: register name -> name, the registers the body named so far
     uint8_t target_arch; // the arch every #target alternative names, 0 when not locked to one

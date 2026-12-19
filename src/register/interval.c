@@ -875,20 +875,6 @@ void interval_build(closure_t *c) {
         }
         block->alloc_live_in = lives;
     }
-
-    // #naked asm saves no callee-saved register, so the compiler gives none of them to a value
-    if (c->asm_regs->count > 0) {
-        basic_block_t *first = c->blocks->take[0];
-        basic_block_t *last = c->blocks->take[c->blocks->count - 1];
-        int from = OP(linked_first(first->operations))->id;
-        int to = OP(last->last_op)->id + 2;
-        for (int i = 0; i < c->asm_regs->count; ++i) {
-            reg_t *reg = c->asm_regs->take[i];
-            interval_t *fixed_interval = table_get(c->interval_table, reg->name);
-            assert(fixed_interval);
-            interval_add_range(c, fixed_interval, from, to);
-        }
-    }
 }
 
 interval_t *interval_new(closure_t *c) {

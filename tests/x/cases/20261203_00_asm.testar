@@ -551,10 +551,10 @@ fn main() {
 
 === test_asm_raw_call
 --- main.x
-// CALL is the call instruction alone: step takes its argument and leaves its result in R1, nothing moves
-// them and nothing is saved around the call
+// CALL is the call instruction alone: step takes its argument and leaves its result in R1, CALL step(R1)
+// reads R1 and the R1 before '=' is written, nothing moves them and nothing is saved around the call
 #naked
-asm step() {
+asm step(i64 R1): i64 R1 {
     R1 = ADD R1, R1
     R1 = ADD R1, 1
     RET
@@ -565,7 +565,7 @@ asm run(i64 n): i64 {
     i64 i = 0
     i64 R1 = n
 again:
-    CALL step
+    R1 = CALL step(R1)
     i = ADD i, 1
     BLT i, 3, again
     i64 out = ADD R1, keep
@@ -577,6 +577,77 @@ fn main() {
 }
 --- output.txt
 1016
+
+=== test_asm_raw_call_registers
+--- main.x
+// R3 is written long before the call, the values between it and CALL mix(R5, R3) do not take its register
+#naked
+asm mix(i64 R5, i64 R3): i64 R5 {
+    R5 = MUL R5, 1000
+    R5 = ADD R5, R3
+    RET
+}
+
+asm f(i64 n): i64 {
+    i64 R3 = MUL n, 3
+    i64 v1 = ADD n, 1
+    i64 v2 = ADD n, 2
+    i64 v3 = ADD n, 3
+    i64 v4 = ADD n, 4
+    i64 v5 = ADD n, 5
+    i64 v6 = ADD n, 6
+    i64 v7 = ADD n, 7
+    i64 v8 = ADD n, 8
+    i64 v9 = ADD n, 9
+    i64 v10 = ADD n, 10
+    i64 v11 = ADD n, 11
+    i64 v12 = ADD n, 12
+    i64 v13 = ADD n, 13
+    i64 v14 = ADD n, 14
+    i64 v15 = ADD n, 15
+    i64 v16 = ADD n, 16
+    i64 v17 = ADD n, 17
+    i64 v18 = ADD n, 18
+    i64 v19 = ADD n, 19
+    i64 v20 = ADD n, 20
+    i64 v21 = ADD n, 21
+    i64 v22 = ADD n, 22
+    i64 v23 = ADD n, 23
+    i64 v24 = ADD n, 24
+    i64 s = ADD v1, 0
+    s = ADD s, v2
+    s = ADD s, v3
+    s = ADD s, v4
+    s = ADD s, v5
+    s = ADD s, v6
+    s = ADD s, v7
+    s = ADD s, v8
+    s = ADD s, v9
+    s = ADD s, v10
+    s = ADD s, v11
+    s = ADD s, v12
+    s = ADD s, v13
+    s = ADD s, v14
+    s = ADD s, v15
+    s = ADD s, v16
+    s = ADD s, v17
+    s = ADD s, v18
+    s = ADD s, v19
+    s = ADD s, v20
+    s = ADD s, v21
+    s = ADD s, v22
+    s = ADD s, v23
+    s = ADD s, v24
+    i64 R5 = s
+    R5 = CALL mix(R5, R3)
+    RET R5
+}
+
+fn main() {
+    println(f(7))
+}
+--- output.txt
+468021
 
 === test_asm_import
 --- main.n
@@ -895,7 +966,7 @@ fn main() {
     println(calc(21))
 }
 --- output.txt
-nax-test/main.x:6:15: CALL expects a fn name
+nax-test/main.x:6:16: CALL reads and writes registers, nothing moves a variable into one
 
 === test_asm_param_type
 --- main.x

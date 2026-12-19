@@ -3385,8 +3385,11 @@ static ast_stmt_t *parser_asm_inst(module_t *m, ast_stmt_t *stmt, slice_t *dsts)
             dst_count = 0;
             break;
         case ASM_JMP:
-        case ASM_RAW_CALL:
             dst_count = 0;
+            break;
+        case ASM_RAW_CALL:
+            // R5, R8 = CALL f(R5, R8): the registers it writes, any number of them
+            dst_count = dsts->count;
             break;
         case ASM_RET:
             src_count = value->srcs->count > 0 ? 1 : 0;
@@ -3411,6 +3414,9 @@ static ast_stmt_t *parser_asm_inst(module_t *m, ast_stmt_t *stmt, slice_t *dsts)
 
     if (inst->kind == ASM_RAW_CALL) {
         ast_expr_t *fn = value->srcs->take[0];
+        if (fn->assert_type == AST_CALL) {
+            fn = &((ast_call_t *) fn->value)->left;
+        }
         if (fn->assert_type != AST_EXPR_IDENT && fn->assert_type != AST_EXPR_SELECT) {
             dump_errorf(m, CT_STAGE_PARSER, fn->line, fn->column, "CALL expects a fn name");
         }
@@ -3709,6 +3715,65 @@ static slice_t *parser_asm_body(module_t *m) {
     return stmt_list;
 }
 
+// a parameter or a result of #naked asm: a type and the register it is in, i64 R5 or i64 arm64.X5
+static ast_var_decl_t parser_naked_reg(module_t *m) {
+    ast_var_decl_t decl = {0};
+    decl.type = parser_type(m);
+    token_t *token = parser_peek(m);
+    decl.ident = token->literal;
+    decl.reg = parser_asm_operand(m, true);
+    PARSER_ASSERTF(decl.reg->assert_type == AST_EXPR_ASM_REG || decl.reg->assert_type == AST_EXPR_SELECT,
+                   "#naked asm passes registers, '%s' is not one", token->literal);
+    return decl;
+}
+
+/**
+ * #naked asm has no abi, its signature names the registers: asm mix(i64 R5, i64 R3): i64 R5, or
+ * (i64 R5, i64 R3) for several results
+ */
+static void parser_naked_signature(module_t *m, ast_fndef_t *fndef) {
+    fndef->params = ct_list_new(sizeof(ast_var_decl_t));
+    fndef->naked_results = ct_list_new(sizeof(ast_var_decl_t));
+
+    parser_must(m, TOKEN_LEFT_PAREN);
+    if (!parser_consume(m, TOKEN_RIGHT_PAREN)) {
+        do {
+            ast_var_decl_t param = parser_naked_reg(m);
+            ct_list_push(fndef->params, &param);
+        } while (parser_consume(m, TOKEN_COMMA));
+        parser_must(m, TOKEN_RIGHT_PAREN);
+    }
+
+    fndef->return_type = type_kind_new(TYPE_VOID);
+    fndef->return_type.line = parser_peek(m)->line;
+    fndef->return_type.column = parser_peek(m)->column;
+    if (!parser_consume(m, TOKEN_COLON)) {
+        return;
+    }
+
+    bool several = parser_consume(m, TOKEN_LEFT_PAREN);
+    do {
+        ast_var_decl_t result = parser_naked_reg(m);
+        ct_list_push(fndef->naked_results, &result);
+    } while (several && parser_consume(m, TOKEN_COMMA));
+    if (several) {
+        parser_must(m, TOKEN_RIGHT_PAREN);
+    }
+
+    if (fndef->naked_results->length == 1) {
+        fndef->return_type = ((ast_var_decl_t *) ct_list_value(fndef->naked_results, 0))->type;
+        return;
+    }
+
+    type_tuple_t *tuple = NEW(type_tuple_t);
+    tuple->elements = ct_list_new(sizeof(type_t));
+    for (int i = 0; i < fndef->naked_results->length; ++i) {
+        ct_list_push(tuple->elements, &((ast_var_decl_t *) ct_list_value(fndef->naked_results, i))->type);
+    }
+    fndef->return_type.kind = TYPE_TUPLE;
+    fndef->return_type.tuple = tuple;
+}
+
 /**
  * asm name(params): type { ... }, only in .x files
  */
@@ -3727,14 +3792,17 @@ static ast_stmt_t *parser_asm_fndef_stmt(module_t *m, ast_fndef_t *fndef) {
     fndef->fn_name = token_ident->literal;
     fndef->fn_name_with_pkg = ident_with_prefix(m->ident, token_ident->literal);
 
-    parser_params(m, fndef);
-
-    if (parser_consume(m, TOKEN_COLON)) {
-        fndef->return_type = parser_type(m);
+    if (fndef->is_naked) {
+        parser_naked_signature(m, fndef);
     } else {
-        fndef->return_type = type_kind_new(TYPE_VOID);
-        fndef->return_type.line = parser_peek(m)->line;
-        fndef->return_type.column = parser_peek(m)->column;
+        parser_params(m, fndef);
+        if (parser_consume(m, TOKEN_COLON)) {
+            fndef->return_type = parser_type(m);
+        } else {
+            fndef->return_type = type_kind_new(TYPE_VOID);
+            fndef->return_type.line = parser_peek(m)->line;
+            fndef->return_type.column = parser_peek(m)->column;
+        }
     }
 
     fndef->body = parser_asm_body(m);

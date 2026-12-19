@@ -264,7 +264,7 @@ fn churn(i64 n): i64 {
     return total
 }
 
-// SP is moved and put back by hand while v1..v12 sit in spill slots, which are addressed through SP
+// SP and FP are moved and put back by hand while v1..v12 sit in spill slots, which are addressed through SP
 asm sp_ops(i64 a, i64 b): i64 {
     i64 v1 = ADD a, 1
     i64 v2 = ADD a, 2
@@ -280,6 +280,8 @@ asm sp_ops(i64 a, i64 b): i64 {
     i64 v12 = ADD a, 12
     i64 t = churn(a)
     SP = SUB SP, 16
+    FP = SUB FP, 16
+    FP = ADD FP, 16
     SP = ADD SP, 16
     i64 low = AND SP, 15
     stack [u64;1] slot
@@ -321,10 +323,10 @@ import arch.amd64
 import arch.arm64
 import arch.riscv64
 
-// no prologue and no epilogue, the arguments are still in the abi registers and FP can be written
+// no prologue and no epilogue, the signature names the abi registers so fn main can call it, and FP can be written
 #target arm64
 #naked
-asm add2(i64 a, i64 b): i64 {
+asm add2(i64 arm64.X0, i64 arm64.X1): i64 arm64.X0 {
     arm64.X9 = FP
     FP = arm64.X9
     arm64.X0 = ADD arm64.X0, arm64.X1
@@ -333,7 +335,7 @@ asm add2(i64 a, i64 b): i64 {
 
 #target linux_amd64, darwin_amd64
 #naked
-asm add2(i64 a, i64 b): i64 {
+asm add2(i64 amd64.RDI, i64 amd64.RSI): i64 amd64.RAX {
     amd64.R11 = FP
     FP = amd64.R11
     amd64.RAX = ADD amd64.RDI, amd64.RSI
@@ -342,7 +344,7 @@ asm add2(i64 a, i64 b): i64 {
 
 #target windows_amd64
 #naked
-asm add2(i64 a, i64 b): i64 {
+asm add2(i64 amd64.RCX, i64 amd64.RDX): i64 amd64.RAX {
     amd64.R11 = FP
     FP = amd64.R11
     amd64.RAX = ADD amd64.RCX, amd64.RDX
@@ -351,7 +353,7 @@ asm add2(i64 a, i64 b): i64 {
 
 #target riscv64
 #naked
-asm add2(i64 a, i64 b): i64 {
+asm add2(i64 riscv64.A0, i64 riscv64.A1): i64 riscv64.A0 {
     riscv64.T0 = FP
     FP = riscv64.T0
     riscv64.A0 = ADD riscv64.A0, riscv64.A1
@@ -383,7 +385,7 @@ inst POP2(reg64 a, reg64 b) -> {
 // a recursive #naked fn passes arch registers to a call, nothing it adds may live in a frame it does not have
 #target arm64
 #naked
-asm fib(i64 n): i64 {
+asm fib(i64 arm64.X0): i64 arm64.X0 {
     BLE arm64.X0, 1, leaf
     PUSH2 arm64.LR, arm64.X19
     arm64.X19 = SUB arm64.X0, 2
@@ -413,7 +415,7 @@ inst POP(reg64 r) -> {
 
 #target linux_amd64, darwin_amd64
 #naked
-asm fib(i64 n): i64 {
+asm fib(i64 amd64.RDI): i64 amd64.RAX {
     BLE amd64.RDI, 1, leaf
     PUSH amd64.RBX
     amd64.RBX = SUB amd64.RDI, 2
@@ -437,23 +439,23 @@ fn double(i64 v): i64 {
 // a parameter goes to a call and takes its result
 #target arm64
 #naked
-asm double_next(i64 n): i64 {
+asm double_next(i64 arm64.X0): i64 arm64.X0 {
     PUSH2 arm64.LR, arm64.XZR
-    n = ADD n, 1
-    n = double(n)
+    arm64.X0 = ADD arm64.X0, 1
+    arm64.X0 = double(arm64.X0)
     POP2 arm64.LR, arm64.XZR
-    RET n
+    RET
 }
 
 // rsp is 8 off a 16 byte boundary on entry
 #target linux_amd64, darwin_amd64
 #naked
-asm double_next(i64 n): i64 {
+asm double_next(i64 amd64.RDI): i64 amd64.RAX {
     SP = SUB SP, 8
-    n = ADD n, 1
-    n = double(n)
+    amd64.RDI = ADD amd64.RDI, 1
+    amd64.RAX = double(amd64.RDI)
     SP = ADD SP, 8
-    RET n
+    RET
 }
 
 // the values this frame keeps across the call must come back as they were
@@ -472,108 +474,102 @@ fn main() {
 --- output.txt
 6765 7905 42
 
-=== test_naked_params
+=== test_naked_signature
 --- main.x
-// the parameters of #naked asm are the registers they arrive in and RET x puts x in the return register,
-// so these compile on every target as they are
+// the signature of #naked asm names the registers its parameters arrive in and its results are left in,
+// CALL passes the same registers
 #naked
-asm add2(i64 a, i64 b): i64 {
-    a = ADD a, b
-    RET a
-}
-
-#naked
-asm madd(f64 x, f64 y, f64 z): f64 {
-    x = FMUL x, y
-    x = FADD x, z
-    RET x
-}
-
-// windows counts the two kinds together, b is the third parameter there
-#naked
-asm pick(i64 a, f64 x, i64 b): i64 {
-    a = SUB a, b
-    RET a
+asm add2(i64 R5, i64 R3): i64 R5 {
+    R5 = ADD R5, R3
+    RET
 }
 
 #naked
-asm pickf(i64 a, f64 x, f64 y): f64 {
-    x = FSUB x, y
-    RET x
+asm madd(f64 F1, f64 F2, f64 F3): f64 F1 {
+    F1 = FMUL F1, F2
+    F1 = FADD F1, F3
+    RET
 }
 
 #naked
-asm second(i64 a, i64 b): i64 {
-    RET b
+asm div_mod(i64 R0, i64 R1): (i64 R2, i64 R3) {
+    R2 = SDIV R0, R1
+    R3 = SREM R0, R1
+    RET
 }
 
-#naked
-asm narrow(u8 a, i32 b): i32 {
-    RET b
+asm sum(i64 a, i64 b): i64 {
+    i64 R5 = a
+    i64 R3 = b
+    R5 = CALL add2(R5, R3)
+    RET R5
 }
 
-fn main() {
-    println(add2(40, 2), madd(2.0, 3.0, 0.5), pick(10, 1.5, 3), pickf(7, 2.5, 0.5), second(1, 2), narrow(1, -5))
-}
---- output.txt
-42 6.500000 7 2.000000 2 -5
-
-=== test_naked_param_register[arch=arm64]
---- main.x
-// R1 is x1, the register of b on arm64
-#naked
-asm f(i64 a, i64 b): i64 {
-    R1 = ADD a, 1
-    RET R1
+asm fma(f64 x, f64 y, f64 z): f64 {
+    f64 F1 = x
+    f64 F2 = y
+    f64 F3 = z
+    F1 = CALL madd(F1, F2, F3)
+    RET F1
 }
 
-fn main() {
-    println(f(1, 2))
-}
---- output.txt
-nax-test/main.x:4:6: register 'R1' is parameter 'b' in #naked asm
-
-=== test_naked_param_stack[arch=arm64]
---- main.x
-#naked
-asm f(i64 a0, i64 a1, i64 a2, i64 a3, i64 a4, i64 a5, i64 a6, i64 a7, i64 a8): i64 {
-    a0 = ADD a0, a8
-    RET a0
-}
-
-fn main() {
-    println(f(1, 2, 3, 4, 5, 6, 7, 8, 9))
-}
---- output.txt
-nax-test/main.x:3:19: #naked asm parameter 'a8' is passed on the stack
-
-=== test_fp_read_only
---- main.x
-asm f(): u64 {
-    FP = SP
-    u64 r = 0
+asm quot_rem(i64 a, i64 b): i64 {
+    i64 R0 = a
+    i64 R1 = b
+    R2, R3 = CALL div_mod(R0, R1)
+    i64 r = MUL R2, 100
+    r = ADD r, R3
     RET r
 }
 
 fn main() {
-    println(f())
+    println(sum(40, 2), fma(2.0, 3.0, 0.5), quot_rem(47, 10))
 }
 --- output.txt
-nax-test/main.x:2:6: FP is read-only outside #naked asm
+42 6.500000 407
 
-=== test_naked_variable
+=== test_naked_call_mismatch
 --- main.x
-// a variable of #naked asm lives in a register its caller does not keep, nothing is saved
 #naked
-asm weigh(i64 a, i64 b, i64 c): i64 {
-    i64 t = ADD a, b
-    i64 u = MUL t, c
-    i64 v = SUB u, a
-    RET v
+asm mix(i64 R5, i64 R3): i64 R5 {
+    R5 = ADD R5, R3
+    RET
+}
+
+asm f(i64 n): i64 {
+    i64 R3 = n
+    i64 R1 = n
+    R5 = CALL mix(R1, R3)
+    RET R5
 }
 
 fn main() {
-    println(weigh(2, 3, 4))
+    println(f(1))
+}
+--- output.txt
+nax-test/main.x:10:13: #naked asm 'mix' is called as R5 = CALL mix(R5, R3)
+
+=== test_naked_variable
+--- main.x
+// a variable of #naked asm takes a register like any value, nothing is saved
+#naked
+asm weigh(i64 R0, i64 R1, i64 R2): i64 R3 {
+    i64 t = ADD R0, R1
+    i64 u = MUL t, R2
+    R3 = SUB u, R0
+    RET
+}
+
+asm run(i64 a, i64 b, i64 c): i64 {
+    i64 R0 = a
+    i64 R1 = b
+    i64 R2 = c
+    R3 = CALL weigh(R0, R1, R2)
+    RET R3
+}
+
+fn main() {
+    println(run(2, 3, 4))
 }
 --- output.txt
 18
@@ -586,11 +582,11 @@ fn tick(i64 x): i64 {
 
 // no register survives the call and #naked asm has no frame to spill to
 #naked
-asm f(i64 a): i64 {
-    i64 keep = ADD a, 100
-    i64 t = tick(a)
-    i64 u = ADD t, keep
-    RET u
+asm f(i64 R0): i64 R0 {
+    i64 keep = ADD R0, 100
+    i64 t = tick(R0)
+    R0 = ADD t, keep
+    RET
 }
 
 fn main() {

@@ -555,7 +555,7 @@ typedef struct lir_op_t {
     lir_operand_t *output; // 参数3
     int id; // 编号, 也就是寄存器分配期间的 position, 一般都是顺序编码的
     char resolve_char;
-    bool raw_call; // `CALL f` in an asm body: the call instruction alone, no abi, no register clobber
+    bool raw_call; // `CALL f(R5, R8)` in an asm body: the call instruction alone, no abi, no register clobber
 
     int line;
     int column;
@@ -656,7 +656,6 @@ typedef struct closure_t {
     bool exists_sp;
 
     slice_t *callee_saved; // 记录函数中使用的 callee-saved 寄存器 (reg_t*)
-    slice_t *asm_regs; // reg_t*, the callee-saved registers #naked asm keeps for the whole function
     bool asm_wide_vector; // the asm body writes a ymm or zmm, vzeroupper goes before RET and CALL
 
     ast_fndef_t *fndef;
