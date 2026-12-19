@@ -2047,6 +2047,7 @@ static lir_operand_t *linear_call_impl(module_t *m, ast_expr_t expr, lir_operand
     slice_t *args = slice_new();
 
     bool is_global_fn = false;
+    bool is_box = call->left.type.kind == TYPE_REF;
 
     if (call->left.assert_type == AST_EXPR_SELECT) {
         do {
@@ -2115,7 +2116,7 @@ static lir_operand_t *linear_call_impl(module_t *m, ast_expr_t expr, lir_operand
             is_global_fn = true;
         }
 
-        type_fn = call->left.type.fn;
+        type_fn = is_box ? call->left.type.ptr->value_type.fn : call->left.type.fn;
     }
 
     assert(type_fn);
@@ -2211,7 +2212,14 @@ static lir_operand_t *linear_call_impl(module_t *m, ast_expr_t expr, lir_operand
     }
 
 
-    if (!is_global_fn && type_fn->env) {
+    if (is_box) {
+        // a ref<fn(...)> points to {entry, captures}, the captures go in as the env
+        type_t ptr = type_kind_new(TYPE_ANYPTR);
+        lir_operand_t *entry = temp_var_operand(m, ptr);
+        OP_PUSH(lir_op_move(entry, indirect_addr_operand(m, ptr, fn_target, 0)));
+        slice_push(args, lea_operand_pointer(m, indirect_addr_operand(m, ptr, fn_target, POINTER_SIZE)));
+        fn_target = entry;
+    } else if (!is_global_fn && type_fn->env) {
         lir_operand_t *env = temp_var_operand(m, type_kind_new(TYPE_ANYPTR));
         OP_PUSH(lir_op_move(env, fn_target));
         slice_push(args, env);
@@ -3121,6 +3129,24 @@ static lir_operand_t *linear_new_expr(module_t *m, ast_expr_t expr, lir_operand_
     }
 
     ast_new_expr_t *new_expr = expr.value;
+
+    if (new_expr->type.kind == TYPE_FN) {
+        // new T(f) of a fn type: the heap {entry, captures}, a call passes the captures as the env
+        push_rt_call(m, RT_CALL_GC_MALLOC, target, 1, int_operand(type_hash(new_expr->box_type)));
+        type_t ptr = type_kind_new(TYPE_ANYPTR);
+        type_t fn = new_expr->default_expr->type;
+        lir_operand_t *src = linear_expr(m, *new_expr->default_expr, NULL);
+        lir_operand_t *entry = temp_var_operand(m, ptr);
+        if (fn.fn->env) {
+            OP_PUSH(lir_op_lea(entry, symbol_label_operand(m, fn.fn->env->ident)));
+            lir_operand_t *dst = lea_operand_pointer(m, indirect_addr_operand(m, fn, target, POINTER_SIZE));
+            linear_super_move(m, fn, dst, src);
+        } else {
+            OP_PUSH(lir_op_move(entry, indirect_addr_operand(m, ptr, src, 0)));
+        }
+        OP_PUSH(lir_op_move(indirect_addr_operand(m, ptr, target, 0), entry));
+        return target;
+    }
 
     uint64_t rtype_hash = type_hash(new_expr->type);
     push_rt_call(m, RT_CALL_GC_MALLOC, target, 1, int_operand(rtype_hash));

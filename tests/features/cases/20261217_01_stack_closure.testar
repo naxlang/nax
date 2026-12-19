@@ -296,3 +296,67 @@ fn main() {
 }
 --- output.txt
 nax-test/main.n:5:25: cannot cast a capturing closure to anyptr, take its address with &closure
+
+=== test_n_ref_fn
+--- main.n
+import runtime
+
+type callback_t = fn():void
+
+type hub_t = struct {
+    [ref<callback_t>] list
+}
+
+fn named() {
+    println('named')
+}
+
+// new moves each closure to the heap, closures with different captures share one ref<fn> type
+fn register(ref<hub_t> hub, string name, int pid) {
+    hub.list.push(new callback_t(fn() {
+        println('close', name)
+    }))
+    hub.list.push(new callback_t(fn() {
+        println('kill', pid, name)
+    }))
+}
+
+fn main() {
+    var hub = new hub_t(list = [])
+    register(hub, 'response', 42)
+    int count = 0
+    hub.list.push(new callback_t(fn() {
+        count += 1
+    }))
+    hub.list.push(new callback_t(named))
+    runtime.gc()
+    for cb in hub.list {
+        cb()
+    }
+
+    int base = 100
+    ref<fn(int, int):int> add = new fn(int, int):int(fn(int x, int y):int {
+        return x + y + count
+    })
+    {string:ref<fn(int, int):int>} ops = {'add': add}
+    add = new fn(int, int):int(fn(int x, int y):int {
+        return x * y + base
+    })
+    ops['mul'] = add
+    println(count, ops['add'](1, 2), ops['mul'](3, 4))
+}
+--- output.txt
+close response
+kill 42 response
+named
+1 4 112
+
+=== test_n_ref_fn_needs_new
+--- main.n
+fn main() {
+    int n = 1
+    var f = fn():int { return n }
+    ref<fn():int> r = f
+}
+--- output.txt
+nax-test/main.n:4:23: a fn is stored as 'ref<fn(...):int(i64)>' with new, such as new T(f) where T is the fn type

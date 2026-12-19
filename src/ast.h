@@ -202,6 +202,7 @@ typedef struct {
 
     list_t *properties; // *struct_property_t
     ast_expr_t *default_expr; // scalar expr
+    type_t box_type; // new fn(...)(f): the heap struct {entry, captures}
 } ast_new_expr_t;
 
 /**

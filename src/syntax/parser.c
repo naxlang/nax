@@ -5195,7 +5195,8 @@ static bool parser_is_new(module_t *m) {
            parser_next_is(m, 1, TOKEN_F32) ||
            parser_next_is(m, 1, TOKEN_F64) ||
            parser_next_is(m, 1, TOKEN_LEFT_SQUARE) || // array new
-           parser_next_is(m, 1, TOKEN_BOOL);
+           parser_next_is(m, 1, TOKEN_BOOL) ||
+           parser_next_is(m, 1, TOKEN_FN);
 }
 
 /**

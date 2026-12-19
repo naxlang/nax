@@ -30,6 +30,33 @@ static type_fn_t *callback_type(type_t t) {
     return t.kind == TYPE_FN ? t.fn : NULL;
 }
 
+// fn is a signature, actual any fn of it, a capturing closure too, compared by structure, not by alias
+static bool fn_signature_of(type_t fn, type_t actual) {
+    if (fn.kind != TYPE_FN || fn.fn->env || actual.kind != TYPE_FN) return false;
+    actual.fn = COPY_NEW(type_fn_t, actual.fn);
+    actual.fn->env = NULL;
+    fn.ident_kind = actual.ident_kind = 0;
+    fn.ident = actual.ident = NULL;
+    fn.args = actual.args = NULL;
+    return type_compare(fn, actual);
+}
+
+// The heap struct of a ref<fn(...)>: the entry, then the captures at POINTER_SIZE, where a call passes them.
+static type_t fn_box_type(module_t *m, type_t fn) {
+    type_struct_t *s = NEW(type_struct_t);
+    s->properties = ct_list_new(sizeof(struct_property_t));
+    type_t entry_type = reduction_type(m, type_kind_new(TYPE_UINT64));
+    struct_property_t entry = {.name = "entry", .type = entry_type, .align = entry_type.align};
+    ct_list_push(s->properties, &entry);
+    if (fn.fn->env) {
+        INFER_ASSERTF(fn.align <= POINTER_SIZE, "a closure with captures aligned to %d cannot be stored as ref<fn>",
+                      fn.align);
+        struct_property_t env = {.name = "env", .type = fn, .align = fn.align};
+        ct_list_push(s->properties, &env);
+    }
+    return reduction_type(m, type_new(TYPE_STRUCT, s));
+}
+
 // A signature constrains a new binding. Once bound, its concrete type is fixed.
 static type_t bind_callback(type_t expected, type_t actual) {
     if (expected.kind == TYPE_PTR && actual.kind == TYPE_PTR) {
@@ -1292,6 +1319,13 @@ static type_t infer_new_expr(module_t *m, ast_new_expr_t *new_expr) {
             // set default properties
             new_expr->properties = infer_struct_properties(m, type_struct, ct_list_new(sizeof(struct_property_t)));
         }
+    } else if (new_expr->type.kind == TYPE_FN) {
+        // new T(f): f, any fn of the signature T, a closure too, moves to the heap with its entry
+        INFER_ASSERTF(new_expr->default_expr, "new %s needs the fn to store", type_format(new_expr->type));
+        type_t fn = infer_right_expr(m, new_expr->default_expr, type_kind_new(TYPE_UNKNOWN));
+        INFER_ASSERTF(fn_signature_of(new_expr->type, fn), "type inconsistency, expect=%s, actual=%s",
+                      type_format(new_expr->type), type_format(fn));
+        new_expr->box_type = fn_box_type(m, fn);
     } else {
         // only scalar type can use new
         INFER_ASSERTF(new_expr->type.storage_kind != STORAGE_KIND_PTR,
@@ -2988,6 +3022,7 @@ static type_fn_t *infer_impl_call_rewrite(module_t *m, ast_call_t *call, type_t 
     rewrite_generics_ident(m, call, target_type);
 
     type_t left_type = infer_right_expr(m, &call->left, type_kind_new(TYPE_UNKNOWN));
+    if (left_type.kind == TYPE_REF) left_type = left_type.ptr->value_type;
     INFER_ASSERTF(left_type.kind == TYPE_FN, "cannot call non-fn");
     assert(left_type.fn);
 
@@ -3061,6 +3096,7 @@ static type_fn_t *infer_call_left(module_t *m, ast_call_t *call, type_t target_t
 
     // analyzer 阶段已经对 ident 进行了 resolve/module ident with
     type_t left_type = infer_right_expr(m, &call->left, type_kind_new(TYPE_UNKNOWN));
+    if (left_type.kind == TYPE_REF) left_type = left_type.ptr->value_type;
     INFER_ASSERTF(left_type.kind == TYPE_FN, "cannot call non-fn");
     return left_type.fn;
 }
@@ -4060,6 +4096,10 @@ static type_t infer_with_target(module_t *m, ast_expr_t *expr, type_t target_typ
         target_type = bind_callback(target_type, expr->type);
     }
     if (!type_compare(target_type, expr->type)) {
+        if (target_type.kind == TYPE_REF && fn_signature_of(target_type.ptr->value_type, expr->type)) {
+            INFER_ASSERTF(false, "a fn is stored as '%s' with new, such as new T(f) where T is the fn type",
+                          type_format(target_type));
+        }
         if (callback_type(target_type) && callback_type(expr->type) &&
             callback_type(target_type)->env != callback_type(expr->type)->env) {
             INFER_ASSERTF(false, "a closure has its own concrete type and cannot be used as '%s', use a generic type parameter%s",
