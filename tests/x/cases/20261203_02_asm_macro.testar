@@ -461,23 +461,50 @@ inst FMADD(freg rn, freg rm, freg ra):(freg rd) -> {
     return 0x1f000000 | (sz << 22) | (rm.id << 16) | (ra.id << 10) | (rn.id << 5) | rd.id
 }
 
+// an sse op on two xmm registers: the prefix (0 for none), rex, 0f, op, modrm
+const fn sse(u8 prefix, u8 op, u8 reg, u8 rm): [u8] {
+    [u8] code = []
+    if prefix != 0 {
+        code.push(prefix)
+    }
+    code.push(0x40 | ((reg >> 3) << 2) | (rm >> 3))
+    code.push(0x0f)
+    code.push(op)
+    code.push(0xc0 | ((reg & 7) << 3) | (rm & 7))
+    return code
+}
+
+const fn cat([u8] a, [u8] b): [u8] {
+    for v in b {
+        a.push(v)
+    }
+    return a
+}
+
 #target amd64
 inst FMADD(freg rn, freg rm, freg ra):(freg rd, amd64.XMM15 _) -> {
-    // rd may be rn, rm or ra: the sum is built in xmm15, then copied to rd
-    u8 r1 = (0x40 | (15 >> 3 << 2) | (rn.id >> 3)) as u8
-    u8 m1 = (0xc0 | ((15 & 7) << 3) | (rn.id & 7)) as u8
-    u8 r2 = (0x40 | (15 >> 3 << 2) | (rm.id >> 3)) as u8
-    u8 m2 = (0xc0 | ((15 & 7) << 3) | (rm.id & 7)) as u8
-    u8 r3 = (0x40 | (15 >> 3 << 2) | (ra.id >> 3)) as u8
-    u8 m3 = (0xc0 | ((15 & 7) << 3) | (ra.id & 7)) as u8
-    u8 r4 = (0x40 | ((rd.id >> 3) << 2) | (15 >> 3)) as u8
-    u8 m4 = (0xc0 | ((rd.id & 7) << 3) | (15 & 7)) as u8
-    if rd.size == 8 {
-        // movapd xmm15, rn; mulsd xmm15, rm; addsd xmm15, ra; movapd rd, xmm15
-        return [0x66, r1, 0x0f, 0x28, m1, 0xf2, r2, 0x0f, 0x59, m2, 0xf2, r3, 0x0f, 0x58, m3, 0x66, r4, 0x0f, 0x28, m4]
+    // mul and add take two operands: rd = rn * rm + ra is built in rd unless rd is ra, then the product goes
+    // through xmm15, written only once the input it may hold is read
+    u8 d = rd.id as u8
+    u8 n = rn.id as u8
+    u8 m = rm.id as u8
+    u8 a = ra.id as u8
+    u8 mov = rd.size == 8 ? 0x66 : 0
+    u8 s = rd.size == 8 ? 0xf2 : 0xf3
+    if d == a {
+        if m == 15 {
+            // mulsd xmm15, rn; addsd rd, xmm15
+            return cat(sse(s, 0x59, 15, n), sse(s, 0x58, d, 15))
+        }
+        // movapd xmm15, rn; mulsd xmm15, rm; addsd rd, xmm15
+        return cat(cat(sse(mov, 0x28, 15, n), sse(s, 0x59, 15, m)), sse(s, 0x58, d, 15))
     }
-    // movaps xmm15, rn; mulss xmm15, rm; addss xmm15, ra; movaps rd, xmm15
-    return [r1, 0x0f, 0x28, m1, 0xf3, r2, 0x0f, 0x59, m2, 0xf3, r3, 0x0f, 0x58, m3, r4, 0x0f, 0x28, m4]
+    if d == m {
+        // mulsd rd, rn; addsd rd, ra
+        return cat(sse(s, 0x59, d, n), sse(s, 0x58, d, a))
+    }
+    // movapd rd, rn; mulsd rd, rm; addsd rd, ra
+    return cat(cat(sse(mov, 0x28, d, n), sse(s, 0x59, d, m)), sse(s, 0x58, d, a))
 }
 
 #target riscv64
@@ -617,14 +644,19 @@ inst UMUL(amd64.RAX a, reg64 b):(amd64.RAX lo, amd64.RDX hi) -> {
 
 #target riscv64
 inst UMUL(reg a, reg b):(reg lo, reg hi, riscv64.T6 _) -> {
-    // mul lo, a, b; mulhu hi, a, b, and when lo is a or b the mul would overwrite an input: the high half
-    // goes through t6, mulhu t6, a, b; mul lo, a, b; mv hi, t6
+    // mul lo, a, b; mulhu hi, a, b. When lo is a or b the mul goes last, and when hi is an input too the high
+    // half goes through t6: a and b are then lo and hi, neither is t6
     u32 mul = (1 << 25) | (b.id << 20) | (a.id << 15) | (lo.id << 7) | 0x33
     u32 mulhu = (1 << 25) | (b.id << 20) | (a.id << 15) | (3 << 12) | (hi.id << 7) | 0x33
-    if lo.id == a.id || lo.id == b.id {
+    bool lo_in = lo.id == a.id || lo.id == b.id
+    bool hi_in = hi.id == a.id || hi.id == b.id
+    if lo_in && hi_in {
         u32 mulhu6 = (1 << 25) | (b.id << 20) | (a.id << 15) | (3 << 12) | (31 << 7) | 0x33
         u32 mv = (31 << 15) | (hi.id << 7) | 0x13
         return [mulhu6, mul, mv]
+    }
+    if lo_in {
+        return [mulhu, mul]
     }
     return [mul, mulhu]
 }
@@ -670,13 +702,17 @@ inst ROTL32(reg32 src, imm n):(reg32 dst) -> {
 
 #target riscv64
 inst ROTL32(reg src, imm n):(reg dst, riscv64.T6 _) -> {
-    // srliw t6, src, 32 - n; slliw dst, src, n; or dst, dst, t6: src is read before dst is written
+    // slliw dst, src, n; srliw t6, src, 32 - n; or dst, dst, t6: src is read before t6 is written. When dst is
+    // src, which is then not t6, the srliw goes first
     @assert(n.val > 0 && n.val < 32, 'n must be 1..31')
     u32 sh = n.val as u32
     u32 sll = (sh << 20) | (src.id << 15) | (1 << 12) | (dst.id << 7) | 0x1b
     u32 srl = ((32 - sh) << 20) | (src.id << 15) | (5 << 12) | (31 << 7) | 0x1b
     u32 orr = (31 << 20) | (dst.id << 15) | (6 << 12) | (dst.id << 7) | 0x33
-    return [srl, sll, orr]
+    if dst.id == src.id {
+        return [srl, sll, orr]
+    }
+    return [sll, srl, orr]
 }
 
 #target arm64
@@ -1279,7 +1315,10 @@ inst ROTL32(reg src, imm n):(reg dst, riscv64.T6 _) -> {
     u32 sll = (sh << 20) | (src.id << 15) | (1 << 12) | (dst.id << 7) | 0x1b
     u32 srl = ((32 - sh) << 20) | (src.id << 15) | (5 << 12) | (31 << 7) | 0x1b
     u32 orr = (31 << 20) | (dst.id << 15) | (6 << 12) | (dst.id << 7) | 0x33
-    return [srl, sll, orr]
+    if dst.id == src.id {
+        return [srl, sll, orr]
+    }
+    return [sll, srl, orr]
 }
 
 // R1 is on both sides of the inst
@@ -1368,3 +1407,143 @@ fn main() {
 }
 --- output.txt
 nax-test/main.x:3:12: type inconsistency in macro code, expect=u8, actual=u32
+
+=== test_inst_input_in_scratch[arch=amd64]
+--- main.x
+import arch.amd64
+
+// an sse op on two xmm registers: the prefix (0 for none), rex, 0f, op, modrm
+const fn sse(u8 prefix, u8 op, u8 reg, u8 rm): [u8] {
+    [u8] code = []
+    if prefix != 0 {
+        code.push(prefix)
+    }
+    code.push(0x40 | ((reg >> 3) << 2) | (rm >> 3))
+    code.push(0x0f)
+    code.push(op)
+    code.push(0xc0 | ((reg & 7) << 3) | (rm & 7))
+    return code
+}
+
+const fn cat([u8] a, [u8] b): [u8] {
+    for v in b {
+        a.push(v)
+    }
+    return a
+}
+
+#target amd64
+inst FMADD(freg rn, freg rm, freg ra):(freg rd, amd64.XMM15 _) -> {
+    // mul and add take two operands: rd = rn * rm + ra is built in rd unless rd is ra, then the product goes
+    // through xmm15, written only once the input it may hold is read
+    u8 d = rd.id as u8
+    u8 n = rn.id as u8
+    u8 m = rm.id as u8
+    u8 a = ra.id as u8
+    u8 mov = rd.size == 8 ? 0x66 : 0
+    u8 s = rd.size == 8 ? 0xf2 : 0xf3
+    if d == a {
+        if m == 15 {
+            // mulsd xmm15, rn; addsd rd, xmm15
+            return cat(sse(s, 0x59, 15, n), sse(s, 0x58, d, 15))
+        }
+        // movapd xmm15, rn; mulsd xmm15, rm; addsd rd, xmm15
+        return cat(cat(sse(mov, 0x28, 15, n), sse(s, 0x59, 15, m)), sse(s, 0x58, d, 15))
+    }
+    if d == m {
+        // mulsd rd, rn; addsd rd, ra
+        return cat(sse(s, 0x59, d, n), sse(s, 0x58, d, a))
+    }
+    // movapd rd, rn; mulsd rd, rm; addsd rd, ra
+    return cat(cat(sse(mov, 0x28, d, n), sse(s, 0x59, d, m)), sse(s, 0x58, d, a))
+}
+
+// rm is in xmm15, the register the inst borrows, and rd is ra
+#target amd64
+asm fused(f64 x, f64 y, f64 z): f64 {
+    f64 amd64.XMM15 = MOV y
+    f64 amd64.XMM1 = MOV z
+    amd64.XMM1 = FMADD x, amd64.XMM15, amd64.XMM1
+    RET amd64.XMM1
+}
+
+// rn is in xmm15 and rd is rm
+#target amd64
+asm fused2(f64 x, f64 y, f64 z): f64 {
+    f64 amd64.XMM15 = MOV x
+    f64 amd64.XMM1 = MOV y
+    amd64.XMM1 = FMADD amd64.XMM15, amd64.XMM1, z
+    RET amd64.XMM1
+}
+
+fn main() {
+    println(fused(1.5, 2.0, 0.25), fused2(1.5, 2.0, 0.25))
+}
+--- output.txt
+3.250000 3.250000
+
+=== test_inst_input_in_scratch[arch=riscv64]
+--- main.x
+import arch.riscv64
+
+#target riscv64
+inst UMUL(reg a, reg b):(reg lo, reg hi, riscv64.T6 _) -> {
+    // mul lo, a, b; mulhu hi, a, b. When lo is a or b the mul goes last, and when hi is an input too the high
+    // half goes through t6: a and b are then lo and hi, neither is t6
+    u32 mul = (1 << 25) | (b.id << 20) | (a.id << 15) | (lo.id << 7) | 0x33
+    u32 mulhu = (1 << 25) | (b.id << 20) | (a.id << 15) | (3 << 12) | (hi.id << 7) | 0x33
+    bool lo_in = lo.id == a.id || lo.id == b.id
+    bool hi_in = hi.id == a.id || hi.id == b.id
+    if lo_in && hi_in {
+        u32 mulhu6 = (1 << 25) | (b.id << 20) | (a.id << 15) | (3 << 12) | (31 << 7) | 0x33
+        u32 mv = (31 << 15) | (hi.id << 7) | 0x13
+        return [mulhu6, mul, mv]
+    }
+    if lo_in {
+        return [mulhu, mul]
+    }
+    return [mul, mulhu]
+}
+
+#target riscv64
+inst ROTL32(reg src, imm n):(reg dst, riscv64.T6 _) -> {
+    // slliw dst, src, n; srliw t6, src, 32 - n; or dst, dst, t6: src is read before t6 is written. When dst is
+    // src, which is then not t6, the srliw goes first
+    @assert(n.val > 0 && n.val < 32, 'n must be 1..31')
+    u32 sh = n.val as u32
+    u32 sll = (sh << 20) | (src.id << 15) | (1 << 12) | (dst.id << 7) | 0x1b
+    u32 srl = ((32 - sh) << 20) | (src.id << 15) | (5 << 12) | (31 << 7) | 0x1b
+    u32 orr = (31 << 20) | (dst.id << 15) | (6 << 12) | (dst.id << 7) | 0x33
+    if dst.id == src.id {
+        return [srl, sll, orr]
+    }
+    return [sll, srl, orr]
+}
+
+// src is in t6, the register the inst borrows
+#target riscv64
+asm rotl(u32 x): u32 {
+    u32 riscv64.T6 = MOV x
+    u32 r = ROTL32 riscv64.T6, 8
+    RET r
+}
+
+// b is in t6 and lo is a
+#target riscv64
+asm umul(ptr<[u64;2]> out, u64 a, u64 b) {
+    u64 riscv64.T6 = MOV b
+    u64 riscv64.A2 = MOV a
+    riscv64.A2, hi = UMUL riscv64.A2, riscv64.T6
+    [out] = ST riscv64.A2
+    [out + 8] = ST hi
+    RET
+}
+
+fn main() {
+    [u64;2] wide = [0, 0]
+    i64 minus_one = -1
+    umul(&wide, minus_one as u64, 3)
+    println(rotl(0x01234567), wide[0], wide[1])
+}
+--- output.txt
+591750913 18446744073709551613 2

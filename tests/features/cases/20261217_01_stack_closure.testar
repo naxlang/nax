@@ -360,3 +360,37 @@ fn main() {
 }
 --- output.txt
 nax-test/main.n:4:23: a fn is stored as 'ref<fn(...):int(i64)>' with new, such as new T(f) where T is the fn type
+
+=== test_n_ref_fn_deref
+--- main.n
+fn main() {
+    int n = 41
+    ref<fn():int> r = new fn():int(fn():int { return n + 1 })
+    println((*r)())
+}
+--- output.txt
+nax-test/main.n:4:15: cannot dereference 'ref<fn(...):int(i64)>', call it as r()
+
+=== test_named_fn_as_fn_alias
+--- main.n
+type cb_t = fn(int):int
+
+fn twice(int x):int {
+    return x * 2
+}
+
+fn apply(cb_t f, int v):int {
+    return f(v)
+}
+
+fn main() {
+    println(apply(twice, 21))
+    cb_t g = twice
+    var f = twice
+    cb_t h = f
+    [cb_t] list = [twice, h]
+    println(g(5), h(6), list[1](7))
+}
+--- output.txt
+42
+10 12 14

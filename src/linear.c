@@ -3140,7 +3140,7 @@ static lir_operand_t *linear_new_expr(module_t *m, ast_expr_t expr, lir_operand_
         if (fn.fn->env) {
             OP_PUSH(lir_op_lea(entry, symbol_label_operand(m, fn.fn->env->ident)));
             lir_operand_t *dst = lea_operand_pointer(m, indirect_addr_operand(m, fn, target, POINTER_SIZE));
-            linear_super_move(m, fn, dst, src);
+            linear_store(m, fn, dst, src);
         } else {
             OP_PUSH(lir_op_move(entry, indirect_addr_operand(m, ptr, src, 0)));
         }
@@ -4110,7 +4110,12 @@ static lir_operand_t *linear_fn_value(module_t *m, ast_fndef_t *fn, lir_operand_
         }
         lir_operand_t *dst = indirect_addr_operand(m, t, target, capture->offset);
         if (t.storage_kind == STORAGE_KIND_IND) dst = lea_operand_pointer(m, dst);
-        linear_super_move(m, t, dst, src);
+        // an async closure is on the heap, its captures go through the write barrier
+        if (fn->is_async) {
+            linear_store(m, t, dst, src);
+        } else {
+            linear_super_move(m, t, dst, src);
+        }
     }
     return target;
 }
@@ -4306,11 +4311,13 @@ static lir_operand_t *linear_asm_reg(module_t *m, ast_expr_t *expr, type_t t) {
         reg_t *hw = reg_find_asm(reg->name);
         LINEAR_ASSERTF(hw, "unknown register '%s.%s'", reg->arch, reg->name);
 
-        // a vector register is the view of the vector's width, xmm0 holds an f64x4 as ymm0
+        // a float register is the view of the value's width, xmm0 holds an f64 as its scalar view, an f64x4 as ymm0
         if (is_vector(t.kind) && (hw->flag & FLAG(LIR_FLAG_ALLOC_FLOAT))) {
             SET_LINE_COLUMN(expr);
             LINEAR_ASSERTF(reg_vector_parts(t.kind) == 1, "%s does not fit register '%s'", type_format(t), reg->name);
             hw = reg_select(hw->index, t.kind);
+        } else if (is_float(t.map_imm_kind) && (hw->flag & FLAG(LIR_FLAG_ALLOC_FLOAT))) {
+            hw = reg_select(hw->index, t.map_imm_kind);
         }
         return linear_asm_hw_operand(hw, t);
     }

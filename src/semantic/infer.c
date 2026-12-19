@@ -1810,6 +1810,9 @@ static type_t infer_unary(module_t *m, ast_unary_expr_t *expr, type_t target_typ
     if (expr->op == AST_OP_IA) {
         INFER_ASSERTF(operand_type.kind == TYPE_REF || operand_type.kind == TYPE_PTR,
                       "cannot dereference non-pointer type '%s'", type_format(operand_type));
+        // a ref<fn(...)> holds the entry and the captures, not a fn value
+        INFER_ASSERTF(operand_type.kind != TYPE_REF || operand_type.ptr->value_type.kind != TYPE_FN,
+                      "cannot dereference '%s', call it as r()", type_format(operand_type));
 
         return operand_type.ptr->value_type;
     }
@@ -4094,6 +4097,13 @@ static type_t infer_with_target(module_t *m, ast_expr_t *expr, type_t target_typ
 
     if (bind && callback_type(target_type) && callback_type(expr->type)) {
         target_type = bind_callback(target_type, expr->type);
+    }
+    // a fn of the signature, a named one too, is a value of the fn alias, as a fn literal is
+    if (target_type.kind == TYPE_FN && target_type.ident && expr->type.kind == TYPE_FN && !expr->type.ident &&
+        type_compare_no_ident(target_type, expr->type)) {
+        expr->type.ident = target_type.ident;
+        expr->type.ident_kind = target_type.ident_kind;
+        expr->type.args = target_type.args;
     }
     if (!type_compare(target_type, expr->type)) {
         if (target_type.kind == TYPE_REF && fn_signature_of(target_type.ptr->value_type, expr->type)) {

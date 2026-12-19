@@ -177,6 +177,11 @@ static alloc_kind_e alloc_kind_of_use(closure_t *c, lir_op_t *op, lir_var_t *var
         return ALLOC_KIND_MUST;
     }
 
+    // a riscv64 branch compares two registers in one instruction, no scratch register can be lent around it
+    if (BUILD_ARCH == ARCH_RISCV64 && lir_op_branch_cmp(op)) {
+        return ALLOC_KIND_MUST;
+    }
+
     // 如果优先分配给 first, 如果 first 不是寄存器，则分配给 second
     if (lir_op_contain_cmp(op)) {
         // cmp indirect addr
@@ -1589,12 +1594,12 @@ reg_t *scratch_reg(closure_t *c, lir_flag_t alloc_type, int n) {
  * The slot of the cell where the n-th scratch of its kind waits while it is lent
  */
 int64_t lend_cell(closure_t *c, bool is_float, int n) {
-    return c->lend_slot + OWORD * (is_float ? 2 : n);
+    return c->lend_slot + OWORD * (is_float * 2 + n);
 }
 
 // the cells native lends through, the last slot of the frame, next to the callee-saved registers above sp
 void lend_slot_new(closure_t *c) {
-    c->lend_slot = frame_slot_new(c, 3 * OWORD, false);
+    c->lend_slot = frame_slot_new(c, 4 * OWORD, false);
 }
 
 /**

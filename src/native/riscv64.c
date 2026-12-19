@@ -236,8 +236,19 @@ static riscv64_asm_operand_t *riscv64_convert_operand_to_free_reg(closure_t *c, 
 /**
  * 实现基本的MOVE指令
  */
+static slice_t *riscv64_native_lea(closure_t *c, lir_op_t *op);
+
 static slice_t *riscv64_native_mov(closure_t *c, lir_op_t *op) {
     slice_t *operations = slice_new();
+
+    // a float constant reloads from its symbol: the scratch register takes the address
+    if (op->first->assert_type == LIR_OPERAND_SYMBOL_VAR) {
+        lir_operand_t *addr = lir_reg_operand(scratch_reg(c, LIR_FLAG_ALLOC_INT, 0)->index, type_kind_new(TYPE_ANYPTR));
+        slice_concat(operations, riscv64_native_lea(c, lir_op_lea(addr, op->first)));
+        lir_operand_t *src = indirect_addr_operand(c->module, lir_operand_type(op->first), addr, 0);
+        slice_concat(operations, riscv64_native_mov(c, lir_op_move(op->output, src)));
+        return operations;
+    }
 
     assert(op->output->assert_type == LIR_OPERAND_REG || op->first->assert_type == LIR_OPERAND_REG);
 
@@ -290,8 +301,7 @@ static slice_t *riscv64_native_mov(closure_t *c, lir_op_t *op) {
         // 使用RISC-V的LI指令加载立即数
         riscv64_mov_imm(op, operations, result, value);
     } else if (op->first->assert_type == LIR_OPERAND_STACK ||
-               op->first->assert_type == LIR_OPERAND_INDIRECT_ADDR ||
-               op->first->assert_type == LIR_OPERAND_SYMBOL_VAR) {
+               op->first->assert_type == LIR_OPERAND_INDIRECT_ADDR) {
         // 内存到寄存器的移动
         // MEM -> REG
         if (riscv64_is_integer_operand(op->output)) {
@@ -1675,9 +1685,14 @@ static slice_t *riscv64_native_op(closure_t *c, lir_op_t *op) {
  */
 /**
  * A scratch register the op borrowed holds what it held before the op again after it: its value waits in its lend
- * cell. A branch takes no scratch register, the lower leaves it registers
+ * cell. A branch takes no scratch register, the allocator leaves its operands registers
  */
 static slice_t *riscv64_native_lend(closure_t *c, lir_op_t *op, slice_t *operations) {
+    // without its cells the function is generated again, what this pass gives is dropped
+    if (!c->lend_slot) {
+        return operations;
+    }
+
     slice_t *saves = slice_new();
     slice_t *restores = slice_new();
     for (int f = 0; f < 2; ++f) {
