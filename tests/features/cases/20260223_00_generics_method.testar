@@ -108,3 +108,17 @@ fn main() {
 true
 12
 false
+
+=== test_generic_copy_ternary_tuple
+--- main.n
+// the body of a generic fn is copied for each type, a ternary and a tuple destructuring too
+fn pick<T>(bool first, T a, T b):T {
+    var (x, y) = (a, b)
+    return first ? x : y
+}
+
+fn main() {
+    println(pick(true, 1, 2), pick(false, 'a', 'b'))
+}
+--- output.txt
+1 b

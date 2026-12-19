@@ -17,6 +17,8 @@ static ast_match_t *ast_match_copy(module_t *m, ast_match_t *temp);
 
 static ast_select_stmt_t *ast_select_copy(module_t *m, ast_select_stmt_t *temp);
 
+static ast_var_decl_t *ast_var_decl_copy(module_t *m, ast_var_decl_t *temp);
+
 ast_ident *ast_new_ident(char *literal) {
     ast_ident *ident = NEW(ast_ident);
     ident->literal = strdup(literal);
@@ -462,6 +464,14 @@ static ast_binary_expr_t *ast_binary_copy(module_t *m, ast_binary_expr_t *temp) 
     return binary;
 }
 
+static ast_ternary_expr_t *ast_ternary_copy(module_t *m, ast_ternary_expr_t *temp) {
+    ast_ternary_expr_t *ternary = COPY_NEW(ast_ternary_expr_t, temp);
+    ternary->condition = *ast_expr_copy(m, &temp->condition);
+    ternary->consequent = *ast_expr_copy(m, &temp->consequent);
+    ternary->alternate = *ast_expr_copy(m, &temp->alternate);
+    return ternary;
+}
+
 static ast_map_access_t *ast_map_access_copy(module_t *m, ast_map_access_t *temp) {
     ast_map_access_t *access = COPY_NEW(ast_map_access_t, temp);
     access->left = *ast_expr_copy(m, &temp->left);
@@ -635,6 +645,14 @@ ast_expr_t *ast_expr_copy(module_t *m, ast_expr_t *temp) {
         }
         case AST_EXPR_UNARY: {
             expr->value = ast_unary_copy(m, temp->value);
+            break;
+        }
+        case AST_EXPR_TERNARY: {
+            expr->value = ast_ternary_copy(m, temp->value);
+            break;
+        }
+        case AST_VAR_DECL: {
+            expr->value = ast_var_decl_copy(m, temp->value);
             break;
         }
         case AST_EXPR_ACCESS: {
