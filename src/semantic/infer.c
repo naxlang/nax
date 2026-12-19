@@ -49,8 +49,6 @@ static type_t fn_box_type(module_t *m, type_t fn) {
     struct_property_t entry = {.name = "entry", .type = entry_type, .align = entry_type.align};
     ct_list_push(s->properties, &entry);
     if (fn.fn->env) {
-        INFER_ASSERTF(fn.align <= POINTER_SIZE, "a closure with captures aligned to %d cannot be stored as ref<fn>",
-                      fn.align);
         struct_property_t env = {.name = "env", .type = fn, .align = fn.align};
         ct_list_push(s->properties, &env);
     }
