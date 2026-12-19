@@ -317,6 +317,262 @@ fn main() {
 --- output.txt
 2971
 
+=== test_register_across_stack_moves
+--- main.x
+// more values than registers in a loop, the moves on its edges go from slot to slot through a register
+// no value is in at that point, or one that is put back after, R0 and S0 keep theirs
+asm f(u64 n): u64 {
+    u64 R0 = ADD n, 1000
+    u64 S0 = ADD n, 2000
+    u64 i = 0
+    u64 s0 = MOV 0
+    u64 s1 = MOV 1
+    u64 s2 = MOV 2
+    u64 s3 = MOV 3
+    u64 s4 = MOV 4
+    u64 s5 = MOV 5
+    u64 s6 = MOV 6
+    u64 s7 = MOV 7
+    u64 s8 = MOV 8
+    u64 s9 = MOV 9
+    u64 s10 = MOV 10
+    u64 s11 = MOV 11
+    u64 s12 = MOV 12
+    u64 s13 = MOV 13
+    u64 s14 = MOV 14
+    u64 s15 = MOV 15
+    u64 s16 = MOV 16
+    u64 s17 = MOV 17
+    u64 s18 = MOV 18
+    u64 s19 = MOV 19
+    u64 s20 = MOV 20
+    u64 s21 = MOV 21
+    u64 s22 = MOV 22
+    u64 s23 = MOV 23
+    u64 s24 = MOV 24
+    u64 s25 = MOV 25
+    u64 s26 = MOV 26
+    u64 s27 = MOV 27
+    u64 s28 = MOV 28
+    u64 s29 = MOV 29
+
+loop:
+    BUGE i, n, done
+    s0 = ADD s0, i
+    s1 = ADD s1, i
+    s2 = ADD s2, i
+    s3 = ADD s3, i
+    s4 = ADD s4, i
+    s5 = ADD s5, i
+    s6 = ADD s6, i
+    s7 = ADD s7, i
+    s8 = ADD s8, i
+    s9 = ADD s9, i
+    s10 = ADD s10, i
+    s11 = ADD s11, i
+    s12 = ADD s12, i
+    s13 = ADD s13, i
+    s14 = ADD s14, i
+    s15 = ADD s15, i
+    s16 = ADD s16, i
+    s17 = ADD s17, i
+    s18 = ADD s18, i
+    s19 = ADD s19, i
+    s20 = ADD s20, i
+    s21 = ADD s21, i
+    s22 = ADD s22, i
+    s23 = ADD s23, i
+    s24 = ADD s24, i
+    s25 = ADD s25, i
+    s26 = ADD s26, i
+    s27 = ADD s27, i
+    s28 = ADD s28, i
+    s29 = ADD s29, i
+    i = ADD i, 1
+    JMP loop
+
+done:
+    u64 r = ADD R0, S0
+    r = ADD r, s0
+    r = ADD r, s1
+    r = ADD r, s2
+    r = ADD r, s3
+    r = ADD r, s4
+    r = ADD r, s5
+    r = ADD r, s6
+    r = ADD r, s7
+    r = ADD r, s8
+    r = ADD r, s9
+    r = ADD r, s10
+    r = ADD r, s11
+    r = ADD r, s12
+    r = ADD r, s13
+    r = ADD r, s14
+    r = ADD r, s15
+    r = ADD r, s16
+    r = ADD r, s17
+    r = ADD r, s18
+    r = ADD r, s19
+    r = ADD r, s20
+    r = ADD r, s21
+    r = ADD r, s22
+    r = ADD r, s23
+    r = ADD r, s24
+    r = ADD r, s25
+    r = ADD r, s26
+    r = ADD r, s27
+    r = ADD r, s28
+    r = ADD r, s29
+    RET r
+}
+
+fn main() {
+    println(f(5))
+}
+--- output.txt
+3745
+
+=== test_register_lend
+--- main.x
+// forty values stay live around a loop while each adds an immediate too big for one
+// instruction, on arm64 and riscv64 no register is free there and one is lent for it
+asm lend(i64 seed): i64 {
+    i64 v1 = ADD seed, 1
+    i64 v2 = ADD seed, 2
+    i64 v3 = ADD seed, 3
+    i64 v4 = ADD seed, 4
+    i64 v5 = ADD seed, 5
+    i64 v6 = ADD seed, 6
+    i64 v7 = ADD seed, 7
+    i64 v8 = ADD seed, 8
+    i64 v9 = ADD seed, 9
+    i64 v10 = ADD seed, 10
+    i64 v11 = ADD seed, 11
+    i64 v12 = ADD seed, 12
+    i64 v13 = ADD seed, 13
+    i64 v14 = ADD seed, 14
+    i64 v15 = ADD seed, 15
+    i64 v16 = ADD seed, 16
+    i64 v17 = ADD seed, 17
+    i64 v18 = ADD seed, 18
+    i64 v19 = ADD seed, 19
+    i64 v20 = ADD seed, 20
+    i64 v21 = ADD seed, 21
+    i64 v22 = ADD seed, 22
+    i64 v23 = ADD seed, 23
+    i64 v24 = ADD seed, 24
+    i64 v25 = ADD seed, 25
+    i64 v26 = ADD seed, 26
+    i64 v27 = ADD seed, 27
+    i64 v28 = ADD seed, 28
+    i64 v29 = ADD seed, 29
+    i64 v30 = ADD seed, 30
+    i64 v31 = ADD seed, 31
+    i64 v32 = ADD seed, 32
+    i64 v33 = ADD seed, 33
+    i64 v34 = ADD seed, 34
+    i64 v35 = ADD seed, 35
+    i64 v36 = ADD seed, 36
+    i64 v37 = ADD seed, 37
+    i64 v38 = ADD seed, 38
+    i64 v39 = ADD seed, 39
+    i64 v40 = ADD seed, 40
+    i64 i = 0
+
+loop:
+    BUGE i, 3, done
+    v1 = ADD v1, 100001
+    v2 = ADD v2, 100002
+    v3 = ADD v3, 100003
+    v4 = ADD v4, 100004
+    v5 = ADD v5, 100005
+    v6 = ADD v6, 100006
+    v7 = ADD v7, 100007
+    v8 = ADD v8, 100008
+    v9 = ADD v9, 100009
+    v10 = ADD v10, 100010
+    v11 = ADD v11, 100011
+    v12 = ADD v12, 100012
+    v13 = ADD v13, 100013
+    v14 = ADD v14, 100014
+    v15 = ADD v15, 100015
+    v16 = ADD v16, 100016
+    v17 = ADD v17, 100017
+    v18 = ADD v18, 100018
+    v19 = ADD v19, 100019
+    v20 = ADD v20, 100020
+    v21 = ADD v21, 100021
+    v22 = ADD v22, 100022
+    v23 = ADD v23, 100023
+    v24 = ADD v24, 100024
+    v25 = ADD v25, 100025
+    v26 = ADD v26, 100026
+    v27 = ADD v27, 100027
+    v28 = ADD v28, 100028
+    v29 = ADD v29, 100029
+    v30 = ADD v30, 100030
+    v31 = ADD v31, 100031
+    v32 = ADD v32, 100032
+    v33 = ADD v33, 100033
+    v34 = ADD v34, 100034
+    v35 = ADD v35, 100035
+    v36 = ADD v36, 100036
+    v37 = ADD v37, 100037
+    v38 = ADD v38, 100038
+    v39 = ADD v39, 100039
+    v40 = ADD v40, 100040
+    i = ADD i, 1
+    JMP loop
+
+done:
+    i64 r = ADD v1, v2
+    r = ADD r, v3
+    r = ADD r, v4
+    r = ADD r, v5
+    r = ADD r, v6
+    r = ADD r, v7
+    r = ADD r, v8
+    r = ADD r, v9
+    r = ADD r, v10
+    r = ADD r, v11
+    r = ADD r, v12
+    r = ADD r, v13
+    r = ADD r, v14
+    r = ADD r, v15
+    r = ADD r, v16
+    r = ADD r, v17
+    r = ADD r, v18
+    r = ADD r, v19
+    r = ADD r, v20
+    r = ADD r, v21
+    r = ADD r, v22
+    r = ADD r, v23
+    r = ADD r, v24
+    r = ADD r, v25
+    r = ADD r, v26
+    r = ADD r, v27
+    r = ADD r, v28
+    r = ADD r, v29
+    r = ADD r, v30
+    r = ADD r, v31
+    r = ADD r, v32
+    r = ADD r, v33
+    r = ADD r, v34
+    r = ADD r, v35
+    r = ADD r, v36
+    r = ADD r, v37
+    r = ADD r, v38
+    r = ADD r, v39
+    r = ADD r, v40
+    RET r
+}
+
+fn main() {
+    println(lend(1))
+}
+--- output.txt
+12003320
+
 === test_naked
 --- main.x
 import arch.amd64
@@ -682,6 +938,7 @@ asm f(anyptr mem) {
     i64 amd64.R12 = LD [mem + 72]
     i64 amd64.R13 = LD [mem + 80]
     i64 amd64.R15 = LD [mem + 88]
+    i64 amd64.RBX = LD [mem + 104]
     i8 v = LD [mem + 96]
     v = MUL v, v
     [mem] = ST amd64.RAX
@@ -696,6 +953,7 @@ asm f(anyptr mem) {
     [mem] = ST amd64.R12
     [mem] = ST amd64.R13
     [mem] = ST amd64.R15
+    [mem] = ST amd64.RBX
     RET
 }
 

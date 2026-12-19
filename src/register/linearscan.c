@@ -97,8 +97,7 @@ static void linear_posthandle(closure_t *c, slice_t *origin_blocks) {
     }
 
     // 收集函数中使用的 callee-saved 寄存器, by hardware register: a narrow view such as w19 or r14d saves its whole
-    // register, and so does a register the allocator never hands out, such as the move temporary rbx or x28 and the
-    // coroutine register an asm body names
+    // register, and so does a register the allocator never hands out, such as the coroutine register an asm body names
     bool seen_hw[2][UINT8_MAX];
     memset(seen_hw, 0, sizeof(seen_hw));
 
@@ -374,6 +373,8 @@ void reg_alloc(closure_t *c) {
     debug_block_lir(c, "replace_reg");
 
     handle_parallel_moves(c);
+
+    split_stack_moves(c);
 
     linear_posthandle(c, origin_blocks);
 }

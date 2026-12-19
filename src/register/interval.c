@@ -470,43 +470,6 @@ static bool insert_remat_ops(basic_block_t *block, int insert_id, interval_t *in
 }
 
 /**
- * The register a move goes through when it cannot go directly, no value is ever allocated to it
- */
-static lir_operand_t *move_tmp_operand(lir_operand_t *orig_src) {
-    lir_flag_t alloc_type;
-    uint8_t size;
-    if (orig_src->assert_type == LIR_OPERAND_REG) {
-        reg_t *reg = orig_src->value;
-        alloc_type = reg->flag & FLAG(LIR_FLAG_ALLOC_FLOAT) ? LIR_FLAG_ALLOC_FLOAT : LIR_FLAG_ALLOC_INT;
-        size = reg->size;
-    } else {
-        type_t src_type = lir_operand_type(orig_src);
-        alloc_type = type_kind_trans_alloc(src_type.map_imm_kind);
-        size = type_value_size(src_type);
-    }
-
-    bool is_float_reg = alloc_type == LIR_FLAG_ALLOC_FLOAT;
-    int tmp_reg_index;
-    if (BUILD_ARCH == ARCH_AMD64) {
-        tmp_reg_index = is_float_reg ? xmm15->index : rbx->index;
-    } else if (BUILD_ARCH == ARCH_ARM64) {
-        if (BUILD_OS == OS_DARWIN) {
-            tmp_reg_index = is_float_reg ? v16->index : x28->index;
-        } else {
-            tmp_reg_index = is_float_reg ? v16->index : x18->index;
-        }
-    } else if (BUILD_ARCH == ARCH_RISCV64) {
-        tmp_reg_index = is_float_reg ? r_f31->index : T5->index;
-    } else {
-        assert(false);
-    }
-
-    reg_t *tmp_reg = reg_select2(tmp_reg_index, alloc_type, size);
-    assert(tmp_reg);
-    return operand_new(LIR_OPERAND_REG, tmp_reg);
-}
-
-/**
  * 同一个 id 可能需要插入多个值，此时按先后顺序插入
  * @param block
  * @param insert_id
@@ -535,23 +498,14 @@ static void block_insert_mov(basic_block_t *block, int insert_id, interval_t *sr
             var_replace(src, src_i);
         }
 
-        // no instruction moves stack to stack, a spilled phi result takes a spilled value through the move temporary
-        lir_op_t *moves[2] = {lir_op_move(dst, src), NULL};
-        if (src->assert_type == LIR_OPERAND_STACK && dst->assert_type == LIR_OPERAND_STACK) {
-            lir_operand_t *tmp = move_tmp_operand(operand_new(LIR_OPERAND_VAR, src_i->var));
-            moves[0] = lir_op_move(tmp, src);
-            moves[1] = lir_op_move(dst, tmp);
-        }
+        lir_op_t *mov_op = lir_op_move(dst, src);
+        mov_op->id = insert_id;
+        mov_op->resolve_char = resolve_char;
 
         bool is_first = block->first_op == LINKED_NODE();
-        for (int i = 0; i < 2 && moves[i]; ++i) {
-            moves[i]->id = insert_id;
-            moves[i]->resolve_char = resolve_char;
-            linked_insert_before(block->operations, LINKED_NODE(), moves[i]);
-        }
-
+        linked_insert_before(block->operations, LINKED_NODE(), mov_op);
         if (is_first) {
-            block->first_op = moves[1] ? LINKED_NODE()->prev->prev : LINKED_NODE()->prev;
+            block->first_op = LINKED_NODE()->prev;
         }
         return;
     }
@@ -1432,6 +1386,218 @@ interval_t *interval_split_at(closure_t *c, interval_t *i, int position) {
 }
 
 /**
+ * A slot of size bytes in the frame, its offset from the frame top
+ */
+static int64_t frame_slot_new(closure_t *c, uint64_t size, bool is_ptr) {
+    // a slot of #naked asm would be addressed through the frame of its caller
+    if (c->fndef->is_naked) {
+        c->module->rel_path = c->fndef->rel_path;
+        dump_errorf(c->module, CT_STAGE_REG_ALLOC, c->fndef->line, c->fndef->column,
+                    "#naked asm '%s' runs out of registers", c->fndef->fn_name);
+    }
+
+    // 由于栈是从高向低增长的，所以需要先预留 size, a ymm or zmm slot is read and written unaligned, 16 bytes is enough
+    uint64_t align = size > OWORD ? OWORD : size;
+    c->stack_offset += size;
+    c->stack_offset = align_up(c->stack_offset, align);
+
+    // bitmap size
+    uint64_t bit_index = (c->stack_offset - 1) / POINTER_SIZE;
+    bitmap_grow_set(c->stack_gc_bits, bit_index, is_ptr);
+
+    return -c->stack_offset; // 取负数，一般栈都是高往低向下增长
+}
+
+static lir_operand_t *frame_slot_operand(int64_t slot, int64_t offset, uint8_t size, type_kind kind) {
+    lir_stack_t *stack = NEW(lir_stack_t);
+    stack->slot = slot + offset;
+    stack->size = size;
+    stack->kind = kind;
+    lir_operand_t *operand = operand_new(LIR_OPERAND_STACK, stack);
+    operand->size = size;
+    return operand;
+}
+
+static type_kind uint_kind_of_size(uint8_t size) {
+    return size == BYTE ? TYPE_UINT8 : size == WORD ? TYPE_UINT16 : size == DWORD ? TYPE_UINT32 : TYPE_UINT64;
+}
+
+static void taken_mark(closure_t *c, interval_t *i, uint8_t alloc_id) {
+    LINKED_FOR(i->ranges) {
+        interval_range_t *range = LINKED_VALUE();
+        for (int id = range->from; id <= range->to && id < c->reg_taken_count; ++id) {
+            c->reg_taken[id] |= (uint64_t) 1 << alloc_id;
+        }
+    }
+}
+
+/**
+ * The allocation ids an interval holds at id, the intervals do not change after the allocation, so they are marked
+ * once for every id
+ */
+static uint64_t interval_taken_at(closure_t *c, int id) {
+    if (!c->reg_taken) {
+        assert(alloc_reg_count() <= 64);
+        int count = 0;
+        for (int i = 0; i < c->blocks->count; ++i) {
+            basic_block_t *block = c->blocks->take[i];
+            LINKED_FOR(block->operations) {
+                lir_op_t *op = LINKED_VALUE();
+                count = op->id >= count ? op->id + 1 : count;
+            }
+        }
+        c->reg_taken_count = count;
+        c->reg_taken = mallocz(sizeof(uint64_t) * count);
+
+        for (int reg_id = 1; reg_id < alloc_reg_count(); ++reg_id) {
+            taken_mark(c, table_get(c->interval_table, alloc_regs[reg_id]->name), reg_id);
+        }
+
+        for (int j = 0; j < c->var_defs->count; ++j) {
+            lir_var_t *var = c->var_defs->take[j];
+            interval_t *parent = table_get(c->interval_table, var->ident);
+            interval_t *i = parent;
+            linked_node *child = linked_first(parent->children);
+            while (i) {
+                if (i->assigned) {
+                    taken_mark(c, i, i->assigned);
+                }
+                i = child->value;
+                child = child->succ;
+            }
+        }
+    }
+
+    assert(id < c->reg_taken_count);
+    return c->reg_taken[id];
+}
+
+static uint64_t op_regs_taken(lir_op_t *op) {
+    uint64_t taken = 0;
+    slice_t *regs = extract_all_operands(op, FLAG(LIR_OPERAND_REG));
+    for (int j = 0; j < regs->count; ++j) {
+        reg_t *whole = covert_alloc_reg(((lir_operand_t *) regs->take[j])->value);
+        if (whole) {
+            taken |= (uint64_t) 1 << whole->alloc_id;
+        }
+    }
+    return taken;
+}
+
+/**
+ * The allocation ids that hold something at id: an interval covers id in them or an op at id reads or writes them
+ */
+static uint64_t reg_taken_at(closure_t *c, basic_block_t *block, int id) {
+    uint64_t taken = interval_taken_at(c, id);
+    LINKED_FOR(block->operations) {
+        lir_op_t *op = LINKED_VALUE();
+        if (op->id == id) {
+            taken |= op_regs_taken(op);
+        }
+    }
+    return taken;
+}
+
+/**
+ * A register of alloc_type that holds nothing at id. NULL when every one is taken
+ */
+static reg_t *free_reg_at(closure_t *c, basic_block_t *block, int id, lir_flag_t alloc_type) {
+    uint64_t taken = reg_taken_at(c, block, id);
+    for (int reg_id = 1; reg_id < alloc_reg_count(); ++reg_id) {
+        reg_t *reg = alloc_regs[reg_id];
+        if (!(taken >> reg_id & 1) && reg->flag & FLAG(alloc_type)) {
+            return reg;
+        }
+    }
+    return NULL;
+}
+
+// a scratch is free to write: a caller-saved register, or a callee-saved one the function saves anyway
+static bool scratch_candidate(closure_t *c, reg_t *reg, lir_flag_t alloc_type) {
+    if (!(reg->flag & FLAG(alloc_type))) {
+        return false;
+    }
+    if (!(reg->flag & FLAG(LIR_FLAG_CALLEE_SAVED))) {
+        return true;
+    }
+    for (int i = 0; i < c->callee_saved->count; ++i) {
+        reg_t *saved = c->callee_saved->take[i];
+        if (saved->index == reg->index && saved->flag & FLAG(alloc_type)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void scratch_begin(closure_t *c, basic_block_t *block, lir_op_t *op) {
+    c->scratch_block = block;
+    c->scratch_op = op;
+    c->scratch_taken_known = false;
+    memset(c->scratch, 0, sizeof(c->scratch));
+    memset(c->scratch_lent, 0, sizeof(c->scratch_lent));
+}
+
+/**
+ * The n-th scratch register of alloc_type for the op native generates, the same one each time it is asked: a register
+ * that holds nothing at the op. When every one holds something, a register the op does not name lends itself, its
+ * value waits in a cell of c->lend_slot from before the op to after it
+ */
+reg_t *scratch_reg(closure_t *c, lir_flag_t alloc_type, int n) {
+    bool is_float = alloc_type == LIR_FLAG_ALLOC_FLOAT;
+    if (c->scratch[is_float][n]) {
+        return c->scratch[is_float][n];
+    }
+
+    if (!c->scratch_taken_known) {
+        c->scratch_taken = reg_taken_at(c, c->scratch_block, c->scratch_op->id);
+        c->scratch_taken_known = true;
+    }
+
+    uint64_t scratches = 0;
+    for (int f = 0; f < 2; ++f) {
+        for (int k = 0; k < 2; ++k) {
+            if (c->scratch[f][k]) {
+                scratches |= (uint64_t) 1 << c->scratch[f][k]->alloc_id;
+            }
+        }
+    }
+
+    reg_t *result = NULL;
+    for (int reg_id = 1; reg_id < alloc_reg_count() && !result; ++reg_id) {
+        if (!((c->scratch_taken | scratches) >> reg_id & 1) && scratch_candidate(c, alloc_regs[reg_id], alloc_type)) {
+            result = alloc_regs[reg_id];
+        }
+    }
+
+    if (!result) {
+        uint64_t named = op_regs_taken(c->scratch_op) | scratches;
+        for (int reg_id = 1; reg_id < alloc_reg_count() && !result; ++reg_id) {
+            if (!(named >> reg_id & 1) && scratch_candidate(c, alloc_regs[reg_id], alloc_type)) {
+                result = alloc_regs[reg_id];
+            }
+        }
+        assert(result);
+        c->scratch_lent[is_float][n] = true;
+        c->lend_missing = c->lend_missing || !c->lend_slot;
+    }
+
+    c->scratch[is_float][n] = result;
+    return result;
+}
+
+/**
+ * The slot of the cell where the n-th scratch of its kind waits while it is lent
+ */
+int64_t lend_cell(closure_t *c, bool is_float, int n) {
+    return c->lend_slot + OWORD * (is_float ? 2 : n);
+}
+
+// the cells native lends through, the last slot of the frame, next to the callee-saved registers above sp
+void lend_slot_new(closure_t *c) {
+    c->lend_slot = frame_slot_new(c, 3 * OWORD, false);
+}
+
+/**
  * spill slot，清空 assign
  * 所有 slit_child 本质上是一个 var, 所以都溢出到同一个 stack_slot（存储在_canonical_spill_slot中）
  * @param i
@@ -1452,30 +1618,11 @@ void interval_spill_slot(closure_t *c, interval_t *i) {
         return;
     }
 
-    // a slot of #naked asm would be addressed through the frame of its caller
-    if (c->fndef->is_naked) {
-        c->module->rel_path = c->fndef->rel_path;
-        dump_errorf(c->module, CT_STAGE_REG_ALLOC, c->fndef->line, c->fndef->column,
-                    "#naked asm '%s' runs out of registers", c->fndef->fn_name);
-    }
-
     // struct 和 array 在 var 栈只真用 8byte 指针
-    // 由于栈是从高向低增长的，所以需要先预留 size
     uint64_t size = type_value_size(i->var->type);
     assertf(size <= ZWORD && size > 0, "type %s size %d exception", type_format(i->var->type), size);
-    // a ymm or zmm slot is read and written unaligned, 16 bytes is enough
-    uint64_t align = size > OWORD ? OWORD : size;
-
-    c->stack_offset += size;
-    c->stack_offset = align_up(c->stack_offset, align);
+    *i->stack_slot = frame_slot_new(c, size, type_is_pointer_heap(i->var->type));
     slice_push(c->stack_vars, i->var);
-
-    // bitmap size
-    uint64_t bit_index = (c->stack_offset - 1) / POINTER_SIZE;
-    bool is_ptr = type_is_pointer_heap(i->var->type);
-    bitmap_grow_set(c->stack_gc_bits, bit_index, is_ptr);
-
-    *i->stack_slot = -c->stack_offset; // 取负数，一般栈都是高往低向下增长
 }
 
 /**
@@ -1844,8 +1991,36 @@ static bool operand_conflicts_with_dst(lir_operand_t *src_opd, lir_operand_t *ds
     return false;
 }
 
-static void
-move_one(closure_t *c, int i, slice_t *src, slice_t *src2, slice_t *dst, slice_t *status, slice_t *moves, linked_t *new_ops) {
+/**
+ * Where a move cycle keeps one value: a register free at id, or a frame slot when every register is taken
+ */
+static lir_operand_t *cycle_tmp_operand(closure_t *c, basic_block_t *block, int id, lir_operand_t *orig_src) {
+    lir_flag_t alloc_type;
+    uint8_t size;
+    type_kind kind;
+    if (orig_src->assert_type == LIR_OPERAND_REG && !orig_src->ref_var) {
+        reg_t *reg = orig_src->value;
+        alloc_type = reg->flag & FLAG(LIR_FLAG_ALLOC_FLOAT) ? LIR_FLAG_ALLOC_FLOAT : LIR_FLAG_ALLOC_INT;
+        size = reg->size;
+        kind = alloc_type == LIR_FLAG_ALLOC_INT ? uint_kind_of_size(size) : size == DWORD ? TYPE_FLOAT32 : TYPE_FLOAT64;
+    } else {
+        type_t src_type = lir_operand_type(orig_src);
+        alloc_type = type_kind_trans_alloc(src_type.map_imm_kind);
+        size = type_value_size(src_type);
+        kind = src_type.map_imm_kind;
+    }
+
+    reg_t *free = free_reg_at(c, block, id, alloc_type);
+    if (free) {
+        reg_t *tmp_reg = reg_select2(free->index, alloc_type, size);
+        assert(tmp_reg);
+        return operand_new(LIR_OPERAND_REG, tmp_reg);
+    }
+    return frame_slot_operand(frame_slot_new(c, size, false), 0, size, kind);
+}
+
+static void move_one(closure_t *c, basic_block_t *block, int i, slice_t *src, slice_t *src2, slice_t *dst,
+                     slice_t *status, slice_t *moves, linked_t *new_ops) {
     lir_op_t *current_op = moves->take[i];
 
     // For MOVE: skip if src == dst; For ternary: always process
@@ -1864,7 +2039,7 @@ move_one(closure_t *c, int i, slice_t *src, slice_t *src2, slice_t *dst, slice_t
 
         if (first_conflict || second_conflict) {
             if (status->take[j] == (void *) MOVE_STATUS_TO_MOVE) {
-                move_one(c, j, src, src2, dst, status, moves, new_ops);
+                move_one(c, block, j, src, src2, dst, status, moves, new_ops);
             } else if (status->take[j] == (void *) MOVE_STATUS_BEING_MOVED) {
                 // break cycle: save src[j] (the conflicting source operand) to tmp
                 // We save the first source operand that conflicts
@@ -1872,7 +2047,7 @@ move_one(closure_t *c, int i, slice_t *src, slice_t *src2, slice_t *dst, slice_t
                 lir_operand_t *src_opd = first_conflict ? src->take[j] : src2->take[j];
                 // Get type from the original instruction's operand
                 lir_operand_t *orig_src = first_conflict ? move_op->first : move_op->second;
-                lir_operand_t *tmp_operand = move_tmp_operand(orig_src);
+                lir_operand_t *tmp_operand = cycle_tmp_operand(c, block, move_op->id, orig_src);
 
                 // instruction: tmp <- src[j] (save the source value before dst[i] overwrites it)
                 lir_op_t *tmp_mov = lir_op_move(tmp_operand, orig_src);
@@ -1918,7 +2093,7 @@ move_one(closure_t *c, int i, slice_t *src, slice_t *src2, slice_t *dst, slice_t
  * @param moves
  * @param new_ops
  */
-void parallel_moves(closure_t *c, slice_t *moves, linked_t *new_ops) {
+void parallel_moves(closure_t *c, basic_block_t *block, slice_t *moves, linked_t *new_ops) {
     if (moves->count == 0) {
         return;
     }
@@ -1938,7 +2113,7 @@ void parallel_moves(closure_t *c, slice_t *moves, linked_t *new_ops) {
 
     for (int i = 0; i < moves->count; ++i) {
         if (status->take[i] == (void *) MOVE_STATUS_TO_MOVE) {
-            move_one(c, i, src, src2, dst, status, moves, new_ops);
+            move_one(c, block, i, src, src2, dst, status, moves, new_ops);
         }
     }
 
@@ -1976,7 +2151,7 @@ void handle_parallel_moves(closure_t *c) {
                 if (moves->count == 1) {
                     linked_push(new_ops, moves->take[0]);
                 } else {
-                    parallel_moves(c, moves, new_ops);
+                    parallel_moves(c, block, moves, new_ops);
                 }
             } else {
                 linked_push(new_ops, op);
@@ -2053,6 +2228,65 @@ void replace_virtual_register(closure_t *c) {
             linked_remove(block->operations, current);
 
             current = current->succ;
+        }
+    }
+}
+
+/**
+ * No instruction moves stack to stack, such a move goes through a register free at it in 8 byte parts. When every
+ * register is taken, the first one lends itself: its value waits in a frame slot until the move is done, one slot
+ * serves every such move
+ */
+void split_stack_moves(closure_t *c) {
+    int64_t lent_slot = 0;
+    for (int i = 0; i < c->blocks->count; ++i) {
+        basic_block_t *block = c->blocks->take[i];
+        LINKED_FOR(block->operations) {
+            lir_op_t *op = LINKED_VALUE();
+            if (op->code != LIR_OPCODE_MOVE || op->first->assert_type != LIR_OPERAND_STACK ||
+                op->output->assert_type != LIR_OPERAND_STACK) {
+                continue;
+            }
+
+            lir_stack_t *from = op->first->value;
+            lir_stack_t *to = op->output->value;
+            reg_t *tmp = free_reg_at(c, block, op->id, LIR_FLAG_ALLOC_INT);
+            bool lent = !tmp;
+            if (lent) {
+                tmp = alloc_regs[1];
+                lent_slot = lent_slot ? lent_slot : frame_slot_new(c, QWORD, false);
+            }
+
+            slice_t *parts = slice_new();
+            if (lent) {
+                slice_push(parts, lir_op_move(frame_slot_operand(lent_slot, 0, QWORD, TYPE_UINT64),
+                                              operand_new(LIR_OPERAND_REG, tmp)));
+            }
+            for (int64_t offset = 0; offset < to->size; offset += QWORD) {
+                uint8_t size = to->size - offset < QWORD ? to->size - offset : QWORD;
+                type_kind kind = uint_kind_of_size(size);
+                lir_operand_t *part = operand_new(LIR_OPERAND_REG, reg_select(tmp->index, kind));
+                slice_push(parts, lir_op_move(part, frame_slot_operand(from->slot, offset, size, kind)));
+                slice_push(parts, lir_op_move(frame_slot_operand(to->slot, offset, size, kind), part));
+            }
+            if (lent) {
+                slice_push(parts, lir_op_move(operand_new(LIR_OPERAND_REG, tmp),
+                                              frame_slot_operand(lent_slot, 0, QWORD, TYPE_UINT64)));
+            }
+
+            for (int j = 0; j < parts->count; ++j) {
+                lir_op_t *part_op = parts->take[j];
+                part_op->id = op->id;
+                part_op->resolve_char = op->resolve_char;
+                linked_insert_before(block->operations, LINKED_NODE(), part_op);
+            }
+            if (block->first_op == LINKED_NODE()) {
+                block->first_op = LINKED_NODE()->prev;
+                for (int j = 1; j < parts->count; ++j) {
+                    block->first_op = block->first_op->prev;
+                }
+            }
+            linked_remove(block->operations, LINKED_NODE());
         }
     }
 }

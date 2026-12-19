@@ -211,8 +211,7 @@ void amd64_reg_init() {
     rax = reg_new("rax", 0, LIR_FLAG_ALLOC_INT, QWORD, 1);
     rcx = reg_new("rcx", 1, LIR_FLAG_ALLOC_INT, QWORD, 2);
     rdx = reg_new("rdx", 2, LIR_FLAG_ALLOC_INT, QWORD, 3);
-    rbx = reg_new("rbx", 3, LIR_FLAG_ALLOC_INT, QWORD, 0);
-    rbx->flag |= FLAG(LIR_FLAG_CALLEE_SAVED);
+    rbx = reg_new("rbx", 3, LIR_FLAG_ALLOC_INT, QWORD, 13);
     rsp = reg_new("rsp", 4, LIR_FLAG_ALLOC_INT, QWORD, 0);
     rbp = reg_new("rbp", 5, LIR_FLAG_ALLOC_INT, QWORD, 0);
     rsi = reg_new("rsi", 6, LIR_FLAG_ALLOC_INT, QWORD, 4);
@@ -288,22 +287,22 @@ void amd64_reg_init() {
     r14b = reg_new("r14b", 14, LIR_FLAG_ALLOC_INT, BYTE, 0);
     r15b = reg_new("r15b", 15, LIR_FLAG_ALLOC_INT, BYTE, 0);
 
-    xmm0 = reg_new("xmm0", 0, LIR_FLAG_ALLOC_FLOAT, OWORD, 13);
-    xmm1 = reg_new("xmm1", 1, LIR_FLAG_ALLOC_FLOAT, OWORD, 14);
-    xmm2 = reg_new("xmm2", 2, LIR_FLAG_ALLOC_FLOAT, OWORD, 15);
-    xmm3 = reg_new("xmm3", 3, LIR_FLAG_ALLOC_FLOAT, OWORD, 16);
-    xmm4 = reg_new("xmm4", 4, LIR_FLAG_ALLOC_FLOAT, OWORD, 17);
-    xmm5 = reg_new("xmm5", 5, LIR_FLAG_ALLOC_FLOAT, OWORD, 18);
-    xmm6 = reg_new("xmm6", 6, LIR_FLAG_ALLOC_FLOAT, OWORD, 19);
-    xmm7 = reg_new("xmm7", 7, LIR_FLAG_ALLOC_FLOAT, OWORD, 20);
-    xmm8 = reg_new("xmm8", 8, LIR_FLAG_ALLOC_FLOAT, OWORD, 21);
-    xmm9 = reg_new("xmm9", 9, LIR_FLAG_ALLOC_FLOAT, OWORD, 22);
-    xmm10 = reg_new("xmm10", 10, LIR_FLAG_ALLOC_FLOAT, OWORD, 23);
-    xmm11 = reg_new("xmm11", 11, LIR_FLAG_ALLOC_FLOAT, OWORD, 24);
-    xmm12 = reg_new("xmm12", 12, LIR_FLAG_ALLOC_FLOAT, OWORD, 25);
-    xmm13 = reg_new("xmm13", 13, LIR_FLAG_ALLOC_FLOAT, OWORD, 26);
-    xmm14 = reg_new("xmm14", 14, LIR_FLAG_ALLOC_FLOAT, OWORD, 27);
-    xmm15 = reg_new("xmm15", 15, LIR_FLAG_ALLOC_FLOAT, OWORD, 0);
+    xmm0 = reg_new("xmm0", 0, LIR_FLAG_ALLOC_FLOAT, OWORD, 14);
+    xmm1 = reg_new("xmm1", 1, LIR_FLAG_ALLOC_FLOAT, OWORD, 15);
+    xmm2 = reg_new("xmm2", 2, LIR_FLAG_ALLOC_FLOAT, OWORD, 16);
+    xmm3 = reg_new("xmm3", 3, LIR_FLAG_ALLOC_FLOAT, OWORD, 17);
+    xmm4 = reg_new("xmm4", 4, LIR_FLAG_ALLOC_FLOAT, OWORD, 18);
+    xmm5 = reg_new("xmm5", 5, LIR_FLAG_ALLOC_FLOAT, OWORD, 19);
+    xmm6 = reg_new("xmm6", 6, LIR_FLAG_ALLOC_FLOAT, OWORD, 20);
+    xmm7 = reg_new("xmm7", 7, LIR_FLAG_ALLOC_FLOAT, OWORD, 21);
+    xmm8 = reg_new("xmm8", 8, LIR_FLAG_ALLOC_FLOAT, OWORD, 22);
+    xmm9 = reg_new("xmm9", 9, LIR_FLAG_ALLOC_FLOAT, OWORD, 23);
+    xmm10 = reg_new("xmm10", 10, LIR_FLAG_ALLOC_FLOAT, OWORD, 24);
+    xmm11 = reg_new("xmm11", 11, LIR_FLAG_ALLOC_FLOAT, OWORD, 25);
+    xmm12 = reg_new("xmm12", 12, LIR_FLAG_ALLOC_FLOAT, OWORD, 26);
+    xmm13 = reg_new("xmm13", 13, LIR_FLAG_ALLOC_FLOAT, OWORD, 27);
+    xmm14 = reg_new("xmm14", 14, LIR_FLAG_ALLOC_FLOAT, OWORD, 28);
+    xmm15 = reg_new("xmm15", 15, LIR_FLAG_ALLOC_FLOAT, OWORD, 29);
 
     xmm0s32 = reg_new("xmm0s32", 0, LIR_FLAG_ALLOC_FLOAT, DWORD, 0);
     xmm1s32 = reg_new("xmm1s32", 1, LIR_FLAG_ALLOC_FLOAT, DWORD, 0);
@@ -388,16 +387,14 @@ void amd64_reg_init() {
     // operands with width-specific aliases.  Propagate the canonical id and
     // nonvolatile flag so the prologue generator can still discover a used
     // nonvolatile register after replacement.
+    amd64_mark_gp_callee_saved(rbx, ebx, bx, bl);
     amd64_mark_gp_callee_saved(r12, r12d, r12w, r12b);
     amd64_mark_gp_callee_saved(r13, r13d, r13w, r13b);
     amd64_mark_gp_callee_saved(r14, r14d, r14w, r14b);
     amd64_mark_gp_callee_saved(r15, r15d, r15w, r15b);
 
     if (BUILD_OS == OS_WINDOWS) {
-        // Microsoft x64 additionally makes RSI/RDI and XMM6-XMM15
-        // nonvolatile. XMM15 and RBX are compiler scratch registers rather
-        // than allocatable registers; the Windows frame emitter preserves
-        // them conservatively whenever it builds a frame.
+        // Microsoft x64 additionally makes RSI/RDI and XMM6-XMM15 nonvolatile.
         amd64_mark_gp_callee_saved(rsi, esi, si, sil);
         amd64_mark_gp_callee_saved(rdi, edi, di, dil);
 
@@ -410,5 +407,6 @@ void amd64_reg_init() {
         amd64_mark_xmm_callee_saved(xmm12, xmm12s32, xmm12s64);
         amd64_mark_xmm_callee_saved(xmm13, xmm13s32, xmm13s64);
         amd64_mark_xmm_callee_saved(xmm14, xmm14s32, xmm14s64);
+        amd64_mark_xmm_callee_saved(xmm15, xmm15s32, xmm15s64);
     }
 }

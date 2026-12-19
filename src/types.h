@@ -656,6 +656,19 @@ typedef struct closure_t {
     bool exists_sp;
 
     slice_t *callee_saved; // 记录函数中使用的 callee-saved 寄存器 (reg_t*)
+
+    // the scratch registers native takes for the op it generates, see scratch_reg
+    uint64_t *reg_taken; // by op id, the allocation ids an interval holds there
+    int reg_taken_count;
+    int64_t lend_slot; // a cell per scratch where a lent register waits, 0 until a lend needs it
+    bool lend_missing; // a lend found no lend_slot, native generates the function again with one
+    basic_block_t *scratch_block;
+    lir_op_t *scratch_op;
+    bool scratch_taken_known;
+    uint64_t scratch_taken;
+    reg_t *scratch[2][2]; // [is_float][n]
+    bool scratch_lent[2][2];
+
     bool asm_wide_vector; // the asm body writes a ymm or zmm, vzeroupper goes before RET and CALL
 
     ast_fndef_t *fndef;

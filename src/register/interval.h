@@ -99,7 +99,17 @@ void resolve_data_flow(closure_t *c);
 
 void handle_parallel_moves(closure_t *c);
 
-void parallel_moves(closure_t *c, slice_t *moves, linked_t *new_ops);
+void parallel_moves(closure_t *c, basic_block_t *block, slice_t *moves, linked_t *new_ops);
+
+void split_stack_moves(closure_t *c);
+
+void scratch_begin(closure_t *c, basic_block_t *block, lir_op_t *op);
+
+reg_t *scratch_reg(closure_t *c, lir_flag_t alloc_type, int n);
+
+int64_t lend_cell(closure_t *c, bool is_float, int n);
+
+void lend_slot_new(closure_t *c);
 
 void resolve_find_insert_pos(closure_t *c, resolver_t *r, basic_block_t *from, basic_block_t *to);
 

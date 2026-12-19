@@ -103,15 +103,14 @@ extern reg_t *r_f24s, *r_f25s, *r_f26s, *r_f27s, *r_f28s, *r_f29s, *r_f30s, *r_f
 #define FT11 r_f31
 
 // RISC-V specific counts and sizes
-// s11 holds the current coroutine; t5/t6 remain compiler scratch registers.
-#define RISCV64_ALLOC_INT_REG_COUNT 23
+// s11 holds the current coroutine
+#define RISCV64_ALLOC_INT_REG_COUNT 25
 
-// Floating-point registers: f0-f7 (ft0-ft7), f9 (fs1), f10-f17 (fa0-fa7), f18-f27 (fs2-fs11), f28-f31 (ft8-ft11)
-// Count: 8 (ft0-ft7) + 1 (fs1) + 8 (fa0-fa7) + 10 (fs2-fs11) + 4 (ft8-ft11) = 31 allocatable float registers.
-// (f8=fs0 is callee-saved but often used like other saved registers)
-#define RISCV64_ALLOC_FLOAT_REG_COUNT 31
+// Floating-point registers: f0-f31
+#define RISCV64_ALLOC_FLOAT_REG_COUNT 32
 
-#define RISCV64_ALLOC_REG_COUNT (RISCV64_ALLOC_INT_REG_COUNT + RISCV64_ALLOC_FLOAT_REG_COUNT)
+// one past the last alloc id, the ids start at 1
+#define RISCV64_ALLOC_REG_COUNT (RISCV64_ALLOC_INT_REG_COUNT + RISCV64_ALLOC_FLOAT_REG_COUNT + 1)
 #define RISCV64_STACK_ALIGN_SIZE 16
 
 reg_t *riscv64_reg_asm(char *name, type_kind kind);

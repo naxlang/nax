@@ -1206,12 +1206,8 @@ static reg_t *amd64_windows_saved_reg(reg_t *reg) {
     return reg_select(reg->index, TYPE_UINT64);
 }
 
-static int64_t amd64_windows_xmm15_save_offset(closure_t *c) {
-    return align_up(c->call_stack_max_offset + QWORD, OWORD);
-}
-
 static int64_t amd64_windows_discovered_save_offset(closure_t *c, int target_index) {
-    int64_t offset = amd64_windows_xmm15_save_offset(c) + OWORD;
+    int64_t offset = c->call_stack_max_offset;
     for (int i = 0; i < c->callee_saved->count; ++i) {
         reg_t *reg = c->callee_saved->take[i];
         if (amd64_reg_is_float(reg)) {
@@ -1227,7 +1223,7 @@ static int64_t amd64_windows_discovered_save_offset(closure_t *c, int target_ind
 
 static int64_t amd64_windows_save_end(closure_t *c) {
     if (c->callee_saved->count == 0) {
-        return amd64_windows_xmm15_save_offset(c) + OWORD;
+        return c->call_stack_max_offset;
     }
     int last = c->callee_saved->count - 1;
     reg_t *reg = c->callee_saved->take[last];
@@ -1289,7 +1285,7 @@ static void amd64_windows_emit_unwind_plan(closure_t *c, uint32_t frame_size) {
     assertf(c->call_stack_max_offset >= 0 &&
                     (uint64_t) c->call_stack_max_offset <= UINT32_MAX,
             "windows outgoing call area is too large: %ld", c->call_stack_max_offset);
-    uint16_t action_count = (uint16_t) (5 + c->callee_saved->count);
+    uint16_t action_count = (uint16_t) (3 + c->callee_saved->count);
     size_t plan_size = AMD64_WINDOWS_UNWIND_PLAN_HEADER_SIZE +
                        (size_t) action_count * AMD64_WINDOWS_UNWIND_PLAN_ACTION_SIZE;
     uint8_t *plan = mallocz(plan_size);
@@ -1319,13 +1315,6 @@ static void amd64_windows_emit_unwind_plan(closure_t *c, uint32_t frame_size) {
     amd64_windows_plan_entry(entry, AMD64_WINDOWS_UNWIND_SET_FPREG, rbp->index, 0,
                              frame_size);
     ++entry;
-    amd64_windows_plan_entry(entry, AMD64_WINDOWS_UNWIND_SAVE_NONVOL, rbx->index, 0,
-                             (uint32_t) c->call_stack_max_offset);
-    ++entry;
-    amd64_windows_plan_entry(entry, AMD64_WINDOWS_UNWIND_SAVE_XMM128, xmm15->index, 0,
-                             (uint32_t) amd64_windows_xmm15_save_offset(c));
-    ++entry;
-
     for (int i = 0; i < c->callee_saved->count; ++i) {
         reg_t *reg = c->callee_saved->take[i];
         uint8_t kind = amd64_reg_is_float(reg) ? AMD64_WINDOWS_UNWIND_SAVE_XMM128
@@ -1352,9 +1341,6 @@ static slice_t *amd64_windows_native_fn_begin(closure_t *c, lir_op_t *op) {
         c->call_stack_max_offset = 32;
     }
 
-    // RBX and XMM15 are reserved compiler scratch registers. They do not have
-    // allocator ids and therefore cannot appear in c->callee_saved, but both
-    // are nonvolatile in the Microsoft ABI and are preserved conservatively.
     /* The COFF adapter expands a Windows TLS memory operand into the implicit
        TLS lookup sequence. It uses two fixed spill slots to preserve the
        selected scratch registers without changing RSP in the function body,
@@ -1386,18 +1372,9 @@ static slice_t *amd64_windows_native_fn_begin(closure_t *c, lir_op_t *op) {
                AMD64_INST("lea", AMD64_REG(rbp),
                           SIB_REG(rsp, NULL, 0, frame_size, QWORD)));
 
-    int64_t save_offset = c->call_stack_max_offset;
-    slice_push(operations,
-               AMD64_INST("mov", SIB_REG(rsp, NULL, 0, save_offset, QWORD), AMD64_REG(rbx)));
-
-    save_offset = amd64_windows_xmm15_save_offset(c);
-    slice_push(operations,
-               AMD64_INST("movxmm128", SIB_REG(rsp, NULL, 0, save_offset, QWORD),
-                          AMD64_REG(xmm15s64)));
-
     for (int i = 0; i < c->callee_saved->count; ++i) {
         reg_t *reg = amd64_windows_saved_reg(c->callee_saved->take[i]);
-        save_offset = amd64_windows_discovered_save_offset(c, i);
+        int64_t save_offset = amd64_windows_discovered_save_offset(c, i);
         if (amd64_reg_is_float(reg)) {
             slice_push(operations,
                        AMD64_INST("movxmm128", SIB_REG(rsp, NULL, 0, save_offset, QWORD),
@@ -1421,28 +1398,6 @@ static slice_t *amd64_windows_native_fn_begin(closure_t *c, lir_op_t *op) {
     return operations;
 }
 
-// a MEMCPY up to this size is unrolled into pairs of 16 byte loads and stores, a larger one is a loop
-#define AMD64_MEMCPY_UNROLL_MAX 256
-
-/**
- * The MEMCPY loop counts in rbx, which the System V ABI makes callee-saved but no prologue saves (it is never
- * allocated). A C caller such as coroutine_wrapper keeps its own values in rbx across the call, so a function with such
- * a loop saves rbx like an allocated callee-saved register. Windows saves rbx in every prologue already.
- */
-static void amd64_memcpy_save_rbx(closure_t *c) {
-    for (int i = 0; i < c->blocks->count; ++i) {
-        basic_block_t *block = c->blocks->take[i];
-        for (linked_node *node = linked_first(block->operations); node->value != NULL; node = node->succ) {
-            lir_op_t *op = node->value;
-            if (op->code == LIR_OPCODE_MEMCPY &&
-                ((lir_imm_t *) op->addend->value)->uint_value > AMD64_MEMCPY_UNROLL_MAX) {
-                slice_push(c->callee_saved, rbx);
-                return;
-            }
-        }
-    }
-}
-
 static slice_t *amd64_native_fn_begin(closure_t *c, lir_op_t *op) {
     if (c->fndef->is_naked) {
         return slice_new();
@@ -1452,7 +1407,6 @@ static slice_t *amd64_native_fn_begin(closure_t *c, lir_op_t *op) {
         return amd64_windows_native_fn_begin(c, op);
     }
 
-    amd64_memcpy_save_rbx(c);
     slice_t *operations = slice_new();
 
     int64_t offset = c->stack_offset;
@@ -1534,13 +1488,6 @@ slice_t *amd64_native_return(closure_t *c, lir_op_t *op) {
                                       SIB_REG(rsp, NULL, 0, save_offset, QWORD)));
             }
         }
-
-        slice_push(operations,
-                   AMD64_INST("movxmm128", AMD64_REG(xmm15s64),
-                              SIB_REG(rsp, NULL, 0, amd64_windows_xmm15_save_offset(c), QWORD)));
-        slice_push(operations,
-                   AMD64_INST("mov", AMD64_REG(rbx),
-                              SIB_REG(rsp, NULL, 0, c->call_stack_max_offset, QWORD)));
 
         if (c->stack_offset != 0) {
             amd64_asm_operand_t *rsp_operand = AMD64_REG(rsp);
@@ -1683,22 +1630,22 @@ static amd64_asm_operand_t *amd64_memcpy_mem(reg_t *base, int64_t disp) {
 }
 
 /**
- * MEMCPY dst, src, #n with the reserved rbx and xmm15 only, the same shape as arm64_native_memcpy:
+ * MEMCPY (dst, src[, count]) -> data, #n, the same shape as arm64_native_memcpy:
  *
- *   n <= 256:  movups xmm15, [src + o]; movups [dst + o], xmm15     for each whole 16 bytes
- *   n > 256:   mov rbx, n / 16
- *           L: movups xmm15, [src]; movups [dst], xmm15; add src, 16; add dst, 16; sub rbx, 1; jne L
+ *   n <= 256:  movups data, [src + o]; movups [dst + o], data     for each whole 16 bytes
+ *   n > 256:   count = n / 16, set before the op
+ *           L: movups data, [src]; movups [dst], data; add src, 16; add dst, 16; sub count, 1; jne L
  *              sub src, done; sub dst, done                         src and dst are inputs, give them back
  *
  * The 1..15 bytes left are one more 16 byte copy that ends at n, overlapping bytes already copied. The flags are
- * clobbered, which is fine: no flags live across two lir ops on amd64 (a compare and its jcc/setcc are one op). The
- * prologue saves rbx for the loop (amd64_memcpy_save_rbx), xmm15 is caller-saved or saved by the Windows prologue.
+ * clobbered, which is fine: no flags live across two lir ops on amd64 (a compare and its jcc/setcc are one op).
  */
 static slice_t *amd64_native_memcpy(closure_t *c, lir_op_t *op) {
     slice_t *operations = slice_new();
-    assert(op->first->assert_type == LIR_OPERAND_REG && op->second->assert_type == LIR_OPERAND_REG);
-    reg_t *dst = reg_select(((reg_t *) op->first->value)->index, TYPE_UINT64);
-    reg_t *src = reg_select(((reg_t *) op->second->value)->index, TYPE_UINT64);
+    slice_t *inputs = op->first->value;
+    reg_t *dst = reg_select(((reg_t *) ((lir_operand_t *) inputs->take[0])->value)->index, TYPE_UINT64);
+    reg_t *src = reg_select(((reg_t *) ((lir_operand_t *) inputs->take[1])->value)->index, TYPE_UINT64);
+    amd64_asm_operand_t *data = AMD64_REG(((reg_t *) op->output->value));
     int64_t size = (int64_t) ((lir_imm_t *) op->addend->value)->uint_value;
     assert(size >= 16);
     char *mov = BUILD_CPU >= 3 ? "vmovups" : "movups";
@@ -1708,38 +1655,37 @@ static slice_t *amd64_native_memcpy(closure_t *c, lir_op_t *op) {
     }
 
     int64_t done = 0;
-    if (size <= AMD64_MEMCPY_UNROLL_MAX) {
+    if (size <= LIR_MEMCPY_UNROLL_MAX) {
         for (; done + 16 <= size; done += 16) {
-            slice_push(operations, AMD64_INST(mov, AMD64_REG(xmm15), amd64_memcpy_mem(src, done)));
-            slice_push(operations, AMD64_INST(mov, amd64_memcpy_mem(dst, done), AMD64_REG(xmm15)));
+            slice_push(operations, AMD64_INST(mov, data, amd64_memcpy_mem(src, done)));
+            slice_push(operations, AMD64_INST(mov, amd64_memcpy_mem(dst, done), data));
         }
         if (done < size) {
-            slice_push(operations, AMD64_INST(mov, AMD64_REG(xmm15), amd64_memcpy_mem(src, size - 16)));
-            slice_push(operations, AMD64_INST(mov, amd64_memcpy_mem(dst, size - 16), AMD64_REG(xmm15)));
+            slice_push(operations, AMD64_INST(mov, data, amd64_memcpy_mem(src, size - 16)));
+            slice_push(operations, AMD64_INST(mov, amd64_memcpy_mem(dst, size - 16), data));
         }
         return operations;
     }
 
     static int64_t memcpy_count = 0;
     char *loop_ident = local_sym_with_fn(c, dsprintf(".memcpy.%lld", (long long) memcpy_count++));
-    amd64_asm_operand_t *rbx_operand = AMD64_REG(rbx);
+    amd64_asm_operand_t *count = AMD64_REG(reg_select(((reg_t *) ((lir_operand_t *) inputs->take[2])->value)->index, TYPE_UINT64));
     amd64_asm_operand_t *src_operand = AMD64_REG(src);
     amd64_asm_operand_t *dst_operand = AMD64_REG(dst);
 
     done = size & ~15;
-    slice_push(operations, AMD64_INST("mov", rbx_operand, AMD64_UINT64(done / 16)));
     slice_push(operations, AMD64_INST("label", AMD64_SYMBOL(loop_ident, true)));
-    slice_push(operations, AMD64_INST(mov, AMD64_REG(xmm15), amd64_memcpy_mem(src, 0)));
-    slice_push(operations, AMD64_INST(mov, amd64_memcpy_mem(dst, 0), AMD64_REG(xmm15)));
+    slice_push(operations, AMD64_INST(mov, data, amd64_memcpy_mem(src, 0)));
+    slice_push(operations, AMD64_INST(mov, amd64_memcpy_mem(dst, 0), data));
     slice_push(operations, AMD64_INST("add", src_operand, amd64_alu_imm(src_operand, AMD64_UINT32(16))));
     slice_push(operations, AMD64_INST("add", dst_operand, amd64_alu_imm(dst_operand, AMD64_UINT32(16))));
-    slice_push(operations, AMD64_INST("sub", rbx_operand, amd64_alu_imm(rbx_operand, AMD64_UINT32(1))));
+    slice_push(operations, AMD64_INST("sub", count, amd64_alu_imm(count, AMD64_UINT32(1))));
     slice_push(operations, AMD64_INST("jne", AMD64_SYMBOL(loop_ident, true)));
 
     if (done < size) {
         int64_t offset = size - done - 16; // -15..-1
-        slice_push(operations, AMD64_INST(mov, AMD64_REG(xmm15), amd64_memcpy_mem(src, offset)));
-        slice_push(operations, AMD64_INST(mov, amd64_memcpy_mem(dst, offset), AMD64_REG(xmm15)));
+        slice_push(operations, AMD64_INST(mov, data, amd64_memcpy_mem(src, offset)));
+        slice_push(operations, AMD64_INST(mov, amd64_memcpy_mem(dst, offset), data));
     }
 
     slice_push(operations, AMD64_INST("sub", src_operand, amd64_alu_imm(src_operand, AMD64_UINT32(done))));

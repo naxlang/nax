@@ -309,7 +309,10 @@ static void spill_interval(closure_t *c, allocate_t *a, interval_t *i, int befor
     if (before_pos > i->first_range->from) {
         // spill current before current first use position
         split_pos = interval_find_optimal_split_pos(c, i, before_pos);
-        child = interval_split_at(c, i, split_pos);
+        // i may itself start at that position (it was split there before), then all of it spills
+        if (split_pos > i->first_range->from) {
+            child = interval_split_at(c, i, split_pos);
+        }
     }
 
     /**

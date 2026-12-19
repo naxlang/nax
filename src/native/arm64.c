@@ -1,9 +1,17 @@
 #include "arm64.h"
 #include "src/debug/debug.h"
 #include "src/register/arch/arm64.h"
+#include "src/register/interval.h"
 #include <assert.h>
 
 static slice_t *arm64_native_block(closure_t *c, basic_block_t *block);
+
+static slice_t *arm64_native_lea(closure_t *c, lir_op_t *op);
+
+// the scratch register of the op native generates, see scratch_reg, in the size the value takes
+static reg_t *arm64_scratch(closure_t *c, lir_flag_t alloc_type, uint8_t size) {
+    return reg_find(alloc_type, scratch_reg(c, alloc_type, 0)->index, size);
+}
 
 typedef slice_t *(*arm64_native_fn)(closure_t *c, lir_op_t *op);
 
@@ -50,17 +58,26 @@ static void arm64_mov_imm(lir_op_t *op, slice_t *operations, arm64_asm_operand_t
     }
 }
 
+static bool arm64_imm_fits(int64_t imm) {
+    return imm >= -((1 << 12) - 1) && imm <= ((1 << 12) - 1);
+}
+
 /**
- * 超过 4095 需要借助 x16 寄存器中转
+ * An immediate beyond 4095 goes through tmp
  */
-static arm64_asm_operand_t *arm64_imm_operand(lir_op_t *op, slice_t *operations, int64_t offset) {
-    arm64_asm_operand_t *offset_operand = ARM64_IMM(offset);
-    if (offset < -((1 << 12) - 1) || offset > ((1 << 12) - 1)) {
-        arm64_asm_operand_t *free_reg = ARM64_REG(x16);
-        arm64_mov_imm(op, operations, free_reg, offset);
-        offset_operand = free_reg;
+static arm64_asm_operand_t *arm64_imm_through(lir_op_t *op, slice_t *operations, int64_t imm, reg_t *tmp) {
+    if (arm64_imm_fits(imm)) {
+        return ARM64_IMM(imm);
     }
-    return offset_operand;
+    arm64_mov_imm(op, operations, ARM64_REG(tmp), imm);
+    return ARM64_REG(tmp);
+}
+
+/**
+ * An immediate beyond 4095 goes through the scratch register
+ */
+static arm64_asm_operand_t *arm64_imm_operand(closure_t *c, lir_op_t *op, slice_t *operations, int64_t imm) {
+    return arm64_imm_through(op, operations, imm, arm64_imm_fits(imm) ? NULL : arm64_scratch(c, LIR_FLAG_ALLOC_INT, QWORD));
 }
 
 static bool arm64_is_integer_operand(lir_operand_t *operand) {
@@ -91,8 +108,8 @@ static void arm64_extend_narrow(lir_op_t *op, slice_t *operations, arm64_asm_ope
     slice_push(operations, ARM64_INST(extend, result, result));
 }
 
-static void arm64_gen_cmp(lir_op_t *op, slice_t *operations, arm64_asm_operand_t *source, arm64_asm_operand_t *dest,
-                          bool is_int) {
+static void arm64_gen_cmp(closure_t *c, lir_op_t *op, slice_t *operations, arm64_asm_operand_t *source,
+                          arm64_asm_operand_t *dest, bool is_int) {
     if (is_int) {
         arm64_asm_raw_opcode_t opcode;
         if (source->type == ARM64_ASM_OPERAND_IMMEDIATE && source->immediate < 0) {
@@ -103,15 +120,8 @@ static void arm64_gen_cmp(lir_op_t *op, slice_t *operations, arm64_asm_operand_t
         }
 
         if (source->type == ARM64_ASM_OPERAND_IMMEDIATE && source->immediate > 4095) {
-            // 使用 x16 进行中转，然后再进行比较
-            arm64_asm_operand_t *free_reg;
-            if (source->size <= 4) {
-                free_reg = ARM64_REG(w16);
-            } else {
-                free_reg = ARM64_REG(x16);
-            }
-
-            // mov
+            // the immediate goes through the scratch register
+            arm64_asm_operand_t *free_reg = ARM64_REG(arm64_scratch(c, LIR_FLAG_ALLOC_INT, source->size <= 4 ? DWORD : QWORD));
             arm64_mov_imm(op, operations, free_reg, source->immediate);
             source = free_reg;
         }
@@ -124,7 +134,8 @@ static void arm64_gen_cmp(lir_op_t *op, slice_t *operations, arm64_asm_operand_t
     }
 }
 
-static arm64_asm_operand_t *convert_operand_to_free_reg(lir_op_t *op, slice_t *operations, arm64_asm_operand_t *source,
+static arm64_asm_operand_t *convert_operand_to_free_reg(closure_t *c, lir_op_t *op, slice_t *operations,
+                                                        arm64_asm_operand_t *source,
                                                         lir_operand_t *operand,
                                                         uint8_t size) {
     bool is_int = false;
@@ -143,15 +154,10 @@ static arm64_asm_operand_t *convert_operand_to_free_reg(lir_op_t *op, slice_t *o
         }
     }
 
+    // ldr mem -> the scratch register, return it
     arm64_asm_operand_t *free_reg;
     if (is_int) {
-        if (size <= 4) {
-            free_reg = ARM64_REG(w16);
-        } else {
-            free_reg = ARM64_REG(x16);
-        }
-
-        // 基于 x16/w16/d16/s16 临时寄存器做一个 ldr mem -> reg, return reg
+        free_reg = ARM64_REG(arm64_scratch(c, LIR_FLAG_ALLOC_INT, size <= 4 ? DWORD : QWORD));
         if (size == BYTE) {
             slice_push(operations, ARM64_INST(R_LDRSB, free_reg, source));
         } else if (size == WORD) {
@@ -160,13 +166,7 @@ static arm64_asm_operand_t *convert_operand_to_free_reg(lir_op_t *op, slice_t *o
             slice_push(operations, ARM64_INST(R_LDR, free_reg, source));
         }
     } else if (is_uint) {
-        if (size <= 4) {
-            free_reg = ARM64_REG(w16);
-        } else {
-            free_reg = ARM64_REG(x16);
-        }
-
-        // 基于 x16/w16/d16/s16 临时寄存器做一个 ldr mem -> reg, return reg
+        free_reg = ARM64_REG(arm64_scratch(c, LIR_FLAG_ALLOC_INT, size <= 4 ? DWORD : QWORD));
         if (size == BYTE) {
             slice_push(operations, ARM64_INST(R_LDRB, free_reg, source));
         } else if (size == WORD) {
@@ -175,12 +175,7 @@ static arm64_asm_operand_t *convert_operand_to_free_reg(lir_op_t *op, slice_t *o
             slice_push(operations, ARM64_INST(R_LDR, free_reg, source)); // ldr 可以根据寄存器选择 32 还是 64bit
         }
     } else {
-        if (size == 4) {
-            free_reg = ARM64_REG(s16);
-        } else {
-            free_reg = ARM64_REG(d16);
-        }
-
+        free_reg = ARM64_REG(arm64_scratch(c, LIR_FLAG_ALLOC_FLOAT, size == 4 ? DWORD : QWORD));
         slice_push(operations, ARM64_INST(R_LDR, free_reg, source));
     }
 
@@ -202,15 +197,16 @@ lir_operand_trans_arm64(closure_t *c, lir_op_t *op, lir_operand_t *operand, slic
         reg_t *reg = operand->value;
 
         // register 31 is sp only as a base, as the first operand of add/sub and in a move between registers,
-        // an asm body that reads sp anywhere else gets it through x16
+        // an asm body that reads sp anywhere else gets it through the scratch register
         bool sp_value = c->fndef->is_asm && reg->index == sp->index && (reg->flag & FLAG(LIR_FLAG_ALLOC_INT)) &&
                         operand->pos != LIR_FLAG_OUTPUT;
         bool add_sub = op->code == LIR_OPCODE_ADD || op->code == LIR_OPCODE_SUB;
         bool sp_encodable = (add_sub && operand->pos == LIR_FLAG_FIRST) ||
                             (op->code == LIR_OPCODE_MOVE && op->output->assert_type == LIR_OPERAND_REG);
         if (sp_value && !sp_encodable) {
-            slice_push(operations, ARM64_INST(R_ADD, ARM64_REG(x16), ARM64_REG(sp), ARM64_IMM(0)));
-            return ARM64_REG(x16);
+            reg_t *tmp = arm64_scratch(c, LIR_FLAG_ALLOC_INT, QWORD);
+            slice_push(operations, ARM64_INST(R_ADD, ARM64_REG(tmp), ARM64_REG(sp), ARM64_IMM(0)));
+            return ARM64_REG(tmp);
         }
 
         result = ARM64_REG(reg);
@@ -248,49 +244,45 @@ lir_operand_trans_arm64(closure_t *c, lir_op_t *op, lir_operand_t *operand, slic
         reg_t *reg = base->value;
         result = ARM64_INDIRECT(reg, indirect->offset, 0, mem_size);
 
-        // [base + index * scale + disp]: x16 takes base + index * scale
+        // [base + index * scale + disp]: the scratch register takes base + index * scale
         if (indirect->index) {
+            reg_t *tmp = arm64_scratch(c, LIR_FLAG_ALLOC_INT, QWORD);
             assert(indirect->index->assert_type == LIR_OPERAND_REG);
             reg_t *index_reg = reg_select(((reg_t *) indirect->index->value)->index, TYPE_UINT64);
             arm64_asm_operand_t *index_operand = ARM64_REG(index_reg);
             int64_t shift = indirect->scale == 2 ? 1 : (indirect->scale == 4 ? 2 : (indirect->scale == 8 ? 3 : 0));
             if (indirect->offset < -4095 || indirect->offset > 4095) {
-                // a displacement that does not fit an add takes x16 itself, so it goes in first and the shifted index
-                // is added last
-                arm64_mov_imm(op, operations, ARM64_REG(x16), indirect->offset);
-                slice_push(operations, ARM64_INST(R_ADD, ARM64_REG(x16), ARM64_REG(reg), ARM64_REG(x16)));
-                slice_push(operations, ARM64_INST(R_ADD, ARM64_REG(x16), ARM64_REG(x16), index_operand,
+                // a displacement that does not fit an add takes the scratch register itself, so it goes in first and
+                // the shifted index is added last
+                arm64_mov_imm(op, operations, ARM64_REG(tmp), indirect->offset);
+                slice_push(operations, ARM64_INST(R_ADD, ARM64_REG(tmp), ARM64_REG(reg), ARM64_REG(tmp)));
+                slice_push(operations, ARM64_INST(R_ADD, ARM64_REG(tmp), ARM64_REG(tmp), index_operand,
                                                   ARM64_EXTEND(8, shift)));
-                result = ARM64_INDIRECT(x16, 0, 0, mem_size);
+                result = ARM64_INDIRECT(tmp, 0, 0, mem_size);
             } else {
                 if (indirect->scale > 1) {
-                    slice_push(operations, ARM64_INST(R_LSL, ARM64_REG(x16), index_operand, ARM64_IMM(shift)));
-                    index_operand = ARM64_REG(x16);
+                    slice_push(operations, ARM64_INST(R_LSL, ARM64_REG(tmp), index_operand, ARM64_IMM(shift)));
+                    index_operand = ARM64_REG(tmp);
                 }
-                slice_push(operations, ARM64_INST(R_ADD, ARM64_REG(x16), ARM64_REG(reg), index_operand));
-                result = ARM64_INDIRECT(x16, indirect->offset, 0, mem_size);
+                slice_push(operations, ARM64_INST(R_ADD, ARM64_REG(tmp), ARM64_REG(reg), index_operand));
+                result = ARM64_INDIRECT(tmp, indirect->offset, 0, mem_size);
             }
         }
     }
 
-    // indirect 有符号偏移范围 [-256, 255], 如果超出范围，需要借助临时寄存器 x16 进行转换(此处转换不需要考虑 float 类型)
+    // indirect 有符号偏移范围 [-256, 255], 超出范围时 the scratch register takes the address (此处转换不需要考虑 float 类型)
     if (result && result->type == ARM64_ASM_OPERAND_INDIRECT && (
             result->indirect.offset < -256 || result->indirect.offset > 255)) {
-        //        int64_t offset = result->indirect.offset * -1;
-
-        arm64_asm_operand_t *offset_operand = arm64_imm_operand(op, operations, result->indirect.offset);
-
-        // sub x16, xi -> x16
-        slice_push(operations, ARM64_INST(R_ADD, ARM64_REG(x16), ARM64_REG(result->indirect.reg), offset_operand));
-
-        // 基于 x16 重新生成 indirect
-        result->indirect.reg = x16;
+        reg_t *tmp = arm64_scratch(c, LIR_FLAG_ALLOC_INT, QWORD);
+        arm64_asm_operand_t *offset_operand = arm64_imm_through(op, operations, result->indirect.offset, tmp);
+        slice_push(operations, ARM64_INST(R_ADD, ARM64_REG(tmp), ARM64_REG(result->indirect.reg), offset_operand));
+        result->indirect.reg = tmp;
         result->indirect.offset = 0;
     }
 
     // 只有 MOVE(str/ldr) 指令可以操作内存地址
     if (operand->pos == LIR_FLAG_SECOND && lir_is_mem(operand) && op->code != LIR_OPCODE_MOVE) {
-        return convert_operand_to_free_reg(op, operations, result, operand, mem_size);
+        return convert_operand_to_free_reg(c, op, operations, result, operand, mem_size);
     }
 
     if (result) {
@@ -321,18 +313,11 @@ lir_operand_trans_arm64(closure_t *c, lir_op_t *op, lir_operand_t *operand, slic
 
         result->size = type_kind_sizeof(v->kind);
 
-        // 三元运算符的 second 如果是 imm，imm 有数字大小限制不能超过 4095, 如果超过 4095 则需要使用 x16 寄存器进行中转
+        // 三元运算符的 second 如果是 imm，imm 有数字大小限制不能超过 4095, 超过时 it goes through the scratch register
         // a negative immediate below -4095 does not fit either, add and sub take its magnitude and flip the opcode
         if (operand->pos == LIR_FLAG_SECOND && lir_op_ternary(op) &&
             (result->immediate > 4095 || result->immediate < -4095)) {
-            // 使用 x16 进行中转，然后再进行比较
-            arm64_asm_operand_t *free_reg;
-            if (result->size <= 4) {
-                free_reg = ARM64_REG(w16);
-            } else {
-                free_reg = ARM64_REG(x16);
-            }
-
+            arm64_asm_operand_t *free_reg = ARM64_REG(arm64_scratch(c, LIR_FLAG_ALLOC_INT, result->size <= 4 ? DWORD : QWORD));
             arm64_mov_imm(op, operations, free_reg, result->immediate);
             result = free_reg;
         }
@@ -372,8 +357,6 @@ static slice_t *arm64_native_trunc(closure_t *c, lir_op_t *op) {
 
     assert(source_size > result_size); // 确保是截断操作
     assert(result_size > 0);
-    arm64_asm_operand_t *temp_reg = ARM64_REG(w16);
-    temp_reg->size = DWORD;
     arm64_asm_operand_t *w_result = ARM64_REG(reg_select(result->reg.index, TYPE_INT32));
     arm64_asm_operand_t *w_source = ARM64_REG(reg_select(source->reg.index, TYPE_INT32));
 
@@ -383,10 +366,12 @@ static slice_t *arm64_native_trunc(closure_t *c, lir_op_t *op) {
         slice_push(operations, ARM64_INST(R_MOV, w_result, w_source));
     } else if (result_size == WORD) {
         // 截断到16位：使用AND掩码
+        arm64_asm_operand_t *temp_reg = ARM64_REG(arm64_scratch(c, LIR_FLAG_ALLOC_INT, DWORD));
         slice_push(operations, ARM64_INST(R_MOV, temp_reg, ARM64_IMM(0xFFFF)));
         slice_push(operations, ARM64_INST(R_AND, w_result, w_source, temp_reg));
     } else if (result_size == BYTE) {
         // 截断到8位：使用AND掩码
+        arm64_asm_operand_t *temp_reg = ARM64_REG(arm64_scratch(c, LIR_FLAG_ALLOC_INT, DWORD));
         slice_push(operations, ARM64_INST(R_MOV, temp_reg, ARM64_IMM(0xFF)));
         slice_push(operations, ARM64_INST(R_AND, w_result, w_source, temp_reg));
     }
@@ -560,7 +545,7 @@ static arm64_asm_operand_t *arm64_vector_operand(arm64_asm_operand_t *operand, t
 
 /**
  * mov vd.16b, vn.16b, or ldr/str qt for memory. lir_operand_trans_arm64 keeps the offset of a memory
- * operand in -256..255 or moves the address to x16
+ * operand in -256..255 or moves the address to the scratch register
  */
 static slice_t *arm64_native_vector_mov(closure_t *c, lir_op_t *op, slice_t *operations) {
     arm64_asm_operand_t *source = lir_operand_trans_arm64(c, op, op->first, operations);
@@ -630,6 +615,15 @@ static slice_t *arm64_native_mov(closure_t *c, lir_op_t *op) {
     // a vector, also VLD and VST
     if (lir_operand_vector_reg(op->first) || lir_operand_vector_reg(op->output)) {
         return arm64_native_vector_mov(c, op, operations);
+    }
+
+    // a float constant reloads from its symbol: the scratch register takes the address
+    if (op->first->assert_type == LIR_OPERAND_SYMBOL_VAR) {
+        lir_operand_t *addr = lir_reg_operand(scratch_reg(c, LIR_FLAG_ALLOC_INT, 0)->index, type_kind_new(TYPE_ANYPTR));
+        slice_concat(operations, arm64_native_lea(c, lir_op_lea(addr, op->first)));
+        lir_operand_t *src = indirect_addr_operand(c->module, lir_operand_type(op->first), addr, 0);
+        slice_concat(operations, arm64_native_mov(c, lir_op_move(op->output, src)));
+        return operations;
     }
 
     // 必须存在一个寄存器操作数, reg 可能是浮点型
@@ -709,8 +703,14 @@ static slice_t *arm64_native_mov(closure_t *c, lir_op_t *op) {
 }
 
 /**
+ * The prologue and the epilogue run where only arguments or results are live, x9 holds neither of them, so the frame
+ * code takes it for an offset beyond the reach of an immediate
+ */
+#define ARM64_FRAME_TMP x9
+
+/**
  * The slot of the i-th callee-saved register: above the outgoing stack arguments at sp, which a call
- * would overwrite, and below the locals. x16 reaches a slot beyond the reach of an immediate offset
+ * would overwrite, and below the locals
  */
 static arm64_asm_operand_t *arm64_callee_saved_slot(closure_t *c, lir_op_t *op, slice_t *operations, int i) {
     int64_t offset = c->call_stack_max_offset + (c->callee_saved->count - 1 - i) * QWORD;
@@ -718,9 +718,9 @@ static arm64_asm_operand_t *arm64_callee_saved_slot(closure_t *c, lir_op_t *op, 
         return ARM64_INDIRECT(sp, offset, 0, QWORD);
     }
 
-    arm64_asm_operand_t *offset_operand = arm64_imm_operand(op, operations, offset);
-    slice_push(operations, ARM64_INST(R_ADD, ARM64_REG(x16), ARM64_REG(sp), offset_operand));
-    return ARM64_INDIRECT(x16, 0, 0, QWORD);
+    arm64_asm_operand_t *offset_operand = arm64_imm_through(op, operations, offset, ARM64_FRAME_TMP);
+    slice_push(operations, ARM64_INST(R_ADD, ARM64_REG(ARM64_FRAME_TMP), ARM64_REG(sp), offset_operand));
+    return ARM64_INDIRECT(ARM64_FRAME_TMP, 0, 0, QWORD);
 }
 
 /**
@@ -752,13 +752,13 @@ static slice_t *arm64_native_return(closure_t *c, lir_op_t *op) {
 
     // 恢复栈帧
     if (c->stack_offset > 4095) {
-        arm64_asm_operand_t *offset_operand = arm64_imm_operand(op, operations, c->stack_offset);
-        slice_push(operations, ARM64_INST(R_ADD, ARM64_REG(x16), ARM64_REG(sp), offset_operand));
-        slice_push(operations, ARM64_INST(R_LDR, ARM64_REG(fp), ARM64_INDIRECT(x16, 0, 0, OWORD)));
+        arm64_asm_operand_t *offset_operand = arm64_imm_through(op, operations, c->stack_offset, ARM64_FRAME_TMP);
+        slice_push(operations, ARM64_INST(R_ADD, ARM64_REG(ARM64_FRAME_TMP), ARM64_REG(sp), offset_operand));
+        slice_push(operations, ARM64_INST(R_LDR, ARM64_REG(fp), ARM64_INDIRECT(ARM64_FRAME_TMP, 0, 0, OWORD)));
 
-        offset_operand = arm64_imm_operand(op, operations, c->stack_offset + 8);
-        slice_push(operations, ARM64_INST(R_ADD, ARM64_REG(x16), ARM64_REG(sp), offset_operand));
-        slice_push(operations, ARM64_INST(R_LDR, ARM64_REG(lr), ARM64_INDIRECT(x16, 0, 0, OWORD)));
+        offset_operand = arm64_imm_through(op, operations, c->stack_offset + 8, ARM64_FRAME_TMP);
+        slice_push(operations, ARM64_INST(R_ADD, ARM64_REG(ARM64_FRAME_TMP), ARM64_REG(sp), offset_operand));
+        slice_push(operations, ARM64_INST(R_LDR, ARM64_REG(lr), ARM64_INDIRECT(ARM64_FRAME_TMP, 0, 0, OWORD)));
     } else if (c->stack_offset > 256) {
         slice_push(operations, ARM64_INST(R_LDR, ARM64_REG(fp), ARM64_INDIRECT(sp, c->stack_offset, 0, OWORD)));
         slice_push(operations, ARM64_INST(R_LDR, ARM64_REG(lr), ARM64_INDIRECT(sp, c->stack_offset + 8, 0, OWORD)));
@@ -769,7 +769,7 @@ static slice_t *arm64_native_return(closure_t *c, lir_op_t *op) {
                                           ARM64_INDIRECT(sp, c->stack_offset, 0, OWORD)));
     }
 
-    arm64_asm_operand_t *offset_operand = arm64_imm_operand(op, operations, c->stack_offset + 16);
+    arm64_asm_operand_t *offset_operand = arm64_imm_through(op, operations, c->stack_offset + 16, ARM64_FRAME_TMP);
     slice_push(operations, ARM64_INST(R_ADD, ARM64_REG(sp), ARM64_REG(sp), offset_operand));
 
     // 返回
@@ -954,11 +954,8 @@ static slice_t *arm64_native_rem(closure_t *c, lir_op_t *op) {
     arm64_asm_operand_t *divisor = lir_operand_trans_arm64(c, op, op->second, operations); // 除数
     arm64_asm_operand_t *result = lir_operand_trans_arm64(c, op, op->output, operations); // 结果
 
-    // 使用临时寄存器 x16 存储商
-    arm64_asm_operand_t *temp_reg = ARM64_REG(x16);
-    if (dividend->size <= 4) {
-        temp_reg = ARM64_REG(w16);
-    }
+    // the scratch register takes the quotient
+    arm64_asm_operand_t *temp_reg = ARM64_REG(arm64_scratch(c, LIR_FLAG_ALLOC_INT, dividend->size <= 4 ? DWORD : QWORD));
     temp_reg->size = dividend->size;
 
     // 1. 先做除法得到商: temp_reg = dividend / divisor
@@ -1155,7 +1152,7 @@ static slice_t *arm64_native_scc(closure_t *c, lir_op_t *op) {
     arm64_asm_operand_t *result = lir_operand_trans_arm64(c, op, op->output, operations);
 
     // 进行比较
-    arm64_gen_cmp(op, operations, second, first, arm64_is_integer_operand(op->first));
+    arm64_gen_cmp(c, op, operations, second, first, arm64_is_integer_operand(op->first));
 
 
     // 根据 op->code 设置条件码
@@ -1236,12 +1233,11 @@ static slice_t *arm64_native_fn_end(closure_t *c, lir_op_t *op) {
 static slice_t *arm64_native_safepoint(closure_t *c, lir_op_t *op) {
     slice_t *operations = slice_new();
 
-    slice_push(operations,
-               ARM64_INST(R_LDR, ARM64_REG_SIZE(x16, QWORD),
-                          ARM64_INDIRECT(x27, 0, 0, QWORD)));
+    reg_t *flag = op->output->value;
+    slice_push(operations, ARM64_INST(R_LDR, ARM64_REG(flag), ARM64_INDIRECT(x27, 0, 0, QWORD)));
 
     char *preempt_ident = local_sym_with_fn(c, ".preempt");
-    slice_push(operations, ARM64_INST(R_CBNZ, ARM64_REG(x16), ARM64_SYM(preempt_ident, true, 0, 0)));
+    slice_push(operations, ARM64_INST(R_CBNZ, ARM64_REG(flag), ARM64_SYM(preempt_ident, true, 0, 0)));
 
     // 增加一个跳回 label, preempt.end
     char *safepoint_ident = local_sym_with_fn(c, ".sp.end");
@@ -1267,17 +1263,17 @@ static slice_t *arm64_native_fn_begin(closure_t *c, lir_op_t *op) {
     offset = align_up(offset, ARM64_STACK_ALIGN_SIZE);
 
     // +16 用于存储 fp 和 lr
-    arm64_asm_operand_t *offset_operand = arm64_imm_operand(op, operations, offset + 16);
+    arm64_asm_operand_t *offset_operand = arm64_imm_through(op, operations, offset + 16, ARM64_FRAME_TMP);
     slice_push(operations, ARM64_INST(R_SUB, ARM64_REG(sp), ARM64_REG(sp), offset_operand));
 
     if (offset > 4095) {
-        arm64_asm_operand_t *offset_operand = arm64_imm_operand(op, operations, offset);
-        slice_push(operations, ARM64_INST(R_ADD, ARM64_REG(x16), ARM64_REG(sp), offset_operand));
-        slice_push(operations, ARM64_INST(R_STR, ARM64_REG(fp), ARM64_INDIRECT(x16, 0, 0, OWORD)));
+        arm64_asm_operand_t *offset_operand = arm64_imm_through(op, operations, offset, ARM64_FRAME_TMP);
+        slice_push(operations, ARM64_INST(R_ADD, ARM64_REG(ARM64_FRAME_TMP), ARM64_REG(sp), offset_operand));
+        slice_push(operations, ARM64_INST(R_STR, ARM64_REG(fp), ARM64_INDIRECT(ARM64_FRAME_TMP, 0, 0, OWORD)));
 
-        offset_operand = arm64_imm_operand(op, operations, offset + 8);
-        slice_push(operations, ARM64_INST(R_ADD, ARM64_REG(x16), ARM64_REG(sp), offset_operand));
-        slice_push(operations, ARM64_INST(R_STR, ARM64_REG(lr), ARM64_INDIRECT(x16, 0, 0, OWORD)));
+        offset_operand = arm64_imm_through(op, operations, offset + 8, ARM64_FRAME_TMP);
+        slice_push(operations, ARM64_INST(R_ADD, ARM64_REG(ARM64_FRAME_TMP), ARM64_REG(sp), offset_operand));
+        slice_push(operations, ARM64_INST(R_STR, ARM64_REG(lr), ARM64_INDIRECT(ARM64_FRAME_TMP, 0, 0, OWORD)));
     } else if (offset > 256) {
         slice_push(operations, ARM64_INST(R_STR, ARM64_REG(fp), ARM64_INDIRECT(sp, offset, 0, OWORD)));
         slice_push(operations, ARM64_INST(R_STR, ARM64_REG(lr), ARM64_INDIRECT(sp, offset + 8, 0, OWORD)));
@@ -1295,7 +1291,7 @@ static slice_t *arm64_native_fn_begin(closure_t *c, lir_op_t *op) {
     }
 
     // 更新帧指针  dd x29, sp, #offset
-    arm64_asm_operand_t *x29_offset_operand = arm64_imm_operand(op, operations, offset);
+    arm64_asm_operand_t *x29_offset_operand = arm64_imm_through(op, operations, offset, ARM64_FRAME_TMP);
     slice_push(operations, ARM64_INST(R_ADD, ARM64_REG(x29), ARM64_REG(sp), x29_offset_operand));
 
 
@@ -1360,7 +1356,7 @@ static slice_t *arm64_native_lea(closure_t *c, lir_op_t *op) {
             }
         }
 
-        arm64_asm_operand_t *offset_operand = arm64_imm_operand(op, operations, offset);
+        arm64_asm_operand_t *offset_operand = arm64_imm_operand(c, op, operations, offset);
         slice_push(operations, ARM64_INST(R_ADD, result, ARM64_REG(base), offset_operand));
     }
     return operations;
@@ -1440,7 +1436,7 @@ static slice_t *arm64_native_bcc(closure_t *c, lir_op_t *op) {
         ARM64_ASM_OPERAND_IMMEDIATE);
     arm64_asm_operand_t *result = lir_operand_trans_arm64(c, op, op->output, operations);
 
-    arm64_gen_cmp(op, operations, second, first, arm64_is_integer_operand(op->first));
+    arm64_gen_cmp(c, op, operations, second, first, arm64_is_integer_operand(op->first));
 
     // 如果相等则跳转(beq)到标签
     int32_t lir_to_asm_code[] = {
@@ -1465,16 +1461,12 @@ static slice_t *arm64_native_bcc(closure_t *c, lir_op_t *op) {
     return operations;
 }
 
-
-// a MEMCPY up to this size is unrolled into pairs of 16 byte loads and stores, a larger one is a loop
-#define ARM64_MEMCPY_UNROLL_MAX 256
-
 /**
- * MEMCPY dst, src, #n with the reserved x16 and v16 only, flags untouched:
+ * MEMCPY (dst, src[, count]) -> data, #n, flags untouched:
  *
- *   n <= 256:  ldr q16, [src, #o]; str q16, [dst, #o]           for each whole 16 bytes
- *   n > 256:   mov x16, #(n / 16)
- *           L: ldr q16, [src], #16; str q16, [dst], #16; sub x16, x16, #1; cbnz x16, L
+ *   n <= 256:  ldr data, [src, #o]; str data, [dst, #o]           for each whole 16 bytes
+ *   n > 256:   count = n / 16, set before the op
+ *           L: ldr data, [src], #16; str data, [dst], #16; sub count, count, #1; cbnz count, L
  *              sub src, src, #done; sub dst, dst, #done          src and dst are inputs, give them back
  *
  * The 1..15 bytes left are one more 16 byte copy that ends at n. It overlaps bytes already copied, which is harmless
@@ -1482,10 +1474,10 @@ static slice_t *arm64_native_bcc(closure_t *c, lir_op_t *op) {
  */
 static slice_t *arm64_native_memcpy(closure_t *c, lir_op_t *op) {
     slice_t *operations = slice_new();
-    assert(op->first->assert_type == LIR_OPERAND_REG && op->second->assert_type == LIR_OPERAND_REG);
-    assert(op->addend->assert_type == LIR_OPERAND_IMM);
-    reg_t *dst = reg_select(((reg_t *) op->first->value)->index, TYPE_UINT64);
-    reg_t *src = reg_select(((reg_t *) op->second->value)->index, TYPE_UINT64);
+    slice_t *inputs = op->first->value;
+    reg_t *dst = reg_select(((reg_t *) ((lir_operand_t *) inputs->take[0])->value)->index, TYPE_UINT64);
+    reg_t *src = reg_select(((reg_t *) ((lir_operand_t *) inputs->take[1])->value)->index, TYPE_UINT64);
+    arm64_asm_operand_t *data = ARM64_REG(((reg_t *) op->output->value));
     int64_t size = (int64_t) ((lir_imm_t *) op->addend->value)->uint_value;
     assert(size >= 16);
 
@@ -1495,37 +1487,37 @@ static slice_t *arm64_native_memcpy(closure_t *c, lir_op_t *op) {
     }
 
     int64_t done = 0; // bytes copied, counted from where src and dst point now
-    if (size <= ARM64_MEMCPY_UNROLL_MAX) {
+    if (size <= LIR_MEMCPY_UNROLL_MAX) {
         for (; done + 16 <= size; done += 16) {
-            slice_push(operations, ARM64_INST(R_LDR, ARM64_REG(v16), ARM64_INDIRECT(src, done, 0, OWORD)));
-            slice_push(operations, ARM64_INST(R_STR, ARM64_REG(v16), ARM64_INDIRECT(dst, done, 0, OWORD)));
+            slice_push(operations, ARM64_INST(R_LDR, data, ARM64_INDIRECT(src, done, 0, OWORD)));
+            slice_push(operations, ARM64_INST(R_STR, data, ARM64_INDIRECT(dst, done, 0, OWORD)));
         }
         if (done < size) {
-            slice_push(operations, ARM64_INST(R_LDR, ARM64_REG(v16), ARM64_INDIRECT(src, size - 16, 0, OWORD)));
-            slice_push(operations, ARM64_INST(R_STR, ARM64_REG(v16), ARM64_INDIRECT(dst, size - 16, 0, OWORD)));
+            slice_push(operations, ARM64_INST(R_LDR, data, ARM64_INDIRECT(src, size - 16, 0, OWORD)));
+            slice_push(operations, ARM64_INST(R_STR, data, ARM64_INDIRECT(dst, size - 16, 0, OWORD)));
         }
         return operations;
     }
 
     static int64_t memcpy_count = 0;
     char *loop_ident = local_sym_with_fn(c, dsprintf(".memcpy.%lld", (long long) memcpy_count++));
+    arm64_asm_operand_t *count = ARM64_REG(((reg_t *) ((lir_operand_t *) inputs->take[2])->value));
 
     done = size & ~15;
-    arm64_mov_imm(op, operations, ARM64_REG(x16), done / 16);
     slice_push(operations, ARM64_INST(R_LABEL, ARM64_SYM(loop_ident, true, 0, 0)));
-    slice_push(operations, ARM64_INST(R_LDR, ARM64_REG(v16), ARM64_INDIRECT(src, 16, 2, OWORD)));
-    slice_push(operations, ARM64_INST(R_STR, ARM64_REG(v16), ARM64_INDIRECT(dst, 16, 2, OWORD)));
-    slice_push(operations, ARM64_INST(R_SUB, ARM64_REG(x16), ARM64_REG(x16), ARM64_IMM(1)));
-    slice_push(operations, ARM64_INST(R_CBNZ, ARM64_REG(x16), ARM64_SYM(loop_ident, true, 0, 0)));
+    slice_push(operations, ARM64_INST(R_LDR, data, ARM64_INDIRECT(src, 16, 2, OWORD)));
+    slice_push(operations, ARM64_INST(R_STR, data, ARM64_INDIRECT(dst, 16, 2, OWORD)));
+    slice_push(operations, ARM64_INST(R_SUB, count, count, ARM64_IMM(1)));
+    slice_push(operations, ARM64_INST(R_CBNZ, count, ARM64_SYM(loop_ident, true, 0, 0)));
 
     // src and dst now point done bytes further
     if (done < size) {
         int64_t offset = size - done - 16; // -15..-1
-        slice_push(operations, ARM64_INST(R_LDR, ARM64_REG(v16), ARM64_INDIRECT(src, offset, 0, OWORD)));
-        slice_push(operations, ARM64_INST(R_STR, ARM64_REG(v16), ARM64_INDIRECT(dst, offset, 0, OWORD)));
+        slice_push(operations, ARM64_INST(R_LDR, data, ARM64_INDIRECT(src, offset, 0, OWORD)));
+        slice_push(operations, ARM64_INST(R_STR, data, ARM64_INDIRECT(dst, offset, 0, OWORD)));
     }
 
-    arm64_asm_operand_t *done_operand = arm64_imm_operand(op, operations, done); // x16 when done > 4095
+    arm64_asm_operand_t *done_operand = arm64_imm_operand(c, op, operations, done);
     slice_push(operations, ARM64_INST(R_SUB, ARM64_REG(src), ARM64_REG(src), done_operand));
     slice_push(operations, ARM64_INST(R_SUB, ARM64_REG(dst), ARM64_REG(dst), done_operand));
     return operations;
@@ -1631,23 +1623,70 @@ slice_t *arm64_native_op(closure_t *c, lir_op_t *op) {
     return fn(c, op);
 }
 
+/**
+ * A scratch register the op borrowed holds what it held before the op again after it: its value waits in its lend
+ * cell, the restore goes before the branch an op ends with. ldr leaves the flags of a compare alone
+ */
+static slice_t *arm64_native_lend(closure_t *c, lir_op_t *op, slice_t *operations) {
+    slice_t *saves = slice_new();
+    slice_t *restores = slice_new();
+    for (int f = 0; f < 2; ++f) {
+        for (int n = 0; n < 2; ++n) {
+            if (!c->scratch_lent[f][n]) {
+                continue;
+            }
+            reg_t *reg = c->scratch[f][n];
+            int64_t offset = c->stack_offset + lend_cell(c, f, n);
+            slice_push(saves, ARM64_INST(R_STR, ARM64_REG(reg), ARM64_INDIRECT(sp, offset, 0, reg->size)));
+            slice_push(restores, ARM64_INST(R_LDR, ARM64_REG(reg), ARM64_INDIRECT(sp, offset, 0, reg->size)));
+        }
+    }
+    if (!saves->count) {
+        return operations;
+    }
+
+    int tail = lir_op_branch(op) ? operations->count - 1 : operations->count;
+    for (int i = 0; i < tail; ++i) {
+        slice_push(saves, operations->take[i]);
+    }
+    slice_concat(saves, restores);
+    for (int i = tail; i < operations->count; ++i) {
+        slice_push(saves, operations->take[i]);
+    }
+    return saves;
+}
+
 static slice_t *arm64_native_block(closure_t *c, basic_block_t *block) {
     slice_t *operations = slice_new();
     linked_node *current = linked_first(block->operations);
     while (current->value != NULL) {
         lir_op_t *op = current->value;
-        slice_concat(operations, arm64_native_op(c, op));
+        scratch_begin(c, block, op);
+        slice_concat(operations, arm64_native_lend(c, op, arm64_native_op(c, op)));
         current = current->succ;
     }
     return operations;
 }
 
-void arm64_native(closure_t *c) {
-    assert(c->module);
-
-    // 遍历 block
+static void arm64_native_blocks(closure_t *c) {
     for (int i = 0; i < c->blocks->count; ++i) {
         basic_block_t *block = c->blocks->take[i];
         slice_concat(c->asm_operations, arm64_native_block(c, block));
+    }
+}
+
+void arm64_native(closure_t *c) {
+    assert(c->module);
+
+    // a lend without its cells takes them as the last slot of the frame, and the function is generated again
+    int64_t stack_offset = c->stack_offset;
+    arm64_native_blocks(c);
+    if (c->lend_missing) {
+        c->stack_offset = stack_offset;
+        lend_slot_new(c);
+        c->lend_missing = false;
+        c->asm_operations = slice_new();
+        arm64_native_blocks(c);
+        assert(!c->lend_missing);
     }
 }
