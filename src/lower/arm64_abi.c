@@ -397,6 +397,10 @@ linked_t *arm64_lower_call(closure_t *c, lir_op_t *op) {
         lir_operand_t *arg_operand = args->take[i];
         int64_t arg_pos = args_pos[i + 1]; // 跳过 fn result
         type_t arg_type = lir_operand_type(arg_operand);
+        if ((arg_pos & 1) && arg_operand->assert_type == LIR_OPERAND_VAR &&
+            ((lir_var_t *) arg_operand->value)->by_ref) {
+            continue; // the slot itself: nothing reads it after the call (ssa_opt call_args_by_ref)
+        }
         if (arg_pos & 1) {
             // sub rsp -> size
             // mov arg -> rsp_offset

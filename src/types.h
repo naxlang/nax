@@ -359,6 +359,7 @@ typedef struct {
     value_casting imm_value;
     linked_t *remat_ops; // 重物化指令序列 (LEA + MOVE)
     reg_t *must_hint; // 期望分配的固定寄存器(用于 call 参数)
+    bool by_ref; // a call arg the callee may get without a copy: nothing reads its aggregate after the call
 } lir_var_t;
 
 typedef struct {

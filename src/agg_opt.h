@@ -12,4 +12,10 @@
  */
 void agg_opt(closure_t *c);
 
+/**
+ * Marks in bytes[0, size) the padding of t laid at base: the bytes no field of t holds, which a copy of t need not
+ * carry. bytes of fields are left as they are.
+ */
+void agg_mark_padding(type_t t, bool *bytes, int64_t size);
+
 #endif // NAX_SRC_AGG_OPT_H_

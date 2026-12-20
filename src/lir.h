@@ -203,6 +203,7 @@ typedef struct {
 typedef struct {
     string ident;
     type_t t;
+    bool is_local; // defined in this module (a constant of the closure): addressed directly, not through the GOT
 } lir_symbol_var_t; // 外部符号引用, 外部符号引用
 
 typedef struct {

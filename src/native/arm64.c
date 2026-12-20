@@ -395,7 +395,7 @@ reached:
         // sym value 特殊处理，拆解成 adrp + add 定位具体的符号位置
 
         lir_symbol_var_t *v = operand->value;
-        result = ARM64_SYM(v->ident, false, 0, 0);
+        result = ARM64_SYM(v->ident, v->is_local, 0, 0);
         result->size = v->t.storage_size;;
         return result;
     }
@@ -684,6 +684,16 @@ static slice_t *arm64_native_mov(closure_t *c, lir_op_t *op) {
 
     // a float constant reloads from its symbol: the scratch register takes the address
     if (op->first->assert_type == LIR_OPERAND_SYMBOL_VAR) {
+        lir_symbol_var_t *sym = op->first->value;
+        if (sym->is_local && op->output->assert_type == LIR_OPERAND_REG && !arm64_is_integer_operand(op->output)) {
+            // adrp scratch, sym; ldr d, [scratch, :lo12:sym]
+            reg_t *scratch = arm64_scratch(c, LIR_FLAG_ALLOC_INT, QWORD);
+            arm64_asm_operand_t *result = lir_operand_trans_arm64(c, op, op->output, operations);
+            slice_push(operations, ARM64_INST(R_ADRP, ARM64_REG(scratch), ARM64_SYM(sym->ident, true, 0, 0)));
+            slice_push(operations, ARM64_INST(R_LDR, result,
+                                              ARM64_INDIRECT_SYM(scratch, sym->ident, ASM_ARM64_RELOC_LO12, result->size)));
+            return operations;
+        }
         lir_operand_t *addr = lir_reg_operand(scratch_reg(c, LIR_FLAG_ALLOC_INT, 0)->index, type_kind_new(TYPE_ANYPTR));
         slice_concat(operations, arm64_native_lea(c, lir_op_lea(addr, op->first)));
         lir_operand_t *src = indirect_addr_operand(c->module, lir_operand_type(op->first), addr, 0);
@@ -1813,6 +1823,163 @@ static void arm64_native_blocks(closure_t *c) {
     }
 }
 
+// an 8-byte LDR/STR of an x or d register at [base, #offset], no writeback: its operands, else false
+static bool arm64_pairable(arm64_asm_inst_t *inst, arm64_asm_operand_t **reg, arm64_asm_operand_t **mem) {
+    if ((inst->raw_opcode != R_STR && inst->raw_opcode != R_LDR) || inst->count != 2) {
+        return false;
+    }
+    arm64_asm_operand_t *r = inst->operands[0];
+    arm64_asm_operand_t *m = inst->operands[1];
+    if ((r->type != ARM64_ASM_OPERAND_REG && r->type != ARM64_ASM_OPERAND_FREG) || r->reg.size != QWORD) {
+        return false;
+    }
+    if (m->type != ARM64_ASM_OPERAND_INDIRECT || m->indirect.prepost != 0 || m->indirect.indirect_sym ||
+        !m->indirect.reg || m->indirect.reg->size != QWORD || m->size != QWORD) {
+        return false;
+    }
+    *reg = r;
+    *mem = m;
+    return true;
+}
+
+static bool arm64_same_reg(arm64_asm_operand_t *a, arm64_asm_operand_t *b) {
+    return a->type == b->type && a->reg.index == b->reg.index;
+}
+
+/**
+ * Two neighbouring 8-byte loads or stores of x or d registers at offsets 8 apart from one base become one LDP/STP:
+ * the zeroing of an aggregate word by word, the copy of its fields, a struct arg's two halves.
+ */
+static void arm64_pair_access(closure_t *c) {
+    slice_t *ops = c->asm_operations;
+    slice_t *out = slice_new();
+    for (int i = 0; i < ops->count; ++i) {
+        arm64_asm_inst_t *a = ops->take[i];
+        arm64_asm_operand_t *ra, *ma, *rb, *mb;
+        if (i + 1 < ops->count && arm64_pairable(a, &ra, &ma)) {
+            arm64_asm_inst_t *b = ops->take[i + 1];
+            if (arm64_pairable(b, &rb, &mb) && b->raw_opcode == a->raw_opcode && ra->type == rb->type &&
+                ma->indirect.reg->index == mb->indirect.reg->index &&
+                str_equal(ma->indirect.reg->name, mb->indirect.reg->name)) {
+                int64_t oa = ma->indirect.offset;
+                int64_t ob = mb->indirect.offset;
+                int64_t low = oa < ob ? oa : ob;
+                bool ok = (oa - ob == 8 || ob - oa == 8) && low % 8 == 0 && low >= -512 && low <= 504;
+                if (ok && a->raw_opcode == R_LDR) {
+                    // the first load must leave the base and the other register alone; never one register twice
+                    bool base_a = ra->type == ARM64_ASM_OPERAND_REG && ra->reg.index == ma->indirect.reg->index;
+                    bool base_b = rb->type == ARM64_ASM_OPERAND_REG && rb->reg.index == mb->indirect.reg->index;
+                    ok = !base_a && !base_b && !arm64_same_reg(ra, rb);
+                }
+                if (ok) {
+                    arm64_asm_operand_t *first = oa < ob ? ra : rb;
+                    arm64_asm_operand_t *second = oa < ob ? rb : ra;
+                    arm64_asm_inst_t *pair = NEW(arm64_asm_inst_t);
+                    *pair = *a;
+                    pair->raw_opcode = a->raw_opcode == R_STR ? R_STP : R_LDP;
+                    pair->count = 3;
+                    pair->operands[0] = first;
+                    pair->operands[1] = second;
+                    pair->operands[2] = oa < ob ? ma : mb;
+                    pair->operands[2]->size = OWORD;
+                    pair->operands[3] = NULL;
+                    slice_push(out, pair);
+                    i += 1;
+                    continue;
+                }
+            }
+        }
+        slice_push(out, a);
+    }
+    c->asm_operations = out;
+}
+
+static arm64_asm_operand_t *arm64_branch_operand(arm64_asm_inst_t *a) {
+    arm64_asm_operand_t *target = NULL;
+    if (a->raw_opcode == R_B && a->count >= 1) {
+        target = a->operands[0];
+    } else if ((a->raw_opcode == R_CBZ || a->raw_opcode == R_CBNZ) && a->count >= 2) {
+        target = a->operands[1];
+    }
+    if (!target || target->type != ARM64_ASM_OPERAND_SYMBOL || target->symbol.offset != 0 ||
+        target->symbol.reloc_type != 0) {
+        return NULL;
+    }
+    return target;
+}
+
+static char *arm64_branch_target(arm64_asm_inst_t *a) {
+    arm64_asm_operand_t *target = arm64_branch_operand(a);
+    return target ? target->symbol.name : NULL;
+}
+
+/**
+ * A cbz (cbnz) whose target starts with a cbz (cbnz) of the same register, or with a b, goes where that goes: the
+ * register is the same on the way, so the second test has the outcome of the first. The chain of a bool that `&&` or
+ * `||` makes, tested once per operand, becomes one jump when an operand decides it.
+ */
+static void arm64_thread_branches(closure_t *c) {
+    slice_t *ops = c->asm_operations;
+    table_t *first_of = table_new(); // label -> 1 + the index of the first instruction after it
+    for (int i = 0; i < ops->count; ++i) {
+        arm64_asm_inst_t *a = ops->take[i];
+        if (a->raw_opcode != R_LABEL || a->count < 1 || a->operands[0]->type != ARM64_ASM_OPERAND_SYMBOL) {
+            continue;
+        }
+        int j = i + 1;
+        while (j < ops->count && ((arm64_asm_inst_t *) ops->take[j])->raw_opcode == R_LABEL) {
+            j++;
+        }
+        if (j < ops->count) {
+            table_set(first_of, a->operands[0]->symbol.name, (void *) (intptr_t) (j + 1));
+        }
+    }
+    for (int i = 0; i < ops->count; ++i) {
+        arm64_asm_inst_t *a = ops->take[i];
+        char *name = arm64_branch_target(a);
+        if (!name) {
+            continue;
+        }
+        bool cond = a->raw_opcode != R_B;
+        char *to = name;
+        arm64_asm_operand_t *to_operand = NULL;
+        for (int k = 0; k < 16; ++k) {
+            intptr_t at = (intptr_t) table_get(first_of, to);
+            if (!at) {
+                break;
+            }
+            arm64_asm_inst_t *t = ops->take[at - 1];
+            char *next = arm64_branch_target(t);
+            if (!next || t == a) {
+                break;
+            }
+            if (t->raw_opcode != R_B) {
+                // the same test of the same register
+                if (!cond || t->raw_opcode != a->raw_opcode || t->operands[0]->type != ARM64_ASM_OPERAND_REG ||
+                    a->operands[0]->type != ARM64_ASM_OPERAND_REG ||
+                    t->operands[0]->reg.index != a->operands[0]->reg.index ||
+                    t->operands[0]->size != a->operands[0]->size) {
+                    break;
+                }
+            }
+            if (str_equal(next, name)) {
+                break;
+            }
+            to = next;
+            to_operand = arm64_branch_operand(t);
+        }
+        if (to != name) {
+            arm64_asm_inst_t *copy = NEW(arm64_asm_inst_t);
+            *copy = *a;
+            arm64_asm_operand_t *operand = NEW(arm64_asm_operand_t);
+            *operand = *to_operand;
+            copy->operands[cond ? 1 : 0] = operand;
+            ops->take[i] = copy;
+        }
+    }
+    table_free(first_of);
+}
+
 void arm64_native(closure_t *c) {
     assert(c->module);
 
@@ -1827,5 +1994,9 @@ void arm64_native(closure_t *c) {
         c->asm_operations = slice_new();
         arm64_native_blocks(c);
         assert(!c->lend_missing);
+    }
+    arm64_pair_access(c);
+    if (!c->fndef || !(c->fndef->is_asm || c->fndef->is_naked)) {
+        arm64_thread_branches(c);
     }
 }
