@@ -672,6 +672,14 @@ linked_t *arm64_lower_return(closure_t *c, lir_op_t *op) {
     type_t return_type = c->fndef->return_type;
     uint64_t return_size = return_type.storage_size;
 
+    // the var already lives in the caller's buffer (arm64_lower_block, LEA)
+    if (c->nrvo_ident && c->return_big_operand && return_operand->assert_type == LIR_OPERAND_VAR &&
+        str_equal(((lir_var_t *) return_operand->value)->ident, c->nrvo_ident)) {
+        op->first = NULL;
+        linked_push(result, op);
+        return result;
+    }
+
     if (is_abi_struct_like(return_type)) {
         int32_t fsize = 0;
         int32_t hfa_count = arm64_hfa(return_type, &fsize);

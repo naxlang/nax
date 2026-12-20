@@ -165,6 +165,15 @@ static uint32_t asm_2ri(arm64_asm_inst_t *inst) {
     uint32_t sz = opr1->reg.size == QWORD ? 1 : 0;
     int64_t imm = 0;
     if (opr3->type == ARM64_ASM_OPERAND_IMMEDIATE) {
+        // add/sub also take a 12 bit immediate shifted left by 12 (bit 22)
+        int64_t magnitude = opr3->immediate < 0 ? -opr3->immediate : opr3->immediate;
+        if ((inst->opcode == ADD_I || inst->opcode == SUB_I) && magnitude > ((1 << 12) - 1) &&
+            (magnitude & ((1 << 12) - 1)) == 0 && magnitude < (1 << 24)) {
+            bool add = (inst->opcode == ADD_I) == (opr3->immediate >= 0);
+            uint32_t base = add ? W_ADD_I(sz, opr1->reg.index, opr2->reg.index, magnitude >> 12)
+                                : W_SUB_I(sz, opr1->reg.index, opr2->reg.index, magnitude >> 12);
+            return base | (1U << 22);
+        }
         if (opr3->immediate < -((1 << 12) - 1) || opr3->immediate > ((1 << 12) - 1)) {
             return 0;
         }

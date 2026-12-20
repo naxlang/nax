@@ -629,6 +629,9 @@ typedef struct closure_t {
 
     // lir_operand_t, 大返回值引导
     void *return_big_operand;
+    // the var every RETURN returns, whose LEA of its stack slot lowering may make the caller's return buffer instead
+    // (src/ssa_opt.c nrvo_mark): the copy to the buffer at the return goes away
+    char *nrvo_ident;
     type_t type;
 
     linked_t *operations; // 指令列表

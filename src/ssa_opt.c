@@ -1,3 +1,4 @@
+#include <math.h>
 #include "ssa_opt.h"
 
 #include <assert.h>
@@ -317,9 +318,16 @@ static bool fold_addr(info_t *info, lir_indirect_addr_t *addr, bool lea) {
             break;
         }
         int64_t off = addr->offset + k;
-        if (!offset_fits(off, access_size(addr), lea)) {
+        // arm64: an access reaches an offset below 16M with one add of its upper bits (src/native/arm64.c), so the
+        // sole use of a def that needs two instructions itself (an offset or immediate beyond 4095) folds it in
+        bool far = BUILD_ARCH == ARCH_ARM64 && !lea && (k > 4095 || k < -4095) && off >= 0 && off < (1 << 24) &&
+                   count_of(info->nuse, base->ident) == 1;
+        if (!far && !offset_fits(off, access_size(addr), lea)) {
             break;
         }
+        // the use moves from the def's output to its base
+        table_set(info->nuse, base->ident, (void *) (intptr_t) (count_of(info->nuse, base->ident) - 1));
+        count_incr(info->nuse, next->ident);
         rename_to(base, next);
         addr->offset = off;
         changed = true;
@@ -556,6 +564,43 @@ static bool takes_imm_second(lir_op_t *op) {
  * A var made by moving an integer immediate is the immediate where an op takes one for its second operand: a
  * compare, a compare branch, an add or a sub. Lower loads one that does not fit the instruction again, next to it.
  */
+// `CLV t; MOVE t -> [mem]`: the store of a zero, which lowering makes one of the zero register (a field of a struct
+// literal that the scalar replacement made a var and copies into place)
+static bool store_zeros(info_t *info) {
+    bool changed = false;
+    closure_t *c = info->c;
+    for (int i = 0; i < c->blocks->count; ++i) {
+        basic_block_t *block = c->blocks->take[i];
+        LINKED_FOR(block->operations) {
+            lir_op_t *op = LINKED_VALUE();
+            if (op->code != LIR_OPCODE_MOVE || !op->first || op->first->assert_type != LIR_OPERAND_VAR ||
+                !op->output || op->output->assert_type != LIR_OPERAND_INDIRECT_ADDR) {
+                continue;
+            }
+            lir_var_t *v = op->first->value;
+            lir_op_t *def = single_def(info, v->ident);
+            if (!def || def->code != LIR_OPCODE_CLV || def->output->assert_type != LIR_OPERAND_VAR) {
+                continue;
+            }
+            type_kind k = v->type.map_imm_kind;
+            lir_operand_t *zero = NULL;
+            if (k == TYPE_FLOAT32) {
+                zero = float32_operand(0.0f);
+            } else if (k == TYPE_FLOAT64 || k == TYPE_FLOAT) {
+                zero = float_operand(0.0);
+                ((lir_imm_t *) zero->value)->kind = k;
+            } else if (is_integer(k) || k == TYPE_BOOL) {
+                zero = k == TYPE_BOOL ? bool_operand(false) : integer_operand(0, k);
+            } else {
+                continue;
+            }
+            op->first = lir_reset_operand(zero, LIR_FLAG_FIRST);
+            changed = true;
+        }
+    }
+    return changed;
+}
+
 static bool propagate_imm(info_t *info) {
     bool changed = false;
     closure_t *c = info->c;
@@ -581,7 +626,7 @@ static bool propagate_imm(info_t *info) {
             changed = true;
         }
     }
-    return changed;
+    return changed | store_zeros(info);
 }
 
 // the var holds an address in the frame: a LEA of a stack slot, or an offset from one
@@ -651,6 +696,7 @@ static bool pure_op(info_t *info, lir_op_t *op) {
         case LIR_OPCODE_FEXT:
         case LIR_OPCODE_SITOF:
         case LIR_OPCODE_UITOF:
+        case LIR_OPCODE_CLV:
             break;
         default:
             return false;
@@ -860,6 +906,279 @@ static bool ssa_opt_enabled() {
     return enabled;
 }
 
+// a store of a zero to [base + offset] (no index) of 1, 2, 4 or 8 bytes: its base and size, else NULL
+static lir_indirect_addr_t *zero_store(lir_op_t *op, int64_t *size) {
+    if (!op->output || op->output->assert_type != LIR_OPERAND_INDIRECT_ADDR) {
+        return NULL;
+    }
+    if (op->code == LIR_OPCODE_MOVE) {
+        if (!op->first || op->first->assert_type != LIR_OPERAND_IMM) {
+            return NULL;
+        }
+        lir_imm_t *imm = op->first->value;
+        bool zero = (is_integer(imm->kind) && imm->int_value == 0) || (imm->kind == TYPE_BOOL && !imm->bool_value) ||
+                    (imm->kind == TYPE_FLOAT32 && imm->f32_value == 0.0f && !signbit(imm->f32_value)) ||
+                    ((imm->kind == TYPE_FLOAT64 || imm->kind == TYPE_FLOAT) && imm->f64_value == 0.0 &&
+                     !signbit(imm->f64_value));
+        if (!zero) {
+            return NULL;
+        }
+    } else if (op->code != LIR_OPCODE_CLV) {
+        return NULL;
+    }
+    lir_indirect_addr_t *addr = op->output->value;
+    if (addr->index || !addr->base || addr->base->assert_type != LIR_OPERAND_VAR || addr->offset < 0) {
+        return NULL;
+    }
+    int64_t n = access_size(addr);
+    if (n != 1 && n != 2 && n != 4 && n != 8) {
+        return NULL;
+    }
+    *size = n;
+    return addr;
+}
+
+// [base + offset] of n bytes (no index) a store writes, else NULL
+static lir_indirect_addr_t *store_addr(lir_op_t *op, int64_t *n) {
+    if ((op->code != LIR_OPCODE_MOVE && op->code != LIR_OPCODE_CLV) || !op->output ||
+        op->output->assert_type != LIR_OPERAND_INDIRECT_ADDR) {
+        return NULL;
+    }
+    if (op->code == LIR_OPCODE_MOVE && (!op->first || op->first->assert_type == LIR_OPERAND_INDIRECT_ADDR ||
+                                        op->first->assert_type == LIR_OPERAND_STACK)) {
+        return NULL;
+    }
+    lir_indirect_addr_t *addr = op->output->value;
+    if (addr->index || !addr->base || addr->base->assert_type != LIR_OPERAND_VAR) {
+        return NULL;
+    }
+    *n = access_size(addr);
+    return *n > 0 ? addr : NULL;
+}
+
+// an op between two stores that the first can be dropped across: it reads no memory, calls nothing, is no safepoint
+// (the collector reads the frame), and is no branch
+static bool store_transparent(info_t *info, lir_op_t *op) {
+    int64_t n = 0;
+    if (store_addr(op, &n)) {
+        return true;
+    }
+    return pure_op(info, op) && op->code != LIR_OPCODE_PHI &&
+           !(op->code == LIR_OPCODE_MOVE && op->first && op->first->assert_type == LIR_OPERAND_INDIRECT_ADDR);
+}
+
+/**
+ * A store that a later one to the same bytes of the same base overwrites, with nothing in between that may read them,
+ * goes: `CLV [r+0]:u64; MOVE id -> [r+0]:u64` (the default of a field the literal then sets) is the second alone.
+ */
+static bool remove_dead_stores(info_t *info) {
+    bool changed = false;
+    closure_t *c = info->c;
+    for (int i = 0; i < c->blocks->count; ++i) {
+        basic_block_t *block = c->blocks->take[i];
+        linked_node *node = block->operations->front;
+        while (node != block->operations->rear) {
+            linked_node *next = node->succ;
+            int64_t n = 0;
+            lir_indirect_addr_t *addr = node->value ? store_addr(node->value, &n) : NULL;
+            if (addr) {
+                char *base = ((lir_var_t *) addr->base->value)->ident;
+                for (linked_node *later = node->succ; later != block->operations->rear && later->value;
+                     later = later->succ) {
+                    int64_t m = 0;
+                    lir_indirect_addr_t *b = store_addr(later->value, &m);
+                    if (b && str_equal(((lir_var_t *) b->base->value)->ident, base) && b->offset <= addr->offset &&
+                        b->offset + m >= addr->offset + n) {
+                        linked_remove(block->operations, node);
+                        changed = true;
+                        break;
+                    }
+                    if (!store_transparent(info, later->value)) {
+                        break;
+                    }
+                }
+            }
+            node = next;
+        }
+    }
+    return changed;
+}
+
+#define ZERO_RUN_SPAN 512
+
+/**
+ * A run of zero stores to one base, as the defaults of a struct literal are written field by field, becomes stores
+ * of words: `CLV [b+0]:u64; CLV [b+8]:u32; CLV [b+12]:u32` is `CLV [b+0]:u64; CLV [b+8]:u64`. Only the bytes the run
+ * writes are written. Not on riscv64, where a word store must be aligned to it and the base may not be.
+ */
+static bool merge_zero_stores(closure_t *c) {
+    if (BUILD_ARCH == ARCH_RISCV64) {
+        return false;
+    }
+    bool changed = false;
+    for (int i = 0; i < c->blocks->count; ++i) {
+        basic_block_t *block = c->blocks->take[i];
+        linked_node *node = block->operations->front;
+        while (node != block->operations->rear) {
+            int64_t size = 0;
+            lir_indirect_addr_t *addr = node->value ? zero_store(node->value, &size) : NULL;
+            if (!addr) {
+                node = node->succ;
+                continue;
+            }
+            char *base = ((lir_var_t *) addr->base->value)->ident;
+            int64_t lo = addr->offset;
+            bool covered[ZERO_RUN_SPAN] = {0};
+            int count = 0;
+            linked_node *end = node;
+            while (end != block->operations->rear && end->value) {
+                int64_t n = 0;
+                lir_indirect_addr_t *a = zero_store(end->value, &n);
+                if (!a || !str_equal(((lir_var_t *) a->base->value)->ident, base) || a->offset < lo ||
+                    a->offset + n > lo + ZERO_RUN_SPAN) {
+                    break;
+                }
+                for (int64_t k = 0; k < n; ++k) {
+                    covered[a->offset - lo + k] = true;
+                }
+                count++;
+                end = end->succ;
+            }
+            // the stores of words the bytes take
+            int words = 0;
+            int64_t at[ZERO_RUN_SPAN];
+            int64_t width_of[ZERO_RUN_SPAN];
+            for (int64_t k = 0; k < ZERO_RUN_SPAN;) {
+                if (!covered[k]) {
+                    k++;
+                    continue;
+                }
+                int64_t w = 8;
+                while (w > 1) {
+                    bool all = (lo + k) % w == 0 && k + w <= ZERO_RUN_SPAN;
+                    for (int64_t j = 0; all && j < w; ++j) {
+                        all = covered[k + j];
+                    }
+                    if (all) {
+                        break;
+                    }
+                    w /= 2;
+                }
+                at[words] = lo + k;
+                width_of[words] = w;
+                words++;
+                k += w;
+            }
+            if (words >= count) {
+                node = end;
+                continue;
+            }
+            lir_op_t *like = node->value;
+            for (int k = 0; k < words; ++k) {
+                lir_operand_t *o = lir_operand_copy(like->output);
+                lir_indirect_addr_t *na = o->value;
+                na->offset = at[k];
+                type_kind kind = width_of[k] == 8 ? TYPE_UINT64 : width_of[k] == 4 ? TYPE_UINT32
+                                                              : width_of[k] == 2 ? TYPE_UINT16 : TYPE_UINT8;
+                na->type = type_kind_new(kind);
+                lir_op_t *clv = lir_op_new(LIR_OPCODE_CLV, NULL, NULL, o);
+                clv->line = like->line;
+                clv->column = like->column;
+                linked_insert_before(block->operations, node, clv);
+            }
+            while (node != end) {
+                linked_node *next = node->succ;
+                linked_remove(block->operations, node);
+                node = next;
+            }
+            changed = true;
+        }
+    }
+    return changed;
+}
+
+// how many operands name the stack slot `slot`, those in a list included
+static int stack_slot_refs(lir_operand_t *o, int64_t slot) {
+    if (!o) {
+        return 0;
+    }
+    if (o->assert_type == LIR_OPERAND_STACK) {
+        return ((lir_stack_t *) o->value)->slot == slot ? 1 : 0;
+    }
+    if (o->assert_type == LIR_OPERAND_ARGS) {
+        slice_t *args = o->value;
+        int n = 0;
+        for (int i = 0; i < args->count; ++i) {
+            n += stack_slot_refs(args->take[i], slot);
+        }
+        return n;
+    }
+    return 0;
+}
+
+/**
+ * The var every RETURN returns, when one `LEA STACK -> r` of a slot nothing else names makes it: lowering may make r
+ * the caller's return buffer instead of the slot (c->nrvo_ident), as the buffer is a slot of the caller's own that
+ * nothing here can reach otherwise. Only a mark: the LIR does not change.
+ */
+static void nrvo_mark(closure_t *c) {
+    c->nrvo_ident = NULL;
+    char *ident = NULL;
+    lir_op_t *lea = NULL;
+    int defs = 0;
+    for (int i = 0; i < c->blocks->count; ++i) {
+        basic_block_t *block = c->blocks->take[i];
+        LINKED_FOR(block->operations) {
+            lir_op_t *op = LINKED_VALUE();
+            if (op->code == LIR_OPCODE_RETURN && op->first) {
+                if (op->first->assert_type != LIR_OPERAND_VAR) {
+                    return;
+                }
+                char *r = ((lir_var_t *) op->first->value)->ident;
+                if (ident && !str_equal(ident, r)) {
+                    return;
+                }
+                ident = r;
+            }
+        }
+    }
+    if (!ident) {
+        return;
+    }
+    for (int i = 0; i < c->blocks->count; ++i) {
+        basic_block_t *block = c->blocks->take[i];
+        LINKED_FOR(block->operations) {
+            lir_op_t *op = LINKED_VALUE();
+            if (op->output && op->output->assert_type == LIR_OPERAND_VAR &&
+                str_equal(((lir_var_t *) op->output->value)->ident, ident)) {
+                defs++;
+                lea = op;
+            }
+        }
+    }
+    if (defs != 1 || lea->code != LIR_OPCODE_LEA || lea->first->assert_type != LIR_OPERAND_STACK) {
+        return;
+    }
+    lir_stack_t *stack = lea->first->value;
+    if (!stack->agg || (c->errable_storage && c->errable_storage->assert_type == LIR_OPERAND_STACK &&
+                        ((lir_stack_t *) c->errable_storage->value)->slot == stack->slot)) {
+        return;
+    }
+    int refs = 0;
+    for (int i = 0; i < c->blocks->count; ++i) {
+        basic_block_t *block = c->blocks->take[i];
+        LINKED_FOR(block->operations) {
+            lir_op_t *op = LINKED_VALUE();
+            refs += stack_slot_refs(op->output, stack->slot) + stack_slot_refs(op->first, stack->slot) +
+                    stack_slot_refs(op->second, stack->slot) + stack_slot_refs(op->addend, stack->slot);
+        }
+    }
+    if (refs != 1) {
+        return;
+    }
+    c->nrvo_ident = ident;
+}
+
 void ssa_opt(closure_t *c) {
     if (!ssa_opt_enabled()) {
         return;
@@ -894,6 +1213,11 @@ void ssa_opt(closure_t *c) {
     info_free(info);
 
     changed |= remove_dead(c);
+    info = info_build(c);
+    changed |= remove_dead_stores(info);
+    info_free(info);
+    changed |= merge_zero_stores(c);
+    nrvo_mark(c);
 
     if (!changed) {
         return;

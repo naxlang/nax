@@ -33,8 +33,9 @@ int main(void) {
     const char *off = getenv("NAX_INLINE");
     bool inline_on = !(off && strcmp(off, "0") == 0);
     if (inline_on) {
-        // the one copy left is the return, to the storage of the caller (2 before the merge)
-        assert_int_equal(count_ops("main.style_default", LIR_OPCODE_MEMCPY, NULL), 1);
+        // the one copy left is the return, to the storage of the caller (2 before the merge); on arm64 s is that
+        // storage itself (nrvo), so no copy is left
+        assert_int_equal(count_ops("main.style_default", LIR_OPCODE_MEMCPY, NULL), BUILD_ARCH == ARCH_ARM64 ? 0 : 1);
         assert_int_equal(count_ops("main.pad_last", LIR_OPCODE_RT_CALL, RT_CALL_THROW_INDEX_OUT_ERROR), 0);
     }
 }

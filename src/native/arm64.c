@@ -140,6 +140,16 @@ static void arm64_gen_cmp(closure_t *c, lir_op_t *op, slice_t *operations, arm64
     }
 }
 
+// a load or store that takes an unsigned offset scaled by its size: a MOVE, a CLV (a store of the zero register), or
+// a memory second of any other op, which convert_operand_to_free_reg loads with the same ldr
+static bool arm64_scaled_reach(lir_op_t *op, lir_operand_t *operand, bool is_stack, int64_t mem_size) {
+    return (op->code == LIR_OPCODE_MOVE || op->code == LIR_OPCODE_CLV ||
+            (operand->pos == LIR_FLAG_SECOND && !is_stack)) &&
+           (op->code == LIR_OPCODE_CLV ||
+            (!lir_operand_vector_reg(op->first) && !lir_operand_vector_reg(op->output))) &&
+           (mem_size == 1 || mem_size == 2 || mem_size == 4 || mem_size == 8);
+}
+
 static arm64_asm_operand_t *convert_operand_to_free_reg(closure_t *c, lir_op_t *op, slice_t *operations,
                                                         arm64_asm_operand_t *source,
                                                         lir_operand_t *operand,
@@ -304,26 +314,36 @@ lir_operand_trans_arm64(closure_t *c, lir_op_t *op, lir_operand_t *operand, slic
         int64_t unit = is_stack && mem_size > 4 ? 4 : mem_size;
         if (op->code == LIR_OPCODE_LEA && no_index && !is_stack) {
             arm64_offset_in_reach = true;
-        } else if ((op->code == LIR_OPCODE_MOVE || op->code == LIR_OPCODE_CLV ||
-                    // a memory second of any other op is loaded by convert_operand_to_free_reg, the same ldr
-                    (operand->pos == LIR_FLAG_SECOND && !is_stack)) &&
-                   no_index &&
-                   (op->code == LIR_OPCODE_CLV ||
-                    (!lir_operand_vector_reg(op->first) && !lir_operand_vector_reg(op->output))) &&
-                   offset >= 0 &&
-                   (mem_size == 1 || mem_size == 2 || mem_size == 4 || mem_size == 8) && offset % mem_size == 0 &&
-                   offset / unit <= 4095) {
+        } else if (arm64_scaled_reach(op, operand, is_stack, mem_size) && no_index && offset >= 0 &&
+                   offset % mem_size == 0 && offset / unit <= 4095) {
             arm64_offset_in_reach = true;
         }
     }
     if (result && result->type == ARM64_ASM_OPERAND_INDIRECT && !arm64_offset_in_reach && (
             result->indirect.offset < -256 || result->indirect.offset > 255)) {
         reg_t *tmp = arm64_scratch(c, LIR_FLAG_ALLOC_INT, QWORD);
+        // an offset below 16M: one add of its upper bits (an immediate shifted by 12) and the access reaches the
+        // low 12 bits, when they are in its reach as above, instead of a mov of the offset and an add
+        int64_t offset = result->indirect.offset;
+        int64_t low = offset & 0xfff;
+        int64_t unit = is_stack && mem_size > 4 ? 4 : mem_size;
+        bool no_index = is_stack || operand->assert_type != LIR_OPERAND_INDIRECT_ADDR ||
+                        !((lir_indirect_addr_t *) operand->value)->index;
+        bool low_in_reach = low <= 255 || (no_index && arm64_scaled_reach(op, operand, is_stack, mem_size) &&
+                                           low % mem_size == 0 && low / unit <= 4095);
+        if (op->code != LIR_OPCODE_LEA && offset > 4095 && offset < (1 << 24) && low_in_reach) {
+            slice_push(operations, ARM64_INST(R_ADD, ARM64_REG(tmp), ARM64_REG(result->indirect.reg),
+                                              ARM64_IMM(offset - low)));
+            result->indirect.reg = tmp;
+            result->indirect.offset = low;
+            goto reached;
+        }
         arm64_asm_operand_t *offset_operand = arm64_imm_through(op, operations, result->indirect.offset, tmp);
         slice_push(operations, ARM64_INST(R_ADD, ARM64_REG(tmp), ARM64_REG(result->indirect.reg), offset_operand));
         result->indirect.reg = tmp;
         result->indirect.offset = 0;
     }
+reached:
 
     // 只有 MOVE(str/ldr) 指令可以操作内存地址
     if (operand->pos == LIR_FLAG_SECOND && lir_is_mem(operand) && op->code != LIR_OPCODE_MOVE) {

@@ -376,6 +376,18 @@ static void arm64_lower_block(closure_t *c, basic_block_t *block) {
             continue;
         }
 
+        // a zero stored to memory is a store of the zero register (CLV), with no register to load it in (before the
+        // immediates: a float zero would be loaded from a constant first)
+        if (op->code == LIR_OPCODE_MOVE && op->first->assert_type == LIR_OPERAND_IMM &&
+            (op->output->assert_type == LIR_OPERAND_INDIRECT_ADDR || op->output->assert_type == LIR_OPERAND_STACK) &&
+            arm64_zero_imm(op->first->value)) {
+            op->code = LIR_OPCODE_CLV;
+            op->first = NULL;
+            linked_concat(operations, arm64_lower_symbol_var(c, op));
+            linked_push(operations, op);
+            continue;
+        }
+
         linked_t *symbol_operations = linked_new();
         linked_concat(operations, arm64_lower_imm(c, op, symbol_operations));
 
@@ -444,6 +456,14 @@ static void arm64_lower_block(closure_t *c, basic_block_t *block) {
             continue;
         }
 
+        // the var every RETURN returns lives in the caller's return buffer (x8), so its value needs no copy there
+        if (op->code == LIR_OPCODE_LEA && c->nrvo_ident && c->return_big_operand &&
+            op->first->assert_type == LIR_OPERAND_STACK && op->output->assert_type == LIR_OPERAND_VAR &&
+            str_equal(((lir_var_t *) op->output->value)->ident, c->nrvo_ident)) {
+            linked_push(operations, lir_op_move(op->output, c->return_big_operand));
+            continue;
+        }
+
         if (op->code == LIR_OPCODE_LEA) {
             linked_concat(operations, arm64_lower_lea(c, op));
             continue;
@@ -456,16 +476,6 @@ static void arm64_lower_block(closure_t *c, basic_block_t *block) {
 
         if (lir_op_contain_cmp(op)) {
             linked_concat(operations, arm64_lower_cmp(c, op));
-            continue;
-        }
-
-        // a zero stored to memory is a store of the zero register (CLV), with no register to load it in
-        if (op->code == LIR_OPCODE_MOVE && op->first->assert_type == LIR_OPERAND_IMM &&
-            (op->output->assert_type == LIR_OPERAND_INDIRECT_ADDR || op->output->assert_type == LIR_OPERAND_STACK) &&
-            arm64_zero_imm(op->first->value)) {
-            op->code = LIR_OPCODE_CLV;
-            op->first = NULL;
-            linked_push(operations, op);
             continue;
         }
 
