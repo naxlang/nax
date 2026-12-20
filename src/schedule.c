@@ -184,6 +184,7 @@ static int schedule_compute_latency(lir_op_t *op) {
         case LIR_OPCODE_SSHR:
         case LIR_OPCODE_USHR:
         case LIR_OPCODE_USHL:
+        case ARM64_OPCODE_ROR:
             return 1;
 
         // 比较指令

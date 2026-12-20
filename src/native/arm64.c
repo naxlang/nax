@@ -1184,6 +1184,9 @@ static slice_t *arm64_native_shift(closure_t *c, lir_op_t *op) {
         case LIR_OPCODE_SSHR:
             slice_push(operations, ARM64_INST(R_ASR, result, source, shift_amount));
             break;
+        case ARM64_OPCODE_ROR:
+            slice_push(operations, ARM64_INST(R_ROR, result, source, shift_amount));
+            break;
         default:
             assert(false && "Unsupported shift operation");
     }
@@ -1710,6 +1713,7 @@ arm64_native_fn arm64_native_table[] = {
     [LIR_OPCODE_SSHR] = arm64_native_shift,
     [LIR_OPCODE_USHL] = arm64_native_shift,
     [LIR_OPCODE_USHR] = arm64_native_shift,
+    [ARM64_OPCODE_ROR] = arm64_native_shift,
 
     // 算数运算
     [LIR_OPCODE_ADD] = arm64_native_add,
@@ -1896,7 +1900,7 @@ static void arm64_pair_access(closure_t *c) {
 
 static arm64_asm_operand_t *arm64_branch_operand(arm64_asm_inst_t *a) {
     arm64_asm_operand_t *target = NULL;
-    if (a->raw_opcode == R_B && a->count >= 1) {
+    if ((a->raw_opcode == R_B || (a->raw_opcode >= R_BEQ && a->raw_opcode <= R_BLE)) && a->count >= 1) {
         target = a->operands[0];
     } else if ((a->raw_opcode == R_CBZ || a->raw_opcode == R_CBNZ) && a->count >= 2) {
         target = a->operands[1];
@@ -1914,7 +1918,8 @@ static char *arm64_branch_target(arm64_asm_inst_t *a) {
 }
 
 /**
- * A cbz (cbnz) whose target starts with a cbz (cbnz) of the same register, or with a b, goes where that goes: the
+ * A b.cc, cbz or cbnz whose target starts with a b, or a cbz (cbnz) whose target starts with a cbz (cbnz) of the same
+ * register, goes where that goes: the
  * register is the same on the way, so the second test has the outcome of the first. The chain of a bool that `&&` or
  * `||` makes, tested once per operand, becomes one jump when an operand decides it.
  */
@@ -1973,11 +1978,130 @@ static void arm64_thread_branches(closure_t *c) {
             *copy = *a;
             arm64_asm_operand_t *operand = NEW(arm64_asm_operand_t);
             *operand = *to_operand;
-            copy->operands[cond ? 1 : 0] = operand;
+            copy->operands[a->raw_opcode == R_CBZ || a->raw_opcode == R_CBNZ ? 1 : 0] = operand;
             ops->take[i] = copy;
         }
     }
     table_free(first_of);
+}
+
+// how many instructions name each label, a raw inst that takes one included
+static table_t *arm64_label_refs(slice_t *ops) {
+    table_t *refs = table_new();
+    for (int i = 0; i < ops->count; ++i) {
+        arm64_asm_inst_t *a = ops->take[i];
+        if (a->raw_opcode == R_LABEL) {
+            continue;
+        }
+        if (a->raw_opcode == R_RAW) {
+            char *label = a->raw ? lir_op_raw_label(a->raw) : NULL;
+            if (label) {
+                table_set(refs, label, (void *) ((intptr_t) table_get(refs, label) + 1));
+            }
+            continue;
+        }
+        for (int k = 0; k < a->count; ++k) {
+            arm64_asm_operand_t *o = a->operands[k];
+            if (o && o->type == ARM64_ASM_OPERAND_SYMBOL && o->symbol.name) {
+                table_set(refs, o->symbol.name, (void *) ((intptr_t) table_get(refs, o->symbol.name) + 1));
+            }
+        }
+    }
+    return refs;
+}
+
+static bool arm64_plain_reg(arm64_asm_operand_t *o, int type) {
+    return o && o->type == type && (o->reg.size == DWORD || o->reg.size == QWORD) &&
+           (type == ARM64_ASM_OPERAND_FREG || o->reg.index != 31);
+}
+
+/**
+ * b.cc L; mov rd, rm; L: -> csel rd, rd, rm, cc (an fmov fcsel): the flags keep the value or take the other one, no
+ * branch to predict. The min, max and clamp of an `if a < x { x = a }`
+ */
+static void arm64_select_moves(closure_t *c) {
+    slice_t *ops = c->asm_operations;
+    table_t *refs = arm64_label_refs(ops);
+    slice_t *kept = slice_capacity_new(ops->count);
+    for (int i = 0; i < ops->count; ++i) {
+        arm64_asm_inst_t *a = ops->take[i];
+        char *target = a->raw_opcode >= R_BEQ && a->raw_opcode <= R_BLE ? arm64_branch_target(a) : NULL;
+        // the move after the labels of its block that nothing jumps to
+        int at = i + 1;
+        while (target && at < ops->count && ((arm64_asm_inst_t *) ops->take[at])->raw_opcode == R_LABEL) {
+            arm64_asm_inst_t *l = ops->take[at];
+            if (l->count < 1 || l->operands[0]->type != ARM64_ASM_OPERAND_SYMBOL ||
+                table_get(refs, l->operands[0]->symbol.name)) {
+                target = NULL;
+                break;
+            }
+            at++;
+        }
+        if (target && at + 1 < ops->count) {
+            arm64_asm_inst_t *m = ops->take[at];
+            int type = m->raw_opcode == R_MOV ? ARM64_ASM_OPERAND_REG : ARM64_ASM_OPERAND_FREG;
+            // the branch goes to one of the labels right after the move, other branches there do not pass the move
+            bool to_next = false;
+            for (int j = at + 1; j < ops->count && ((arm64_asm_inst_t *) ops->take[j])->raw_opcode == R_LABEL; ++j) {
+                arm64_asm_inst_t *l = ops->take[j];
+                if (l->count > 0 && l->operands[0]->type == ARM64_ASM_OPERAND_SYMBOL &&
+                    str_equal(l->operands[0]->symbol.name, target)) {
+                    to_next = true;
+                }
+            }
+            if (to_next && (m->raw_opcode == R_MOV || m->raw_opcode == R_FMOV) && m->count == 2 &&
+                arm64_plain_reg(m->operands[0], type) && arm64_plain_reg(m->operands[1], type) &&
+                m->operands[0]->reg.size == m->operands[1]->reg.size) {
+                arm64_asm_operand_t *keep = NEW(arm64_asm_operand_t);
+                *keep = *m->operands[0];
+                arm64_asm_inst_t *sel = NEW(arm64_asm_inst_t);
+                *sel = *a;
+                sel->raw_opcode = type == ARM64_ASM_OPERAND_REG ? R_CSEL : R_FCSEL;
+                sel->count = 4;
+                sel->operands[0] = m->operands[0];
+                sel->operands[1] = keep;
+                sel->operands[2] = m->operands[1];
+                sel->operands[3] = ARM64_COND(a->raw_opcode - R_BEQ);
+                slice_push(kept, sel);
+                i = at;
+                continue;
+            }
+        }
+        slice_push(kept, a);
+    }
+    table_free(refs);
+    c->asm_operations = kept;
+}
+
+/**
+ * Code after a b or a ret that no branch reaches is dropped: the `LABEL L; b M` blocks of the edges that jump
+ * threading went around, and what else nothing jumps to. A label stays, it takes no space
+ */
+static void arm64_drop_unreachable(closure_t *c) {
+    slice_t *ops = c->asm_operations;
+    table_t *used = arm64_label_refs(ops);
+    slice_t *kept = slice_capacity_new(ops->count);
+    bool dead = false;
+    for (int i = 0; i < ops->count; ++i) {
+        arm64_asm_inst_t *a = ops->take[i];
+        if (a->raw_opcode == R_LABEL) {
+            if (i == 0 || (a->count > 0 && a->operands[0]->type == ARM64_ASM_OPERAND_SYMBOL &&
+                           (!a->operands[0]->symbol.is_local || table_get(used, a->operands[0]->symbol.name)))) {
+                dead = false;
+            }
+            slice_push(kept, a);
+            continue;
+        }
+        if (dead) {
+            continue;
+        }
+        slice_push(kept, a);
+        if (a->raw_opcode == R_B || a->raw_opcode == R_RET || a->raw_opcode == R_BR) {
+            dead = true;
+        }
+    }
+    table_free(used);
+    c->asm_operations = kept;
 }
 
 void arm64_native(closure_t *c) {
@@ -1998,5 +2122,7 @@ void arm64_native(closure_t *c) {
     arm64_pair_access(c);
     if (!c->fndef || !(c->fndef->is_asm || c->fndef->is_naked)) {
         arm64_thread_branches(c);
+        arm64_drop_unreachable(c);
+        arm64_select_moves(c);
     }
 }

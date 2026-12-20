@@ -1391,7 +1391,7 @@ static inline bool lir_op_ternary(lir_op_t *op) {
            op->code == LIR_OPCODE_USHL ||
            op->code == LIR_OPCODE_SSHR ||
            op->code == LIR_OPCODE_AND ||
-           op->code == LIR_OPCODE_OR || op->code == LIR_OPCODE_XOR;
+           op->code == LIR_OPCODE_OR || op->code == LIR_OPCODE_XOR || op->code == ARM64_OPCODE_ROR;
 }
 
 
@@ -1434,6 +1434,7 @@ static inline bool lir_can_mov_eliminable(lir_opcode_t code) {
            code == LIR_OPCODE_SSHR ||
            code == LIR_OPCODE_USHR ||
            code == LIR_OPCODE_USHL ||
+           code == ARM64_OPCODE_ROR ||
            code == LIR_OPCODE_AND ||
            code == LIR_OPCODE_OR ||
            code == LIR_OPCODE_XOR ||

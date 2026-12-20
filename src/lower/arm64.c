@@ -58,6 +58,30 @@ static linked_t *arm64_lower_imm(closure_t *c, lir_op_t *op, linked_t *symbol_op
             continue;
         }
 
+        // +0.0 (all bits clear) has no fmov immediate: it is `fmov d, xzr`, a CLR of the register, instead of a load
+        // from a symbol
+        if (is_float(imm->kind) && imm->uint_value == 0) {
+            char *key = imm->kind == TYPE_FLOAT32 ? "z32" : "z64";
+            lir_operand_t *local_var_operand = table_get(c->local_imm_table, key);
+            if (local_var_operand == NULL) {
+                local_var_operand = temp_var_operand(c->module, type_kind_new(imm->kind));
+                lir_var_t *var = local_var_operand->value;
+                var->flag |= FLAG(LIR_FLAG_CONST);
+                var->imm_value.uint_value = 0;
+                linked_t *remat_ops = linked_new();
+                linked_push(remat_ops, lir_op_new(LIR_OPCODE_CLR, NULL, NULL, local_var_operand));
+                var->remat_ops = remat_ops;
+                linked_push(symbol_operations, lir_op_nop_def(local_var_operand));
+                table_set(c->local_imm_table, key, local_var_operand);
+            }
+            lir_operand_t *temp_operand = lir_reset_operand(local_var_operand, imm_operand->pos);
+            lir_var_t *var = temp_operand->value;
+            var->flag |= FLAG(LIR_FLAG_CONST);
+            imm_operand->assert_type = temp_operand->assert_type;
+            imm_operand->value = temp_operand->value;
+            continue;
+        }
+
         // arm64 浮点 const 特殊优化, 不需要借助 global symbol， 直接基于 closure table 即可
         if (is_float(imm->kind) && arm64_fmov_double_to_imm8(imm->f64_value) != 0xFF) {
             char *key = itoa(imm->int_value);

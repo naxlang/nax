@@ -473,6 +473,87 @@ static bool peephole_fma_recognition(closure_t *c, basic_block_t *block, slice_t
     return true;
 }
 
+static int peephole_find(slice_t *ops, lir_op_t *op) {
+    for (int i = ops->count - 1; i >= 0; --i) {
+        if (ops->take[i] == op) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+/**
+ * OR (x << k), (x >> (bits - k)) -> ROR x, bits - k, one instruction where it was three, the rotl of a hash step:
+ * the two shifts that only the OR reads go
+ */
+static bool peephole_rotate_recognition(closure_t *c, basic_block_t *block, slice_t *ops, int *cursor,
+                                        slice_t *new_ops) {
+    lir_op_t *op = ops->take[*cursor];
+    if (op->code != LIR_OPCODE_OR || !op->first || !op->second || op->first->assert_type != LIR_OPERAND_VAR ||
+        op->second->assert_type != LIR_OPERAND_VAR) {
+        return false;
+    }
+    type_kind kind = lir_operand_type(op->first).map_imm_kind;
+    int64_t bits = type_kind_sizeof(kind) * 8;
+    if (!is_integer(kind) || (bits != 32 && bits != 64) || lir_operand_type(op->second).map_imm_kind != kind) {
+        return false;
+    }
+    lir_var_t *a = op->first->value;
+    lir_var_t *b = op->second->value;
+    if (!peephole_reads_at_most(block, a, 1) || !peephole_reads_at_most(block, b, 1)) {
+        return false;
+    }
+    int ia = peephole_def_before(ops, *cursor, a);
+    int ib = peephole_def_before(ops, *cursor, b);
+    if (ia < 0 || ib < 0) {
+        return false;
+    }
+    lir_op_t *shl = ops->take[ia];
+    lir_op_t *shr = ops->take[ib];
+    if (shl->code == LIR_OPCODE_USHR && shr->code == LIR_OPCODE_USHL) {
+        lir_op_t *t = shl;
+        shl = shr;
+        shr = t;
+    }
+    if (shl->code != LIR_OPCODE_USHL || shr->code != LIR_OPCODE_USHR) {
+        return false;
+    }
+    lir_operand_t *x = shl->first;
+    if (x->assert_type != LIR_OPERAND_VAR || shr->first->assert_type != LIR_OPERAND_VAR ||
+        !str_equal(((lir_var_t *) x->value)->ident, ((lir_var_t *) shr->first->value)->ident) ||
+        lir_operand_type(x).map_imm_kind != kind) {
+        return false;
+    }
+    if (shl->second->assert_type != LIR_OPERAND_IMM || shr->second->assert_type != LIR_OPERAND_IMM) {
+        return false;
+    }
+    lir_imm_t *kl = shl->second->value;
+    lir_imm_t *kr = shr->second->value;
+    if (!is_integer(kl->kind) || !is_integer(kr->kind) || kl->int_value < 1 || kl->int_value >= bits ||
+        kl->int_value + kr->int_value != bits) {
+        return false;
+    }
+    // x is still the value the shifts read where the ROR reads it
+    int from = ia < ib ? ia : ib;
+    if (!peephole_unwritten_between(ops, from, *cursor, x)) {
+        return false;
+    }
+    int na = peephole_find(new_ops, ops->take[ia]);
+    int nb = peephole_find(new_ops, ops->take[ib]);
+    if (na < 0 || nb < 0) {
+        return false;
+    }
+    slice_remove(new_ops, na > nb ? na : nb);
+    slice_remove(new_ops, na > nb ? nb : na);
+
+    op->code = ARM64_OPCODE_ROR;
+    op->first = lir_reset_operand(x, LIR_FLAG_FIRST);
+    op->second = lir_reset_operand(shr->second, LIR_FLAG_SECOND);
+    slice_push(new_ops, op);
+    *cursor += 1;
+    return true;
+}
+
 // ldr/str take [base, #offset] in -256..255 or up to 4095 units of the size, and [base, index, lsl #k] without an
 // offset, the index scaled by 1 or the size
 static bool arm64_address_fits(int64_t offset, int64_t size, int64_t scale) {
@@ -509,6 +590,11 @@ static inline void arm64_peephole_handle_block(closure_t *c, basic_block_t *bloc
         int cursor = 0;
         while (cursor < ops->count) {
             if (peephole_fma_recognition(c, block, ops, &cursor, new_ops)) {
+                changed = true;
+                continue;
+            }
+
+            if (peephole_rotate_recognition(c, block, ops, &cursor, new_ops)) {
                 changed = true;
                 continue;
             }

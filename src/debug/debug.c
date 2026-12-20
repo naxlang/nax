@@ -207,6 +207,7 @@ string lir_opcode_to_string[] = {
 
         [ARM64_OPCODE_MADD] = "ARM64_MADD ",
         [ARM64_OPCODE_MSUB] = "ARM64_MSUB ",
+        [ARM64_OPCODE_ROR] = "ARM64_ROR ",
         [ARM64_OPCODE_FMADD] = "ARM64_FMADD",
         [ARM64_OPCODE_FRINTM] = "ARM64_FRINTM",
         [ARM64_OPCODE_FRINTP] = "ARM64_FRINTP",

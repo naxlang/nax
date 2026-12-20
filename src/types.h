@@ -534,6 +534,9 @@ typedef enum {
     ARM64_OPCODE_FMSUB, // Rd = Ra - Rn * Rm (floating-point)
     ARM64_OPCODE_FNMSUB, // Rd = Rn * Rm - Ra (floating-point)
 
+    // rotate right: first an integer var of 4 or 8 bytes, second the imm amount in 1..bits-1 (ARM64)
+    ARM64_OPCODE_ROR,
+
     // float math the call to libm floorf/ceilf/truncf/roundf/sqrtf (and the f64 forms) becomes: one instruction, no call.
     // first is the float input, output the float result of the same width
     ARM64_OPCODE_FRINTM, // floor

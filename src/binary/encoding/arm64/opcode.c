@@ -195,6 +195,8 @@ static uint32_t asm_2ri(arm64_asm_inst_t *inst) {
             return P_LSR_I(sz, opr1->reg.index, opr2->reg.index, imm);
         case ASR_I:
             return P_ASR_I(sz, opr1->reg.index, opr2->reg.index, imm);
+        case ROR_I:
+            return P_ROR_I(sz, opr1->reg.index, opr2->reg.index, imm);
         default:
             assert(false);
     }
@@ -444,6 +446,17 @@ static uint32_t asm_adrp(arm64_asm_inst_t *inst) {
         return W_ADRP(opr1->reg.index, 0);
     }
     return 0;
+}
+
+// csel rd, rn, rm, cond: rd = cond ? rn : rm, fcsel the same of two float registers
+static uint32_t asm_csel(arm64_asm_inst_t *inst) {
+    arm64_asm_operand_t *rd = inst->operands[0];
+    arm64_asm_operand_t *rn = inst->operands[1];
+    arm64_asm_operand_t *rm = inst->operands[2];
+    uint32_t cond = inst->operands[3]->cond;
+    uint32_t sz = rd->reg.size == QWORD ? 1 : 0;
+    uint32_t base = inst->opcode == FCSEL ? 0x1e200c00U | (sz << 22) : 0x1a800000U | (sz << 31);
+    return base | (rm->reg.index << 16) | (cond << 12) | (rn->reg.index << 5) | rd->reg.index;
 }
 
 static uint32_t asm_cset(arm64_asm_inst_t *inst) {
@@ -939,6 +952,10 @@ arm64_opr_flags_list arm64_opcode_map[] = {
                               &(arm64_opr_flags) {ASR_R, {R64, R64, R64}},
                               &(arm64_opr_flags) {ASR_I, {R64, R64, IMM}},
                       }},
+        [R_ROR] = {2, (arm64_opr_flags *[]) {
+                              &(arm64_opr_flags) {ROR_I, {R32, R32, IMM}},
+                              &(arm64_opr_flags) {ROR_I, {R64, R64, IMM}},
+                      }},
         [R_SXTB] = {1, (arm64_opr_flags *[]) {&(arm64_opr_flags) {SXTB, {R32 | R64, R32}}}},
         [R_SXTH] = {1, (arm64_opr_flags *[]) {&(arm64_opr_flags) {SXTH, {R32 | R64, R32}}}},
         [R_SXTW] = {1, (arm64_opr_flags *[]) {&(arm64_opr_flags) {SXTW, {R64, R32}}}},
@@ -975,6 +992,14 @@ arm64_opr_flags_list arm64_opcode_map[] = {
                       }},
         [R_ADRP] = {1, (arm64_opr_flags *[]) {&(arm64_opr_flags) {ADRP, {R64, SYM}}}},
         [R_CSET] = {1, (arm64_opr_flags *[]) {&(arm64_opr_flags) {CSET, {R32 | R64, CND}}}},
+        [R_CSEL] = {2, (arm64_opr_flags *[]) {
+                               &(arm64_opr_flags) {CSEL, {R32, R32, R32, CND}},
+                               &(arm64_opr_flags) {CSEL, {R64, R64, R64, CND}},
+                       }},
+        [R_FCSEL] = {2, (arm64_opr_flags *[]) {
+                                &(arm64_opr_flags) {FCSEL, {F32, F32, F32, CND}},
+                                &(arm64_opr_flags) {FCSEL, {F64, F64, F64, CND}},
+                        }},
         [R_B] = {1, (arm64_opr_flags *[]) {&(arm64_opr_flags) {B, {SYM | IMM}}}},
         [R_BL] = {1, (arm64_opr_flags *[]) {&(arm64_opr_flags) {BL, {SYM | IMM}}}},
         [R_BR] = {1, (arm64_opr_flags *[]) {&(arm64_opr_flags) {BR, {R64}}}},
@@ -1232,6 +1257,7 @@ static arm64_opcode_handle_fn arm64_opcode_handle_table[] = {
         [LSR_I] = asm_2ri,
         [ASR_R] = asm_3r,
         [ASR_I] = asm_2ri,
+        [ROR_I] = asm_2ri,
         [SXTB] = asm_2r,
         [SXTH] = asm_2r,
         [SXTW] = asm_2r,
@@ -1251,6 +1277,8 @@ static arm64_opcode_handle_fn arm64_opcode_handle_table[] = {
         [STP] = asm_ldpstp,
         [ADRP] = asm_adrp,
         [CSET] = asm_cset,
+        [CSEL] = asm_csel,
+        [FCSEL] = asm_csel,
         [B] = asm_b,
         [BR] = asm_br,
         [BEQ] = asm_bcc,
