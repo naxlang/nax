@@ -306,7 +306,10 @@ static uint32_t asm_ldrstr(arm64_asm_inst_t *inst) {
         }
 
         int64_t offset = opr2->indirect.offset;
-        assert(offset <= 4095 && offset >= -4096);
+        // the unsigned scaled form reaches 4095 units of the access size
+        assert((offset <= 4095 && offset >= -4096) ||
+               (offset >= 0 && offset % arm64_ldst_unit(inst->opcode, sz) == 0 &&
+                offset / arm64_ldst_unit(inst->opcode, sz) <= 4095));
         uint32_t base = opr2->indirect.reg->index;
         uint32_t prepost = pre_post_map[opr2->indirect.prepost];
         switch (inst->opcode) {
@@ -363,8 +366,8 @@ static uint32_t asm_ldrstr(arm64_asm_inst_t *inst) {
                 break;
         }
     } else {
+        // [base, index, lsl #scale]: scale is 0 or the log2 of the access size
         assert(opr2->type == ARM64_ASM_OPERAND_REG_OFFSET);
-        assert(opr2->reg_offset.scale == 0);
 
         static const uint32_t opts[] = {3, 6, 2, 3, 3};
         uint32_t opt = opts[opr2->reg_offset.extend];
@@ -382,15 +385,9 @@ static uint32_t asm_ldrstr(arm64_asm_inst_t *inst) {
                 }
                 b |= sz;
 
-                uint32_t s2 = 0;
                 int64_t scale = opr2->reg_offset.scale;
-                if (scale != 0) {
-                    if (!(scale == 0 || scale == b)) {
-                        // TODO: Error message.
-                        return 0;
-                    }
-                    s2 = scale == b;
-                }
+                assert(scale == 0 || scale == b);
+                uint32_t s2 = scale != 0;
                 return W_LDR_R(b, opr1->reg.index, opr2->reg_offset.base->index, opr2->reg_offset.index->index,
                                s, s2, opt);
             } break;
@@ -399,16 +396,9 @@ static uint32_t asm_ldrstr(arm64_asm_inst_t *inst) {
             case STR: {
                 uint32_t b = (inst->opcode - STRB) | sz;
 
-                uint32_t s2 = 0;
                 int64_t scale = opr2->reg_offset.scale;
-                if (scale != 0) {
-                    int64_t n = scale;
-                    if (!(n == 0 || n == b)) {
-                        // TODO: Error message.
-                        return 0;
-                    }
-                    s2 = n == b;
-                }
+                assert(scale == 0 || scale == b);
+                uint32_t s2 = scale != 0;
                 return W_STR_R(b, opr1->reg.index, opr2->reg_offset.base->index, opr2->reg_offset.index->index,
                                s2, opt);
             }
@@ -599,7 +589,9 @@ static uint32_t asm_f_ldrstr(arm64_asm_inst_t *inst) {
     if (opr2->type == ARM64_ASM_OPERAND_INDIRECT) {
         assert(opr2->indirect.reg->size == QWORD);
         int64_t offset = opr2->indirect.offset;
-        assert(offset < (1 << (6 + 3)) && offset >= -(1 << (6 + 3)));
+        // the unsigned scaled form reaches 4095 units, the unscaled one -256..255
+        assert((offset <= 255 && offset >= -256) ||
+               (offset >= 0 && offset % (4 << sz) == 0 && (offset >> (2 + sz)) <= 4095));
         uint32_t base = opr2->indirect.reg->index;
         uint32_t prepost = pre_post_map[opr2->indirect.prepost];
 
@@ -631,11 +623,13 @@ static uint32_t asm_f_ldrstr(arm64_asm_inst_t *inst) {
         }
     } else {
         assert(opr2->type == ARM64_ASM_OPERAND_REG_OFFSET);
+        // [base, index, lsl #scale]: scale is 0 or the log2 of the access size
         int64_t scale = opr2->reg_offset.scale;
+        assert(scale == 0 || scale == 2 + sz);
 
         static const uint32_t opts[] = {3, 6, 2, 3, 3};
         uint32_t opt = opts[opr2->reg_offset.extend];
-        uint32_t s = opr2->reg_offset.extend > 0 ? 1 : 0;
+        uint32_t s = scale != 0;
 
         switch (inst->opcode) {
             case F_LDR:

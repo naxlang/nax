@@ -178,6 +178,11 @@ static bool peephole_lea_fusion(closure_t *c, basic_block_t *block, slice_t *ops
     return true;
 }
 
+// a memory operand takes [base + index * scale + disp32], scale 1, 2, 4 or 8
+static bool amd64_address_fits(int64_t offset, int64_t size, int64_t scale) {
+    return offset >= INT32_MIN && offset <= INT32_MAX;
+}
+
 static inline void amd64_peephole_handle_block(closure_t *c, basic_block_t *block) {
     slice_t *ops = slice_new();
 
@@ -185,6 +190,9 @@ static inline void amd64_peephole_handle_block(closure_t *c, basic_block_t *bloc
         lir_op_t *op = LINKED_VALUE();
         slice_push(ops, op);
     }
+
+    peephole_build_use_count(block, ops);
+    peephole_fold_address(block, ops, amd64_address_fits);
 
     int iterations = 0;
     int max_iterations = 5;

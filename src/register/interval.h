@@ -7,6 +7,12 @@
 // 如果仅仅使用
 #define ALLOC_USE_MIN 8
 
+// a value of an .x fn lives across a call in a callee-saved register, the callee saves those. .n keeps such values in
+// memory where the gc finds them, and asm keeps its own registers
+static inline bool interval_keep_callee_saved(closure_t *c) {
+    return c->fndef->is_x && !c->fndef->is_asm;
+}
+
 /**
  * 根据块的权重（loop.depth） 对所有基本块进行排序插入到 closure_t->order_blocks 中
  * 权重越大越靠前
@@ -118,6 +124,11 @@ void resolve_mappings(closure_t *c, resolver_t *r);
 use_pos_t *first_use_pos(interval_t *i, alloc_kind_e kind);
 
 void var_replace(lir_operand_t *operand, interval_t *i);
+
+/**
+ * Removes the stores of a value to the slot of its var that holds it already on every path
+ */
+void remove_redundant_spill_stores(closure_t *c);
 
 /**
  * 虚拟寄存器替换成 stack slot 和 physical register

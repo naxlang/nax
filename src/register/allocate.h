@@ -18,6 +18,7 @@ typedef struct {
     linked_t *active;
     linked_t *inactive;
     interval_t *current; // 正在分配的寄存器
+    slice_t *call_ids; // ids of the calls, ascending, when a value lives across a call in a callee-saved register
 } allocate_t;
 
 /**

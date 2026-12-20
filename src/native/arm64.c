@@ -244,6 +244,17 @@ lir_operand_trans_arm64(closure_t *c, lir_op_t *op, lir_operand_t *operand, slic
         reg_t *reg = base->value;
         result = ARM64_INDIRECT(reg, indirect->offset, 0, mem_size);
 
+        // a load or store of 1, 2, 4 or 8 bytes takes [base, index, lsl #k] itself, the scale 1 or the size
+        if (indirect->index && indirect->offset == 0 && op->code == LIR_OPCODE_MOVE &&
+            !lir_operand_vector_reg(op->first) && !lir_operand_vector_reg(op->output) &&
+            (mem_size == 1 || mem_size == 2 || mem_size == 4 || mem_size == 8) &&
+            (indirect->scale == 1 || indirect->scale == mem_size)) {
+            assert(indirect->index->assert_type == LIR_OPERAND_REG);
+            reg_t *index_reg = reg_select(((reg_t *) indirect->index->value)->index, TYPE_UINT64);
+            int64_t shift = indirect->scale == 1 ? 0 : (mem_size == 2 ? 1 : (mem_size == 4 ? 2 : 3));
+            return ARM64_REG_OFFSET(reg, index_reg, shift, 3, mem_size);
+        }
+
         // [base + index * scale + disp]: the scratch register takes base + index * scale
         if (indirect->index) {
             reg_t *tmp = arm64_scratch(c, LIR_FLAG_ALLOC_INT, QWORD);
@@ -271,7 +282,22 @@ lir_operand_trans_arm64(closure_t *c, lir_op_t *op, lir_operand_t *operand, slic
     }
 
     // indirect 有符号偏移范围 [-256, 255], 超出范围时 the scratch register takes the address (此处转换不需要考虑 float 类型)
-    if (result && result->type == ARM64_ASM_OPERAND_INDIRECT && (
+    //
+    // A load or store reaches further without it: it takes an unsigned offset up to 4095 units of its own size (ldr w:
+    // a multiple of 4 up to 16380). A frame slot is such a load or store too, its unit is taken as 4 at most, a
+    // register narrower than the slot scales the offset by its own size
+    bool arm64_offset_in_reach = false;
+    bool is_stack = operand->assert_type == LIR_OPERAND_STACK;
+    if (result && result->type == ARM64_ASM_OPERAND_INDIRECT && op->code == LIR_OPCODE_MOVE &&
+        (is_stack || (operand->assert_type == LIR_OPERAND_INDIRECT_ADDR &&
+                      !((lir_indirect_addr_t *) operand->value)->index)) &&
+        !lir_operand_vector_reg(op->first) && !lir_operand_vector_reg(op->output)) {
+        int64_t offset = result->indirect.offset;
+        int64_t unit = is_stack && mem_size > 4 ? 4 : mem_size;
+        arm64_offset_in_reach = offset >= 0 && (mem_size == 1 || mem_size == 2 || mem_size == 4 || mem_size == 8) &&
+                                offset % mem_size == 0 && offset / unit <= 4095;
+    }
+    if (result && result->type == ARM64_ASM_OPERAND_INDIRECT && !arm64_offset_in_reach && (
             result->indirect.offset < -256 || result->indirect.offset > 255)) {
         reg_t *tmp = arm64_scratch(c, LIR_FLAG_ALLOC_INT, QWORD);
         arm64_asm_operand_t *offset_operand = arm64_imm_through(op, operations, result->indirect.offset, tmp);
@@ -712,8 +738,12 @@ static slice_t *arm64_native_mov(closure_t *c, lir_op_t *op) {
  * The slot of the i-th callee-saved register: above the outgoing stack arguments at sp, which a call
  * would overwrite, and below the locals
  */
+static int64_t arm64_callee_saved_offset(closure_t *c, int i) {
+    return c->call_stack_max_offset + (c->callee_saved->count - 1 - i) * QWORD;
+}
+
 static arm64_asm_operand_t *arm64_callee_saved_slot(closure_t *c, lir_op_t *op, slice_t *operations, int i) {
-    int64_t offset = c->call_stack_max_offset + (c->callee_saved->count - 1 - i) * QWORD;
+    int64_t offset = arm64_callee_saved_offset(c, i);
     if (offset <= 255) {
         return ARM64_INDIRECT(sp, offset, 0, QWORD);
     }
@@ -721,6 +751,32 @@ static arm64_asm_operand_t *arm64_callee_saved_slot(closure_t *c, lir_op_t *op, 
     arm64_asm_operand_t *offset_operand = arm64_imm_through(op, operations, offset, ARM64_FRAME_TMP);
     slice_push(operations, ARM64_INST(R_ADD, ARM64_REG(ARM64_FRAME_TMP), ARM64_REG(sp), offset_operand));
     return ARM64_INDIRECT(ARM64_FRAME_TMP, 0, 0, QWORD);
+}
+
+/**
+ * Stores (STR/STP) or loads (LDR/LDP) the callee-saved registers. Register i+1 has the slot below register i, so two
+ * neighbours of a kind within the reach of an stp offset go in one instruction
+ */
+static void arm64_callee_saved_move(closure_t *c, lir_op_t *op, slice_t *operations, bool store) {
+    slice_t *saved = c->callee_saved;
+    for (int i = 0; i < saved->count;) {
+        reg_t *reg = saved->take[i];
+        if (i + 1 < saved->count) {
+            reg_t *next = saved->take[i + 1];
+            bool same_kind = (reg->flag & FLAG(LIR_FLAG_ALLOC_FLOAT)) == (next->flag & FLAG(LIR_FLAG_ALLOC_FLOAT));
+            int64_t low = arm64_callee_saved_offset(c, i + 1);
+            if (same_kind && low <= 504) {
+                slice_push(operations, ARM64_INST(store ? R_STP : R_LDP, ARM64_REG(next), ARM64_REG(reg),
+                                                  ARM64_INDIRECT(sp, low, 0, OWORD)));
+                i += 2;
+                continue;
+            }
+        }
+
+        arm64_asm_operand_t *slot = arm64_callee_saved_slot(c, op, operations, i);
+        slice_push(operations, ARM64_INST(store ? R_STR : R_LDR, ARM64_REG(reg), slot));
+        i += 1;
+    }
 }
 
 /**
@@ -743,12 +799,8 @@ static slice_t *arm64_native_return(closure_t *c, lir_op_t *op) {
         return operations;
     }
 
-    // 恢复 callee-saved 寄存器 (逆序)
-    for (int i = c->callee_saved->count - 1; i >= 0; --i) {
-        reg_t *reg = c->callee_saved->take[i];
-        arm64_asm_operand_t *slot = arm64_callee_saved_slot(c, op, operations, i);
-        slice_push(operations, ARM64_INST(R_LDR, ARM64_REG(reg), slot));
-    }
+    // 恢复 callee-saved 寄存器
+    arm64_callee_saved_move(c, op, operations, false);
 
     // 恢复栈帧
     if (c->stack_offset > 4095) {
@@ -1255,6 +1307,18 @@ static slice_t *arm64_native_fn_begin(closure_t *c, lir_op_t *op) {
     int64_t offset = c->stack_offset;
     offset += c->call_stack_max_offset;
 
+    // the integer registers first, then the float ones, so neighbours of a kind pair in stp/ldp. the returns, natived
+    // after fn_begin, read this order
+    slice_t *ints = slice_new();
+    slice_t *floats = slice_new();
+    SLICE_FOR(c->callee_saved) {
+        reg_t *reg = SLICE_VALUE(c->callee_saved);
+        slice_push(reg->flag & FLAG(LIR_FLAG_ALLOC_FLOAT) ? floats : ints, reg);
+    }
+    c->callee_saved->count = 0;
+    slice_concat(c->callee_saved, ints);
+    slice_concat(c->callee_saved, floats);
+
     // callee-saved 寄存器占用的栈空间
     int64_t callee_saved_size = c->callee_saved->count * QWORD;
     offset += callee_saved_size;
@@ -1284,11 +1348,7 @@ static slice_t *arm64_native_fn_begin(closure_t *c, lir_op_t *op) {
     }
 
     // 保存 callee-saved 寄存器
-    for (int i = 0; i < c->callee_saved->count; ++i) {
-        reg_t *reg = c->callee_saved->take[i];
-        arm64_asm_operand_t *slot = arm64_callee_saved_slot(c, op, operations, i);
-        slice_push(operations, ARM64_INST(R_STR, ARM64_REG(reg), slot));
-    }
+    arm64_callee_saved_move(c, op, operations, true);
 
     // 更新帧指针  dd x29, sp, #offset
     arm64_asm_operand_t *x29_offset_operand = arm64_imm_through(op, operations, offset, ARM64_FRAME_TMP);

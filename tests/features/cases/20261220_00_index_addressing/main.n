@@ -1,0 +1,140 @@
+type p16_t = struct{
+    i64 a
+    i64 b
+}
+
+type p24_t = struct{
+    i64 a
+    i64 b
+    i64 c
+}
+
+fn vec_u8([u8] a, int i, u8 v):u8 {
+    a[i] = v
+    return a[i]
+}
+fn vec_i8([i8] a, int i, i8 v):i8 {
+    a[i] = v
+    return a[i]
+}
+fn vec_u16([u16] a, int i, u16 v):u16 {
+    a[i] = v
+    return a[i]
+}
+fn vec_i16([i16] a, int i, i16 v):i16 {
+    a[i] = v
+    return a[i]
+}
+fn vec_u32([u32] a, int i, u32 v):u32 {
+    a[i] = v
+    return a[i]
+}
+fn vec_i32([i32] a, int i, i32 v):i32 {
+    a[i] = v
+    return a[i]
+}
+fn vec_i64([i64] a, int i, i64 v):i64 {
+    a[i] = v
+    return a[i]
+}
+fn vec_f32([f32] a, int i, f32 v):f32 {
+    a[i] = v
+    return a[i]
+}
+fn vec_f64([f64] a, int i, f64 v):f64 {
+    a[i] = v
+    return a[i]
+}
+fn vec_bool([bool] a, int i, bool v):bool {
+    a[i] = v
+    return a[i]
+}
+fn vec_str([string] a, int i, string v):string {
+    a[i] = v
+    return a[i]
+}
+fn vec_p16([p16_t] a, int i):i64 {
+    a[i].b = a[i].a + 7
+    var p = a[i]
+    return p.a * 100 + p.b
+}
+fn vec_p24([p24_t] a, int i):i64 {
+    a[i].c = a[i].a + a[i].b
+    return a[i].c
+}
+fn idx_u8([i64] a, u8 i):i64 {
+    return a[i]
+}
+fn idx_i32([i64] a, i32 i):i64 {
+    return a[i]
+}
+fn arr_u16([u16;6] a, int i):u16 {
+    a[i] = a[i] + 3
+    return a[i]
+}
+fn arr_f64(int i):f64 {
+    [f64;4] a = [1.5, 2.5, 3.5, 4.5]
+    a[i] = a[i] * 2.0
+    return a[i] + a[2]
+}
+fn nested([[i32]] a, int i, int j):i32 {
+    return a[i][j]
+}
+fn sum_loop([i64] a):i64 {
+    i64 s = 0
+    for int i = 0; i < a.len(); i += 1 {
+        s += a[i] * (i as i64)
+    }
+    return s
+}
+fn catch_out([i64] a, int i):i64 {
+    var x = a[i] catch e {
+        println('caught', e.msg())
+        return -1
+    }
+    return x
+}
+
+fn main() {
+    [u8] a8 = [0, 0, 0, 0, 0]
+    [i8] b8 = [0, 0, 0, 0, 0]
+    [u16] a16 = [0, 0, 0, 0, 0]
+    [i16] b16 = [0, 0, 0, 0, 0]
+    [u32] a32 = [0, 0, 0, 0, 0]
+    [i32] b32 = [0, 0, 0, 0, 0]
+    [i64] a64 = [0, 0, 0, 0, 0]
+    [f32] f32s = [0.0, 0.0, 0.0, 0.0, 0.0]
+    [f64] f64s = [0.0, 0.0, 0.0, 0.0, 0.0]
+    [bool] bs = [false, false, false, false, false]
+    [string] ss = ['a', 'b', 'c', 'd', 'e']
+    for int i = 0; i < 5; i += 1 {
+        println(vec_u8(a8, i, (250 + i) as u8), vec_i8(b8, i, (-128 + i) as i8), vec_u16(a16, i, (65530 + i) as u16),
+            vec_i16(b16, i, (-32768 + i) as i16), vec_u32(a32, i, (4294967290 + i) as u32),
+            vec_i32(b32, i, (-2147483648 + i) as i32), vec_i64(a64, i, -9000000000000000000 + i as i64),
+            vec_f32(f32s, i, 1.25 * i as f32), vec_f64(f64s, i, -2.75 * i as f64), vec_bool(bs, i, i % 2 == 0),
+            vec_str(ss, i, 'x' + ss[4 - i]))
+    }
+    println(a8[0], a8[4], b8[1], a16[3], b16[2], a32[4], b32[0], a64[3], f32s[2], f64s[4], bs[1], ss[0], ss[4])
+
+    [p16_t] p16 = [p16_t{a: 1}, p16_t{a: 2}, p16_t{a: 3}]
+    [p24_t] p24 = [p24_t{a: 1, b: 10}, p24_t{a: 2, b: 20}, p24_t{a: 3, b: 30}]
+    for int i = 0; i < 3; i += 1 {
+        println(vec_p16(p16, i), vec_p24(p24, i))
+    }
+
+    [i64] seq = [10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    println(idx_u8(seq, 9 as u8), idx_i32(seq, 7 as i32), sum_loop(seq))
+
+    [u16;6] arr = [1, 2, 3, 4, 5, 6]
+    println(arr_u16(arr, 5), arr_u16(arr, 0), arr[5], arr[0], arr_f64(1), arr_f64(3))
+
+    [[i32]] grid = [[1, 2, 3], [4, 5, 6]]
+    println(nested(grid, 1, 2), nested(grid, 0, 1))
+
+    var ei = 2
+    var pe = &seq[ei]
+    var pr = &arr[ei + 1]
+    println(*pe, *pr)
+
+    println(catch_out(seq, 3), catch_out(seq, 10), catch_out(seq, -1))
+}
