@@ -130,8 +130,9 @@ acosw:
 #elif defined(__ARM64)
  /*
      0x00         -->            0xff
-     x16 x17 x19  ...  x29 lr sp fpcr
-     0   8   10   ...  60  68 70 78
+     x16 x17 x19  ...  x29 lr sp fpcr d8  ...  d15
+     0   8   10   ...  60  68 70 78   80  ...  b8
+     a switch is a call to the coroutine that made it, so it keeps what a callee keeps: x19-x29 and d8-d15
  */
      // r0 - from_co | r1 - to_co
      mov     x2,  lr
@@ -144,6 +145,10 @@ acosw:
      stp    x29, lr,  [x0, 0x60]
      mov     x5,  sp
      str     x5,  [x0, 0x70]
+     stp    d8,  d9,  [x0, 0x80]
+     stp    d10, d11, [x0, 0x90]
+     stp    d12, d13, [x0, 0xa0]
+     stp    d14, d15, [x0, 0xb0]
  #ifndef ACO_CONFIG_SHARE_FPU_MXCSR_ENV
      mrs     x5,  fpcr
      str     x5,  [x1, 0x78]
@@ -158,6 +163,10 @@ acosw:
      ldp     x29, x30, [x1, 0x60]
      ldr     x3,  [x1, 0x70]
      mov     sp,  x3
+     ldp    d8,  d9,  [x1, 0x80]
+     ldp    d10, d11, [x1, 0x90]
+     ldp    d12, d13, [x1, 0xa0]
+     ldp    d14, d15, [x1, 0xb0]
  #ifndef ACO_CONFIG_SHARE_FPU_MXCSR_ENV
      ldr     x3,  [x1, 0x78]
      msr     fpcr,x3
@@ -184,6 +193,19 @@ acosw:
      sd      s11, 88(a0)     // s11
      sd      ra,  96(a0)     // return address
      sd      sp,  104(a0)    // stack pointer
+     // and fs0-fs11, a callee keeps them too
+     fsd     fs0, 128(a0)
+     fsd     fs1, 136(a0)
+     fsd     fs2, 144(a0)
+     fsd     fs3, 152(a0)
+     fsd     fs4, 160(a0)
+     fsd     fs5, 168(a0)
+     fsd     fs6, 176(a0)
+     fsd     fs7, 184(a0)
+     fsd     fs8, 192(a0)
+     fsd     fs9, 200(a0)
+     fsd     fs10, 208(a0)
+     fsd     fs11, 216(a0)
 #ifndef ACO_CONFIG_SHARE_FPU_MXCSR_ENV
      frcsr   t0              // read floating-point control and status register
      sd      t0,  112(a0)    // fcsr
@@ -204,6 +226,18 @@ acosw:
      ld      s11, 88(a1)     // s11
      ld      ra,  96(a1)     // return address
      ld      sp,  104(a1)    // stack pointer
+     fld     fs0, 128(a1)
+     fld     fs1, 136(a1)
+     fld     fs2, 144(a1)
+     fld     fs3, 152(a1)
+     fld     fs4, 160(a1)
+     fld     fs5, 168(a1)
+     fld     fs6, 176(a1)
+     fld     fs7, 184(a1)
+     fld     fs8, 192(a1)
+     fld     fs9, 200(a1)
+     fld     fs10, 208(a1)
+     fld     fs11, 216(a1)
 #ifndef ACO_CONFIG_SHARE_FPU_MXCSR_ENV
      ld      t0,  112(a1)    // fcsr
      fscsr   t0              // write floating-point control and status register

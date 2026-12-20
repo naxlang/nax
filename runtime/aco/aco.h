@@ -125,9 +125,9 @@ struct aco_s {
     void *reg[9]; // amd64 使用
 #endif
 #elif defined(__ARM64)
-    void *reg[16];
+    void *reg[24]; // d8-d15 from slot 16
 #elif defined(__RISCV64)
-    void *reg[16];
+    void *reg[28]; // fs0-fs11 from slot 16
 #else
 #error "platform no support yet"
 #endif

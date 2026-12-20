@@ -167,3 +167,53 @@ fn main() {
 }
 --- output.txt
 7 11
+
+=== test_x_float_across_yield
+--- main.n
+import "lib.x"
+
+// coroutines switch on the threads in between: a float the .x fn keeps in a callee-saved register across the await
+// comes back as it was
+fn main() {
+    [ref<future_t<f64>>] fs = []
+    for int i = 0; i < 200; i += 1 {
+        fs.push(go lib.worker((i + 1) as f64 * 1000.0))
+    }
+    int bad = 0
+    for int i = 0; i < 200; i += 1 {
+        if fs[i].await() != (i + 1) as f64 * 8000.0 + 32.0 {
+            bad += 1
+        }
+    }
+    println('bad', bad)
+}
+--- lib.x
+import "util.n"
+
+pub fn worker(f64 base):f64 {
+    var a = base + 0.5
+    var b = base + 1.5
+    var c = base + 2.5
+    var d = base + 3.5
+    var e = base + 4.5
+    var f = base + 5.5
+    var g = base + 6.5
+    var h = base + 7.5
+    var fu = go util.work(base)
+    var r = fu.await() catch err {
+        -1.0
+    }
+    fu.deinit()
+    return a + b + c + d + e + f + g + h + (r > 0.0 ? 0.0 : 1000.0)
+}
+--- util.n
+import co
+
+pub fn work(f64 s):f64 {
+    for int i = 0; i < 5; i += 1 {
+        co.sleep(1)
+    }
+    return s
+}
+--- output.txt
+bad 0
