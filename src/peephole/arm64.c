@@ -473,6 +473,15 @@ static bool peephole_fma_recognition(closure_t *c, basic_block_t *block, slice_t
     return true;
 }
 
+// ldr/str take [base, #offset] in -256..255 or up to 4095 units of the size, and [base, index, lsl #k] without an
+// offset, the index scaled by 1 or the size
+static bool arm64_address_fits(int64_t offset, int64_t size, int64_t scale) {
+    if (scale) {
+        return offset == 0 && (scale == 1 || scale == size);
+    }
+    return (offset >= -256 && offset <= 255) || (offset >= 0 && offset % size == 0 && offset / size <= 4095);
+}
+
 static inline void arm64_peephole_handle_block(closure_t *c, basic_block_t *block) {
     slice_t *ops = slice_new();
 
@@ -480,6 +489,9 @@ static inline void arm64_peephole_handle_block(closure_t *c, basic_block_t *bloc
         lir_op_t *op = LINKED_VALUE();
         slice_push(ops, op);
     }
+
+    peephole_build_use_count(block, ops);
+    peephole_fold_address(block, ops, arm64_address_fits);
 
     int iterations = 0;
     int max_iterations = 5; // 防止无限循环

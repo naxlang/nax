@@ -1101,6 +1101,16 @@ int interval_find_optimal_split_pos(closure_t *c, interval_t *current, int befor
         return id;
     }
 
+    // the split goes after every use before `before`, a use left behind it falls into the spilled child and is
+    // loaded again at a position the allocator has already passed
+    int last_use = first_use;
+    LINKED_FOR(current->use_pos_list) {
+        use_pos_t *u = LINKED_VALUE();
+        if (u->value < before && u->value > last_use) {
+            last_use = u->value;
+        }
+    }
+
     for (int i = c->blocks->count - 1; i >= 0; --i) {
         basic_block_t *b = c->blocks->take[i];
         lir_op_t *label_op = linked_first(b->operations)->value;
@@ -1122,7 +1132,7 @@ int interval_find_optimal_split_pos(closure_t *c, interval_t *current, int befor
                 }
             }
 
-            // 默认切分点在循环中，尝试在 first_use 之后、before 之前找到一个循环外的位置
+            // 默认切分点在循环中，尝试在 last_use 之后、before 之前找到一个循环外的位置
             for (int j = i; j >= 0; --j) {
                 basic_block_t *candidate = c->blocks->take[j];
                 // 跳过循环内的 block
@@ -1133,9 +1143,9 @@ int interval_find_optimal_split_pos(closure_t *c, interval_t *current, int befor
                 int candidate_end = OP(candidate->last_op)->id;
                 lir_op_t *candidate_label = linked_first(candidate->operations)->value;
 
-                // 检查候选 block 是否在有效范围内 [first_use, before)
-                if (candidate_end <= first_use) {
-                    // 候选 block 在 first_use 之前，无效
+                // 检查候选 block 是否在有效范围内 [last_use, before)
+                if (candidate_end <= last_use) {
+                    // 候选 block 在 last_use 之前，无效
                     continue;
                 }
                 if (candidate_label->id >= before) {
@@ -1154,7 +1164,7 @@ int interval_find_optimal_split_pos(closure_t *c, interval_t *current, int befor
                 }
 
                 // 确保切分位置在有效范围内
-                if (split_pos > first_use && split_pos < before) {
+                if (split_pos > last_use && split_pos < before) {
                     return split_pos;
                 }
             }

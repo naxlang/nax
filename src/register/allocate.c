@@ -579,8 +579,10 @@ bool allocate_free_reg(closure_t *c, allocate_t *a) {
     // free_pos[reg_id] 和 a->current->first_range->start 如果只有 N 个空间空闲，
     // 且不是 must kind 需求,可以不分配寄存器
     // 虽然有可用的空闲寄存器，但是空闲时间过短，此时直接进行溢出
+    // a register free for the whole of current is taken however short current is
     use_pos_t *first_use = first_use_pos(a->current, 0);
-    if (first_use->kind != ALLOC_KIND_MUST && free_pos[reg_id] - a->current->first_range->from < ALLOC_USE_MIN) {
+    if (first_use->kind != ALLOC_KIND_MUST && free_pos[reg_id] < a->current->last_range->to &&
+        free_pos[reg_id] - a->current->first_range->from < ALLOC_USE_MIN) {
         spill_interval(c, a, a->current, 0);
         linked_push(a->handled, a->current);
         return true;
