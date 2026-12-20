@@ -556,6 +556,9 @@ typedef struct lir_op_t {
     int id; // 编号, 也就是寄存器分配期间的 position, 一般都是顺序编码的
     char resolve_char;
     bool raw_call; // `CALL f(R5, R8)` in an asm body: the call instruction alone, no abi, no register clobber
+    // a move the register allocator inserted: the parent intervals of the var it reads and of the var it writes
+    struct interval_t *move_from;
+    struct interval_t *move_to;
 
     int line;
     int column;

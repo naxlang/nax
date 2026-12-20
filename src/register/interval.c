@@ -506,6 +506,8 @@ static void block_insert_mov(basic_block_t *block, int insert_id, interval_t *sr
         lir_op_t *mov_op = lir_op_move(dst, src);
         mov_op->id = insert_id;
         mov_op->resolve_char = resolve_char;
+        mov_op->move_from = src_i->parent ? src_i->parent : src_i;
+        mov_op->move_to = dst_i->parent ? dst_i->parent : dst_i;
 
         bool is_first = block->first_op == LINKED_NODE();
         linked_insert_before(block->operations, LINKED_NODE(), mov_op);
@@ -717,11 +719,9 @@ void interval_build(closure_t *c) {
                 }
             }
 
-            // a call clobbers the caller-saved registers. in .n a value living across a call stays
-            // in memory where the gc finds it, so a call clobbers every register there. an .x fn
-            // has no gc values and keeps them in callee-saved registers, as the callee saves those
+            // a call clobbers the caller-saved registers, and every register where values across it stay in memory
             if (lir_op_call(op)) {
-                bool keep_callee_saved = c->fndef->is_x && !c->fndef->is_asm;
+                bool keep_callee_saved = interval_keep_callee_saved(c);
                 for (int j = 1; j < alloc_reg_count(); ++j) {
                     reg_t *reg = alloc_regs[j];
                     if (keep_callee_saved && (reg->flag & FLAG(LIR_FLAG_CALLEE_SAVED))) {
@@ -2174,6 +2174,173 @@ void handle_parallel_moves(closure_t *c) {
     }
 }
 
+// the part of parent a var operand of op reads or writes: a move the allocator inserted at the split position writes
+// the second part
+static interval_t *operand_child_at(interval_t *parent, lir_op_t *op, lir_var_t *var) {
+    bool is_use = var->flag & FLAG(LIR_FLAG_USE);
+    return is_use || op->resolve_char ? _interval_child_at(parent, op->id, is_use) : interval_def_child_at(parent, op->id);
+}
+
+typedef struct {
+    closure_t *c;
+    table_t *index_of; // var ident -> 1 + bit of the var, for a var with a frame slot
+    int words;
+} spill_vars_t;
+
+static int spill_var_bit(spill_vars_t *v, interval_t *parent) {
+    if (!parent || !parent->var) {
+        return -1;
+    }
+    void *found = table_get(v->index_of, parent->var->ident);
+    return found ? (int) (intptr_t) found - 1 : -1;
+}
+
+static bool spill_operand_on_stack(interval_t *parent, lir_op_t *op, lir_operand_t *operand) {
+    if (operand->assert_type == LIR_OPERAND_VAR) {
+        interval_t *child = operand_child_at(parent, op, operand->value);
+        assert(child);
+        return child->spilled;
+    }
+    return operand->assert_type == LIR_OPERAND_STACK;
+}
+
+/**
+ * What op does to the frame slots: a var holds one value from its definition on, so its slot holds it from the first
+ * store after the definition until it is defined again. A store to a slot that holds the value already is redundant,
+ * with remove it reports such a store instead of applying it
+ */
+static bool spill_slot_effect(spill_vars_t *v, lir_op_t *op, uint64_t *state, bool remove) {
+    if (op->move_to) {
+        int bit = spill_var_bit(v, op->move_to);
+        if (bit < 0) {
+            return false;
+        }
+        uint64_t mask = 1ULL << (bit % 64);
+        bool dst_stack = spill_operand_on_stack(op->move_to, op, op->output);
+        if (op->move_from == op->move_to) {
+            // a copy of one value between its parts: a store when it goes from a register to the slot
+            if (dst_stack && !spill_operand_on_stack(op->move_from, op, op->first)) {
+                if (state[bit / 64] & mask) {
+                    return remove;
+                }
+                state[bit / 64] |= mask;
+            }
+            return false;
+        }
+
+        // a phi var gets its value
+        state[bit / 64] &= ~mask;
+        if (dst_stack) {
+            state[bit / 64] |= mask;
+        }
+        return false;
+    }
+
+    // a new value of a var, in the slot when the var is written there
+    slice_t *defs = extract_op_operands(op, FLAG(LIR_OPERAND_VAR), FLAG(LIR_FLAG_DEF), false);
+    for (int i = 0; i < defs->count; ++i) {
+        lir_operand_t *operand = defs->take[i];
+        lir_var_t *var = operand->value;
+        interval_t *parent = table_get(v->c->interval_table, var->ident);
+        if (parent && parent->parent) {
+            parent = parent->parent;
+        }
+        int bit = spill_var_bit(v, parent);
+        if (bit < 0) {
+            continue;
+        }
+        uint64_t mask = 1ULL << (bit % 64);
+        state[bit / 64] &= ~mask;
+        if (spill_operand_on_stack(parent, op, operand)) {
+            state[bit / 64] |= mask;
+        }
+    }
+    return false;
+}
+
+/**
+ * Removes the stores of a value to the slot of its var that holds it already on every path: a var spilled and
+ * reloaded across a loop or around a call is stored once after its definition, not at every split
+ */
+void remove_redundant_spill_stores(closure_t *c) {
+    spill_vars_t v = {.c = c, .index_of = table_new(), .words = 0};
+    int count = 0;
+    for (int i = 0; i < c->var_defs->count; ++i) {
+        lir_var_t *var = c->var_defs->take[i];
+        interval_t *parent = table_get(c->interval_table, var->ident);
+        if (!parent || parent->is_const_float || !parent->stack_slot || *parent->stack_slot == 0) {
+            continue;
+        }
+        table_set(v.index_of, var->ident, (void *) (intptr_t) (++count));
+    }
+    if (count == 0) {
+        return;
+    }
+    v.words = (count + 63) / 64;
+
+    int n = c->blocks->count;
+    uint64_t *in = mallocz(sizeof(uint64_t) * v.words * n);
+    uint64_t *out = mallocz(sizeof(uint64_t) * v.words * n);
+    uint64_t *state = mallocz(sizeof(uint64_t) * v.words);
+
+    // a slot holds its value where it does on every path, so all but the entry start full and narrow
+    for (int b = 0; b < n; ++b) {
+        assert(((basic_block_t *) c->blocks->take[b])->id == b);
+        if (b > 0) {
+            memset(out + b * v.words, 0xff, sizeof(uint64_t) * v.words);
+        }
+    }
+
+    bool changed = true;
+    while (changed) {
+        changed = false;
+        for (int b = 0; b < n; ++b) {
+            basic_block_t *block = c->blocks->take[b];
+            uint64_t *block_in = in + b * v.words;
+            if (block->preds->count == 0) {
+                memset(block_in, 0, sizeof(uint64_t) * v.words);
+            } else {
+                memset(block_in, 0xff, sizeof(uint64_t) * v.words);
+                for (int p = 0; p < block->preds->count; ++p) {
+                    basic_block_t *pred = block->preds->take[p];
+                    for (int w = 0; w < v.words; ++w) {
+                        block_in[w] &= out[pred->id * v.words + w];
+                    }
+                }
+            }
+
+            memcpy(state, block_in, sizeof(uint64_t) * v.words);
+            LINKED_FOR(block->operations) {
+                spill_slot_effect(&v, LINKED_VALUE(), state, false);
+            }
+            if (memcmp(state, out + b * v.words, sizeof(uint64_t) * v.words) != 0) {
+                memcpy(out + b * v.words, state, sizeof(uint64_t) * v.words);
+                changed = true;
+            }
+        }
+    }
+
+    for (int b = 0; b < n; ++b) {
+        basic_block_t *block = c->blocks->take[b];
+        memcpy(state, in + b * v.words, sizeof(uint64_t) * v.words);
+        linked_node *current = linked_first(block->operations);
+        while (current->value != NULL) {
+            linked_node *next = current->succ;
+            if (spill_slot_effect(&v, current->value, state, true)) {
+                if (block->first_op == current) {
+                    block->first_op = next;
+                }
+                linked_remove(block->operations, current);
+            }
+            current = next;
+        }
+    }
+
+    free(in);
+    free(out);
+    free(state);
+}
+
 /**
  * 虚拟寄存器替换成 stack slot 和 physical register
  * @param c
@@ -2197,10 +2364,7 @@ void replace_virtual_register(closure_t *c) {
                 }
                 assert(parent);
 
-                // a move the allocator inserted at the split position writes the second part
-                bool is_use = var->flag & FLAG(LIR_FLAG_USE);
-                interval_t *interval = is_use || op->resolve_char ? _interval_child_at(parent, op->id, is_use)
-                                                                  : interval_def_child_at(parent, op->id);
+                interval_t *interval = operand_child_at(parent, op, var);
                 assert(interval);
                 if (parent->is_const_float && op->code == LIR_OPCODE_MOVE &&
                     (var->flag & FLAG(LIR_FLAG_DEF) && interval->spilled)) {

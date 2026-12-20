@@ -196,9 +196,56 @@ static void linear_index_out(module_t *m, lir_operand_t *index_target, lir_opera
     OP_PUSH(lir_op_bal(lir_label_operand(m->current_closure->error_label, true)));
 }
 
+/**
+ * The element at index of the elements size bytes apart from data: with mem_type its memory operand, else its address.
+ * A constant index is an offset. A load or store takes [data + index * size] itself where the target has the
+ * addressing (amd64, arm64) for a size of 1, 2, 4 or 8; else the address is data + index shifted, or multiplied for a
+ * size that is no power of two
+ */
+static lir_operand_t *linear_element(module_t *m, lir_operand_t *data, lir_operand_t *index, int64_t size,
+                                     type_t *mem_type) {
+    if (index->assert_type == LIR_OPERAND_IMM) {
+        int64_t offset = ((lir_imm_t *) index->value)->int_value * size;
+        if (mem_type) {
+            return indirect_addr_operand(m, *mem_type, data, offset);
+        }
+        lir_operand_t *result = temp_var_operand(m, type_kind_new(TYPE_ANYPTR));
+        OP_PUSH(lir_op_new(LIR_OPCODE_ADD, data, int_operand(offset), result));
+        return result;
+    }
+
+    int shift = 0;
+    while (shift < 63 && ((int64_t) 1 << shift) < size) {
+        shift++;
+    }
+    bool pow2 = ((int64_t) 1 << shift) == size;
+
+    if (mem_type && pow2 && size <= 8 && BUILD_ARCH != ARCH_RISCV64 && index->assert_type == LIR_OPERAND_VAR) {
+        lir_operand_t *operand = indirect_addr_operand(m, *mem_type, data, 0);
+        lir_indirect_addr_t *addr = operand->value;
+        addr->index = index;
+        addr->scale = (uint8_t) size;
+        return operand;
+    }
+
+    lir_operand_t *offset = index;
+    if (size != 1) {
+        offset = temp_var_operand(m, type_kind_new(TYPE_INT));
+        if (pow2) {
+            OP_PUSH(lir_op_new(LIR_OPCODE_USHL, index, int_operand(shift), offset));
+        } else {
+            OP_PUSH(lir_op_new(LIR_OPCODE_MUL, index, int_operand(size), offset));
+        }
+    }
+
+    lir_operand_t *result = temp_var_operand(m, type_kind_new(TYPE_ANYPTR));
+    OP_PUSH(lir_op_new(LIR_OPCODE_ADD, data, offset, result));
+    return mem_type ? indirect_addr_operand(m, *mem_type, result, 0) : result;
+}
+
 static lir_operand_t *
 linear_inline_arr_element_addr_not_check(module_t *m, lir_operand_t *arr_target, lir_operand_t *index_target,
-                                         type_t arr_type) {
+                                         type_t arr_type, type_t *mem_type) {
     assert(arr_type.kind == TYPE_ARR);
     assert(arr_target->assert_type != LIR_OPERAND_SYMBOL_VAR);
 
@@ -209,21 +256,12 @@ linear_inline_arr_element_addr_not_check(module_t *m, lir_operand_t *arr_target,
         index_target = temp_index_target;
     }
 
-    int64_t element_size = arr_type.array->element_type.storage_size;
-
-    // 计算偏移量: index * element_size
-    lir_operand_t *offset_target = temp_var_operand(m, type_kind_new(TYPE_INT));
-    OP_PUSH(lir_op_new(LIR_OPCODE_MUL, index_target, int_operand(element_size), offset_target));
-
-    // 计算最终地址 data + offset 并返回
-    lir_operand_t *result = temp_var_operand(m, type_kind_new(TYPE_ANYPTR));
-    OP_PUSH(lir_op_new(LIR_OPCODE_ADD, arr_target, offset_target, result));
-    return result;
+    return linear_element(m, arr_target, index_target, arr_type.array->element_type.storage_size, mem_type);
 }
 
 static lir_operand_t *
 linear_inline_arr_element_addr(module_t *m, lir_operand_t *arr_target, lir_operand_t *index_target, type_t arr_type,
-                               char *catch_label) {
+                               char *catch_label, type_t *mem_type) {
     assert(arr_type.kind == TYPE_ARR);
     assert(arr_target->assert_type != LIR_OPERAND_SYMBOL_VAR);
 
@@ -237,35 +275,21 @@ linear_inline_arr_element_addr(module_t *m, lir_operand_t *arr_target, lir_opera
     // get vec length
     lir_operand_t *length_target = int_operand(arr_type.array->length);
 
-    // cmp index < length to
-    lir_operand_t *cmp_result = temp_var_operand(m, type_kind_new(TYPE_BOOL));
-    OP_PUSH(lir_op_new(LIR_OPCODE_USLT, index_target, length_target, cmp_result));
-
+    // index < length (unsigned, a negative index is out too) goes on
     char *cmd_label_ident = label_ident_with_unique(".index");
     char *end_label_ident = str_connect(cmd_label_ident, LABEL_END_SUFFIX);
-    lir_operand_t *cmp_end_label = lir_label_operand(end_label_ident, true);
-
-    OP_PUSH(lir_op_new(LIR_OPCODE_BEE, bool_operand(true), cmp_result, cmp_end_label));
+    OP_PUSH(lir_op_new(LIR_OPCODE_BULT, index_target, length_target, lir_label_operand(end_label_ident, true)));
 
     // TODO 共用 index out error handle label, 也就是有错误直接 goto 到这个地方，而不需要生成成百上千个
     linear_index_out(m, index_target, length_target, catch_label);
     OP_PUSH(lir_op_label(end_label_ident, true));
 
-    int64_t element_size = arr_type.array->element_type.storage_size;
-
-    // 计算偏移量: index * element_size
-    lir_operand_t *offset_target = temp_var_operand(m, type_kind_new(TYPE_INT));
-    OP_PUSH(lir_op_new(LIR_OPCODE_MUL, index_target, int_operand(element_size), offset_target));
-
-    // 计算最终地址 data + offset 并返回
-    lir_operand_t *result = temp_var_operand(m, type_kind_new(TYPE_ANYPTR));
-    OP_PUSH(lir_op_new(LIR_OPCODE_ADD, arr_target, offset_target, result));
-    return result;
+    return linear_element(m, arr_target, index_target, arr_type.array->element_type.storage_size, mem_type);
 }
 
 static lir_operand_t *
 linear_inline_vec_element_addr_no_check(module_t *m, lir_operand_t *vec_target, lir_operand_t *index_target,
-                                        type_t vec_element_type) {
+                                        type_t vec_element_type, type_t *mem_type) {
     assert(vec_element_type.kind > 0);
 
     int64_t index_storage_size = operand_type_storage_size(index_target);
@@ -289,27 +313,16 @@ linear_inline_vec_element_addr_no_check(module_t *m, lir_operand_t *vec_target, 
                                                       offsetof(n_vec_t, length));
     OP_PUSH(lir_op_move(length_target, length_src));
 
-    int64_t element_size = vec_element_type.storage_size;
-
-    // 计算偏移量: index * element_size
-    lir_operand_t *offset = temp_var_operand(m, type_kind_new(TYPE_INT));
-    OP_PUSH(lir_op_new(LIR_OPCODE_MUL, index_target, int_operand(element_size), offset));
-
-    // 获取 data value(is_ptr)
     lir_operand_t *data_ptr = temp_var_operand(m, type_kind_new(TYPE_ANYPTR));
     lir_operand_t *data_src = indirect_addr_operand(m, type_kind_new(TYPE_ANYPTR), vec_target, offsetof(n_vec_t, data));
     OP_PUSH(lir_op_move(data_ptr, data_src));
-
-    // 计算最终地址 data + offset 并返回
-    lir_operand_t *result = temp_var_operand(m, type_kind_new(TYPE_ANYPTR));
-    OP_PUSH(lir_op_new(LIR_OPCODE_ADD, data_ptr, offset, result));
-    return result;
+    return linear_element(m, data_ptr, index_target, vec_element_type.storage_size, mem_type);
 }
 
 
 static lir_operand_t *
 linear_inline_vec_element_addr(module_t *m, lir_operand_t *vec_target, lir_operand_t *index_target,
-                               type_t vec_element_type, char *catch_label) {
+                               type_t vec_element_type, char *catch_label, type_t *mem_type) {
     assert(vec_element_type.kind > 0);
 
     int64_t index_storage_size = operand_type_storage_size(index_target);
@@ -333,35 +346,18 @@ linear_inline_vec_element_addr(module_t *m, lir_operand_t *vec_target, lir_opera
                                                       offsetof(n_vec_t, length));
     OP_PUSH(lir_op_move(length_target, length_src));
 
-    // cmp index < length to
-    lir_operand_t *cmp_result = temp_var_operand_with_alloc(m, type_kind_new(TYPE_BOOL));
-
-    OP_PUSH(lir_op_new(LIR_OPCODE_USLT, index_target, length_target, cmp_result));
-
+    // index < length (unsigned, a negative index is out too) goes on
     char *cmd_label_ident = label_ident_with_unique(".index");
     char *end_label_ident = str_connect(cmd_label_ident, LABEL_END_SUFFIX);
-    lir_operand_t *cmp_end_label = lir_label_operand(end_label_ident, true);
-
-    OP_PUSH(lir_op_new(LIR_OPCODE_BEE, bool_operand(true), cmp_result, cmp_end_label));
+    OP_PUSH(lir_op_new(LIR_OPCODE_BULT, index_target, length_target, lir_label_operand(end_label_ident, true)));
 
     linear_index_out(m, index_target, length_target, catch_label);
     OP_PUSH(lir_op_label(end_label_ident, true));
 
-    int64_t element_size = vec_element_type.storage_size;
-
-    // 计算偏移量: index * element_size
-    lir_operand_t *offset = temp_var_operand(m, type_kind_new(TYPE_INT));
-    OP_PUSH(lir_op_new(LIR_OPCODE_MUL, index_target, int_operand(element_size), offset));
-
-    // 获取 data value(is_ptr)
     lir_operand_t *data_ptr = temp_var_operand(m, type_kind_new(TYPE_ANYPTR));
     lir_operand_t *data_src = indirect_addr_operand(m, type_kind_new(TYPE_ANYPTR), vec_target, offsetof(n_vec_t, data));
     OP_PUSH(lir_op_move(data_ptr, data_src));
-
-    // 计算最终地址 data + offset 并返回
-    lir_operand_t *result = temp_var_operand(m, type_kind_new(TYPE_ANYPTR));
-    OP_PUSH(lir_op_new(LIR_OPCODE_ADD, data_ptr, offset, result));
-    return result;
+    return linear_element(m, data_ptr, index_target, vec_element_type.storage_size, mem_type);
 }
 
 static lir_operand_t *linear_unary(module_t *m, ast_expr_t expr, lir_operand_t *target);
@@ -1141,19 +1137,19 @@ static void linear_vec_assign(module_t *m, ast_assign_stmt_t *stmt) {
     type_t vec_element_type = vec_access->element_type;
     lir_operand_t *src = linear_expr(m, stmt->right, NULL);
 
-    // target 中保存的是一个指针数据，指向的类型是 right.type
-    lir_operand_t *target = linear_inline_vec_element_addr(m, vec_target, index_target, vec_element_type, NULL);
+    // target 中保存的是一个指针数据，指向的类型是 right.type; an element stored directly gets its memory operand
+    bool barrier = vec_element_type.storage_kind == STORAGE_KIND_PTR || vec_element_type.kind == TYPE_ANYPTR;
+    bool direct = !barrier && !linear_need_barrier_rtype(vec_element_type) &&
+                  vec_element_type.storage_kind == STORAGE_KIND_DIR;
+    lir_operand_t *target = linear_inline_vec_element_addr(m, vec_target, index_target, vec_element_type, NULL,
+                                                           direct ? &vec_element_type : NULL);
 
-    if (vec_element_type.storage_kind == STORAGE_KIND_PTR || vec_element_type.kind == TYPE_ANYPTR) {
+    if (barrier) {
         // target 已经是指针了，不需要再次计算 slot
         push_rt_call(m, RT_CALL_WRITE_BARRIER, NULL, 2, target, src);
     } else if (linear_need_barrier_rtype(vec_element_type)) {
         linear_write_barrier_rtype(m, vec_element_type, target, src);
     } else {
-        if (vec_element_type.storage_kind == STORAGE_KIND_DIR) {
-            target = indirect_addr_operand(m, vec_element_type, target, 0);
-        }
-
         linear_super_move(m, vec_element_type, target, src);
     }
 }
@@ -2157,18 +2153,16 @@ static lir_operand_t *linear_call_impl(module_t *m, ast_expr_t expr, lir_operand
 
                 // no check
                 lir_operand_t *index_target = int_operand(index);
+                bool direct = !is_gc_alloc(vec_element_type.kind) &&
+                              vec_element_type.storage_kind != STORAGE_KIND_IND;
                 lir_operand_t *arg_dst_target = linear_inline_vec_element_addr_no_check(m, rest_vec_target,
-                    index_target, vec_element_type);
+                    index_target, vec_element_type, direct ? &vec_element_type : NULL);
 
                 // 基于 vec_element_type 判断 assign 的 item 类型
                 if (is_gc_alloc(vec_element_type.kind)) {
                     // TODO check barrier is enable
                     push_rt_call(m, RT_CALL_WRITE_BARRIER, NULL, 2, arg_dst_target, rest_src_target);
                 } else {
-                    if (vec_element_type.storage_kind != STORAGE_KIND_IND) {
-                        arg_dst_target = indirect_addr_operand(m, vec_element_type, arg_dst_target, 0);
-                    }
-
                     linear_store(m, vec_element_type, arg_dst_target, rest_src_target);
                 }
 
@@ -2589,11 +2583,11 @@ static lir_operand_t *linear_vec_access(module_t *m, ast_expr_t expr, lir_operan
     lir_operand_t *vec_target = linear_expr(m, ast->left, NULL);
     lir_operand_t *index_target = linear_expr(m, ast->index, NULL);
 
-    lir_operand_t *src = linear_inline_vec_element_addr(m, vec_target, index_target, ast->element_type, catch_label);
+    bool direct = expr.type.storage_kind != STORAGE_KIND_IND;
+    lir_operand_t *src = linear_inline_vec_element_addr(m, vec_target, index_target, ast->element_type, catch_label,
+                                                        direct ? &expr.type : NULL);
 
-    if (expr.type.storage_kind != STORAGE_KIND_IND) {
-        src = indirect_addr_operand(m, expr.type, src, 0);
-    } else {
+    if (!direct) {
         if (target == NULL) {
             //            target = temp_var_operand_with_alloc(m, expr.type);
             assert(src->assert_type == LIR_OPERAND_VAR);
@@ -2635,8 +2629,9 @@ static lir_operand_t *linear_vec_new(module_t *m, ast_expr_t expr, lir_operand_t
 
             lir_operand_t *index_target = int_operand(i);
 
+            bool direct = !is_gc_alloc(vec_element_type.kind) && vec_element_type.storage_kind != STORAGE_KIND_IND;
             lir_operand_t *item_dst_target = linear_inline_vec_element_addr_no_check(m, vec_target, index_target,
-                vec_element_type);
+                vec_element_type, direct ? &vec_element_type : NULL);
 
             lir_operand_t *item_src_target = linear_expr(m, *item_expr, NULL);
 
@@ -2645,10 +2640,6 @@ static lir_operand_t *linear_vec_new(module_t *m, ast_expr_t expr, lir_operand_t
                 // TODO check barrier is enable
                 push_rt_call(m, RT_CALL_WRITE_BARRIER, NULL, 2, item_dst_target, item_src_target);
             } else {
-                if (vec_element_type.storage_kind != STORAGE_KIND_IND) {
-                    item_dst_target = indirect_addr_operand(m, vec_element_type, item_dst_target, 0);
-                }
-
                 linear_store(m, vec_element_type, item_dst_target, item_src_target);
             }
         }
@@ -2684,14 +2675,11 @@ static lir_operand_t *linear_array_access(module_t *m, ast_expr_t expr, lir_oper
         arr_type = ast->left.type.ptr->value_type;
     }
     // item_targe 的类型是 ptr, 指向了 element_addr,
-    lir_operand_t *item_target = linear_inline_arr_element_addr(m, array_target, index_target, arr_type, catch_label);
+    bool direct = expr.type.storage_kind != STORAGE_KIND_IND;
+    lir_operand_t *item_target = linear_inline_arr_element_addr(m, array_target, index_target, arr_type, catch_label,
+                                                                direct ? &expr.type : NULL);
 
-    //    push_rt_call(m, RT_CALL_ARRAY_ELEMENT_ADDR, item_target, 3, array_target, int_operand(rtype_hash),
-    //                 index_target);
-
-    if (expr.type.storage_kind != STORAGE_KIND_IND) {
-        item_target = indirect_addr_operand(m, expr.type, item_target, 0);
-    } else {
+    if (!direct) {
         if (target == NULL) {
             //            target = temp_var_operand_with_alloc(m, expr.type);
             assert(item_target->assert_type == LIR_OPERAND_VAR);
@@ -2737,12 +2725,10 @@ static lir_operand_t *linear_array_new(module_t *m, ast_expr_t expr, lir_operand
     }
 
     for (uint64_t i = 0; i < initialize_length; ++i) {
-        lir_operand_t *item_target = linear_inline_arr_element_addr_not_check(m, target_ref, int_operand(i),
-                                                                              type_array);
-
-        if (type_array.array->element_type.storage_kind != STORAGE_KIND_IND) {
-            item_target = indirect_addr_operand(m, type_array.array->element_type, item_target, 0);
-        }
+        type_t element_type = type_array.array->element_type;
+        lir_operand_t *item_target = linear_inline_arr_element_addr_not_check(
+                m, target_ref, int_operand(i), type_array,
+                element_type.storage_kind != STORAGE_KIND_IND ? &element_type : NULL);
 
         if (i < ast->elements->length) {
             ast_expr_t *item_expr = ct_list_value(ast->elements, i);
@@ -2779,11 +2765,10 @@ static lir_operand_t *linear_array_repeat_new(module_t *m, ast_expr_t expr, lir_
 
     int64_t offset = 0;
     for (int i = 0; i < type_array.array->length; ++i) {
-        lir_operand_t *item_target = linear_inline_arr_element_addr_not_check(m, target_ref, int_operand(i),
-                                                                              type_array);
-        if (type_array.array->element_type.storage_kind != STORAGE_KIND_IND) {
-            item_target = indirect_addr_operand(m, type_array.array->element_type, item_target, 0);
-        }
+        type_t element_type = type_array.array->element_type;
+        lir_operand_t *item_target = linear_inline_arr_element_addr_not_check(
+                m, target_ref, int_operand(i), type_array,
+                element_type.storage_kind != STORAGE_KIND_IND ? &element_type : NULL);
 
         if (type_array.in_heap) {
             linear_store(m, type_array.array->element_type, item_target, default_element_target);

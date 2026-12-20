@@ -501,13 +501,15 @@ typedef struct {
     _indirect_operand;                                                 \
 })
 
-#define ARM64_REG_OFFSET(_base, _index, _scale, _extend) ({              \
+// [base, index, lsl #scale] of an access of _size bytes, scale 0 or the log2 of the size; extend 3 is lsl
+#define ARM64_REG_OFFSET(_base, _index, _scale, _extend, _size) ({       \
     arm64_asm_operand_t *_reg_offset_operand = NEW(arm64_asm_operand_t); \
-    _reg_offset_operand->type = ARM64_ASM_OPERAND_REGISTER_OFFSET;       \
-    _reg_offset_operand->base = _base;                                   \
-    _reg_offset_operand->index = _index;                                 \
-    _reg_offset_operand->scale = _scale;                                 \
-    _reg_offset_operand->extend = _extend;                               \
+    _reg_offset_operand->type = ARM64_ASM_OPERAND_REG_OFFSET;            \
+    _reg_offset_operand->size = _size;                                   \
+    _reg_offset_operand->reg_offset.base = _base;                        \
+    _reg_offset_operand->reg_offset.index = _index;                      \
+    _reg_offset_operand->reg_offset.scale = _scale;                      \
+    _reg_offset_operand->reg_offset.extend = _extend;                    \
     _reg_offset_operand;                                                 \
 })
 
@@ -653,8 +655,8 @@ static inline bool arm64_branch_disp_fits(int64_t disp, int bits) {
 #define F_LDP(b, rt, ru, base, ofs, prepost) (0x2c400000U | ((b) << 30) | ((prepost) << 23) | ((((ofs) & ((1U << 10) - (1 << 3)))) << (15 - 3)) | ((ru) << 10) | ((base) << 5) | (rt))
 #define F_STP(b, rt, ru, base, ofs, prepost) (0x2c000000U | ((b) << 30) | ((prepost) << 23) | ((((ofs) & ((1U << 10) - (1 << 3)))) << (15 - 3)) | ((ru) << 10) | ((base) << 5) | (rt))
 
-#define F_LDR_R(sz, rt, base, rm, s, s2, option) (0xbc700800U | ((sz) << 30) | ((s) << 23) | ((rm) << 16) | ((option) << 13) | ((s2) << 12) | ((base) << 5) | (rt))
-#define F_STR_R(sz, rt, base, rm, s2, option) (0xbc300800U | ((sz) << 30) | ((rm) << 16) | ((option) << 13) | ((s2) << 12) | ((base) << 5) | (rt))
+#define F_LDR_R(sz, rt, base, rm, s, s2, option) (0xbc600800U | ((sz) << 30) | ((s) << 23) | ((rm) << 16) | ((option) << 13) | ((s2) << 12) | ((base) << 5) | (rt))
+#define F_STR_R(sz, rt, base, rm, s2, option) (0xbc200800U | ((sz) << 30) | ((rm) << 16) | ((option) << 13) | ((s2) << 12) | ((base) << 5) | (rt))
 
 #define FMOV_Z(sz, rd, rn) (0x1e270000U | ((sz) << 31) | (sz << 22) | ((rn) << 5) | (rd))
 #define FMOV(sz, rd, rn) (0x1e204000U | ((sz) << 22) | ((rn) << 5) | (rd))

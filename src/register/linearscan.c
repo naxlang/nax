@@ -368,6 +368,8 @@ void reg_alloc(closure_t *c) {
 
     resolve_data_flow(c);
 
+    remove_redundant_spill_stores(c);
+
     replace_virtual_register(c);
 
     debug_block_lir(c, "replace_reg");
