@@ -733,6 +733,136 @@ static lir_operand_t *linear_default_set(module_t *m, type_t t, lir_operand_t *t
     return target;
 }
 
+// a struct larger than this fills the zero defaults in runs of words, a smaller one field by field, which keeps the
+// fields whole for the scalar replacement of src/agg_opt.c (it takes at most 16 fields of at most 8 bytes)
+#define STRUCT_ZERO_FILL_MIN 128
+
+typedef enum {
+    ZERO_BYTE_FREE = 0, // padding: may be written or not
+    ZERO_BYTE_ZERO, // the default is zero
+    ZERO_BYTE_KEEP, // a value the literal gives, or a default that sets fields of its own (string, vec, ...)
+} zero_byte_t;
+
+static int64_t tuple_element_offset(type_t t, int index) {
+    int64_t offset = 0;
+    for (int i = 0; i <= index; ++i) {
+        type_t *element = ct_list_value(t.tuple->elements, i);
+        offset = align_up(offset, element->align);
+        if (i < index) {
+            offset += element->storage_size;
+        }
+    }
+    return offset;
+}
+
+// marks the bytes the default of t at base takes, as linear_default_operand writes them
+static void default_zero_bytes(type_t t, int64_t base, uint8_t *bytes) {
+    if (is_clv_default_type(t)) {
+        memset(bytes + base, ZERO_BYTE_ZERO, t.storage_size);
+        return;
+    }
+    if (t.kind == TYPE_STRUCT) {
+        for (int i = 0; i < t.struct_->properties->length; ++i) {
+            struct_property_t *p = ct_list_value(t.struct_->properties, i);
+            default_zero_bytes(p->type, base + (int64_t) type_struct_offset(t.struct_, p->name), bytes);
+        }
+        return;
+    }
+    if (t.kind == TYPE_ARR) {
+        type_t element = t.array->element_type;
+        if (element.storage_kind == STORAGE_KIND_DIR) {
+            memset(bytes + base, ZERO_BYTE_ZERO, t.storage_size);
+            return;
+        }
+        for (int i = 0; i < t.array->length; ++i) {
+            default_zero_bytes(element, base + i * element.storage_size, bytes);
+        }
+        return;
+    }
+    if (t.kind == TYPE_TUPLE) {
+        for (int i = 0; i < t.tuple->elements->length; ++i) {
+            type_t *element = ct_list_value(t.tuple->elements, i);
+            default_zero_bytes(*element, base + tuple_element_offset(t, i), bytes);
+        }
+        return;
+    }
+    memset(bytes + base, ZERO_BYTE_KEEP, t.storage_size);
+}
+
+// the defaults default_zero_bytes keeps (string, vec, ...), each at its offset from target
+static void linear_default_kept(module_t *m, type_t t, lir_operand_t *target, int64_t base) {
+    if (is_clv_default_type(t)) {
+        return;
+    }
+    if (t.kind == TYPE_STRUCT) {
+        for (int i = 0; i < t.struct_->properties->length; ++i) {
+            struct_property_t *p = ct_list_value(t.struct_->properties, i);
+            linear_default_kept(m, p->type, target, base + (int64_t) type_struct_offset(t.struct_, p->name));
+        }
+        return;
+    }
+    if (t.kind == TYPE_ARR) {
+        type_t element = t.array->element_type;
+        if (element.storage_kind == STORAGE_KIND_DIR) {
+            return;
+        }
+        for (int i = 0; i < t.array->length; ++i) {
+            linear_default_kept(m, element, target, base + i * element.storage_size);
+        }
+        return;
+    }
+    if (t.kind == TYPE_TUPLE) {
+        for (int i = 0; i < t.tuple->elements->length; ++i) {
+            type_t *element = ct_list_value(t.tuple->elements, i);
+            linear_default_kept(m, *element, target, base + tuple_element_offset(t, i));
+        }
+        return;
+    }
+
+    lir_operand_t *dst = indirect_addr_operand(m, t, target, base);
+    if (t.storage_kind == STORAGE_KIND_IND) {
+        dst = lea_operand_pointer(m, dst);
+    }
+    linear_default_operand(m, t, dst);
+}
+
+/**
+ * Clears the runs of zero bytes, a word at a time where the run allows: [target + offset] the struct (aligned to
+ * align) takes. A run takes the padding around it too, never a byte that is kept: the struct is then written
+ * whole, which src/agg_opt.c needs to merge a copy of it. riscv64 only writes a word that is aligned to it.
+ */
+static void linear_zero_runs(module_t *m, lir_operand_t *target, uint8_t *bytes, int64_t size, int64_t align) {
+    int64_t widest = BUILD_ARCH == ARCH_RISCV64 ? (align < QWORD ? align : QWORD) : QWORD;
+    int64_t i = 0;
+    while (i < size) {
+        if (bytes[i] == ZERO_BYTE_KEEP) {
+            i++;
+            continue;
+        }
+        // [i, end): the bytes up to the next kept one, cleared when a zero one is among them
+        int64_t end = i;
+        bool zero = false;
+        while (end < size && bytes[end] != ZERO_BYTE_KEEP) {
+            zero = zero || bytes[end] == ZERO_BYTE_ZERO;
+            end++;
+        }
+        if (!zero) {
+            i = end;
+            continue;
+        }
+        while (i < end) {
+            int64_t width = widest;
+            while (width > 1 && (i % width != 0 || i + width > end)) {
+                width /= 2;
+            }
+            type_kind kind = width == QWORD ? TYPE_UINT64 : width == DWORD ? TYPE_UINT32 : width == WORD ? TYPE_UINT16
+                                                                                                        : TYPE_UINT8;
+            OP_PUSH(lir_op_new(LIR_OPCODE_CLV, NULL, NULL, indirect_addr_operand(m, type_kind_new(kind), target, i)));
+            i += width;
+        }
+    }
+}
+
 /**
  * @param m
  * @param t
@@ -746,6 +876,29 @@ static lir_operand_t *linear_struct_fill_default(module_t *m, type_t t, lir_oper
     assert(target);
     //    assert(target->assert_type == LIR_OPERAND_VAR);
     assert(t.kind == TYPE_STRUCT);
+
+    if (target->assert_type == LIR_OPERAND_VAR && t.storage_size > STRUCT_ZERO_FILL_MIN) {
+        uint8_t *bytes = calloc(t.storage_size, 1);
+        for (int i = 0; i < t.struct_->properties->length; ++i) {
+            struct_property_t *p = ct_list_value(t.struct_->properties, i);
+            int64_t offset = (int64_t) type_struct_offset(t.struct_, p->name);
+            if (exists && table_exist(exists, p->name)) {
+                memset(bytes + offset, ZERO_BYTE_KEEP, p->type.storage_size);
+            } else {
+                default_zero_bytes(p->type, offset, bytes);
+            }
+        }
+        linear_zero_runs(m, target, bytes, t.storage_size, t.align);
+        free(bytes);
+
+        for (int i = 0; i < t.struct_->properties->length; ++i) {
+            struct_property_t *p = ct_list_value(t.struct_->properties, i);
+            if (!exists || !table_exist(exists, p->name)) {
+                linear_default_kept(m, p->type, target, (int64_t) type_struct_offset(t.struct_, p->name));
+            }
+        }
+        return target;
+    }
 
     for (int i = 0; i < t.struct_->properties->length; ++i) {
         struct_property_t *p = ct_list_value(t.struct_->properties, i);

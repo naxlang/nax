@@ -344,6 +344,24 @@ static linked_t *arm64_lower_fma(closure_t *c, lir_op_t *op) {
     return list;
 }
 
+// an immediate whose bits are all zero: 0, false, null, +0.0
+static bool arm64_zero_imm(lir_imm_t *imm) {
+    if (is_integer(imm->kind) || imm->kind == TYPE_BOOL || imm->kind == TYPE_ANYPTR) {
+        return imm->int_value == 0;
+    }
+    if (imm->kind == TYPE_FLOAT32) {
+        uint32_t bits;
+        memcpy(&bits, &imm->f32_value, sizeof(bits));
+        return bits == 0;
+    }
+    if (imm->kind == TYPE_FLOAT64) {
+        uint64_t bits;
+        memcpy(&bits, &imm->f64_value, sizeof(bits));
+        return bits == 0;
+    }
+    return false;
+}
+
 static void arm64_lower_block(closure_t *c, basic_block_t *block) {
     assert(c);
     assert(block);
@@ -438,6 +456,16 @@ static void arm64_lower_block(closure_t *c, basic_block_t *block) {
 
         if (lir_op_contain_cmp(op)) {
             linked_concat(operations, arm64_lower_cmp(c, op));
+            continue;
+        }
+
+        // a zero stored to memory is a store of the zero register (CLV), with no register to load it in
+        if (op->code == LIR_OPCODE_MOVE && op->first->assert_type == LIR_OPERAND_IMM &&
+            (op->output->assert_type == LIR_OPERAND_INDIRECT_ADDR || op->output->assert_type == LIR_OPERAND_STACK) &&
+            arm64_zero_imm(op->first->value)) {
+            op->code = LIR_OPCODE_CLV;
+            op->first = NULL;
+            linked_push(operations, op);
             continue;
         }
 

@@ -284,7 +284,8 @@ lir_operand_trans_arm64(closure_t *c, lir_op_t *op, lir_operand_t *operand, slic
     // indirect 有符号偏移范围 [-256, 255], 超出范围时 the scratch register takes the address (此处转换不需要考虑 float 类型)
     //
     // Two accesses reach further without it: a load or store takes an unsigned offset up to 4095 units of its own
-    // size (ldr w: a multiple of 4 up to 16380), and a LEA only adds the offset, which its own native does with an
+    // size (ldr w: a multiple of 4 up to 16380; a CLV is such a store of the zero register), and a LEA only adds the
+    // offset, which its own native does with an
     // immediate (or a scratch register) and for which the translation here would be a dead add.
     // A frame slot is such a load or store too: its unit is taken as 4 at most, a register narrower than the slot
     // scales the offset by its own size
@@ -297,8 +298,10 @@ lir_operand_trans_arm64(closure_t *c, lir_op_t *op, lir_operand_t *operand, slic
         int64_t unit = is_stack && mem_size > 4 ? 4 : mem_size;
         if (op->code == LIR_OPCODE_LEA && no_index && !is_stack) {
             arm64_offset_in_reach = true;
-        } else if (op->code == LIR_OPCODE_MOVE && no_index && !lir_operand_vector_reg(op->first) &&
-                   !lir_operand_vector_reg(op->output) && offset >= 0 &&
+        } else if ((op->code == LIR_OPCODE_MOVE || op->code == LIR_OPCODE_CLV) && no_index &&
+                   (op->code == LIR_OPCODE_CLV ||
+                    (!lir_operand_vector_reg(op->first) && !lir_operand_vector_reg(op->output))) &&
+                   offset >= 0 &&
                    (mem_size == 1 || mem_size == 2 || mem_size == 4 || mem_size == 8) && offset % mem_size == 0 &&
                    offset / unit <= 4095) {
             arm64_offset_in_reach = true;
