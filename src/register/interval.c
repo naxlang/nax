@@ -717,12 +717,16 @@ void interval_build(closure_t *c) {
                 }
             }
 
-            // TODO 内联优化将会提高寄存器分配的使用率
-            // fixed all phy reg in call
+            // a call clobbers the caller-saved registers. in .n a value living across a call stays
+            // in memory where the gc finds it, so a call clobbers every register there. an .x fn
+            // has no gc values and keeps them in callee-saved registers, as the callee saves those
             if (lir_op_call(op)) {
-                // traverse all register
+                bool keep_callee_saved = c->fndef->is_x && !c->fndef->is_asm;
                 for (int j = 1; j < alloc_reg_count(); ++j) {
                     reg_t *reg = alloc_regs[j];
+                    if (keep_callee_saved && (reg->flag & FLAG(LIR_FLAG_CALLEE_SAVED))) {
+                        continue;
+                    }
                     interval_t *fixed_interval = table_get(c->interval_table, reg->name);
                     assert(fixed_interval);
 
