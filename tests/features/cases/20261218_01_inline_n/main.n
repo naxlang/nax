@@ -1,0 +1,44 @@
+import 'helper.n' as h
+
+fn fact(int n):int {
+    if n <= 1 {
+        return 1
+    }
+    return n * fact(n - 1)
+}
+
+fn local_twice(int a):int {
+    return h.add(a, a)
+}
+
+fn main():void! {
+    // scalar leaf in a hot loop, the loop must still poll for the GC
+    var sum = 0
+    for int i = 0; i < 1000000; i += 1 {
+        sum = h.add(sum, i)
+    }
+    println('sum', sum)
+
+    // aggregates
+    var a = h.vec2(1, 2)
+    var b = h.vec2(3, 4)
+    println('dot', h.dot(a, b), local_twice(21))
+
+    // errable
+    var ok = h.checked(21) catch err { -1 }
+    var bad = h.checked(-1) catch err { -1 }
+    println('checked', ok, bad)
+
+    // heap allocation in the loop, the allocation can trigger a collection
+    var total = 0
+    for int i = 0; i < 200; i += 1 {
+        var list = h.make_list(100)
+        total += h.pick(list, 99) + h.slow_add(i, 1)
+    }
+    println('total', total)
+    println('fact', fact(10))
+
+    // an out of range index inside an inlined callee still reports the position in helper.n
+    var list = h.make_list(3)
+    println(h.pick(list, 9))
+}

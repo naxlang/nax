@@ -22,6 +22,8 @@ void cmd_entry(int argc, char **argv) {
             {"ldflags", required_argument, NULL, 3},
             {"verbose", no_argument, NULL, 4},
             {"cpu", required_argument, NULL, 5},
+            {"no-inline", no_argument, NULL, 6},
+            {"inline-log", no_argument, NULL, 7},
             {NULL, 0, NULL, 0}};
 
     int option_index = 0;
@@ -130,6 +132,14 @@ void cmd_entry(int argc, char **argv) {
                     printf("Available cpus: x86-64-v3, x86-64-v4\n");
                     exit(EXIT_FAILURE);
                 }
+                break;
+            }
+            case 6: {
+                INLINE_ENABLED = false;
+                break;
+            }
+            case 7: {
+                INLINE_LOG = true;
                 break;
             }
             default:

@@ -21,6 +21,7 @@
 #include "src/cfg.h"
 #include "src/debug/debug.h"
 #include "src/error.h"
+#include "src/inline.h"
 #include "src/ld/ld.h"
 #include "src/linear.h"
 #include "src/lower/amd64.h"
@@ -1707,12 +1708,20 @@ static void build_compiler(slice_t *modules) {
         infer(m);
     }
 
-    // infer + compiler
+    config_inline_from_env();
+
+    // linear: 先把所有 module 编译为 lir，inline 需要在 caller 处看到 callee 的 lir
     for (int i = 0; i < modules->count; ++i) {
         module_t *m = modules->take[i];
-
-        // 编译为 lir
         linear(m);
+    }
+
+    // inline: calls of small callees are replaced by their operations
+    inline_modules(modules);
+
+    // cfg -> ssa -> lower -> reg_alloc -> native
+    for (int i = 0; i < modules->count; ++i) {
+        module_t *m = modules->take[i];
 
         for (int j = 0; j < m->closures->count; ++j) {
             closure_t *c = m->closures->take[j];

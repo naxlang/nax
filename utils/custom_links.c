@@ -1,5 +1,8 @@
 #include "custom_links.h"
 
+#include <stdlib.h>
+#include <string.h>
+
 char *rt_strtable_ptr = NULL;
 
 uint8_t *rt_data_ptr = NULL;
@@ -17,6 +20,25 @@ uint64_t ct_strtable_len = 0;
 uint64_t ct_strtable_cap = 0;
 char *ct_strtable_data = NULL;
 struct sc_map_s64 ct_startable_map;
+
+// - inline paths
+char **ct_inline_paths = NULL;
+int ct_inline_paths_count = 0;
+int ct_inline_paths_cap = 0;
+
+int inline_path_index(char *rel_path) {
+    for (int i = 0; i < ct_inline_paths_count; ++i) {
+        if (strcmp(ct_inline_paths[i], rel_path) == 0) {
+            return i + 1;
+        }
+    }
+    if (ct_inline_paths_count == ct_inline_paths_cap) {
+        ct_inline_paths_cap = ct_inline_paths_cap ? ct_inline_paths_cap * 2 : 16;
+        ct_inline_paths = realloc(ct_inline_paths, sizeof(char *) * ct_inline_paths_cap);
+    }
+    ct_inline_paths[ct_inline_paths_count++] = strdup(rel_path);
+    return ct_inline_paths_count;
+}
 
 // - data
 uint64_t ct_data_len = 0;

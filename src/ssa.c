@@ -158,7 +158,7 @@ static void ssa_asm_assign_check(closure_t *c) {
                 lir_var_t *var = uses->take[j];
                 if (!set[(int64_t) table_get(index_table, var->ident) - 1]) {
                     c->module->rel_path = c->fndef->rel_path;
-                    dump_errorf(c->module, CT_STAGE_SSA, op->line, op->column, "variable '%s' used before assignment",
+                    dump_errorf(c->module, CT_STAGE_SSA, op->line, lir_col(op->column), "variable '%s' used before assignment",
                                 var_display_ident(var->ident));
                 }
             }
@@ -728,7 +728,8 @@ void ssa_rename_block(closure_t *c, basic_block_t *block, struct sc_map_s64 *var
             lir_var_t *var = ssa_phi_body_of(phi_body, succ_block->preds, block);
             var_number_stack *stack = sc_map_get_sv(stack_table, var->ident);
             assert(stack);
-            assert(stack->count > 0);
+            assertf(stack->count > 0, "var %s has no definition on the way from block %s to %s", var->ident,
+                    block->name, succ_block->name);
 
             uint32_t number = stack->numbers[stack->count - 1];
             ssa_rename_var(var, number);
@@ -753,10 +754,8 @@ void ssa_rename_block(closure_t *c, basic_block_t *block, struct sc_map_s64 *var
         slice_t *vars = extract_var_operands(op, FLAG(LIR_FLAG_DEF));
         for (int i = 0; i < vars->count; ++i) {
             lir_var_t *var = vars->take[i];
-            if (!table_exist(c->ssa_globals_table, var->old)) {
-                continue;
-            }
-
+            // 压栈发生在每一个 def 上(不论该变量有没有放置过 phi)，所以出栈也必须对每一个 def 进行，
+            // 否则没放 phi 的变量在支配树的兄弟块里(例如 return 的分支里写了该变量)会看到兄弟块的版本号。
             // pop stack
             var_number_stack *stack = sc_map_get_sv(stack_table, var->old);
             assertf(stack, "var %s not found in stack table", var->old);

@@ -173,7 +173,7 @@ static alloc_kind_e alloc_kind_of_use(closure_t *c, lir_op_t *op, lir_var_t *var
 
     if ((BUILD_ARCH == ARCH_ARM64 || BUILD_ARCH == ARCH_RISCV64) &&
                 (lir_op_ternary(op) || op->code == LIR_OPCODE_NOT || op->code == LIR_OPCODE_NEG) ||
-        lir_op_call(op) || lir_op_fma(op) || lir_op_convert(op)) {
+        lir_op_call(op) || lir_op_fma(op) || lir_op_fmath(op) || lir_op_convert(op)) {
         return ALLOC_KIND_MUST;
     }
 
@@ -837,6 +837,30 @@ void interval_build(closure_t *c) {
             }
         }
         block->alloc_live_in = lives;
+
+        // 循环头 live in 的变量在整个循环中都是活跃的（上面只给它们加了 range），但是循环体内的块已经先于 header 被处理，
+        // 它们的 alloc_live_in 里没有这些变量。resolve_data_flow 用 alloc_live_in 来决定哪些变量要在边上做 spill/reload，
+        // 漏掉的话（ssa_live_in 只覆盖 ssa 之前就有的变量，lower 阶段新增的变量不在里面）循环内只在部分路径上 spill 的变量，
+        // 在其他路径的边上没有对应的 store，回边上的 reload 就会读到没写过的栈槽。
+        if (block->loop.header) {
+            int8_t loop_index = block->loop.index;
+            for (int j = 0; j < c->blocks->count; ++j) {
+                basic_block_t *inner = c->blocks->take[j];
+                if (inner == block || !inner->alloc_live_in || !inner->loop.index_map[loop_index]) {
+                    continue;
+                }
+                for (int k = 0; k < lives->count; ++k) {
+                    lir_var_t *var = lives->take[k];
+                    bool exists = false;
+                    for (int m = 0; m < inner->alloc_live_in->count && !exists; ++m) {
+                        exists = str_equal(((lir_var_t *) inner->alloc_live_in->take[m])->ident, var->ident);
+                    }
+                    if (!exists) {
+                        slice_push(inner->alloc_live_in, var);
+                    }
+                }
+            }
+        }
     }
 }
 

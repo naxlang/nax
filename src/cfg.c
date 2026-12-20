@@ -178,7 +178,7 @@ static void ret_check(closure_t *c, table_t *handled, basic_block_t *b, char *ma
         lir_op_t *op = OP(linked_first(b->operations));
 
         // 到达匹配的 end label 没有找到任何的 ret, 则确实 ret
-        dump_errorf(c->module, CT_STAGE_CFG, op->line, op->column, "match missing result");
+        dump_errorf(c->module, CT_STAGE_CFG, op->line, lir_col(op->column), "match missing result");
     }
 
     // 当前 block 没有找到 return, 递归寻找 succ, 查找期间需要判断是否开启了新的 ret 结构

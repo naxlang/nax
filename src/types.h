@@ -531,6 +531,14 @@ typedef enum {
     ARM64_OPCODE_FMADD, // Rd = Ra + Rn * Rm (floating-point)
     ARM64_OPCODE_FMSUB, // Rd = Ra - Rn * Rm (floating-point)
     ARM64_OPCODE_FNMSUB, // Rd = Rn * Rm - Ra (floating-point)
+
+    // float math the call to libm floorf/ceilf/truncf/roundf/sqrtf (and the f64 forms) becomes: one instruction, no call.
+    // first is the float input, output the float result of the same width
+    ARM64_OPCODE_FRINTM, // floor
+    ARM64_OPCODE_FRINTP, // ceil
+    ARM64_OPCODE_FRINTZ, // trunc
+    ARM64_OPCODE_FRINTA, // round, ties away from zero
+    ARM64_OPCODE_FSQRT,
 } lir_opcode_t;
 
 typedef struct lir_operand_t lir_operand_t;
@@ -630,6 +638,7 @@ typedef struct closure_t {
 
     int64_t call_stack_max_offset; // 用于函数调用时需要通过内存进行传递的参数, 多个函数调用取最大栈空间即可
     bitmap_t *stack_gc_bits;
+    int safepoint_count; // native 阶段已经发出的 safepoint 数量，用于生成唯一的 .preempt.N / .sp.end.N label
     slice_t *stack_aggs; // stack_agg_t*, in the order lir_stack_alloc made them
     table_t *stack_pins; // var ident before ssa -> the var, a & or an as anyptr took the address it points to
 

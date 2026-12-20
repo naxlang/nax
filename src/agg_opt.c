@@ -1,0 +1,1435 @@
+#include "agg_opt.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "src/build/config.h"
+#include "src/lir.h"
+#include "src/module.h"
+#include "src/register/register.h"
+#include "src/symbol/symbol.h"
+#include "utils/linked.h"
+#include "utils/table.h"
+
+#define SROA_MAX_LEAVES 16
+
+typedef struct {
+    int64_t off;
+    int64_t size;
+    type_t type;
+} leaf_t;
+
+typedef struct {
+    stack_agg_t *agg;
+    leaf_t leaves[SROA_MAX_LEAVES];
+    int nleaves;
+    char *leaf_idents[SROA_MAX_LEAVES];
+    bool rejected;
+    const char *why;
+    lir_op_t *lea;
+} cand_t;
+
+typedef struct {
+    closure_t *c;
+    module_t *m;
+    lir_op_t **ops;
+    int n;
+    table_t *occ; // var ident -> operands that name it
+    table_t *defs; // var ident -> ops that define it
+    table_t *alias; // var ident -> cand_t*, the aggregate the var points to
+    slice_t *cands;
+    table_t *by_agg; // agg id -> cand_t*
+    bool *pair; // ops[i], ops[i + 1] copy memory through a temp var
+    bool changed;
+} sroa_t;
+
+static void table_incr(table_t *t, char *key) {
+    intptr_t n = (intptr_t) table_get(t, key);
+    table_set(t, key, (void *) (n + 1));
+}
+
+static int table_count(table_t *t, char *key) {
+    return (int) (intptr_t) table_get(t, key);
+}
+
+static void reject(sroa_t *s, cand_t *c, const char *why) {
+    if (c && !c->rejected) {
+        c->rejected = true;
+        c->why = why;
+        s->changed = true;
+    }
+}
+
+static bool leaf_kind_ok(type_t t) {
+    if (t.storage_kind == STORAGE_KIND_IND || t.storage_size <= 0 || t.storage_size > 8) {
+        return false;
+    }
+    type_kind k = t.map_imm_kind;
+    return is_integer(k) || is_float(k) || k == TYPE_BOOL;
+}
+
+static bool flatten(type_t t, int64_t base, cand_t *c) {
+    if (t.storage_kind != STORAGE_KIND_IND) {
+        if (!leaf_kind_ok(t) || c->nleaves >= SROA_MAX_LEAVES) {
+            return false;
+        }
+        c->leaves[c->nleaves++] = (leaf_t) {.off = base, .size = t.storage_size, .type = t};
+        return true;
+    }
+
+    if (t.kind == TYPE_STRUCT && t.struct_ && t.struct_->properties) {
+        int64_t offset = 0;
+        for (int i = 0; i < t.struct_->properties->length; ++i) {
+            struct_property_t *p = ct_list_value(t.struct_->properties, i);
+            offset = align_up(offset, p->type.align);
+            if (!flatten(p->type, base + offset, c)) {
+                return false;
+            }
+            offset += p->type.storage_size;
+        }
+        return true;
+    }
+
+    if (t.kind == TYPE_ARR && t.array) {
+        type_t e = t.array->element_type;
+        for (uint64_t i = 0; i < t.array->length; ++i) {
+            if (!flatten(e, base + (int64_t) i * e.storage_size, c)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    return false;
+}
+
+static int leaf_index(cand_t *c, int64_t off) {
+    for (int i = 0; i < c->nleaves; ++i) {
+        if (c->leaves[i].off == off) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static bool class_compatible(type_t a, type_t b) {
+    return a.storage_size == b.storage_size &&
+           type_kind_trans_alloc(a.map_imm_kind) == type_kind_trans_alloc(b.map_imm_kind);
+}
+
+static cand_t *alias_of(sroa_t *s, lir_operand_t *o) {
+    if (!o || o->assert_type != LIR_OPERAND_VAR) {
+        return NULL;
+    }
+    return table_get(s->alias, ((lir_var_t *) o->value)->ident);
+}
+
+static cand_t *base_alias(sroa_t *s, lir_operand_t *o) {
+    if (!o || o->assert_type != LIR_OPERAND_INDIRECT_ADDR) {
+        return NULL;
+    }
+    return alias_of(s, ((lir_indirect_addr_t *) o->value)->base);
+}
+
+static cand_t *live(cand_t *c) {
+    return c && !c->rejected ? c : NULL;
+}
+
+static void count_operand(sroa_t *s, lir_operand_t *o, bool output) {
+    if (!o) {
+        return;
+    }
+    switch (o->assert_type) {
+        case LIR_OPERAND_VAR: {
+            char *ident = ((lir_var_t *) o->value)->ident;
+            table_incr(s->occ, ident);
+            if (output) table_incr(s->defs, ident);
+            break;
+        }
+        case LIR_OPERAND_INDIRECT_ADDR: {
+            lir_indirect_addr_t *addr = o->value;
+            count_operand(s, addr->base, false);
+            count_operand(s, addr->index, false);
+            break;
+        }
+        case LIR_OPERAND_ARGS: {
+            slice_t *args = o->value;
+            for (int i = 0; i < args->count; ++i) {
+                count_operand(s, args->take[i], false);
+            }
+            break;
+        }
+        default:
+            break;
+    }
+}
+
+// MOVE t <- [x + o]; MOVE [y + p] <- t: the copy lir_memory_mov makes, in the width it picked
+static bool is_pair(sroa_t *s, lir_op_t *ld, lir_op_t *st) {
+    if (ld->code != LIR_OPCODE_MOVE || st->code != LIR_OPCODE_MOVE) {
+        return false;
+    }
+    if (!ld->first || ld->first->assert_type != LIR_OPERAND_INDIRECT_ADDR || !ld->output ||
+        ld->output->assert_type != LIR_OPERAND_VAR) {
+        return false;
+    }
+    if (!st->output || st->output->assert_type != LIR_OPERAND_INDIRECT_ADDR || !st->first ||
+        st->first->assert_type != LIR_OPERAND_VAR) {
+        return false;
+    }
+    lir_var_t *t = ld->output->value;
+    if (!str_equal(t->ident, ((lir_var_t *) st->first->value)->ident) || table_count(s->occ, t->ident) != 2 ||
+        table_count(s->defs, t->ident) != 1) {
+        return false;
+    }
+    lir_indirect_addr_t *a = ld->first->value;
+    lir_indirect_addr_t *b = st->output->value;
+    return !a->index && !b->index && a->type.storage_kind != STORAGE_KIND_IND &&
+           b->type.storage_kind != STORAGE_KIND_IND && a->type.storage_size == b->type.storage_size;
+}
+
+static bool address_op(lir_op_t *op) {
+    switch (op->code) {
+        case LIR_OPCODE_LEA:
+        case LIR_OPCODE_MEMCPY:
+        case LIR_OPCODE_CALL:
+        case LIR_OPCODE_RT_CALL:
+        case LIR_OPCODE_RAW_ASM:
+        case LIR_OPCODE_PHI:
+        case LIR_OPCODE_PUSH:
+        case LIR_OPCODE_POP:
+            return true;
+        default:
+            return false;
+    }
+}
+
+static void collect(sroa_t *s) {
+    s->n = s->c->operations->count;
+    s->ops = calloc(s->n + 1, sizeof(lir_op_t *));
+    int i = 0;
+    LINKED_FOR(s->c->operations) {
+        s->ops[i++] = LINKED_VALUE();
+    }
+    s->n = i;
+
+    for (int k = 0; k < s->n; ++k) {
+        lir_op_t *op = s->ops[k];
+        if (op->code == LIR_OPCODE_FN_BEGIN) {
+            continue;
+        }
+        count_operand(s, op->first, false);
+        count_operand(s, op->second, false);
+        count_operand(s, op->addend, false);
+        // a nop only keeps the var defined on a path that gives it no value
+        count_operand(s, op->output, op->code != LIR_OPCODE_NOP);
+    }
+}
+
+static cand_t *cand_for(sroa_t *s, stack_agg_t *agg) {
+    char key[32];
+    snprintf(key, sizeof(key), "%d", agg->id);
+    return table_get(s->by_agg, key);
+}
+
+static void build_candidates(sroa_t *s) {
+    stack_agg_t *errable_agg = NULL;
+    if (s->c->errable_storage && s->c->errable_storage->assert_type == LIR_OPERAND_STACK) {
+        errable_agg = ((lir_stack_t *) s->c->errable_storage->value)->agg;
+    }
+
+    for (int i = 0; i < s->n; ++i) {
+        lir_op_t *op = s->ops[i];
+        if (op->code != LIR_OPCODE_LEA || !op->first || op->first->assert_type != LIR_OPERAND_STACK ||
+            !op->output || op->output->assert_type != LIR_OPERAND_VAR) {
+            continue;
+        }
+        stack_agg_t *agg = ((lir_stack_t *) op->first->value)->agg;
+        if (!agg) {
+            continue;
+        }
+
+        cand_t *c = cand_for(s, agg);
+        lir_var_t *var = op->output->value;
+        if (c) {
+            reject(s, c, "more than one lea");
+            continue;
+        }
+
+        c = NEW(cand_t);
+        c->agg = agg;
+        c->lea = op;
+        char key[32];
+        snprintf(key, sizeof(key), "%d", agg->id);
+        table_set(s->by_agg, key, c);
+        slice_push(s->cands, c);
+
+        if (agg == errable_agg) {
+            c->rejected = true;
+            c->why = "errable storage";
+        } else if (!flatten(agg->type, 0, c)) {
+            c->rejected = true;
+            c->why = "layout";
+        } else if (c->nleaves == 0) {
+            c->rejected = true;
+            c->why = "no scalar";
+        }
+        if (table_count(s->defs, var->ident) != 1) {
+            reject(s, c, "var defined twice");
+        }
+        if (table_exist(s->c->stack_pins, var->old)) {
+            reject(s, c, "address taken");
+        }
+        table_set(s->alias, var->ident, c);
+    }
+
+    // `MOVE a <- b` makes a another name of the aggregate b points to
+    bool grew = true;
+    while (grew) {
+        grew = false;
+        for (int i = 0; i < s->n; ++i) {
+            lir_op_t *op = s->ops[i];
+            if (op->code != LIR_OPCODE_MOVE || !op->first || op->first->assert_type != LIR_OPERAND_VAR ||
+                !op->output || op->output->assert_type != LIR_OPERAND_VAR) {
+                continue;
+            }
+            cand_t *from = alias_of(s, op->first);
+            if (!from) {
+                continue;
+            }
+            lir_var_t *to = op->output->value;
+            cand_t *had = table_get(s->alias, to->ident);
+            if (had) {
+                if (had != from) {
+                    reject(s, had, "two aggregates in one var");
+                    reject(s, from, "two aggregates in one var");
+                }
+                continue;
+            }
+            table_set(s->alias, to->ident, from);
+            grew = true;
+            if (table_count(s->defs, to->ident) != 1) {
+                reject(s, from, "alias defined twice");
+            }
+            if (table_exist(s->c->stack_pins, to->old)) {
+                reject(s, from, "address taken");
+            }
+        }
+    }
+}
+
+// the leaves of c inside [off, off + size) must be whole: returns false when one straddles the range
+static bool range_whole(cand_t *c, int64_t off, int64_t size) {
+    for (int i = 0; i < c->nleaves; ++i) {
+        leaf_t *l = &c->leaves[i];
+        bool inside = l->off >= off && l->off + l->size <= off + size;
+        bool outside = l->off + l->size <= off || l->off >= off + size;
+        if (!inside && !outside) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool same_shape(cand_t *x, int64_t xoff, cand_t *y, int64_t yoff, int64_t size) {
+    for (int i = 0; i < x->nleaves; ++i) {
+        leaf_t *l = &x->leaves[i];
+        if (l->off < xoff || l->off + l->size > xoff + size) {
+            continue;
+        }
+        int j = leaf_index(y, yoff + (l->off - xoff));
+        if (j < 0 || !class_compatible(l->type, y->leaves[j].type)) {
+            return false;
+        }
+    }
+    for (int j = 0; j < y->nleaves; ++j) {
+        leaf_t *l = &y->leaves[j];
+        if (l->off < yoff || l->off + l->size > yoff + size) {
+            continue;
+        }
+        if (leaf_index(x, xoff + (l->off - yoff)) < 0) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// MEMCPY (dst, src[, count]) -> data: the address it writes and the one it reads
+static lir_operand_t *memcpy_dst(lir_op_t *op) {
+    return ((slice_t *) op->first->value)->take[0];
+}
+
+static lir_operand_t *memcpy_src(lir_op_t *op) {
+    return ((slice_t *) op->first->value)->take[1];
+}
+
+// MEMCPY dst, src, size between whole aggregates: returns the size when the op is such a copy and one side is one
+static bool memcpy_copy(sroa_t *s, lir_op_t *op, int64_t *size) {
+    if (op->code != LIR_OPCODE_MEMCPY || !op->addend || op->addend->assert_type != LIR_OPERAND_IMM ||
+        memcpy_dst(op)->assert_type != LIR_OPERAND_VAR || memcpy_src(op)->assert_type != LIR_OPERAND_VAR) {
+        return false;
+    }
+    if (!alias_of(s, memcpy_dst(op)) && !alias_of(s, memcpy_src(op))) {
+        return false;
+    }
+    *size = ((lir_imm_t *) op->addend->value)->int_value;
+    return true;
+}
+
+static void classify_operand(sroa_t *s, lir_op_t *op, lir_operand_t *o, bool nested) {
+    if (!o) {
+        return;
+    }
+
+    if (o->assert_type == LIR_OPERAND_VAR) {
+        cand_t *c = live(alias_of(s, o));
+        if (!c) {
+            return;
+        }
+        bool ok = false;
+        if (!nested) {
+            if (op == c->lea) {
+                ok = true;
+            } else if (op->code == LIR_OPCODE_MOVE && op->first && op->output && op->first->assert_type == LIR_OPERAND_VAR &&
+                       op->output->assert_type == LIR_OPERAND_VAR && alias_of(s, op->first) == c &&
+                       alias_of(s, op->output) == c) {
+                ok = true;
+            } else if (op->code == LIR_OPCODE_NOP && o == op->output) {
+                ok = true;
+            }
+        }
+        if (!ok) {
+            reject(s, c, "escapes");
+        }
+        return;
+    }
+
+    if (o->assert_type == LIR_OPERAND_ARGS) {
+        slice_t *args = o->value;
+        for (int i = 0; i < args->count; ++i) {
+            classify_operand(s, op, args->take[i], true);
+        }
+        return;
+    }
+
+    if (o->assert_type != LIR_OPERAND_INDIRECT_ADDR) {
+        return;
+    }
+
+    lir_indirect_addr_t *addr = o->value;
+    if (addr->index && alias_of(s, addr->index)) {
+        reject(s, live(alias_of(s, addr->index)), "indexed");
+    }
+    cand_t *c = live(alias_of(s, addr->base));
+    if (!c) {
+        return;
+    }
+    if (nested || address_op(op) || addr->index) {
+        reject(s, c, "address used");
+        return;
+    }
+    if (addr->type.storage_kind == STORAGE_KIND_IND) {
+        reject(s, c, "aggregate access");
+        return;
+    }
+    int idx = leaf_index(c, addr->offset);
+    if (idx < 0 || !class_compatible(c->leaves[idx].type, addr->type)) {
+        reject(s, c, "access does not match a field");
+        return;
+    }
+
+    // a constant moved into a field keeps the register file of the field
+    if (op->code == LIR_OPCODE_MOVE) {
+        lir_operand_t *other = o == op->output ? op->first : op->output;
+        if (other && other->assert_type == LIR_OPERAND_IMM &&
+            type_kind_trans_alloc(((lir_imm_t *) other->value)->kind) != type_kind_trans_alloc(c->leaves[idx].type.map_imm_kind)) {
+            reject(s, c, "constant of another kind");
+        }
+    }
+}
+
+static void classify(sroa_t *s) {
+    for (int i = 0; i < s->n; ++i) {
+        lir_op_t *op = s->ops[i];
+        if (op->code == LIR_OPCODE_FN_BEGIN) {
+            continue;
+        }
+
+        if (s->pair[i]) {
+            lir_indirect_addr_t *a = op->first->value;
+            lir_indirect_addr_t *b = s->ops[i + 1]->output->value;
+            cand_t *cs = live(alias_of(s, a->base));
+            cand_t *cd = live(alias_of(s, b->base));
+            int64_t size = a->type.storage_size;
+            if (cs && !range_whole(cs, a->offset, size)) {
+                reject(s, cs, "copy splits a field");
+            }
+            if (cd && !range_whole(cd, b->offset, size)) {
+                reject(s, cd, "copy splits a field");
+            }
+            cs = live(cs);
+            cd = live(cd);
+            if (cs && cd && !same_shape(cs, a->offset, cd, b->offset, size)) {
+                reject(s, cs, "copy between different shapes");
+                reject(s, cd, "copy between different shapes");
+            }
+            // the temp and the base vars are plain uses of the aliases
+            i++;
+            continue;
+        }
+
+        int64_t copy_size;
+        if (memcpy_copy(s, op, &copy_size)) {
+            cand_t *cd = live(alias_of(s, memcpy_dst(op)));
+            cand_t *cs = live(alias_of(s, memcpy_src(op)));
+            if (cd && !range_whole(cd, 0, copy_size)) {
+                reject(s, cd, "copy splits a field");
+            }
+            if (cs && !range_whole(cs, 0, copy_size)) {
+                reject(s, cs, "copy splits a field");
+            }
+            cd = live(cd);
+            cs = live(cs);
+            if (cs && cd && cs != cd && !same_shape(cs, 0, cd, 0, copy_size)) {
+                reject(s, cs, "copy between different shapes");
+                reject(s, cd, "copy between different shapes");
+            }
+            continue;
+        }
+
+        classify_operand(s, op, op->first, false);
+        classify_operand(s, op, op->second, false);
+        classify_operand(s, op, op->addend, false);
+        classify_operand(s, op, op->output, false);
+    }
+}
+
+static lir_operand_t *leaf_var(sroa_t *s, cand_t *c, int index, int pos) {
+    lir_operand_t *v = lir_operand_copy(lir_var_operand(s->m, c->leaf_idents[index]));
+    v->pos = pos;
+    return v;
+}
+
+static lir_operand_t *replace_operand(sroa_t *s, lir_operand_t *o, bool *changed) {
+    cand_t *c = live(base_alias(s, o));
+    if (!c) {
+        return o;
+    }
+    lir_indirect_addr_t *addr = o->value;
+    int idx = leaf_index(c, addr->offset);
+    assert(idx >= 0);
+    *changed = true;
+    return leaf_var(s, c, idx, o->pos);
+}
+
+static lir_operand_t *memory_operand(lir_indirect_addr_t *addr, int64_t offset, type_t type, int pos) {
+    lir_indirect_addr_t *n = NEW(lir_indirect_addr_t);
+    *n = *addr;
+    n->base = lir_operand_copy(addr->base);
+    n->index = NULL;
+    n->offset = offset;
+    n->type = type;
+    lir_operand_t *o = operand_new(LIR_OPERAND_INDIRECT_ADDR, n);
+    o->pos = pos;
+    return o;
+}
+
+static void stamp(lir_op_t *n, lir_op_t *like) {
+    n->line = like->line;
+    n->column = like->column;
+}
+
+static void relayout(closure_t *c) {
+    c->stack_offset = 0;
+    c->stack_gc_bits = bitmap_new(1024);
+    for (int i = 0; i < c->stack_aggs->count; ++i) {
+        stack_agg_t *agg = c->stack_aggs->take[i];
+        agg->id = i;
+        c->stack_offset += agg->type.storage_size == 0 ? 1 : agg->type.storage_size;
+        c->stack_offset = align_up(c->stack_offset, POINTER_SIZE);
+
+        ct_register_rtype(agg->type);
+        rtype_t rtype = *(rtype_t *) ct_list_value(ct_rtype_list, ct_rtype_index(type_hash(agg->type)));
+        uint64_t bit_index_end = (c->stack_offset - 1) / POINTER_SIZE;
+        uint64_t bit_index_count = (agg->type.storage_size == 0 ? 1 : agg->type.storage_size) / POINTER_SIZE;
+        if (bit_index_count == 0) {
+            bit_index_count = 1;
+        }
+        for (uint64_t j = 0; j < bit_index_count; ++j) {
+            uint8_t *malloc_gc_bits = CTDATA(rtype.malloc_gc_bits_offset);
+            bitmap_grow_set(c->stack_gc_bits, bit_index_end - j, bitmap_test(malloc_gc_bits, j));
+        }
+        ((lir_stack_t *) agg->operand->value)->slot = -c->stack_offset;
+    }
+}
+
+
+// ---------------------------------------------------------------------------------------------------------------
+// cleanup after inlining, alias propagation and whole aggregate copy elimination (docs/inline_design.md 4.6)
+// ---------------------------------------------------------------------------------------------------------------
+
+typedef struct {
+    closure_t *c;
+    lir_op_t **ops;
+    bool *dead;
+    int n;
+    bool changed;
+} ops_t;
+
+static ops_t *ops_load(closure_t *c) {
+    ops_t *o = NEW(ops_t);
+    o->c = c;
+    o->n = (int) c->operations->count;
+    o->ops = calloc(o->n + 1, sizeof(lir_op_t *));
+    o->dead = calloc(o->n + 1, sizeof(bool));
+    int i = 0;
+    LINKED_FOR(c->operations) {
+        o->ops[i++] = LINKED_VALUE();
+    }
+    o->n = i;
+    return o;
+}
+
+static void ops_store(ops_t *o) {
+    if (!o->changed) {
+        return;
+    }
+    linked_t *out = linked_new();
+    for (int i = 0; i < o->n; ++i) {
+        if (!o->dead[i]) {
+            linked_push(out, o->ops[i]);
+        }
+    }
+    o->c->operations = out;
+}
+
+// `<ident>.L<site>`: a label the inliner made
+static bool clone_label(const char *ident) {
+    size_t n = strlen(ident);
+    size_t i = n;
+    while (i > 0 && ident[i - 1] >= '0' && ident[i - 1] <= '9') {
+        i--;
+    }
+    return i < n && i >= 2 && ident[i - 1] == 'L' && ident[i - 2] == '.';
+}
+
+static char *label_ident(lir_operand_t *o) {
+    return o && o->assert_type == LIR_OPERAND_SYMBOL_LABEL ? ((lir_symbol_label_t *) o->value)->ident : NULL;
+}
+
+static void count_label_refs(lir_operand_t *o, table_t *refs) {
+    if (!o) {
+        return;
+    }
+    switch (o->assert_type) {
+        case LIR_OPERAND_SYMBOL_LABEL:
+            table_incr(refs, ((lir_symbol_label_t *) o->value)->ident);
+            break;
+        case LIR_OPERAND_INDIRECT_ADDR: {
+            lir_indirect_addr_t *addr = o->value;
+            count_label_refs(addr->base, refs);
+            count_label_refs(addr->index, refs);
+            break;
+        }
+        case LIR_OPERAND_ARGS: {
+            slice_t *args = o->value;
+            for (int i = 0; i < args->count; ++i) {
+                count_label_refs(args->take[i], refs);
+            }
+            break;
+        }
+        default:
+            break;
+    }
+}
+
+/**
+ * What a splice leaves behind: `BAL end.L0; NOP r; BAL end.L0; LABEL end.L0`. Drops the code after a jump to a
+ * label of the inliner, the jump to the next op, and the labels nothing jumps to, so that a straight line of the
+ * caller is a straight line for the passes below and for the cfg.
+ */
+static void cleanup_clone_branches(closure_t *c) {
+    ops_t *o = ops_load(c);
+    bool again;
+    do {
+        again = false;
+
+        bool unreachable = false;
+        for (int i = 0; i < o->n; ++i) {
+            if (o->dead[i]) {
+                continue;
+            }
+            lir_op_t *op = o->ops[i];
+            if (op->code == LIR_OPCODE_LABEL) {
+                unreachable = false;
+            } else if (unreachable) {
+                o->dead[i] = true;
+                again = o->changed = true;
+                continue;
+            }
+            char *target = op->code == LIR_OPCODE_BAL ? label_ident(op->output) : NULL;
+            if (target && clone_label(target)) {
+                unreachable = true;
+            }
+        }
+
+        for (int i = 0; i < o->n; ++i) {
+            if (o->dead[i] || o->ops[i]->code != LIR_OPCODE_BAL) {
+                continue;
+            }
+            char *target = label_ident(o->ops[i]->output);
+            if (!target || !clone_label(target)) {
+                continue;
+            }
+            int j = i + 1;
+            while (j < o->n && o->dead[j]) {
+                j++;
+            }
+            if (j < o->n && o->ops[j]->code == LIR_OPCODE_LABEL &&
+                str_equal(((lir_symbol_label_t *) o->ops[j]->output->value)->ident, target)) {
+                o->dead[i] = true;
+                again = o->changed = true;
+            }
+        }
+
+        table_t *refs = table_new();
+        for (int i = 0; i < o->n; ++i) {
+            if (o->dead[i]) {
+                continue;
+            }
+            lir_op_t *op = o->ops[i];
+            count_label_refs(op->first, refs);
+            count_label_refs(op->second, refs);
+            count_label_refs(op->addend, refs);
+            if (op->code != LIR_OPCODE_LABEL) {
+                count_label_refs(op->output, refs);
+            }
+        }
+        for (int i = 0; i < o->n; ++i) {
+            if (o->dead[i] || o->ops[i]->code != LIR_OPCODE_LABEL) {
+                continue;
+            }
+            char *ident = ((lir_symbol_label_t *) o->ops[i]->output->value)->ident;
+            if (clone_label(ident) && table_count(refs, ident) == 0) {
+                o->dead[i] = true;
+                again = o->changed = true;
+            }
+        }
+    } while (again);
+    ops_store(o);
+}
+
+// every var operand of an operand tree
+static void rename_operand(lir_operand_t *o, table_t *rename) {
+    if (!o) {
+        return;
+    }
+    switch (o->assert_type) {
+        case LIR_OPERAND_VAR: {
+            lir_var_t *v = o->value;
+            lir_var_t *to = table_get(rename, v->ident);
+            if (to) {
+                v->ident = to->ident;
+                v->old = to->old;
+            }
+            break;
+        }
+        case LIR_OPERAND_INDIRECT_ADDR: {
+            lir_indirect_addr_t *addr = o->value;
+            rename_operand(addr->base, rename);
+            rename_operand(addr->index, rename);
+            break;
+        }
+        case LIR_OPERAND_ARGS: {
+            slice_t *args = o->value;
+            for (int i = 0; i < args->count; ++i) {
+                rename_operand(args->take[i], rename);
+            }
+            break;
+        }
+        default:
+            break;
+    }
+}
+
+static void rename_ops(ops_t *o, table_t *rename) {
+    for (int i = 0; i < o->n; ++i) {
+        if (o->dead[i]) {
+            continue;
+        }
+        lir_op_t *op = o->ops[i];
+        rename_operand(op->first, rename);
+        rename_operand(op->second, rename);
+        rename_operand(op->addend, rename);
+        rename_operand(op->output, rename);
+    }
+}
+
+static bool ind_var(lir_operand_t *o) {
+    if (!o || o->assert_type != LIR_OPERAND_VAR) {
+        return false;
+    }
+    type_t t = ((lir_var_t *) o->value)->type;
+    return t.storage_kind == STORAGE_KIND_IND && t.storage_size > 0;
+}
+
+/**
+ * `MOVE a <- b` of two aggregate vars copies the address. When a has no other definition and b never changes, a is
+ * b: the move goes away and a is renamed, so that the aggregate has one name for the passes that follow.
+ */
+static void alias_propagate(closure_t *c) {
+    ops_t *o = ops_load(c);
+    table_t *defs = table_new();
+    for (int i = 0; i < o->n; ++i) {
+        lir_op_t *op = o->ops[i];
+        if (op->code == LIR_OPCODE_FN_BEGIN) {
+            if (op->output && op->output->assert_type == LIR_OPERAND_PARAMS) {
+                slice_t *params = op->output->value;
+                for (int k = 0; k < params->count; ++k) {
+                    table_incr(defs, ((lir_var_t *) params->take[k])->ident);
+                }
+            }
+            continue;
+        }
+        if (op->code != LIR_OPCODE_NOP && op->output && op->output->assert_type == LIR_OPERAND_VAR) {
+            table_incr(defs, ((lir_var_t *) op->output->value)->ident);
+        }
+    }
+
+    table_t *rename = table_new();
+    for (int i = 0; i < o->n; ++i) {
+        lir_op_t *op = o->ops[i];
+        if (op->code != LIR_OPCODE_MOVE || !ind_var(op->first) || !ind_var(op->output)) {
+            continue;
+        }
+        lir_var_t *b = op->first->value;
+        lir_var_t *a = op->output->value;
+        if (table_count(defs, a->ident) != 1 || table_count(defs, b->ident) != 1 ||
+            table_exist(c->stack_pins, a->old) || table_exist(c->stack_pins, b->old) ||
+            a->type.storage_size != b->type.storage_size || a->type.kind != b->type.kind) {
+            continue;
+        }
+        lir_var_t *root = table_get(rename, b->ident);
+        table_set(rename, a->ident, root ? root : b);
+        o->dead[i] = true;
+        o->changed = true;
+    }
+    if (o->changed) {
+        rename_ops(o, rename);
+    }
+    ops_store(o);
+}
+
+typedef enum {
+    USE_NONE = 0,
+    USE_LEA_DEF = 1, // the LEA that defines the var, or a nop def
+    USE_BASE = 2, // the base of an access to memory
+    USE_MEMCPY = 4, // an operand of a MEMCPY
+    USE_OTHER = 8, // the address goes anywhere else
+} use_t;
+
+static int operand_use(lir_op_t *op, lir_operand_t *o, char *ident) {
+    if (!o) {
+        return USE_NONE;
+    }
+    switch (o->assert_type) {
+        case LIR_OPERAND_VAR:
+            if (!str_equal(((lir_var_t *) o->value)->ident, ident)) {
+                return USE_NONE;
+            }
+            if (op->code == LIR_OPCODE_MEMCPY) {
+                return USE_MEMCPY;
+            }
+            if (op->code == LIR_OPCODE_NOP || (op->code == LIR_OPCODE_LEA && o == op->output)) {
+                return USE_LEA_DEF;
+            }
+            return USE_OTHER;
+        case LIR_OPERAND_INDIRECT_ADDR: {
+            lir_indirect_addr_t *addr = o->value;
+            int use = USE_NONE;
+            if (addr->base && addr->base->assert_type == LIR_OPERAND_VAR &&
+                str_equal(((lir_var_t *) addr->base->value)->ident, ident)) {
+                use |= USE_BASE;
+            }
+            if (addr->index && addr->index->assert_type == LIR_OPERAND_VAR &&
+                str_equal(((lir_var_t *) addr->index->value)->ident, ident)) {
+                use |= USE_OTHER;
+            }
+            return use;
+        }
+        case LIR_OPERAND_ARGS: {
+            slice_t *args = o->value;
+            int use = USE_NONE;
+            for (int i = 0; i < args->count; ++i) {
+                int arg_use = operand_use(op, args->take[i], ident);
+                // the addresses of a MEMCPY are its args
+                use |= op->code == LIR_OPCODE_MEMCPY ? arg_use : (arg_use != USE_NONE ? USE_OTHER : USE_NONE);
+            }
+            return use;
+        }
+        default:
+            return USE_NONE;
+    }
+}
+
+static int op_use(lir_op_t *op, char *ident) {
+    return operand_use(op, op->first, ident) | operand_use(op, op->second, ident) |
+           operand_use(op, op->addend, ident) | operand_use(op, op->output, ident);
+}
+
+static bool *loop_spans(ops_t *o) {
+    bool *marks = calloc(o->n + 1, sizeof(bool));
+    table_t *pos = table_new();
+    for (int i = 0; i < o->n; ++i) {
+        if (!o->dead[i] && o->ops[i]->code == LIR_OPCODE_LABEL) {
+            table_set(pos, ((lir_symbol_label_t *) o->ops[i]->output->value)->ident, (void *) (intptr_t) (i + 1));
+        }
+    }
+    for (int i = 0; i < o->n; ++i) {
+        lir_op_t *op = o->ops[i];
+        if (o->dead[i] || op->code == LIR_OPCODE_LABEL) {
+            continue;
+        }
+        char *target = label_ident(op->output);
+        if (target && table_exist(pos, target)) {
+            int start = (int) (intptr_t) table_get(pos, target) - 1;
+            for (int k = start; k <= i; ++k) {
+                marks[k] = true;
+            }
+        }
+    }
+    return marks;
+}
+
+static stack_agg_t *lea_agg(lir_op_t *op) {
+    if (op->code != LIR_OPCODE_LEA || !op->first || op->first->assert_type != LIR_OPERAND_STACK ||
+        !op->output || op->output->assert_type != LIR_OPERAND_VAR) {
+        return NULL;
+    }
+    return ((lir_stack_t *) op->first->value)->agg;
+}
+
+// the byte ranges a write to `ident` covers, -1 when the op is no plain write of it
+static bool covered_bytes(lir_op_t *op, char *ident, int64_t agg_size, bool *bytes) {
+    if (op->code == LIR_OPCODE_MEMCPY && memcpy_dst(op)->assert_type == LIR_OPERAND_VAR &&
+        str_equal(((lir_var_t *) memcpy_dst(op)->value)->ident, ident) && op->addend &&
+        op->addend->assert_type == LIR_OPERAND_IMM && ((lir_imm_t *) op->addend->value)->int_value == agg_size) {
+        for (int64_t i = 0; i < agg_size; ++i) {
+            bytes[i] = true;
+        }
+        return true;
+    }
+
+    if (op->code != LIR_OPCODE_CLV && op->code != LIR_OPCODE_MOVE) {
+        return false;
+    }
+    lir_operand_t *dst = op->output;
+    if (!dst || dst->assert_type != LIR_OPERAND_INDIRECT_ADDR) {
+        return false;
+    }
+    lir_indirect_addr_t *addr = dst->value;
+    if (addr->index || !addr->base || addr->base->assert_type != LIR_OPERAND_VAR ||
+        !str_equal(((lir_var_t *) addr->base->value)->ident, ident)) {
+        return false;
+    }
+    int64_t size = addr->type.storage_size;
+    if (addr->offset < 0 || size <= 0 || addr->offset + size > agg_size) {
+        return false;
+    }
+    for (int64_t i = 0; i < size; ++i) {
+        bytes[addr->offset + i] = true;
+    }
+    return true;
+}
+
+#define COPY_ELIM_MAX_OPS 20000
+
+/**
+ * `MEMCPY dst, src, N` between two stack aggregates of the function: when nothing of src is used after the copy and
+ * nothing of dst before it, they can be one aggregate (docs/inline_design.md 4.6).
+ *
+ *   - src: every use sits between its first write and the copy, which is a straight line that writes all of it, so it
+ *     is dead when that line is entered again (a loop) and nothing else can observe it; the address goes nowhere
+ *   - dst: every use is after the copy; its address may go anywhere, unless the copy is in a loop (a pointer taken in
+ *     a former round would see src while it is being written)
+ */
+static bool copy_elim_one(ops_t *o, int m, bool *marks, table_t *lea_pos, slice_t *removed_aggs) {
+    lir_op_t *cp = o->ops[m];
+    if (cp->code != LIR_OPCODE_MEMCPY || !cp->addend || cp->addend->assert_type != LIR_OPERAND_IMM ||
+        memcpy_dst(cp)->assert_type != LIR_OPERAND_VAR || memcpy_src(cp)->assert_type != LIR_OPERAND_VAR) {
+        return false;
+    }
+    lir_var_t *dst = memcpy_dst(cp)->value;
+    lir_var_t *src = memcpy_src(cp)->value;
+    int64_t size = ((lir_imm_t *) cp->addend->value)->int_value;
+    if (str_equal(dst->ident, src->ident) || !table_exist(lea_pos, dst->ident) || !table_exist(lea_pos, src->ident) ||
+        table_exist(o->c->stack_pins, dst->old) || table_exist(o->c->stack_pins, src->old) || size <= 0 || size > 4096) {
+        return false;
+    }
+
+    int dst_lea = (int) (intptr_t) table_get(lea_pos, dst->ident) - 1;
+    int src_lea = (int) (intptr_t) table_get(lea_pos, src->ident) - 1;
+    stack_agg_t *dst_agg = lea_agg(o->ops[dst_lea]);
+    stack_agg_t *src_agg = lea_agg(o->ops[src_lea]);
+    if (!dst_agg || !src_agg || dst_agg->type.storage_size != size || src_agg->type.storage_size != size ||
+        type_hash(dst_agg->type) != type_hash(src_agg->type) ||
+        o->ops[dst_lea]->first == o->c->errable_storage || o->ops[src_lea]->first == o->c->errable_storage) {
+        return false;
+    }
+
+    int first = -1;
+    for (int i = 0; i < o->n; ++i) {
+        if (o->dead[i] || i == src_lea) {
+            continue;
+        }
+        int use = op_use(o->ops[i], src->ident);
+        if (use == USE_NONE || use == USE_LEA_DEF) {
+            continue;
+        }
+        if (i > m || (use & USE_OTHER)) {
+            return false;
+        }
+        if (first < 0) {
+            first = i;
+        }
+    }
+    if (first < 0) {
+        return false;
+    }
+
+    bool *bytes = calloc(size, sizeof(bool));
+    for (int i = first; i < m; ++i) {
+        if (o->dead[i]) {
+            continue;
+        }
+        lir_op_t *op = o->ops[i];
+        if (op->code == LIR_OPCODE_LABEL || lir_op_branch(op) || op->code == LIR_OPCODE_RETURN) {
+            return false;
+        }
+        if (op_use(op, src->ident) != USE_NONE) {
+            covered_bytes(op, src->ident, size, bytes);
+        }
+    }
+    for (int64_t i = 0; i < size; ++i) {
+        if (!bytes[i]) {
+            return false;
+        }
+    }
+
+    for (int i = 0; i < o->n; ++i) {
+        if (o->dead[i] || i == dst_lea || i == m) {
+            continue;
+        }
+        int use = op_use(o->ops[i], dst->ident);
+        if (use == USE_NONE || use == USE_LEA_DEF) {
+            continue;
+        }
+        if (i < m || (marks[m] && (use & USE_OTHER))) {
+            return false;
+        }
+    }
+
+    // dst 的各处使用将改为使用 src，而 src 的 lea 未必支配它们(src 的 lea 可能落在某个分支块里，
+    // 而 dst 的使用在别的块)。lea 只是栈槽地址，把它提到入口块即可保证支配所有使用。
+    int last_dst = m;
+    for (int i = m + 1; i < o->n; ++i) {
+        if (!o->dead[i] && op_use(o->ops[i], dst->ident) != USE_NONE) {
+            last_dst = i;
+        }
+    }
+    bool straight = src_lea < last_dst;
+    for (int i = src_lea + 1; straight && i < last_dst; ++i) {
+        if (o->dead[i]) {
+            continue;
+        }
+        lir_op_t *op = o->ops[i];
+        straight = !(op->code == LIR_OPCODE_LABEL || lir_op_branch(op) || op->code == LIR_OPCODE_RETURN);
+    }
+    if (!straight) {
+        // 入口：FN_BEGIN 之后(形参在 FN_BEGIN 处才定义，lea 不能排在它前面)
+        int entry = 0;
+        while (entry < o->n && (o->dead[entry] || o->ops[entry]->code != LIR_OPCODE_FN_BEGIN)) {
+            entry++;
+        }
+        if (entry >= o->n) {
+            entry = src_lea; // 没找到 FN_BEGIN，放弃提升
+        }
+        if (entry < src_lea) {
+            lir_op_t *lea = o->ops[src_lea];
+            bool lea_dead = o->dead[src_lea];
+            for (int i = src_lea; i > entry + 1; --i) {
+                o->ops[i] = o->ops[i - 1];
+                o->dead[i] = o->dead[i - 1];
+            }
+            o->ops[entry + 1] = lea;
+            o->dead[entry + 1] = lea_dead;
+            if (dst_lea > entry && dst_lea < src_lea) {
+                dst_lea++;
+            }
+            if (m > entry && m < src_lea) {
+                m++;
+            }
+        }
+    }
+
+    table_t *rename = table_new();
+    table_set(rename, dst->ident, src);
+    o->dead[m] = true;
+    o->dead[dst_lea] = true;
+    o->changed = true;
+    rename_ops(o, rename);
+    slice_push(removed_aggs, dst_agg);
+    if (INLINE_LOG) {
+        fprintf(stderr, "copy: %s %s <- %s size=%ld merged\n", o->c->linkident, dst->ident, src->ident, (long) size);
+    }
+    return true;
+}
+
+static void copy_elim(closure_t *c) {
+    ops_t *o = ops_load(c);
+    if (o->n > COPY_ELIM_MAX_OPS) {
+        return;
+    }
+    slice_t *removed = slice_new();
+    for (int round = 0; round < 64; ++round) {
+        table_t *lea_pos = table_new();
+        table_t *defs = table_new();
+        for (int i = 0; i < o->n; ++i) {
+            if (o->dead[i]) {
+                continue;
+            }
+            lir_op_t *op = o->ops[i];
+            if (op->code != LIR_OPCODE_NOP && op->output && op->output->assert_type == LIR_OPERAND_VAR) {
+                table_incr(defs, ((lir_var_t *) op->output->value)->ident);
+            }
+        }
+        for (int i = 0; i < o->n; ++i) {
+            if (o->dead[i] || !lea_agg(o->ops[i])) {
+                continue;
+            }
+            char *ident = ((lir_var_t *) o->ops[i]->output->value)->ident;
+            if (table_count(defs, ident) == 1) {
+                table_set(lea_pos, ident, (void *) (intptr_t) (i + 1));
+            }
+        }
+
+        bool *marks = loop_spans(o);
+        bool done = false;
+        for (int m = 0; m < o->n && !done; ++m) {
+            if (!o->dead[m] && o->ops[m]->code == LIR_OPCODE_MEMCPY) {
+                done = copy_elim_one(o, m, marks, lea_pos, removed);
+            }
+        }
+        free(marks);
+        if (!done) {
+            break;
+        }
+    }
+    ops_store(o);
+
+    if (removed->count > 0) {
+        slice_t *kept = slice_new();
+        for (int i = 0; i < c->stack_aggs->count; ++i) {
+            stack_agg_t *agg = c->stack_aggs->take[i];
+            bool gone = false;
+            for (int k = 0; k < removed->count; ++k) {
+                gone = gone || removed->take[k] == agg;
+            }
+            if (!gone) {
+                slice_push(kept, agg);
+            }
+        }
+        c->stack_aggs = kept;
+        relayout(c);
+    }
+}
+
+static void sroa(closure_t *c) {
+    sroa_t s = {0};
+    s.c = c;
+    s.m = c->module;
+    s.occ = table_new();
+    s.defs = table_new();
+    s.alias = table_new();
+    s.by_agg = table_new();
+    s.cands = slice_new();
+    collect(&s);
+
+    build_candidates(&s);
+
+    s.pair = calloc(s.n + 1, sizeof(bool));
+    for (int i = 0; i + 1 < s.n; ++i) {
+        if (is_pair(&s, s.ops[i], s.ops[i + 1]) &&
+            (base_alias(&s, s.ops[i]->first) || base_alias(&s, s.ops[i + 1]->output))) {
+            s.pair[i] = true;
+            i++;
+        }
+    }
+
+    do {
+        s.changed = false;
+        classify(&s);
+    } while (s.changed);
+
+    int accepted = 0;
+    for (int i = 0; i < s.cands->count; ++i) {
+        cand_t *cd = s.cands->take[i];
+        if (cd->rejected) {
+            if (INLINE_LOG && cd->why) {
+                fprintf(stderr, "sroa: %s agg#%d size=%ld kept: %s\n", c->linkident, cd->agg->id,
+                        (long) cd->agg->size, cd->why);
+            }
+            continue;
+        }
+        accepted++;
+        for (int k = 0; k < cd->nleaves; ++k) {
+            char *ident = var_unique_ident(s.m, TEMP_IDENT);
+            symbol_table_set_var(ident, cd->leaves[k].type, s.m);
+            cd->leaf_idents[k] = ident;
+        }
+        if (INLINE_LOG) {
+            fprintf(stderr, "sroa: %s agg#%d size=%ld -> %d scalars\n", c->linkident, cd->agg->id, (long) cd->agg->size,
+                    cd->nleaves);
+        }
+    }
+    if (accepted == 0) {
+        return;
+    }
+
+    linked_t *out = linked_new();
+    for (int i = 0; i < s.n; ++i) {
+        lir_op_t *op = s.ops[i];
+
+        if (op->code == LIR_OPCODE_FN_BEGIN) {
+            linked_push(out, op);
+            continue;
+        }
+
+        // the lea of an aggregate: its scalars start undefined
+        bool handled = false;
+        for (int k = 0; k < s.cands->count && !handled; ++k) {
+            cand_t *cd = s.cands->take[k];
+            if (cd->rejected || cd->lea != op) {
+                continue;
+            }
+            for (int j = 0; j < cd->nleaves; ++j) {
+                lir_op_t *nop = lir_op_nop_def(lir_var_operand(s.m, cd->leaf_idents[j]));
+                stamp(nop, op);
+                linked_push(out, nop);
+            }
+            handled = true;
+        }
+        if (handled) {
+            continue;
+        }
+
+        // another name of the aggregate
+        if (op->code == LIR_OPCODE_MOVE && op->first && op->output && op->first->assert_type == LIR_OPERAND_VAR &&
+            op->output->assert_type == LIR_OPERAND_VAR && live(alias_of(&s, op->first)) &&
+            alias_of(&s, op->first) == alias_of(&s, op->output)) {
+            continue;
+        }
+        if (op->code == LIR_OPCODE_NOP && op->output && live(alias_of(&s, op->output))) {
+            // a path that defines the aggregate without a value (the error path of an inlined call) must define each
+            // of its scalars the same way, or they have no definition where the paths meet
+            cand_t *cd = live(alias_of(&s, op->output));
+            for (int j = 0; j < cd->nleaves; ++j) {
+                lir_op_t *nop = lir_op_nop_def(lir_var_operand(s.m, cd->leaf_idents[j]));
+                stamp(nop, op);
+                linked_push(out, nop);
+            }
+            continue;
+        }
+
+        int64_t copy_size;
+        if (memcpy_copy(&s, op, &copy_size)) {
+            cand_t *cd = live(alias_of(&s, memcpy_dst(op)));
+            cand_t *cs = live(alias_of(&s, memcpy_src(op)));
+            if (!cs && !cd) {
+                linked_push(out, op);
+                continue;
+            }
+            if (cs == cd) {
+                continue; // a copy onto itself
+            }
+            cand_t *ref = cs ? cs : cd;
+            for (int k = 0; k < ref->nleaves; ++k) {
+                leaf_t *l = &ref->leaves[k];
+                if (l->off + l->size > copy_size) {
+                    continue;
+                }
+                lir_operand_t *src;
+                lir_operand_t *dst;
+                if (cs) {
+                    src = leaf_var(&s, cs, leaf_index(cs, l->off), LIR_FLAG_FIRST);
+                } else {
+                    lir_indirect_addr_t base = {.base = memcpy_src(op), .offset = 0};
+                    src = memory_operand(&base, l->off, l->type, LIR_FLAG_FIRST);
+                }
+                if (cd) {
+                    dst = leaf_var(&s, cd, leaf_index(cd, l->off), LIR_FLAG_OUTPUT);
+                } else {
+                    lir_indirect_addr_t base = {.base = memcpy_dst(op), .offset = 0};
+                    dst = memory_operand(&base, l->off, l->type, LIR_FLAG_OUTPUT);
+                }
+                lir_op_t *mv = lir_op_move(dst, src);
+                stamp(mv, op);
+                linked_push(out, mv);
+            }
+            continue;
+        }
+
+        if (s.pair[i]) {
+            lir_indirect_addr_t *a = op->first->value;
+            lir_indirect_addr_t *b = s.ops[i + 1]->output->value;
+            cand_t *cs = live(alias_of(&s, a->base));
+            cand_t *cd = live(alias_of(&s, b->base));
+            if (!cs && !cd) {
+                linked_push(out, op);
+                linked_push(out, s.ops[i + 1]);
+                i++;
+                continue;
+            }
+            cand_t *ref = cs ? cs : cd;
+            int64_t roff = cs ? a->offset : b->offset;
+            int64_t size = a->type.storage_size;
+            for (int k = 0; k < ref->nleaves; ++k) {
+                leaf_t *l = &ref->leaves[k];
+                if (l->off < roff || l->off + l->size > roff + size) {
+                    continue;
+                }
+                int64_t rel = l->off - roff;
+                lir_operand_t *src;
+                lir_operand_t *dst;
+                if (cs) {
+                    src = leaf_var(&s, cs, leaf_index(cs, a->offset + rel), LIR_FLAG_FIRST);
+                } else {
+                    src = memory_operand(a, a->offset + rel, l->type, LIR_FLAG_FIRST);
+                }
+                if (cd) {
+                    dst = leaf_var(&s, cd, leaf_index(cd, b->offset + rel), LIR_FLAG_OUTPUT);
+                } else {
+                    dst = memory_operand(b, b->offset + rel, l->type, LIR_FLAG_OUTPUT);
+                }
+                lir_op_t *mv = lir_op_move(dst, src);
+                stamp(mv, op);
+                linked_push(out, mv);
+            }
+            i++;
+            continue;
+        }
+
+        bool changed = false;
+        lir_op_t *n = NEW(lir_op_t);
+        *n = *op;
+        n->first = replace_operand(&s, op->first, &changed);
+        n->second = replace_operand(&s, op->second, &changed);
+        n->addend = replace_operand(&s, op->addend, &changed);
+        n->output = replace_operand(&s, op->output, &changed);
+        if (!changed) {
+            linked_push(out, op);
+            continue;
+        }
+        if (n->first != op->first) set_operand_flag(n->first);
+        if (n->second != op->second) set_operand_flag(n->second);
+        if (n->addend != op->addend) set_operand_flag(n->addend);
+        if (n->output != op->output) set_operand_flag(n->output);
+        linked_push(out, n);
+    }
+    c->operations = out;
+
+    // the aggregates that became scalars take no frame
+    slice_t *kept = slice_new();
+    for (int i = 0; i < c->stack_aggs->count; ++i) {
+        stack_agg_t *agg = c->stack_aggs->take[i];
+        cand_t *cd = cand_for(&s, agg);
+        if (cd && !cd->rejected) {
+            continue;
+        }
+        slice_push(kept, agg);
+    }
+    c->stack_aggs = kept;
+    relayout(c);
+}
+
+static void count_uses(lir_operand_t *o, table_t *uses, bool is_output) {
+    if (!o) {
+        return;
+    }
+    switch (o->assert_type) {
+        case LIR_OPERAND_VAR:
+            if (!is_output) {
+                table_incr(uses, ((lir_var_t *) o->value)->ident);
+            }
+            break;
+        case LIR_OPERAND_INDIRECT_ADDR: {
+            lir_indirect_addr_t *addr = o->value;
+            count_uses(addr->base, uses, false);
+            count_uses(addr->index, uses, false);
+            break;
+        }
+        case LIR_OPERAND_ARGS: {
+            slice_t *args = o->value;
+            for (int i = 0; i < args->count; ++i) {
+                count_uses(args->take[i], uses, false);
+            }
+            break;
+        }
+        default:
+            break;
+    }
+}
+
+/**
+ * `MOVE imm|var -> v` of a scalar that nothing reads: what forwarding the args of an inlined call leaves behind.
+ */
+static void dead_moves(closure_t *c) {
+    ops_t *o = ops_load(c);
+    bool again;
+    do {
+        again = false;
+        table_t *uses = table_new();
+        for (int i = 0; i < o->n; ++i) {
+            if (o->dead[i]) {
+                continue;
+            }
+            lir_op_t *op = o->ops[i];
+            count_uses(op->first, uses, false);
+            count_uses(op->second, uses, false);
+            count_uses(op->addend, uses, false);
+            count_uses(op->output, uses, true);
+        }
+        for (int i = 0; i < o->n; ++i) {
+            lir_op_t *op = o->ops[i];
+            if (o->dead[i] || op->code != LIR_OPCODE_MOVE || !op->output || op->output->assert_type != LIR_OPERAND_VAR ||
+                !op->first || (op->first->assert_type != LIR_OPERAND_IMM && op->first->assert_type != LIR_OPERAND_VAR)) {
+                continue;
+            }
+            lir_var_t *v = op->output->value;
+            if (v->type.storage_kind == STORAGE_KIND_IND || table_count(uses, v->ident) > 0) {
+                continue;
+            }
+            o->dead[i] = true;
+            o->changed = true;
+            again = true;
+        }
+    } while (again);
+    ops_store(o);
+}
+
+void agg_opt(closure_t *c) {
+    if (!AGG_OPT_ENABLED || c->fndef->is_asm || c->fndef->is_naked) {
+        return;
+    }
+
+    cleanup_clone_branches(c);
+    if (c->stack_aggs->count > 0) {
+        alias_propagate(c);
+        copy_elim(c);
+    }
+    if (c->stack_aggs->count > 0) {
+        sroa(c);
+    }
+    dead_moves(c);
+}

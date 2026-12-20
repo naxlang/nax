@@ -208,6 +208,11 @@ string lir_opcode_to_string[] = {
         [ARM64_OPCODE_MADD] = "ARM64_MADD ",
         [ARM64_OPCODE_MSUB] = "ARM64_MSUB ",
         [ARM64_OPCODE_FMADD] = "ARM64_FMADD",
+        [ARM64_OPCODE_FRINTM] = "ARM64_FRINTM",
+        [ARM64_OPCODE_FRINTP] = "ARM64_FRINTP",
+        [ARM64_OPCODE_FRINTZ] = "ARM64_FRINTZ",
+        [ARM64_OPCODE_FRINTA] = "ARM64_FRINTA",
+        [ARM64_OPCODE_FSQRT] = "ARM64_FSQRT",
         [ARM64_OPCODE_FMSUB] = "ARM64_FMSUB",
         [ARM64_OPCODE_FNMSUB] = "ARM64_FNMSUB",
 };
@@ -238,55 +243,73 @@ void debug_stmt(string type, ast_stmt_t stmt) {
  * c->operations
  * @param c
  */
+/**
+ * runtime switch (no recompile): NAX_DEBUG_LIR=<substring of the symbol name / linkident>
+ * dumps the lir of the matching closures after every stage.
+ */
+static const char *debug_lir_filter() {
+    static const char *filter = NULL;
+    static bool loaded = false;
+    if (!loaded) {
+        loaded = true;
+        const char *env = getenv("NAX_DEBUG_LIR");
+        if (env && env[0]) {
+            filter = env;
+        }
+    }
+    return filter;
+}
+
 void debug_lir(closure_t *c, char *key) {
-#ifdef DEBUG_LIR
-    // 跳过各种全局的 init 方法
-    if (!starts_with(c->fndef->symbol_name, DEBUG_LIR)) {
-        return;
-    }
-
-    printf("%s lir: %s ---------------------------------------------------------------------\n",
-           key,
-           c->fndef->symbol_name);
-    linked_node *current = c->operations->front;
-    while (current->value != NULL) {
-        lir_op_t *op = current->value;
-        //        printf("%d", op->id);
-        if (op->code == LIR_OPCODE_LABEL) {
-            printf("%s\t", lir_opcode_to_string[op->code]);
-        } else {
-            printf("\t\t%s\t", lir_opcode_to_string[op->code]);
+    const char *filter = debug_lir_filter();
+    if (filter) {
+        // 跳过各种全局的 init 方法
+        if (!strstr(c->fndef->symbol_name, filter)) {
+            return;
         }
 
-        // first
-        if (op->first) {
-            printf("%s", lir_operand_to_string(op->first));
-        }
-        if (op->second) {
+        printf("%s lir: %s ---------------------------------------------------------------------\n",
+               key,
+               c->fndef->symbol_name);
+        linked_node *current = c->operations->front;
+        while (current->value != NULL) {
+            lir_op_t *op = current->value;
+            //        printf("%d", op->id);
+            if (op->code == LIR_OPCODE_LABEL) {
+                printf("%s\t", lir_opcode_to_string[op->code]);
+            } else {
+                printf("\t\t%s\t", lir_opcode_to_string[op->code]);
+            }
+
+            // first
             if (op->first) {
-                printf(", ");
+                printf("%s", lir_operand_to_string(op->first));
             }
-            printf("%s", lir_operand_to_string(op->second));
-        }
-        if (op->addend) {
-            if (op->first || op->second) {
-                printf(", ");
+            if (op->second) {
+                if (op->first) {
+                    printf(", ");
+                }
+                printf("%s", lir_operand_to_string(op->second));
             }
-            printf("%s", lir_operand_to_string(op->addend));
-        }
-        if (op->output) {
-            if (op->first) {
-                printf(" -> ");
+            if (op->addend) {
+                if (op->first || op->second) {
+                    printf(", ");
+                }
+                printf("%s", lir_operand_to_string(op->addend));
             }
-            printf("%s", lir_operand_to_string(op->output));
-        }
-        printf("\n");
+            if (op->output) {
+                if (op->first) {
+                    printf(" -> ");
+                }
+                printf("%s", lir_operand_to_string(op->output));
+            }
+            printf("\n");
 
-        current = current->succ;
+            current = current->succ;
+        }
+        fflush(stdout);
+        printf("\n\n");
     }
-    fflush(stdout);
-    printf("\n\n");
-#endif
 }
 
 /**
@@ -294,21 +317,22 @@ void debug_lir(closure_t *c, char *key) {
  * @param c
  */
 void debug_block_lir(closure_t *c, char *stage_after) {
-#ifdef DEBUG_LIR
-    if (!starts_with(c->linkident, DEBUG_LIR)) {
-        return;
-    }
+    const char *filter = debug_lir_filter();
+    if (filter) {
+        if (!strstr(c->linkident, filter)) {
+            return;
+        }
 
-    printf("%s after block_lir: %s------------------------------------------------------------------------\n",
-           stage_after, c->fndef->symbol_name);
-    for (int i = 0; i < c->blocks->count; ++i) {
-        basic_block_t *basic_block = c->blocks->take[i];
-        debug_basic_block(basic_block);
-    }
-    printf("\n\n");
+        printf("%s after block_lir: %s------------------------------------------------------------------------\n",
+               stage_after, c->fndef->symbol_name);
+        for (int i = 0; i < c->blocks->count; ++i) {
+            basic_block_t *basic_block = c->blocks->take[i];
+            debug_basic_block(basic_block);
+        }
+        printf("\n\n");
 
-    fflush(stdout);
-#endif
+        fflush(stdout);
+    }
 }
 
 void debug_interval_var(interval_t *interval, char *stage) {

@@ -283,19 +283,26 @@ lir_operand_trans_arm64(closure_t *c, lir_op_t *op, lir_operand_t *operand, slic
 
     // indirect 有符号偏移范围 [-256, 255], 超出范围时 the scratch register takes the address (此处转换不需要考虑 float 类型)
     //
-    // A load or store reaches further without it: it takes an unsigned offset up to 4095 units of its own size (ldr w:
-    // a multiple of 4 up to 16380). A frame slot is such a load or store too, its unit is taken as 4 at most, a
-    // register narrower than the slot scales the offset by its own size
+    // Two accesses reach further without it: a load or store takes an unsigned offset up to 4095 units of its own
+    // size (ldr w: a multiple of 4 up to 16380), and a LEA only adds the offset, which its own native does with an
+    // immediate (or a scratch register) and for which the translation here would be a dead add.
+    // A frame slot is such a load or store too: its unit is taken as 4 at most, a register narrower than the slot
+    // scales the offset by its own size
     bool arm64_offset_in_reach = false;
     bool is_stack = operand->assert_type == LIR_OPERAND_STACK;
-    if (result && result->type == ARM64_ASM_OPERAND_INDIRECT && op->code == LIR_OPCODE_MOVE &&
-        (is_stack || (operand->assert_type == LIR_OPERAND_INDIRECT_ADDR &&
-                      !((lir_indirect_addr_t *) operand->value)->index)) &&
-        !lir_operand_vector_reg(op->first) && !lir_operand_vector_reg(op->output)) {
+    if (result && result->type == ARM64_ASM_OPERAND_INDIRECT &&
+        (is_stack || operand->assert_type == LIR_OPERAND_INDIRECT_ADDR)) {
+        bool no_index = is_stack || !((lir_indirect_addr_t *) operand->value)->index;
         int64_t offset = result->indirect.offset;
         int64_t unit = is_stack && mem_size > 4 ? 4 : mem_size;
-        arm64_offset_in_reach = offset >= 0 && (mem_size == 1 || mem_size == 2 || mem_size == 4 || mem_size == 8) &&
-                                offset % mem_size == 0 && offset / unit <= 4095;
+        if (op->code == LIR_OPCODE_LEA && no_index && !is_stack) {
+            arm64_offset_in_reach = true;
+        } else if (op->code == LIR_OPCODE_MOVE && no_index && !lir_operand_vector_reg(op->first) &&
+                   !lir_operand_vector_reg(op->output) && offset >= 0 &&
+                   (mem_size == 1 || mem_size == 2 || mem_size == 4 || mem_size == 8) && offset % mem_size == 0 &&
+                   offset / unit <= 4095) {
+            arm64_offset_in_reach = true;
+        }
     }
     if (result && result->type == ARM64_ASM_OPERAND_INDIRECT && !arm64_offset_in_reach && (
             result->indirect.offset < -256 || result->indirect.offset > 255)) {
@@ -1049,6 +1056,24 @@ static slice_t *arm64_native_neg(closure_t *c, lir_op_t *op) {
 }
 
 
+static slice_t *arm64_native_fmath(closure_t *c, lir_op_t *op) {
+    slice_t *operations = slice_new();
+
+    arm64_asm_operand_t *source = lir_operand_trans_arm64(c, op, op->first, operations);
+    arm64_asm_operand_t *result = lir_operand_trans_arm64(c, op, op->output, operations);
+
+    int inst = R_FSQRT;
+    switch (op->code) {
+        case ARM64_OPCODE_FRINTM: inst = R_FRINTM; break;
+        case ARM64_OPCODE_FRINTP: inst = R_FRINTP; break;
+        case ARM64_OPCODE_FRINTZ: inst = R_FRINTZ; break;
+        case ARM64_OPCODE_FRINTA: inst = R_FRINTA; break;
+        default: break;
+    }
+    slice_push(operations, ARM64_INST(inst, result, source));
+    return operations;
+}
+
 static slice_t *arm64_native_xor(closure_t *c, lir_op_t *op) {
     slice_t *operations = slice_new();
     assert(op->first->assert_type == LIR_OPERAND_REG);
@@ -1268,13 +1293,16 @@ static slice_t *arm64_native_fn_end(closure_t *c, lir_op_t *op) {
     }
 
     if (!c->fndef->is_x) {
-        // assist preempt label
-        char *preempt_ident = local_sym_with_fn(c, ".preempt");
-        slice_push(operations, ARM64_INST(R_LABEL, ARM64_SYM(preempt_ident, true, 0, 0)));
-        slice_push(operations, ARM64_INST(R_BL, ARM64_SYM(ASSIST_PREEMPT_YIELD_IDENT, false, 0, 0)));
+        // 每个 safepoint 一个 stub; 没有 safepoint 时仍保留第 0 个（历史行为）
+        int stubs = c->safepoint_count > 0 ? c->safepoint_count : 1;
+        for (int i = 0; i < stubs; ++i) {
+            char *preempt_ident = safepoint_sym_with_fn(c, ".preempt", i);
+            slice_push(operations, ARM64_INST(R_LABEL, ARM64_SYM(preempt_ident, true, 0, 0)));
+            slice_push(operations, ARM64_INST(R_BL, ARM64_SYM(ASSIST_PREEMPT_YIELD_IDENT, false, 0, 0)));
 
-        char *safepoint_ident = local_sym_with_fn(c, ".sp.end");
-        slice_push(operations, ARM64_INST(R_B, ARM64_SYM(safepoint_ident, true, 0, 0)));
+            char *safepoint_ident = safepoint_sym_with_fn(c, ".sp.end", i);
+            slice_push(operations, ARM64_INST(R_B, ARM64_SYM(safepoint_ident, true, 0, 0)));
+        }
     }
 
 
@@ -1288,11 +1316,12 @@ static slice_t *arm64_native_safepoint(closure_t *c, lir_op_t *op) {
     reg_t *flag = op->output->value;
     slice_push(operations, ARM64_INST(R_LDR, ARM64_REG(flag), ARM64_INDIRECT(x27, 0, 0, QWORD)));
 
-    char *preempt_ident = local_sym_with_fn(c, ".preempt");
+    int sp_index = c->safepoint_count++;
+    char *preempt_ident = safepoint_sym_with_fn(c, ".preempt", sp_index);
     slice_push(operations, ARM64_INST(R_CBNZ, ARM64_REG(flag), ARM64_SYM(preempt_ident, true, 0, 0)));
 
     // 增加一个跳回 label, preempt.end
-    char *safepoint_ident = local_sym_with_fn(c, ".sp.end");
+    char *safepoint_ident = safepoint_sym_with_fn(c, ".sp.end", sp_index);
     slice_push(operations, ARM64_INST(R_LABEL, ARM64_SYM(safepoint_ident, true, 0, 0)));
 
     return operations;
@@ -1645,6 +1674,12 @@ arm64_native_fn arm64_native_table[] = {
     [ARM64_OPCODE_FMSUB] = arm64_native_fma,
     [ARM64_OPCODE_FNMSUB] = arm64_native_fma,
 
+    [ARM64_OPCODE_FRINTM] = arm64_native_fmath,
+    [ARM64_OPCODE_FRINTP] = arm64_native_fmath,
+    [ARM64_OPCODE_FRINTZ] = arm64_native_fmath,
+    [ARM64_OPCODE_FRINTA] = arm64_native_fmath,
+    [ARM64_OPCODE_FSQRT] = arm64_native_fmath,
+
     // 逻辑相关运算符
     [LIR_OPCODE_SGT] = arm64_native_scc,
     [LIR_OPCODE_SGE] = arm64_native_scc,
@@ -1745,6 +1780,7 @@ void arm64_native(closure_t *c) {
         c->stack_offset = stack_offset;
         lend_slot_new(c);
         c->lend_missing = false;
+        c->safepoint_count = 0;
         c->asm_operations = slice_new();
         arm64_native_blocks(c);
         assert(!c->lend_missing);

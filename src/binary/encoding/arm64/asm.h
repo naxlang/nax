@@ -80,6 +80,10 @@ typedef enum {
     R_FCMP,
     R_FNEG,
     R_FSQRT,
+    R_FRINTM,
+    R_FRINTP,
+    R_FRINTZ,
+    R_FRINTA,
     R_SCVTF,
     R_UCVTF,
     R_FCVT,
@@ -167,6 +171,10 @@ static char *arm64_raw_op_names[] = {
         [R_FCMP] = "fcmp",
         [R_FNEG] = "fneg",
         [R_FSQRT] = "fsqrt",
+        [R_FRINTM] = "frintm",
+        [R_FRINTP] = "frintp",
+        [R_FRINTZ] = "frintz",
+        [R_FRINTA] = "frinta",
         [R_SCVTF] = "scvtf",
         [R_UCVTF] = "ucvtf",
         [R_FCVT] = "fcvt",
@@ -265,6 +273,10 @@ typedef enum {
     FCMP,
     FNEG,
     FSQRT,
+    FRINTM,
+    FRINTP,
+    FRINTZ,
+    FRINTA,
     SCVTF,
     UCVTF,
     FCVT,
@@ -669,6 +681,10 @@ static inline bool arm64_branch_disp_fits(int64_t disp, int bits) {
 #define FCMP(sz, rd, rn) (0x1e202000U | ((sz) << 22) | ((rn) << 16) | ((rd) << 5))
 #define FNEG(sz, rd, rn) (0x1e214000U | ((sz) << 22) | ((rn) << 5) | (rd))
 #define FSQRT(sz, rd, rn) (0x1e21c000U | ((sz) << 22) | ((rn) << 5) | (rd))
+#define FRINTM(sz, rd, rn) (0x1e254000U | ((sz) << 22) | ((rn) << 5) | (rd))
+#define FRINTP(sz, rd, rn) (0x1e24c000U | ((sz) << 22) | ((rn) << 5) | (rd))
+#define FRINTZ(sz, rd, rn) (0x1e25c000U | ((sz) << 22) | ((rn) << 5) | (rd))
+#define FRINTA(sz, rd, rn) (0x1e264000U | ((sz) << 22) | ((rn) << 5) | (rd))
 
 #define SCVTF(dsz, rt, ssz, rn) (0x1e220000 | ((dsz) << 31) | ((ssz) << 22) | ((rn) << 5) | (rt))
 #define UCVTF(dsz, rt, ssz, rn) (0x1e230000 | ((dsz) << 31) | ((ssz) << 22) | ((rn) << 5) | (rt))

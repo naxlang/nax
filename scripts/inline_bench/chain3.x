@@ -1,0 +1,30 @@
+type style_t = struct {
+    int w
+    int p
+    int gap
+}
+
+fn style_w(style_t s, int n):style_t {
+    s.w = n
+    return s
+}
+
+fn style_p(style_t s, int n):style_t {
+    s.p = n
+    return s
+}
+
+fn style_gap(style_t s, int n):style_t {
+    s.gap = n
+    return s
+}
+
+fn build(int a):int {
+    style_t s0 = style_t{}
+    var s = style_gap(style_p(style_w(s0, a), 24), 14)
+    return s.w + s.p + s.gap
+}
+
+fn main() {
+    println(build(7))
+}

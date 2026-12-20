@@ -39,6 +39,30 @@ char LDFLAGS[1024] = "";
 
 bool VERBOSE = false; // 是否开启 verbose 模式
 
+bool INLINE_ENABLED = true;
+bool INLINE_LOG = false;
+bool AGG_OPT_ENABLED = true;
+bool INLINE_N_ENABLED = true;
+
+void config_inline_from_env() {
+    const char *e = getenv("NAX_INLINE");
+    if (e && strcmp(e, "0") == 0) {
+        INLINE_ENABLED = false;
+    }
+    e = getenv("NAX_INLINE_N");
+    if (e && e[0] == '0') {
+        INLINE_N_ENABLED = false;
+    }
+    e = getenv("NAX_AGG_OPT");
+    if (e && strcmp(e, "0") == 0) {
+        AGG_OPT_ENABLED = false;
+    }
+    e = getenv("NAX_INLINE_LOG");
+    if (e && e[0] && strcmp(e, "0") != 0) {
+        INLINE_LOG = true;
+    }
+}
+
 // test mode
 bool BUILD_TEST = false;
 slice_t *TEST_SKIP_LIST = NULL;

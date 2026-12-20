@@ -40,6 +40,8 @@ void print_help() {
     printf("  --cpu <level> Specify the amd64 cpu level: x86-64-v3, x86-64-v4\n");
     printf("  --ld <path>   Specify the path to the linker\n");
     printf("  --ldflags <flags> Specify linker flags\n");
+    printf("  --no-inline   Disable function inlining (same as NAX_INLINE=0)\n");
+    printf("  --inline-log  Print every inline decision (same as NAX_INLINE_LOG=1)\n");
     printf("  --verbose     Enable verbose mode (show debug logs and keep temp dir)\n\n");
 
     printf("Test Flags:\n");

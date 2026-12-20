@@ -281,4 +281,54 @@ static inline uint64_t errsets_put() {
     return offset;
 }
 
+
+/**
+ * 内联后，调用点之外的 op 仍需报告其「原始」源码位置（panic 文件名:行:列）。
+ * lir_op_t.column 是 int：普通 op 存原始列；内联产生的 op 把 callee 的文件编号打包进去。
+ *
+ *   bit30 = 1 : 打包格式  bits[12..29] = 文件编号（1-based，指向 ct_inline_paths），bits[0..11] = 列（截断到 4095）
+ *   bit30 = 0 : 原始列
+ *
+ * caller_t.column 的高 32 位 = (path strtable offset + 1)，为 0 表示沿用 fndef 的 relpath。
+ */
+#define LIR_COL_PACKED (1 << 30)
+#define LIR_COL_MASK 0xFFF
+#define LIR_FILE_MAX 0x3FFFF
+
+extern char **ct_inline_paths;
+extern int ct_inline_paths_count;
+extern int ct_inline_paths_cap;
+
+static inline int lir_col(int column) {
+    return (column & LIR_COL_PACKED) ? (column & LIR_COL_MASK) : column;
+}
+
+static inline int lir_col_file(int column) {
+    return (column & LIR_COL_PACKED) ? ((column >> 12) & LIR_FILE_MAX) : 0;
+}
+
+static inline int lir_col_pack(int column, int file) {
+    if (file <= 0 || file > LIR_FILE_MAX) {
+        return column;
+    }
+    int c = lir_col(column);
+    if (c > LIR_COL_MASK) {
+        c = LIR_COL_MASK;
+    }
+    return LIR_COL_PACKED | (file << 12) | c;
+}
+
+// 登记 rel_path，返回 1-based 编号
+int inline_path_index(char *rel_path);
+
+// 生成 caller_t.column: 低 32 位列，高 32 位路径
+static inline uint64_t caller_column_encode(int column) {
+    int file = lir_col_file(column);
+    uint64_t col = (uint64_t) (uint32_t) lir_col(column);
+    if (file > 0 && file <= ct_inline_paths_count) {
+        col |= (strtable_put(ct_inline_paths[file - 1]) + 1) << 32;
+    }
+    return col;
+}
+
 #endif //NAX_CUSTOM_LINKS_H

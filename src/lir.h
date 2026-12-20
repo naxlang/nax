@@ -1362,6 +1362,14 @@ static inline bool lir_op_term(lir_op_t *op) {
     return (op->code == LIR_OPCODE_ADD || op->code == LIR_OPCODE_SUB);
 }
 
+static inline bool lir_op_fmath(lir_op_t *op) {
+    return op->code == ARM64_OPCODE_FRINTM ||
+           op->code == ARM64_OPCODE_FRINTP ||
+           op->code == ARM64_OPCODE_FRINTZ ||
+           op->code == ARM64_OPCODE_FRINTA ||
+           op->code == ARM64_OPCODE_FSQRT;
+}
+
 static inline bool lir_op_fma(lir_op_t *op) {
     return op->code == ARM64_OPCODE_FMADD ||
            op->code == ARM64_OPCODE_FMSUB ||
@@ -1590,6 +1598,18 @@ static inline bool need_eliminate_bal_fn_end(closure_t *c, lir_op_t *op) {
 
 static inline char *local_sym_with_fn(closure_t *c, char *sym) {
     return str_connect3(".", c->linkident, sym);
+}
+
+/**
+ * 第 index 个 safepoint 的 label: index == 0 保持历史名 ".preempt" / ".sp.end"，其余追加 ".N"
+ */
+static inline char *safepoint_sym_with_fn(closure_t *c, char *sym, int index) {
+    if (index == 0) {
+        return local_sym_with_fn(c, sym);
+    }
+    char suffix[32];
+    snprintf(suffix, sizeof(suffix), "%s.%d", sym, index);
+    return local_sym_with_fn(c, suffix);
 }
 
 linked_t *lir_memory_mov(module_t *m, uint64_t size, lir_operand_t *dst, lir_operand_t *src);

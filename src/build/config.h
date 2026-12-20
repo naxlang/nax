@@ -40,6 +40,13 @@ extern char LDFLAGS[1024]; // 自定义链接器参数
 
 extern bool VERBOSE; // 是否开启 verbose 模式 (--verbose)
 
+// inlining (docs/inline_design.md): on by default, NAX_INLINE=0 / --no-inline turns it off
+extern bool INLINE_ENABLED;
+extern bool AGG_OPT_ENABLED; // scalar replacement of stack aggregates, NAX_AGG_OPT=0 turns it off
+extern bool INLINE_N_ENABLED; // inline into .n callers too, NAX_INLINE_N=0 turns it off
+extern bool INLINE_LOG; // --inline-log / NAX_INLINE_LOG=1: print every inline decision
+void config_inline_from_env();
+
 // test mode (nax test)
 extern bool BUILD_TEST;
 extern slice_t *TEST_SKIP_LIST;

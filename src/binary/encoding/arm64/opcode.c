@@ -727,6 +727,14 @@ static uint32_t asm_f_2r(arm64_asm_inst_t *inst) {
             return FNEG(dsz, opr1->reg.index, opr2->reg.index);
         case FSQRT:
             return FSQRT(dsz, opr1->reg.index, opr2->reg.index);
+        case FRINTM:
+            return FRINTM(dsz, opr1->reg.index, opr2->reg.index);
+        case FRINTP:
+            return FRINTP(dsz, opr1->reg.index, opr2->reg.index);
+        case FRINTZ:
+            return FRINTZ(dsz, opr1->reg.index, opr2->reg.index);
+        case FRINTA:
+            return FRINTA(dsz, opr1->reg.index, opr2->reg.index);
         case SCVTF:
             return SCVTF(ssz, opr1->reg.index, dsz, opr2->reg.index);
         case UCVTF:
@@ -1031,6 +1039,22 @@ arm64_opr_flags_list arm64_opcode_map[] = {
                                 &(arm64_opr_flags) {FSQRT, {F32, F32}},
                                 &(arm64_opr_flags) {FSQRT, {F64, F64}},
                         }},
+        [R_FRINTM] = {2, (arm64_opr_flags *[]) {
+                                &(arm64_opr_flags) {FRINTM, {F32, F32}},
+                                &(arm64_opr_flags) {FRINTM, {F64, F64}},
+                        }},
+        [R_FRINTP] = {2, (arm64_opr_flags *[]) {
+                                &(arm64_opr_flags) {FRINTP, {F32, F32}},
+                                &(arm64_opr_flags) {FRINTP, {F64, F64}},
+                        }},
+        [R_FRINTZ] = {2, (arm64_opr_flags *[]) {
+                                &(arm64_opr_flags) {FRINTZ, {F32, F32}},
+                                &(arm64_opr_flags) {FRINTZ, {F64, F64}},
+                        }},
+        [R_FRINTA] = {2, (arm64_opr_flags *[]) {
+                                &(arm64_opr_flags) {FRINTA, {F32, F32}},
+                                &(arm64_opr_flags) {FRINTA, {F64, F64}},
+                        }},
         [R_SCVTF] = {1, (arm64_opr_flags *[]) {&(arm64_opr_flags) {SCVTF, {F32 | F64, R32 | R64}}}},
         [R_UCVTF] = {1, (arm64_opr_flags *[]) {&(arm64_opr_flags) {UCVTF, {F32 | F64, R32 | R64}}}},
         [R_FCVT] = {2, (arm64_opr_flags *[]) {
@@ -1257,6 +1281,10 @@ static arm64_opcode_handle_fn arm64_opcode_handle_table[] = {
         [FCMP] = asm_f_2r,
         [FNEG] = asm_f_2r,
         [FSQRT] = asm_f_2r,
+        [FRINTM] = asm_f_2r,
+        [FRINTP] = asm_f_2r,
+        [FRINTZ] = asm_f_2r,
+        [FRINTA] = asm_f_2r,
         [SCVTF] = asm_f_2r,
         [UCVTF] = asm_f_2r,
         [FCVT] = asm_f_2r,
