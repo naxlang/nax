@@ -206,12 +206,13 @@ static lir_operand_t *linear_element(module_t *m, lir_operand_t *data, lir_opera
                                      type_t *mem_type) {
     if (index->assert_type == LIR_OPERAND_IMM) {
         int64_t offset = ((lir_imm_t *) index->value)->int_value * size;
-        if (mem_type) {
+        // an address takes a 32 bit displacement (amd64), a larger offset is added first
+        if (mem_type && offset >= INT32_MIN && offset <= INT32_MAX) {
             return indirect_addr_operand(m, *mem_type, data, offset);
         }
         lir_operand_t *result = temp_var_operand(m, type_kind_new(TYPE_ANYPTR));
         OP_PUSH(lir_op_new(LIR_OPCODE_ADD, data, int_operand(offset), result));
-        return result;
+        return mem_type ? indirect_addr_operand(m, *mem_type, result, 0) : result;
     }
 
     int shift = 0;
@@ -2498,7 +2499,7 @@ static lir_operand_t *linear_unary(module_t *m, ast_expr_t expr, lir_operand_t *
         lir_operand_t *src_operand;
         if (first->assert_type == LIR_OPERAND_INDIRECT_ADDR) {
             lir_indirect_addr_t *indirect_addr = first->value;
-            if (indirect_addr->offset == 0) {
+            if (indirect_addr->offset == 0 && !indirect_addr->index) {
                 // indirect addr base 就是指针本身
                 src_operand = indirect_addr->base;
             } else {

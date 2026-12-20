@@ -2,7 +2,8 @@
 
 // vec and array elements of every scalar width, signed and float, read and written through an index: a load or
 // store addresses [data + index * size] itself, structs of 16 and 24 bytes, strings behind the write barrier,
-// a narrow index, a constant index, nested vecs, and the bounds check of an index past either end.
+// a narrow index, a constant index, nested vecs, the address of an element, and the bounds check of an index past
+// either end.
 static void test_basic() {
     char *raw = exec_output();
     char *str = "250 -128 65530 -32768 4294967290 -2147483648 -9000000000000000000 0.000000 -0.000000 true xe\n"
@@ -17,6 +18,7 @@ static void test_basic() {
                 "19 17 735\n"
                 "9 4 6 1 8.500000 12.500000\n"
                 "6 2\n"
+                "12 4\n"
                 "caught index out of range\n"
                 "caught index out of range\n"
                 "13 -1 -1\n";

@@ -131,5 +131,10 @@ fn main() {
     [[i32]] grid = [[1, 2, 3], [4, 5, 6]]
     println(nested(grid, 1, 2), nested(grid, 0, 1))
 
+    var ei = 2
+    var pe = &seq[ei]
+    var pr = &arr[ei + 1]
+    println(*pe, *pr)
+
     println(catch_out(seq, 3), catch_out(seq, 10), catch_out(seq, -1))
 }

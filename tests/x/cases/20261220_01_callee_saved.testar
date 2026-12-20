@@ -1,0 +1,169 @@
+=== test_x_callee_saved_across_calls
+--- main.x
+// recursive, so a call stays a call
+fn mix(int x, int depth):int {
+    if depth > 0 {
+        return mix(x, depth - 1)
+    }
+    return x * 3 + 1
+}
+
+fn fmix(f64 x, int depth):f64 {
+    if depth > 0 {
+        return fmix(x, depth - 1)
+    }
+    return x * 0.5 + 1.0
+}
+
+fn many(int n):int {
+    var a = n + 1
+    var b = n + 2
+    var c = n + 3
+    var d = n + 4
+    var e = n + 5
+    var f = n + 6
+    var g = n + 7
+    var h = n + 8
+    var k = n + 9
+    var l = n + 10
+    var o = n + 11
+    var fa = n as f64 + 0.5
+    var fb = n as f64 + 1.5
+    var fc = n as f64 + 2.5
+    var fd = n as f64 + 3.5
+    var fe = n as f64 + 4.5
+    var ff = n as f64 + 5.5
+    var fg = n as f64 + 6.5
+    var fh = n as f64 + 7.5
+    var fk = n as f64 + 8.5
+    var acc = 0
+    var facc = 0.0
+    for int i = 0; i < 4; i += 1 {
+        acc += mix(i, 1)
+        facc += fmix(i as f64, 1)
+        a += 1
+        e += 2
+        o += 3
+        fa += 0.25
+        fk += 0.5
+    }
+    println(a, b, c, d, e, f, g, h, k, l, o, acc)
+    println(fa, fb, fc, fd, fe, ff, fg, fh, fk, facc)
+    return a + b + c + d + e + f + g + h + k + l + o + acc
+}
+
+fn main() {
+    println(many(10), many(-3))
+}
+--- output.txt
+15 12 13 14 23 16 17 18 19 20 33 22
+11.500000 11.500000 12.500000 13.500000 14.500000 15.500000 16.500000 17.500000 20.500000 7.000000
+2 -1 0 1 10 3 4 5 6 7 20 22
+-1.500000 -1.500000 -0.500000 0.500000 1.500000 2.500000 3.500000 4.500000 7.500000 7.000000
+222 79
+
+=== test_x_vector_across_call
+--- main.x
+// a call keeps the low 64 bits of v8-v15 only: a vector across a call is not kept there. inner is recursive, so the
+// calls stay calls
+fn inner(anyptr p, anyptr out, int depth) {
+    var w = *(p as ptr<f32x4>)
+    if depth > 0 {
+        inner(p, out, depth - 1)
+    }
+    *(out as ptr<f32x4>) = w
+}
+
+fn outer(anyptr p, anyptr q, anyptr out1, anyptr out2) {
+    var v = *(p as ptr<f32x4>)
+    inner(q, out2, 1)
+    *(out1 as ptr<f32x4>) = v
+}
+
+fn main() {
+    [f32;4] a = [1.0, 2.0, 3.0, 4.0]
+    [f32;4] b = [5.0, 6.0, 7.0, 8.0]
+    [f32;4] o1 = [0.0, 0.0, 0.0, 0.0]
+    [f32;4] o2 = [0.0, 0.0, 0.0, 0.0]
+    outer(&a as anyptr, &b as anyptr, &o1 as anyptr, &o2 as anyptr)
+    println(o1[0], o1[1], o1[2], o1[3])
+    println(o2[0], o2[1], o2[2], o2[3])
+}
+--- output.txt
+1.000000 2.000000 3.000000 4.000000
+5.000000 6.000000 7.000000 8.000000
+
+=== test_x_element_address
+--- main.x
+fn main() {
+    [i64;4] a = [1, 2, 3, 4]
+    [u16;5] s = [10, 20, 30, 40, 50]
+    [f64;3] f = [0.5, 1.5, 2.5]
+    for int i = 0; i < 3; i += 1 {
+        var p = &a[i + 1]
+        var q = &s[i + 2]
+        var r = &f[i]
+        println(*p, *q, *r)
+        *p = *p * 10
+        *q = *q + 1
+        *r = *r * 2.0
+    }
+    println(a[0], a[1], a[2], a[3], s[1], s[2], s[3], s[4], f[0], f[1], f[2])
+}
+--- output.txt
+2 30 0.500000
+3 40 1.500000
+4 50 2.500000
+1 20 30 40 20 31 41 51 1.000000 3.000000 5.000000
+
+=== test_x_pointer_arith_address
+--- main.x
+fn rd_u16(anyptr data, int len, int off):int {
+    if off < 0 || off > len - 2 { return -1 }
+    var high = *((data as int + off) as anyptr as ptr<u8>)
+    var low = *((data as int + off + 1) as anyptr as ptr<u8>)
+    return ((high as int) << 8) | (low as int)
+}
+
+fn wr_i64(anyptr data, int i, i64 v) {
+    var p = (data as int + i * 8) as anyptr as ptr<i64>
+    *p = v
+}
+
+fn rd_i64(anyptr data, int i):i64 {
+    return *((data as int + i * 8) as anyptr as ptr<i64>)
+}
+
+fn main() {
+    [u8;16] buf = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+    var d = &buf as anyptr
+    println(rd_u16(d, 16, 0), rd_u16(d, 16, 3), rd_u16(d, 16, 14), rd_u16(d, 16, 15))
+    [i64;4] w = [0, 0, 0, 0]
+    var dw = &w as anyptr
+    for int i = 0; i < 4; i += 1 {
+        wr_i64(dw, i, (i as i64) * 1000 - 7)
+    }
+    println(rd_i64(dw, 0), rd_i64(dw, 1), rd_i64(dw, 2), rd_i64(dw, 3))
+}
+--- output.txt
+258 1029 3856 -1
+-7 993 1993 2993
+
+=== test_x_short_interval
+--- main.x
+fn inc(int x, int y):int {
+    var z = y * 3
+    return x + z
+}
+
+fn ld(ptr<i64> p, int y):i64 {
+    var z = y * 3
+    return *p + z
+}
+
+fn main() {
+    [i64;1] a = [5]
+    println(inc(1, 2), ld(&a[0], 2))
+}
+--- output.txt
+7 11

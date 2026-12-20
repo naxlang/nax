@@ -155,10 +155,10 @@ static uint8_t find_hint_reg(interval_t *current) {
  * @param free_pos
  * @return
  */
-// the interval is live at a call: a call id lies in one of its ranges
-static bool crosses_call(allocate_t *a, interval_t *current) {
+// the first call id that lies in one of the ranges of the interval, INT32_MAX for none
+static int first_call_in(allocate_t *a, interval_t *current) {
     if (a->call_ids->count == 0) {
-        return false;
+        return INT32_MAX;
     }
     LINKED_FOR(current->ranges) {
         interval_range_t *range = LINKED_VALUE();
@@ -173,10 +173,29 @@ static bool crosses_call(allocate_t *a, interval_t *current) {
             }
         }
         if (lo < a->call_ids->count && (int) (intptr_t) a->call_ids->take[lo] < range->to) {
-            return true;
+            return (int) (intptr_t) a->call_ids->take[lo];
         }
     }
-    return false;
+    return INT32_MAX;
+}
+
+// the interval is live at a call
+static bool crosses_call(allocate_t *a, interval_t *current) {
+    return first_call_in(a, current) != INT32_MAX;
+}
+
+// a call keeps only the low 64 bits of a callee-saved float register (d8-d15 on arm64): a vector takes one up to the
+// first call it lives across, as if the call clobbered it
+static int vector_call_pos(allocate_t *a, interval_t *current) {
+    if (!current->var || !is_vector(current->var->type.kind)) {
+        return INT32_MAX;
+    }
+    return first_call_in(a, current);
+}
+
+static bool is_float_callee_saved(int reg_id) {
+    uint64_t flag = alloc_regs[reg_id]->flag;
+    return (flag & FLAG(LIR_FLAG_CALLEE_SAVED)) && (flag & FLAG(LIR_FLAG_ALLOC_FLOAT));
 }
 
 static bool is_callee_saved(int reg_id) {
@@ -568,6 +587,12 @@ bool allocate_free_reg(closure_t *c, allocate_t *a) {
         set_pos(free_pos, select->assigned, pos);
     }
 
+    int vector_call = vector_call_pos(a, a->current);
+    for (int i = 1; vector_call != INT32_MAX && i < alloc_reg_count(); ++i) {
+        if (is_float_callee_saved(i)) {
+            set_pos(free_pos, i, vector_call);
+        }
+    }
 
     // 找到空闲时间最长的寄存器,返回空闲直接最长的寄存器的 id
     uint8_t reg_id = find_free_reg(a, a->current, free_pos);
@@ -648,6 +673,13 @@ bool allocate_block_reg(closure_t *c, allocate_t *a) {
         }
         // 这里包含了 use_pos 的设置
         SET_BLOCK_POS(reg_id, INT32_MAX);
+    }
+
+    int vector_call = vector_call_pos(a, a->current);
+    for (int reg_id = 1; vector_call != INT32_MAX && reg_id < alloc_reg_count(); ++reg_id) {
+        if (is_float_callee_saved(reg_id)) {
+            SET_BLOCK_POS(reg_id, vector_call);
+        }
     }
 
     int first_from = a->current->first_range->from;

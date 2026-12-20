@@ -590,7 +590,7 @@ static uint32_t asm_f_ldrstr(arm64_asm_inst_t *inst) {
         assert(opr2->indirect.reg->size == QWORD);
         int64_t offset = opr2->indirect.offset;
         // the unsigned scaled form reaches 4095 units, the unscaled one -256..255
-        assert((offset < (1 << (6 + 3)) && offset >= -(1 << (6 + 3))) ||
+        assert((offset <= 255 && offset >= -256) ||
                (offset >= 0 && offset % (4 << sz) == 0 && (offset >> (2 + sz)) <= 4095));
         uint32_t base = opr2->indirect.reg->index;
         uint32_t prepost = pre_post_map[opr2->indirect.prepost];
