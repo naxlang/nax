@@ -112,6 +112,12 @@ static void arm64_gen_cmp(closure_t *c, lir_op_t *op, slice_t *operations, arm64
                           arm64_asm_operand_t *dest, bool is_int) {
     if (is_int) {
         arm64_asm_raw_opcode_t opcode;
+        // a 32 bit compare reads the immediate as 32 bits: 0xffffffff is -1, a cmn #1
+        if (source->type == ARM64_ASM_OPERAND_IMMEDIATE && dest->type == ARM64_ASM_OPERAND_REG && dest->size == 4 &&
+            source->immediate > 4095 && source->immediate <= UINT32_MAX && (int32_t) source->immediate < 0 &&
+            (int32_t) source->immediate >= -4095) {
+            source->immediate = (int32_t) source->immediate;
+        }
         if (source->type == ARM64_ASM_OPERAND_IMMEDIATE && source->immediate < 0) {
             source->immediate = -source->immediate;
             opcode = R_CMN;
@@ -298,7 +304,10 @@ lir_operand_trans_arm64(closure_t *c, lir_op_t *op, lir_operand_t *operand, slic
         int64_t unit = is_stack && mem_size > 4 ? 4 : mem_size;
         if (op->code == LIR_OPCODE_LEA && no_index && !is_stack) {
             arm64_offset_in_reach = true;
-        } else if ((op->code == LIR_OPCODE_MOVE || op->code == LIR_OPCODE_CLV) && no_index &&
+        } else if ((op->code == LIR_OPCODE_MOVE || op->code == LIR_OPCODE_CLV ||
+                    // a memory second of any other op is loaded by convert_operand_to_free_reg, the same ldr
+                    (operand->pos == LIR_FLAG_SECOND && !is_stack)) &&
+                   no_index &&
                    (op->code == LIR_OPCODE_CLV ||
                     (!lir_operand_vector_reg(op->first) && !lir_operand_vector_reg(op->output))) &&
                    offset >= 0 &&
@@ -1527,6 +1536,17 @@ static slice_t *arm64_native_bcc(closure_t *c, lir_op_t *op) {
         second->type == ARM64_ASM_OPERAND_REG || second->type == ARM64_ASM_OPERAND_FREG || second->type ==
         ARM64_ASM_OPERAND_IMMEDIATE);
     arm64_asm_operand_t *result = lir_operand_trans_arm64(c, op, op->output, operations);
+
+    // == 0 and != 0 are cbz and cbnz, so is == true of a bool, which holds 0 or 1
+    if ((op->code == LIR_OPCODE_BEE || op->code == LIR_OPCODE_BNE) && arm64_is_integer_operand(op->first) &&
+        first->type == ARM64_ASM_OPERAND_REG && second->type == ARM64_ASM_OPERAND_IMMEDIATE) {
+        bool is_bool = op->first->ref_var && op->first->ref_var->type.kind == TYPE_BOOL;
+        if (second->immediate == 0 || (second->immediate == 1 && is_bool)) {
+            bool nonzero = (op->code == LIR_OPCODE_BNE) == (second->immediate == 0);
+            slice_push(operations, ARM64_INST(nonzero ? R_CBNZ : R_CBZ, first, result));
+            return operations;
+        }
+    }
 
     arm64_gen_cmp(c, op, operations, second, first, arm64_is_integer_operand(op->first));
 

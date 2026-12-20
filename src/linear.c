@@ -1730,61 +1730,84 @@ static void linear_assign(module_t *m, ast_assign_stmt_t *stmt) {
     assertf(false, "dose not support assign to %d", left.assert_type);
 }
 
-static void linear_cmp_neg(module_t *m, ast_expr_t *cond, lir_operand_t *cmp_target_label, bool is_if) {
-    bool binary_optimize = false;
+/**
+ * Jumps to label when cond is jump_when, and goes on to the next op otherwise. `&&`, `||` and `!` become branches, so
+ * the bool they make is never stored: `if a && b` tests a, then b, and jumps on either.
+ */
+static void linear_cond_jump(module_t *m, ast_expr_t *cond, lir_operand_t *label, bool jump_when) {
     if (cond->assert_type == AST_EXPR_BINARY) {
         ast_binary_expr_t *binary_expr = cond->value;
-        if (ast_op_is_cmp(binary_expr->op) && binary_expr->left.type.kind != TYPE_STRING) {
-            binary_optimize = true;
-        }
-    }
-
-    if (binary_optimize) {
-        ast_binary_expr_t *binary_expr = cond->value;
-        lir_operand_t *left_target = linear_expr(m, binary_expr->left, NULL);
-        lir_operand_t *right_target = linear_expr(m, binary_expr->right, NULL);
-
-
-        lir_opcode_t opcode;
-        if (is_if) {
-            opcode = ast_op_to_if_alert[binary_expr->op];
-        } else {
-            opcode = ast_op_to_for_continue[binary_expr->op];
-        }
-
-        if (is_unsigned(binary_expr->left.type.kind)) {
-            switch (opcode) {
-                case LIR_OPCODE_BLT:
-                    opcode = LIR_OPCODE_BULT;
-                    break;
-                case LIR_OPCODE_BLE:
-                    opcode = LIR_OPCODE_BULE;
-                    break;
-                case LIR_OPCODE_BGT:
-                    opcode = LIR_OPCODE_BUGT;
-                    break;
-                case LIR_OPCODE_BGE:
-                    opcode = LIR_OPCODE_BUGE;
-                    break;
-                default:
-                    break;
+        if (binary_expr->op == AST_OP_AND_AND || binary_expr->op == AST_OP_OR_OR) {
+            // a && b is false when a is false, a || b is true when a is true
+            bool short_value = binary_expr->op == AST_OP_OR_OR;
+            if (jump_when == short_value) {
+                linear_cond_jump(m, &binary_expr->left, label, jump_when);
+                linear_cond_jump(m, &binary_expr->right, label, jump_when);
+            } else {
+                lir_operand_t *skip = lir_label_operand(label_ident_with_unique(
+                                                                short_value ? LOGICAL_OR_IDENT : LOGICAL_AND_IDENT),
+                                                        true);
+                linear_cond_jump(m, &binary_expr->left, skip, short_value);
+                linear_cond_jump(m, &binary_expr->right, label, jump_when);
+                OP_PUSH(lir_op_new(LIR_OPCODE_LABEL, NULL, NULL, skip));
             }
+            return;
         }
 
-        assert(opcode > 0);
+        if (ast_op_is_cmp(binary_expr->op) && binary_expr->left.type.kind != TYPE_STRING) {
+            lir_operand_t *left_target = linear_expr(m, binary_expr->left, NULL);
+            lir_operand_t *right_target = linear_expr(m, binary_expr->right, NULL);
 
-        OP_PUSH(lir_op_new(opcode, left_target, right_target, cmp_target_label));
-    } else {
-        lir_operand_t *condition_target = linear_expr(m, *cond, NULL);
-        lir_operand_t *cond_target;
-        if (is_if) {
-            cond_target = bool_operand(false);
-        } else {
-            cond_target = bool_operand(true);
+            lir_opcode_t opcode;
+            if (jump_when) {
+                opcode = ast_op_to_for_continue[binary_expr->op];
+            } else {
+                opcode = ast_op_to_if_alert[binary_expr->op];
+            }
+
+            if (is_unsigned(binary_expr->left.type.kind)) {
+                switch (opcode) {
+                    case LIR_OPCODE_BLT:
+                        opcode = LIR_OPCODE_BULT;
+                        break;
+                    case LIR_OPCODE_BLE:
+                        opcode = LIR_OPCODE_BULE;
+                        break;
+                    case LIR_OPCODE_BGT:
+                        opcode = LIR_OPCODE_BUGT;
+                        break;
+                    case LIR_OPCODE_BGE:
+                        opcode = LIR_OPCODE_BUGE;
+                        break;
+                    default:
+                        break;
+                }
+            }
+
+            assert(opcode > 0);
+
+            OP_PUSH(lir_op_new(opcode, left_target, right_target, label));
+            return;
         }
-
-        OP_PUSH(lir_op_new(LIR_OPCODE_BEE, cond_target, condition_target, cmp_target_label));
     }
+
+    if (cond->assert_type == AST_EXPR_UNARY) {
+        ast_unary_expr_t *unary_expr = cond->value;
+        if (unary_expr->op == AST_OP_NOT) {
+            linear_cond_jump(m, &unary_expr->operand, label, !jump_when);
+            return;
+        }
+    }
+
+    lir_operand_t *condition_target = linear_expr(m, *cond, NULL);
+    OP_PUSH(lir_op_new(LIR_OPCODE_BEE, bool_operand(jump_when), condition_target, label));
+}
+
+/**
+ * if: jumps to the label when the condition is false; for: jumps back to the body when it is true
+ */
+static void linear_cmp_neg(module_t *m, ast_expr_t *cond, lir_operand_t *cmp_target_label, bool is_if) {
+    linear_cond_jump(m, cond, cmp_target_label, !is_if);
 }
 
 /**

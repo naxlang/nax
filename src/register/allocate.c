@@ -145,6 +145,12 @@ static uint8_t find_hint_reg(interval_t *current) {
         }
     }
 
+    // 策略 3: the phi this var feeds, a loop header phi has its register before the loop body is allocated
+    interval_t *phi_def = current->phi_def;
+    if (phi_def != NULL && phi_def->assigned > 0) {
+        return phi_def->assigned;
+    }
+
     return hint_reg_id;
 }
 

@@ -42,6 +42,7 @@
 #include "src/semantic/interface.h"
 #include "src/semantic/infer.h"
 #include "src/ssa.h"
+#include "src/ssa_opt.h"
 #include "utils/helper.h"
 #include "utils/log.h"
 
@@ -1736,6 +1737,9 @@ static void build_compiler(slice_t *modules) {
             ssa(c);
 
             debug_block_lir(c, "ssa");
+
+            ssa_opt(c);
+            debug_block_lir(c, "ssa_opt");
             mark_number(c);
 
             // lir 向 arch 靠拢
@@ -1754,6 +1758,8 @@ static void build_compiler(slice_t *modules) {
             // 线性扫描寄存器分配
             reg_alloc(c);
             debug_block_lir(c, "reg_alloc");
+
+            jump_thread(c);
 
             // 基于 arch 生成汇编
             cross_native(c);

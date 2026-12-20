@@ -716,6 +716,11 @@ void interval_build(closure_t *c) {
                     assertf(hint_interval, "phi body var=%s not build interval", var->ident);
                     // 新定义的 phi interval 优先使用 phi body 中已经分配的寄存器，避免产生冗余的 mov
                     slice_push(def_interval->phi_hints, hint_interval);
+                    // and a body var the loop makes for the next round takes the register of the phi, which the
+                    // loop header has by then, so the back edge needs no move
+                    if (!hint_interval->phi_def && !hint_interval->fixed && hint_interval != def_interval) {
+                        hint_interval->phi_def = def_interval;
+                    }
                 }
             }
 
