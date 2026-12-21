@@ -718,7 +718,33 @@ static bool pure_op(info_t *info, lir_op_t *op) {
     return true;
 }
 
-static bool remove_dead(closure_t *c) {
+// the op reads a stack slot itself, not only through a var
+static bool reads_stack(lir_op_t *op) {
+    lir_operand_t *ins[] = {op->first, op->second, op->addend};
+    for (int i = 0; i < 3; ++i) {
+        lir_operand_t *o = ins[i];
+        if (!o) {
+            continue;
+        }
+        if (o->assert_type == LIR_OPERAND_STACK) {
+            return true;
+        }
+        if (o->assert_type == LIR_OPERAND_INDIRECT_ADDR) {
+            lir_indirect_addr_t *addr = o->value;
+            if (addr->base && addr->base->assert_type == LIR_OPERAND_STACK) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+/**
+ * A pure op nothing reads goes. A pinned var keeps its def before lower (the address of a stack aggregate went to
+ * code the compiler does not follow); after it only one made straight from a stack slot does, a def nothing reads
+ * gives its address to no one
+ */
+static bool remove_dead_ops(closure_t *c, bool after_lower) {
     bool any = false;
     for (int round = 0; round < DCE_ROUNDS; ++round) {
         info_t *info = info_build(c);
@@ -732,7 +758,7 @@ static bool remove_dead(closure_t *c) {
                 if (op && pure_op(info, op)) {
                     lir_var_t *out = op->output->value;
                     if (count_of(info->nuse, out->ident) == 0 && count_of(info->ndef, out->ident) == 1 &&
-                        !pinned(c, out)) {
+                        !(pinned(c, out) && (!after_lower || reads_stack(op)))) {
                         linked_remove(block->operations, node);
                         changed = true;
                     }
@@ -1683,7 +1709,7 @@ void ssa_opt(closure_t *c) {
     changed |= fuse_branches(info);
     info_free(info);
 
-    changed |= remove_dead(c);
+    changed |= remove_dead_ops(c, false);
     info = info_build(c);
     changed |= remove_dead_stores(info);
     info_free(info);
@@ -1767,4 +1793,28 @@ void jump_thread(closure_t *c) {
         }
     }
     table_free(to);
+}
+
+/**
+ * The ops lower and the peephole leave without a reader go: the lea of an address the peephole folded into the
+ * loads and stores that used it, a param nothing reads
+ */
+void lir_dce(closure_t *c) {
+    if (!ssa_opt_enabled() || !c->fndef || c->fndef->is_asm || c->fndef->is_naked) {
+        return;
+    }
+    for (int i = 0; i < c->blocks->count; ++i) {
+        basic_block_t *block = c->blocks->take[i];
+        LINKED_FOR(block->operations) {
+            if (OP(node)->code == LIR_OPCODE_RAW_ASM) {
+                return;
+            }
+        }
+    }
+    if (!remove_dead_ops(c, true)) {
+        return;
+    }
+    for (int i = 0; i < c->blocks->count; ++i) {
+        lir_set_quick_op(c->blocks->take[i]);
+    }
 }

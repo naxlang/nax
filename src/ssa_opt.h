@@ -15,6 +15,9 @@
  */
 void ssa_opt(closure_t *c);
 
+// a pure op nothing reads goes, after lower and the peephole
+void lir_dce(closure_t *c);
+
 // a branch to a block that only jumps on goes straight to where it jumps, after the register allocator
 void jump_thread(closure_t *c);
 

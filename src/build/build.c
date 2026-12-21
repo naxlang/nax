@@ -1749,6 +1749,7 @@ static void build_compiler(slice_t *modules) {
             // #naked asm runs exactly in the order it is written
             if (!c->fndef->is_naked) {
                 cross_peephole(c);
+                lir_dce(c);
                 debug_block_lir(c, "peephole");
 
                 schedule(c);
