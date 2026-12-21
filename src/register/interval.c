@@ -1521,7 +1521,7 @@ static uint64_t interval_taken_at(closure_t *c, int id) {
 }
 
 static uint64_t op_regs_taken(lir_op_t *op) {
-    uint64_t taken = 0;
+    uint64_t taken = op->held_regs;
     slice_t *regs = extract_all_operands(op, FLAG(LIR_OPERAND_REG));
     for (int j = 0; j < regs->count; ++j) {
         reg_t *whole = covert_alloc_reg(((lir_operand_t *) regs->take[j])->value);
@@ -1530,6 +1530,12 @@ static uint64_t op_regs_taken(lir_op_t *op) {
         }
     }
     return taken;
+}
+
+// an interval holds a value in reg at id
+bool reg_held_at(closure_t *c, reg_t *reg, int id) {
+    reg_t *whole = covert_alloc_reg(reg);
+    return whole && (interval_taken_at(c, id) >> whole->alloc_id & 1);
 }
 
 /**

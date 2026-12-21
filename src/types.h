@@ -572,6 +572,8 @@ typedef struct lir_op_t {
     // a move the register allocator inserted: the parent intervals of the var it reads and of the var it writes
     struct interval_t *move_from;
     struct interval_t *move_to;
+    // allocation ids that hold a value at the op though no interval says so, see coalesce_def_moves: no scratch
+    uint64_t held_regs;
 
     int line;
     int column;

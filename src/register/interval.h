@@ -103,6 +103,8 @@ use_pos_t *interval_must_stack_pos(interval_t *i);
 
 void resolve_data_flow(closure_t *c);
 
+bool reg_held_at(closure_t *c, reg_t *reg, int id);
+
 void handle_parallel_moves(closure_t *c);
 
 void parallel_moves(closure_t *c, basic_block_t *block, slice_t *moves, linked_t *new_ops);
