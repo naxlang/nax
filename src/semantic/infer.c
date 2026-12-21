@@ -4892,6 +4892,10 @@ static void infer_asm_operand(module_t *m, ast_expr_t *expr, type_t t) {
                 INFER_ASSERTF(is_integer(mem->index->type.kind), "memory index must be an integer");
             }
 
+            for (int i = 0; mem->layouts && i < mem->layouts->count; ++i) {
+                infer_asm_operand(m, mem->layouts->take[i], type_kind_new(TYPE_INT64));
+            }
+
             expr->type = t;
             return;
         }

@@ -367,6 +367,7 @@ typedef struct {
     ast_expr_t *index; // a variable or a register, NULL without one
     uint8_t scale;
     int64_t disp;
+    slice_t *layouts; // ast_expr_t*, the @offsetof and @sizeof terms: infer resolves them, linear adds them to disp
 } ast_asm_mem_t;
 
 typedef struct {
