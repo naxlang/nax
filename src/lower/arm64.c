@@ -515,6 +515,242 @@ static void arm64_lower_block(closure_t *c, basic_block_t *block) {
     block->operations = operations;
 }
 
+typedef struct {
+    lir_op_t *op;
+    basic_block_t *block;
+    int at; // the index of op in its block
+    lir_operand_t *operand; // the [T + offset] it reads or writes
+    lir_operand_t **slot; // the field of op that holds it
+    uint8_t pos;
+    bool store;
+} scalar_access_t;
+
+typedef struct {
+    lir_op_t *lea;
+    basic_block_t *block;
+    linked_node *node;
+    bool bad;
+    slice_t *accesses;
+} scalar_temp_t;
+
+static void scalar_visit(table_t *temps, lir_operand_t **slot, uint8_t pos, lir_op_t *op, basic_block_t *block,
+                         int at) {
+    lir_operand_t *o = slot ? *slot : NULL;
+    if (!o) {
+        return;
+    }
+    switch (o->assert_type) {
+        case LIR_OPERAND_VAR: {
+            scalar_temp_t *t = table_get(temps, ((lir_var_t *) o->value)->ident);
+            if (t && !(op == t->lea && o == op->output)) {
+                t->bad = true;
+            }
+            return;
+        }
+        case LIR_OPERAND_INDIRECT_ADDR: {
+            lir_indirect_addr_t *addr = o->value;
+            if (addr->index && addr->index->assert_type == LIR_OPERAND_VAR) {
+                scalar_temp_t *t = table_get(temps, ((lir_var_t *) addr->index->value)->ident);
+                if (t) {
+                    t->bad = true;
+                }
+            }
+            if (!addr->base || addr->base->assert_type != LIR_OPERAND_VAR) {
+                return;
+            }
+            scalar_temp_t *t = table_get(temps, ((lir_var_t *) addr->base->value)->ident);
+            if (!t) {
+                return;
+            }
+            if (op->code == LIR_OPCODE_LEA || addr->index || !is_number(addr->type.map_imm_kind)) {
+                t->bad = true;
+                return;
+            }
+            if (!pos) {
+                t->bad = true; // in a list of args, which ops inline copied share
+                return;
+            }
+            scalar_access_t *a = NEW(scalar_access_t);
+            a->op = op;
+            a->block = block;
+            a->at = at;
+            a->operand = o;
+            a->slot = slot;
+            a->pos = pos;
+            a->store = o == op->output;
+            slice_push(t->accesses, a);
+            return;
+        }
+        case LIR_OPERAND_ARGS: {
+            slice_t *args = o->value;
+            for (int i = 0; i < args->count; ++i) {
+                scalar_visit(temps, (lir_operand_t **) &args->take[i], 0, op, block, at);
+            }
+            return;
+        }
+        case LIR_OPERAND_PHI_BODY:
+        case LIR_OPERAND_VARS:
+        case LIR_OPERAND_PARAMS: {
+            slice_t *vars = o->value;
+            for (int i = 0; i < vars->count; ++i) {
+                scalar_temp_t *t = table_get(temps, ((lir_var_t *) vars->take[i])->ident);
+                if (t) {
+                    t->bad = true;
+                }
+            }
+            return;
+        }
+        default:
+            return;
+    }
+}
+
+static int64_t scalar_offset(scalar_access_t *a) {
+    return ((lir_indirect_addr_t *) a->operand->value)->offset;
+}
+
+static type_kind scalar_kind(scalar_access_t *a) {
+    return ((lir_indirect_addr_t *) a->operand->value)->type.map_imm_kind;
+}
+
+// the store of the field comes before the read on every path: before it in its block, or in a block above it
+static bool scalar_dominates(scalar_access_t *store, scalar_access_t *read) {
+    if (store->block == read->block) {
+        return store->at < read->at;
+    }
+    for (int i = 0; i < read->block->domers->count; ++i) {
+        if (read->block->domers->take[i] == store->block) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool scalar_temp_ok(scalar_temp_t *t) {
+    if (t->bad) {
+        return false;
+    }
+    slice_t *as = t->accesses;
+    for (int i = 0; i < as->count; ++i) {
+        scalar_access_t *a = as->take[i];
+        int64_t off = scalar_offset(a);
+        int64_t size = type_kind_sizeof(scalar_kind(a));
+        if (off < 0) {
+            return false;
+        }
+        // a float imm has no register yet after lower
+        if (a->store && a->op->first && a->op->first->assert_type == LIR_OPERAND_IMM &&
+            is_float(((lir_imm_t *) a->op->first->value)->kind)) {
+            return false;
+        }
+        int stores = 0;
+        scalar_access_t *store = NULL;
+        for (int j = 0; j < as->count; ++j) {
+            scalar_access_t *b = as->take[j];
+            int64_t boff = scalar_offset(b);
+            if (boff == off) {
+                if (scalar_kind(b) != scalar_kind(a)) {
+                    return false;
+                }
+                if (b->store) {
+                    stores++;
+                    store = b;
+                }
+            } else if (boff < off + size && off < boff + type_kind_sizeof(scalar_kind(b))) {
+                return false; // fields that overlap
+            }
+        }
+        // one store makes the field, each read of it comes after
+        if (stores != 1 || (!a->store && !scalar_dominates(store, a))) {
+            return false;
+        }
+    }
+    return as->count > 0;
+}
+
+/**
+ * A struct in a stack slot that is only written and read field by field, each field written once before its reads,
+ * keeps its fields in vars instead of the slot: the struct a fn builds to return in the float registers, the one a
+ * call returns in them, a small rect or color made and read in place. The slot holds no pointer, nothing else takes
+ * its address
+ */
+static void arm64_scalar_temps(closure_t *c) {
+    table_t *temps = table_new();
+    slice_t *list = slice_new();
+    for (int i = 0; i < c->blocks->count; ++i) {
+        basic_block_t *block = c->blocks->take[i];
+        LINKED_FOR(block->operations) {
+            lir_op_t *op = LINKED_VALUE();
+            if (op->code != LIR_OPCODE_LEA || !op->output || op->output->assert_type != LIR_OPERAND_VAR ||
+                !op->first || op->first->assert_type != LIR_OPERAND_STACK) {
+                continue;
+            }
+            lir_stack_t *stack = op->first->value;
+            lir_var_t *var = op->output->value;
+            scalar_temp_t *t = table_get(temps, var->ident);
+            if (t) {
+                t->bad = true; // made twice
+                continue;
+            }
+            t = NEW(scalar_temp_t);
+            t->lea = op;
+            t->block = block;
+            t->node = node;
+            t->bad = !stack->agg || stack->agg->has_ptr;
+            t->accesses = slice_new();
+            table_set(temps, var->ident, t);
+            slice_push(list, t);
+        }
+    }
+    if (list->count == 0) {
+        table_free(temps);
+        return;
+    }
+    for (int i = 0; i < c->blocks->count; ++i) {
+        basic_block_t *block = c->blocks->take[i];
+        int at = 0;
+        LINKED_FOR(block->operations) {
+            lir_op_t *op = LINKED_VALUE();
+            scalar_visit(temps, &op->output, LIR_FLAG_OUTPUT, op, block, at);
+            scalar_visit(temps, &op->first, LIR_FLAG_FIRST, op, block, at);
+            scalar_visit(temps, &op->second, LIR_FLAG_SECOND, op, block, at);
+            scalar_visit(temps, &op->addend, LIR_FLAG_ADDEND, op, block, at);
+            at++;
+        }
+    }
+    for (int i = 0; i < list->count; ++i) {
+        scalar_temp_t *t = list->take[i];
+        if (!scalar_temp_ok(t)) {
+            continue;
+        }
+        table_t *lanes = table_new(); // offset -> the var of the field
+        bool other_blocks = false;
+        for (int j = 0; j < t->accesses->count; ++j) {
+            scalar_access_t *a = t->accesses->take[j];
+            other_blocks |= a->block != ((scalar_access_t *) t->accesses->take[0])->block;
+            char key[32];
+            snprintf(key, sizeof(key), "%ld", (long) scalar_offset(a));
+            lir_operand_t *lane = table_get(lanes, key);
+            if (!lane) {
+                lane = temp_var_operand(c->module, type_kind_new(scalar_kind(a)));
+                table_set(lanes, strdup(key), lane);
+            }
+            // a new operand: an operand may be shared with the ops inline copied
+            *a->slot = lir_reset_operand(lane, a->pos);
+        }
+        // the live sets the peephole reads were made before these vars
+        if (other_blocks) {
+            for (int j = 0; j < t->accesses->count; ++j) {
+                scalar_access_t *a = t->accesses->take[j];
+                lower_live_everywhere(c, (*a->slot)->value);
+            }
+        }
+        table_free(lanes);
+        linked_remove(t->block->operations, t->node);
+    }
+    table_free(temps);
+}
+
 void arm64_lower(closure_t *c) {
     // 按基本块遍历所有指令
     SLICE_FOR(c->blocks) {
@@ -523,5 +759,9 @@ void arm64_lower(closure_t *c) {
 
         // 设置 block 的首尾 op
         lir_set_quick_op(block);
+    }
+    arm64_scalar_temps(c);
+    SLICE_FOR(c->blocks) {
+        lir_set_quick_op(SLICE_VALUE(c->blocks));
     }
 }

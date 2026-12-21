@@ -538,7 +538,7 @@ static interval_t *operand_interval(closure_t *c, lir_operand_t *operand) {
     if (operand->assert_type == LIR_OPERAND_VAR) {
         lir_var_t *var = operand->value;
         interval_t *interval = table_get(c->interval_table, var->ident);
-        assert(interval);
+        assertf(interval, "closure=%s var=%s has no interval", c->linkident, var->ident);
         return interval;
     }
     if (operand->assert_type == LIR_OPERAND_REG) {

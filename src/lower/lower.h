@@ -90,4 +90,15 @@ static inline void lower_imm_symbol(closure_t *c, lir_operand_t *imm_operand, li
     imm_operand->value = temp_operand->value;
 }
 
+// var counts as live out of every block: the live sets the peephole reads were made before lower made var
+static inline void lower_live_everywhere(closure_t *c, lir_var_t *var) {
+    for (int i = 0; i < c->blocks->count; ++i) {
+        basic_block_t *block = c->blocks->take[i];
+        if (!block->live_out) {
+            block->live_out = slice_new();
+        }
+        slice_push(block->live_out, var);
+    }
+}
+
 #endif //NAX_SRC_LOWER_LOWER_H_

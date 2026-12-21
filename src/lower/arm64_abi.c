@@ -1,5 +1,6 @@
 #include "arm64_abi.h"
 #include "src/register/arch/arm64.h"
+#include "lower.h"
 
 static int arm64_hfa_aux(type_t type, int32_t *fsize, int num) {
     assert(fsize != NULL);
@@ -196,6 +197,133 @@ static int64_t arm64_pcs_aux(int64_t n, type_t *args_types, int64_t *args_pos) {
 /**
  * 根据 arm64 abi 将寄存器中的参数传递到 param 中。
  */
+// the var of operand o is the param
+static bool arm64_param_var(lir_operand_t *o, char *ident) {
+    return o && o->assert_type == LIR_OPERAND_VAR && str_equal(((lir_var_t *) o->value)->ident, ident);
+}
+
+/**
+ * Every use of the param in operand o (of an op, the output when out) is a read of one of its n fields of fsize bytes
+ * each: [param + j * fsize] of the float kind, nothing else names it
+ */
+static bool arm64_param_fields_only(lir_operand_t *o, char *ident, int32_t n, int32_t fsize, type_kind kind, bool out,
+                                    bool lea) {
+    if (!o) {
+        return true;
+    }
+    switch (o->assert_type) {
+        case LIR_OPERAND_VAR:
+            return !arm64_param_var(o, ident);
+        case LIR_OPERAND_INDIRECT_ADDR: {
+            lir_indirect_addr_t *addr = o->value;
+            if (arm64_param_var(addr->index, ident)) {
+                return false;
+            }
+            if (!arm64_param_var(addr->base, ident)) {
+                return true;
+            }
+            return !out && !lea && !addr->index && addr->type.map_imm_kind == kind && addr->offset >= 0 &&
+                   addr->offset % fsize == 0 && addr->offset / fsize < n;
+        }
+        case LIR_OPERAND_ARGS: {
+            // a field read in a list of args stays a load, the list is shared with the ops inline copied
+            slice_t *args = o->value;
+            for (int i = 0; i < args->count; ++i) {
+                lir_operand_t *arg = args->take[i];
+                if (arg && arg->assert_type == LIR_OPERAND_INDIRECT_ADDR &&
+                    arm64_param_var(((lir_indirect_addr_t *) arg->value)->base, ident)) {
+                    return false;
+                }
+                if (!arm64_param_fields_only(arg, ident, n, fsize, kind, out, lea)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        case LIR_OPERAND_PHI_BODY:
+        case LIR_OPERAND_VARS:
+        case LIR_OPERAND_PARAMS: {
+            slice_t *vars = o->value;
+            for (int i = 0; i < vars->count; ++i) {
+                if (str_equal(((lir_var_t *) vars->take[i])->ident, ident)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        default:
+            return true;
+    }
+}
+
+// the field read in *slot becomes its var. A new operand: an operand may be shared with the ops inline copied
+static bool arm64_param_fields_rewrite(lir_operand_t **slot, uint8_t pos, char *ident, int32_t fsize,
+                                       lir_operand_t **lanes) {
+    lir_operand_t *o = *slot;
+    if (!o || o->assert_type != LIR_OPERAND_INDIRECT_ADDR) {
+        return false;
+    }
+    lir_indirect_addr_t *addr = o->value;
+    if (!arm64_param_var(addr->base, ident)) {
+        return false;
+    }
+    *slot = lir_reset_operand(lanes[addr->offset / fsize], pos);
+    return true;
+}
+
+/**
+ * An hfa param that is only read field by field takes the fields from the float registers it came in, it is not
+ * stored to the stack to be loaded back: n vars, one a register, the reads of the fields read them
+ */
+static bool arm64_hfa_param_in_regs(closure_t *c, linked_t *result, lir_var_t *var, int64_t reg_index, int32_t n,
+                                    int32_t fsize) {
+    type_kind kind = fsize == 4 ? TYPE_FLOAT32 : TYPE_FLOAT64;
+    for (int i = 0; i < c->blocks->count; ++i) {
+        basic_block_t *block = c->blocks->take[i];
+        LINKED_FOR(block->operations) {
+            lir_op_t *op = LINKED_VALUE();
+            if (op->code == LIR_OPCODE_FN_BEGIN) {
+                continue;
+            }
+            bool lea = op->code == LIR_OPCODE_LEA;
+            if (!arm64_param_fields_only(op->first, var->ident, n, fsize, kind, false, lea) ||
+                !arm64_param_fields_only(op->second, var->ident, n, fsize, kind, false, lea) ||
+                !arm64_param_fields_only(op->addend, var->ident, n, fsize, kind, false, lea) ||
+                !arm64_param_fields_only(op->output, var->ident, n, fsize, kind, true, lea)) {
+                return false;
+            }
+        }
+    }
+    lir_operand_t *lanes[4];
+    for (int j = 0; j < n; ++j) {
+        lanes[j] = temp_var_operand(c->module, type_kind_new(kind));
+        lir_operand_t *src = operand_new(LIR_OPERAND_REG, reg_select(reg_index + j, kind));
+        linked_push(result, lir_op_move(lir_reset_operand(lanes[j], LIR_FLAG_OUTPUT), src));
+    }
+    bool other_blocks = false;
+    for (int i = 0; i < c->blocks->count; ++i) {
+        basic_block_t *block = c->blocks->take[i];
+        LINKED_FOR(block->operations) {
+            lir_op_t *op = LINKED_VALUE();
+            if (op->code == LIR_OPCODE_FN_BEGIN) {
+                continue;
+            }
+            bool read = arm64_param_fields_rewrite(&op->first, LIR_FLAG_FIRST, var->ident, fsize, lanes);
+            read |= arm64_param_fields_rewrite(&op->second, LIR_FLAG_SECOND, var->ident, fsize, lanes);
+            read |= arm64_param_fields_rewrite(&op->addend, LIR_FLAG_ADDEND, var->ident, fsize, lanes);
+            other_blocks |= read && i > 0;
+        }
+    }
+    // the live sets the peephole reads were made before these vars: a var read past the entry block counts as live
+    // out of every block, the peephole keeps its moves
+    if (other_blocks) {
+        for (int j = 0; j < n; ++j) {
+            lower_live_everywhere(c, lanes[j]->value);
+        }
+    }
+    return true;
+}
+
 static linked_t *arm64_lower_params(closure_t *c, slice_t *param_vars) {
     assert(c != NULL);
     assert(param_vars != NULL);
@@ -254,12 +382,16 @@ static linked_t *arm64_lower_params(closure_t *c, slice_t *param_vars) {
 
             int64_t reg_index = (arg_pos >> 1) - 8;
             if (is_abi_struct_like(param_type)) {
-                // 为 dst_param 分配栈空间
-                linked_push(result, lir_stack_alloc(c, param_type, dst_param));
-
                 int32_t fsize = 0;
                 int32_t n = arm64_hfa(param_type, &fsize);
                 assert(n <= 4);
+                if (arm64_hfa_param_in_regs(c, result, var, reg_index, n, fsize)) {
+                    continue;
+                }
+
+                // 为 dst_param 分配栈空间
+                linked_push(result, lir_stack_alloc(c, param_type, dst_param));
+
                 type_kind ftype_kind = (fsize == 4) ? TYPE_FLOAT32 : TYPE_FLOAT64;
 
                 for (int j = 0; j < n; ++j) {
