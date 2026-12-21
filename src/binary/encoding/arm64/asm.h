@@ -422,6 +422,7 @@ typedef struct {
     uint8_t count;
     arm64_asm_operand_t *operands[4];
     void *raw; // lir_op_t* of R_RAW
+    uint16_t loop_span; // an R_NOP that pads the loop after it (its bytes) out of a 64-byte line it need not cross
 } arm64_asm_inst_t;
 
 #define R32 (1 << 0)

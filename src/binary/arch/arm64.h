@@ -334,7 +334,19 @@ arm64_rewrite_rel_symbol(arm64_asm_inst_t *operation, arm64_asm_operand_t *opera
     operand->type = ARM64_ASM_OPERAND_IMMEDIATE;
 }
 
+// the nops of an R_NOP that pads a loop: up to the next 64-byte line when the loop crosses a line it need not
+static inline uint8_t arm64_loop_pad(uint64_t offset, uint16_t span) {
+    uint64_t pos = offset % 64;
+    if ((pos + span + 63) / 64 > (uint64_t) (span + 63) / 64) {
+        return (uint8_t) ((64 - pos) % 64);
+    }
+    return 0;
+}
+
 static inline void elf_arm64_operation_encodings(elf_context_t *ctx, module_t *m) {
+    if (ctx->text_section->sh_addralign < 64) {
+        ctx->text_section->sh_addralign = 64; // the line arm64_loop_pad places loops in
+    }
     if (m->closures->count == 0) {
         return;
     }
@@ -355,6 +367,14 @@ static inline void elf_arm64_operation_encodings(elf_context_t *ctx, module_t *m
             slice_push(c->asm_build_temps, temp);
 
             *temp->offset = section_offset;
+
+            if (operation->loop_span) {
+                temp->data = W_NOP();
+                temp->data_count = arm64_loop_pad(section_offset, operation->loop_span);
+                section_offset += temp->data_count;
+                fn_offset += temp->data_count;
+                continue;
+            }
 
             if (operation->raw_opcode == R_RAW) {
                 // label offset 0 fixes the length, one that takes a label is encoded again below
@@ -585,7 +605,9 @@ static inline void elf_arm64_operation_encodings(elf_context_t *ctx, module_t *m
             bytes[2] = (temp->data >> 16) & 0xFF; // 次高字节
             bytes[3] = (temp->data >> 24) & 0xFF; // 最高字节
 
-            elf_put_data(ctx->text_section, bytes, temp->data_count);
+            for (int k = 0; k < temp->data_count; k += 4) {
+                elf_put_data(ctx->text_section, bytes, 4);
+            }
             c->text_count += temp->data_count;
         }
     }
@@ -613,6 +635,14 @@ static void mach_arm64_operation_encodings(mach_context_t *ctx, slice_t *closure
             slice_push(c->asm_build_temps, temp);
 
             *temp->offset = section_offset;
+
+            if (operation->loop_span) {
+                temp->data = W_NOP();
+                temp->data_count = arm64_loop_pad(section_offset, operation->loop_span);
+                section_offset += temp->data_count;
+                fn_offset += temp->data_count;
+                continue;
+            }
 
             if (operation->raw_opcode == R_RAW) {
                 // label offset 0 fixes the length, one that takes a label is encoded again below
@@ -800,7 +830,9 @@ static void mach_arm64_operation_encodings(mach_context_t *ctx, slice_t *closure
             bytes[2] = (temp->data >> 16) & 0xFF; // 次高字节
             bytes[3] = (temp->data >> 24) & 0xFF; // 最高字节
 
-            mach_put_data(ctx->text_section, bytes, temp->data_count);
+            for (int k = 0; k < temp->data_count; k += 4) {
+                mach_put_data(ctx->text_section, bytes, 4);
+            }
             c->text_count += temp->data_count;
         }
     }

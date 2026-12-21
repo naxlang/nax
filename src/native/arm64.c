@@ -2187,6 +2187,72 @@ static bool arm64_frameless_ok(closure_t *c) {
     return true;
 }
 
+/**
+ * An inner loop of at most 32 instructions that the encoder may place across one more 64-byte line than it needs
+ * gets an R_NOP before its head: the encoder turns it into the nops that move the head to the line start. A loop
+ * that crosses a line fetches one more line per iteration, and where its head falls changes with every edit of the
+ * code before it
+ */
+static void arm64_align_loops(closure_t *c) {
+    slice_t *ops = c->asm_operations;
+    table_t *label_at = table_new(); // label -> 1 + its index
+    for (int i = 0; i < ops->count; ++i) {
+        arm64_asm_inst_t *a = ops->take[i];
+        if (a->raw_opcode == R_LABEL && a->count > 0 && a->operands[0]->type == ARM64_ASM_OPERAND_SYMBOL) {
+            table_set(label_at, a->operands[0]->symbol.name, (void *) (intptr_t) (i + 1));
+        }
+    }
+    // the head of each loop: the index of its label and the bytes up to its last backward branch
+    int *span = mallocz(sizeof(int) * (ops->count + 1));
+    for (int j = 0; j < ops->count; ++j) {
+        char *target = arm64_branch_target(ops->take[j]);
+        intptr_t at = target ? (intptr_t) table_get(label_at, target) : 0;
+        if (at == 0 || at - 1 >= j) {
+            continue;
+        }
+        int head = (int) at - 1;
+        int bytes = 0;
+        bool inner = true;
+        for (int k = head + 1; k <= j && inner; ++k) {
+            arm64_asm_inst_t *a = ops->take[k];
+            if (a->raw_opcode == R_LABEL) {
+                continue;
+            }
+            if (a->raw_opcode == R_RAW || a->loop_span) {
+                inner = false;
+                break;
+            }
+            bytes += 4;
+            // a backward branch inside to a head inside: an outer loop
+            char *t = k < j ? arm64_branch_target(a) : NULL;
+            intptr_t tat = t ? (intptr_t) table_get(label_at, t) : 0;
+            if (tat > 0 && tat - 1 > head && tat - 1 < k) {
+                inner = false;
+            }
+        }
+        if (inner && bytes <= 128 && bytes > span[head]) {
+            span[head] = bytes;
+        }
+    }
+    slice_t *out = slice_capacity_new(ops->count + 8);
+    for (int i = 0; i < ops->count; ++i) {
+        if (span[i] > 0) {
+            arm64_asm_inst_t *pad = NEW(arm64_asm_inst_t);
+            *pad = *(arm64_asm_inst_t *) ops->take[i];
+            pad->raw_opcode = R_NOP;
+            pad->opcode = 0;
+            pad->count = 0;
+            pad->raw = NULL;
+            pad->loop_span = span[i];
+            slice_push(out, pad);
+        }
+        slice_push(out, ops->take[i]);
+    }
+    free(span);
+    table_free(label_at);
+    c->asm_operations = out;
+}
+
 static void arm64_native_body(closure_t *c, int64_t stack_offset) {
     c->stack_offset = stack_offset;
     c->safepoint_count = 0;
@@ -2222,5 +2288,8 @@ void arm64_native(closure_t *c) {
         c->frameless = false;
         c->safepoint_count = safepoint_count;
         arm64_native_body(c, stack_offset);
+    }
+    if (!c->fndef || !c->fndef->is_naked) {
+        arm64_align_loops(c);
     }
 }

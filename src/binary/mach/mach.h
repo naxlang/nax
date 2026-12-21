@@ -618,7 +618,7 @@ static inline mach_context_t *mach_context_new(char *output) {
 
     ctx->text_section = mach_section_new(ctx, "__text", "__TEXT",
                                          S_REGULAR | S_ATTR_SOME_INSTRUCTIONS | S_ATTR_PURE_INSTRUCTIONS);
-    ctx->text_section->section.align = 4; // 2^4按照 16 byte 对齐
+    ctx->text_section->section.align = 6; // 2^6: 64 byte, the line arm64_loop_pad places loops in
 
     ctx->data_section = mach_section_new(ctx, "__data", "__DATA", S_REGULAR);
 
