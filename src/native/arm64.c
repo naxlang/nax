@@ -842,8 +842,8 @@ static void arm64_callee_saved_move(closure_t *c, lir_op_t *op, slice_t *operati
 static slice_t *arm64_native_return(closure_t *c, lir_op_t *op) {
     slice_t *operations = slice_new();
 
-    // #naked asm has no frame to take down
-    if (c->fndef->is_naked) {
+    // #naked asm and a frameless leaf have no frame to take down
+    if (c->fndef->is_naked || c->frameless) {
         slice_push(operations, ARM64_INST(R_RET));
         return operations;
     }
@@ -1374,7 +1374,7 @@ static slice_t *arm64_native_safepoint(closure_t *c, lir_op_t *op) {
 
 static slice_t *arm64_native_fn_begin(closure_t *c, lir_op_t *op) {
     slice_t *operations = slice_new();
-    if (c->fndef->is_naked) {
+    if (c->fndef->is_naked || c->frameless) {
         return operations;
     }
 
@@ -2104,11 +2104,93 @@ static void arm64_drop_unreachable(closure_t *c) {
     c->asm_operations = kept;
 }
 
-void arm64_native(closure_t *c) {
-    assert(c->module);
+static bool arm64_stack_operand(lir_operand_t *o) {
+    if (!o) {
+        return false;
+    }
+    switch (o->assert_type) {
+        case LIR_OPERAND_STACK:
+            return true;
+        case LIR_OPERAND_REG: {
+            reg_t *reg = o->value;
+            return reg->index == fp->index || reg->index == lr->index || reg == sp;
+        }
+        case LIR_OPERAND_INDIRECT_ADDR: {
+            lir_indirect_addr_t *addr = o->value;
+            return arm64_stack_operand(addr->base) || arm64_stack_operand(addr->index);
+        }
+        case LIR_OPERAND_ARGS: {
+            slice_t *args = o->value;
+            for (int i = 0; i < args->count; ++i) {
+                if (arm64_stack_operand(args->take[i])) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        default:
+            return false;
+    }
+}
 
-    // a lend without its cells takes them as the last slot of the frame, and the function is generated again
-    int64_t stack_offset = c->stack_offset;
+/**
+ * A leaf, no call, no safepoint, no inst, no stack slot, no callee-saved register and nothing sent on the stack,
+ * needs no frame: lr stays in its register to the ret, no frame chain passes through it because it calls nothing
+ */
+static bool arm64_frameless_candidate(closure_t *c) {
+    if (!c->fndef || c->fndef->is_naked || c->fndef->is_asm || c->callee_saved->count > 0 ||
+        c->call_stack_max_offset > 0) {
+        return false;
+    }
+    for (int i = 0; i < c->blocks->count; ++i) {
+        basic_block_t *block = c->blocks->take[i];
+        LINKED_FOR(block->operations) {
+            lir_op_t *op = LINKED_VALUE();
+            if (op->code == LIR_OPCODE_CALL || op->code == LIR_OPCODE_RT_CALL || op->code == LIR_OPCODE_SAFEPOINT ||
+                op->code == LIR_OPCODE_RAW_ASM) {
+                return false;
+            }
+            if (arm64_stack_operand(op->output) || arm64_stack_operand(op->first) ||
+                arm64_stack_operand(op->second) || arm64_stack_operand(op->addend)) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+// the code made frameless calls nothing and reaches no frame: no bl, no fp, lr or sp access (a lent scratch is one)
+static bool arm64_frameless_ok(closure_t *c) {
+    for (int i = 0; i < c->asm_operations->count; ++i) {
+        arm64_asm_inst_t *a = c->asm_operations->take[i];
+        if (a->raw_opcode == R_BL || a->raw_opcode == R_BLR || a->raw_opcode == R_SVC || a->raw_opcode == R_RAW) {
+            return false;
+        }
+        for (int k = 0; k < a->count; ++k) {
+            arm64_asm_operand_t *o = a->operands[k];
+            if (!o) {
+                continue;
+            }
+            if (o->type == ARM64_ASM_OPERAND_REG && (o->reg.index == fp->index || o->reg.index == lr->index)) {
+                return false;
+            }
+            if (o->type == ARM64_ASM_OPERAND_INDIRECT && o->indirect.reg &&
+                (o->indirect.reg->index == fp->index || o->indirect.reg->index == sp->index)) {
+                return false;
+            }
+            if (o->type == ARM64_ASM_OPERAND_REG_OFFSET && o->reg_offset.base &&
+                (o->reg_offset.base->index == fp->index || o->reg_offset.base->index == sp->index)) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+static void arm64_native_body(closure_t *c, int64_t stack_offset) {
+    c->stack_offset = stack_offset;
+    c->safepoint_count = 0;
+    c->asm_operations = slice_new();
     arm64_native_blocks(c);
     if (c->lend_missing) {
         c->stack_offset = stack_offset;
@@ -2116,6 +2198,7 @@ void arm64_native(closure_t *c) {
         c->lend_missing = false;
         c->safepoint_count = 0;
         c->asm_operations = slice_new();
+        c->frameless = false;
         arm64_native_blocks(c);
         assert(!c->lend_missing);
     }
@@ -2124,5 +2207,20 @@ void arm64_native(closure_t *c) {
         arm64_thread_branches(c);
         arm64_drop_unreachable(c);
         arm64_select_moves(c);
+    }
+}
+
+void arm64_native(closure_t *c) {
+    assert(c->module);
+
+    // a lend without its cells takes them as the last slot of the frame, and the function is generated again
+    int64_t stack_offset = c->stack_offset;
+    int safepoint_count = c->safepoint_count;
+    c->frameless = arm64_frameless_candidate(c);
+    arm64_native_body(c, stack_offset);
+    if (c->frameless && !arm64_frameless_ok(c)) {
+        c->frameless = false;
+        c->safepoint_count = safepoint_count;
+        arm64_native_body(c, stack_offset);
     }
 }
