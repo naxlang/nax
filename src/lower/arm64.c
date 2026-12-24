@@ -754,10 +754,8 @@ static void arm64_scalar_temps(closure_t *c) {
             continue;
         }
         table_t *lanes = table_new(); // offset -> the var of the field
-        bool other_blocks = false;
         for (int j = 0; j < t->accesses->count; ++j) {
             scalar_access_t *a = t->accesses->take[j];
-            other_blocks |= a->block != ((scalar_access_t *) t->accesses->take[0])->block;
             char key[32];
             snprintf(key, sizeof(key), "%ld", (long) scalar_offset(a));
             lir_operand_t *lane = table_get(lanes, key);
@@ -767,13 +765,6 @@ static void arm64_scalar_temps(closure_t *c) {
             }
             // a new operand: another op may share the old one
             *a->slot = lir_reset_operand(lane, a->pos);
-        }
-        // the live sets the peephole reads were made before these vars
-        if (other_blocks) {
-            for (int j = 0; j < t->accesses->count; ++j) {
-                scalar_access_t *a = t->accesses->take[j];
-                lower_live_everywhere(c, (*a->slot)->value);
-            }
         }
         table_free(lanes);
         linked_remove(t->block->operations, t->node);

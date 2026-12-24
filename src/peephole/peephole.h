@@ -5,20 +5,79 @@
 
 // 公共窥孔优化函数
 
-/**
- * 检查变量是否在 block 的 live_out 中
- */
-static inline bool peephole_is_in_live_out(basic_block_t *block, lir_var_t *var) {
-    if (!block || !block->live_out || !var) {
-        return false;
-    }
-    for (int i = 0; i < block->live_out->count; i++) {
-        lir_var_t *live_var = block->live_out->take[i];
-        if (live_var && str_equal(live_var->ident, var->ident)) {
-            return true;
+// add delta to the count of key, in place once the table has the key: table_set copies the key on every call
+static inline void peephole_add_count(table_t *counts, char *key, intptr_t delta) {
+    if (counts->count > 0) {
+        table_entry *entry = table_find_entry(counts->entries, counts->capacity, key);
+        if (entry->key) {
+            entry->value = (void *) ((intptr_t) entry->value + delta);
+            return;
         }
     }
-    return false;
+    table_set(counts, key, (void *) delta);
+}
+
+// add delta to the count of each var the operand reads, the ones extract_op_operands gives for LIR_FLAG_USE
+static inline void peephole_count_operand(table_t *reads, lir_operand_t *operand, intptr_t delta) {
+    if (!operand) {
+        return;
+    }
+    switch (operand->assert_type) {
+        case LIR_OPERAND_VAR: {
+            lir_var_t *var = operand->value;
+            if (var->flag & FLAG(LIR_FLAG_USE)) {
+                peephole_add_count(reads, var->ident, delta);
+            }
+            return;
+        }
+        case LIR_OPERAND_INDIRECT_ADDR: {
+            lir_indirect_addr_t *addr = operand->value;
+            peephole_count_operand(reads, addr->base, delta);
+            peephole_count_operand(reads, addr->index, delta);
+            return;
+        }
+        case LIR_OPERAND_ARGS: {
+            slice_t *args = operand->value;
+            for (int i = 0; i < args->count; ++i) {
+                peephole_count_operand(reads, args->take[i], delta);
+            }
+            return;
+        }
+        case LIR_OPERAND_PHI_BODY:
+        case LIR_OPERAND_VARS:
+        case LIR_OPERAND_PARAMS: {
+            slice_t *vars = operand->value;
+            for (int i = 0; i < vars->count; ++i) {
+                lir_var_t *var = vars->take[i];
+                if (var->flag & FLAG(LIR_FLAG_USE)) {
+                    peephole_add_count(reads, var->ident, delta);
+                }
+            }
+            return;
+        }
+        default:
+            return;
+    }
+}
+
+// add delta to the count of each var an op reads, a phi included: it reads its body on the edges into its block
+static inline void peephole_count_reads(table_t *reads, lir_op_t *op, intptr_t delta) {
+    peephole_count_operand(reads, op->output, delta);
+    peephole_count_operand(reads, op->first, delta);
+    peephole_count_operand(reads, op->second, delta);
+    peephole_count_operand(reads, op->addend, delta);
+}
+
+// the reads of each var in the fn, lower's vars included: what the live sets of ssa do not know
+static inline table_t *peephole_fn_reads(closure_t *c) {
+    table_t *reads = table_new();
+    for (int i = 0; i < c->blocks->count; ++i) {
+        basic_block_t *block = c->blocks->take[i];
+        LINKED_FOR(block->operations) {
+            peephole_count_reads(reads, LINKED_VALUE(), 1);
+        }
+    }
+    return reads;
 }
 
 /**
@@ -38,16 +97,7 @@ static inline void peephole_build_use_count(basic_block_t *block, slice_t *ops) 
     block->use_count = table_new();
 
     for (int i = 0; i < ops->count; ++i) {
-        lir_op_t *op = ops->take[i];
-
-        // 提取该指令中所有 use 的变量
-        slice_t *use_operands = extract_op_operands(op, FLAG(LIR_OPERAND_VAR), FLAG(LIR_FLAG_USE), true);
-        for (int j = 0; j < use_operands->count; ++j) {
-            lir_var_t *use_var = use_operands->take[j];
-            intptr_t count = (intptr_t) table_get(block->use_count, use_var->ident);
-            table_set(block->use_count, use_var->ident, (void *) (count + 1));
-        }
-        slice_free(use_operands); // 释放临时 slice
+        peephole_count_reads(block->use_count, ops->take[i], 1);
     }
 }
 
@@ -61,39 +111,14 @@ static inline void peephole_free_use_count(basic_block_t *block) {
     }
 }
 
-/**
- * 检查变量是否可以被安全删除（定义该变量的指令可以被删除）
- * 
- * 满足以下条件时返回 true：
- * 1. 变量在 block 中使用次数 <= 1
- * 2. 变量不在 block.live_out 中（即 block 结束后不需要该变量）
- * 
- * @param block 当前基本块
- * @param var 需要检查的变量
- * @return 如果变量可以安全删除返回 true
- */
-static inline bool peephole_can_remove_var(basic_block_t *block, lir_var_t *var) {
-    if (!block || !var) {
-        return false;
-    }
-
-    // 首先检查变量是否在 live_out 中
-    // 如果在 live_out 中，说明离开 block 后还会被使用，不能删除
-    if (peephole_is_in_live_out(block, var)) {
-        return false;
-    }
-
-    // use_count 在 block 优化开始时已构建，直接使用
-    // 从 hash table 查询使用次数 - O(1)
-    intptr_t use_count = (intptr_t) table_get(block->use_count, var->ident);
-
-    // 变量使用次数 <= 1 时可以删除
-    return use_count <= 1;
+// var is read by `uses` ops of the fn at most
+static inline bool peephole_reads_at_most(basic_block_t *block, lir_var_t *var, intptr_t uses) {
+    return table_count(block->use_count, var->ident) + table_count(block->reads_outside, var->ident) <= uses;
 }
 
-// var is read by `uses` ops of the block at most and not after it
-static inline bool peephole_reads_at_most(basic_block_t *block, lir_var_t *var, intptr_t uses) {
-    return !peephole_is_in_live_out(block, var) && (intptr_t) table_get(block->use_count, var->ident) <= uses;
+// no op of the fn but the one that reads var here: the op that writes it can go
+static inline bool peephole_can_remove_var(basic_block_t *block, lir_var_t *var) {
+    return peephole_reads_at_most(block, var, 1);
 }
 
 // the index in ops of the op before `at` that writes var, -1 when no op of the block does

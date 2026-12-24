@@ -335,6 +335,7 @@ typedef struct basic_block_t {
     slice_t *def;
     slice_t *live_out;
     table_t *use_count; // peephole: var->ident -> use count (intptr_t)
+    table_t *reads_outside; // peephole: var->ident -> its reads in the other blocks of the fn
     slice_t *ssa_live_in; // ssa 阶段计算的精确 live in
     // 一个变量如果在当前块被使用，或者再当前块的后继块中被使用，则其属于入口活跃
     slice_t *alloc_live_in; // reg alloc interval build 阶段产生临时 live in，未计算循环产生的 live in 所以是不完整的
