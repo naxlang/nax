@@ -1126,6 +1126,105 @@ static void linear_store(module_t *module, type_t type, lir_operand_t *dst, lir_
 }
 
 /**
+ * Whether evaluating e may read memory: anything but literals, locals and the operators over them. What it does not
+ * know reads.
+ */
+static bool linear_expr_reads_memory(ast_expr_t *e) {
+    switch (e->assert_type) {
+        case AST_EXPR_LITERAL:
+        case AST_EXPR_IDENT:
+        case AST_MACRO_EXPR_SIZEOF:
+        case AST_MACRO_EXPR_OFFSETOF:
+        case AST_MACRO_EXPR_REFLECT_HASH:
+        case AST_MACRO_EXPR_TYPE_EQ:
+        case AST_MACRO_EXPR_DEFAULT:
+            return false;
+        case AST_EXPR_BINARY: {
+            ast_binary_expr_t *b = e->value;
+            return linear_expr_reads_memory(&b->left) || linear_expr_reads_memory(&b->right);
+        }
+        case AST_EXPR_UNARY: {
+            ast_unary_expr_t *u = e->value;
+            return u->op == AST_OP_IA || linear_expr_reads_memory(&u->operand);
+        }
+        case AST_EXPR_AS: {
+            ast_as_expr_t *a = e->value;
+            return linear_expr_reads_memory(&a->src);
+        }
+        case AST_EXPR_TERNARY: {
+            ast_ternary_expr_t *t = e->value;
+            return linear_expr_reads_memory(&t->condition) || linear_expr_reads_memory(&t->consequent) ||
+                   linear_expr_reads_memory(&t->alternate);
+        }
+        case AST_EXPR_STRUCT_NEW: {
+            ast_struct_new_t *s = e->value;
+            for (int i = 0; i < s->properties->length; ++i) {
+                struct_property_t *p = ct_list_value(s->properties, i);
+                if (p->right && linear_expr_reads_memory(p->right)) return true;
+            }
+            return false;
+        }
+        case AST_EXPR_TUPLE_NEW:
+        case AST_EXPR_ARRAY_NEW: {
+            list_t *elements = e->assert_type == AST_EXPR_TUPLE_NEW ? ((ast_tuple_new_t *) e->value)->elements
+                                                                     : ((ast_array_new_t *) e->value)->elements;
+            for (int i = 0; i < elements->length; ++i) {
+                if (linear_expr_reads_memory(ct_list_value(elements, i))) return true;
+            }
+            return false;
+        }
+        default:
+            return true;
+    }
+}
+
+/**
+ * The right side of an assignment that is built in the place it writes: a struct, tuple or array literal stores its
+ * parts there one by one, so a part that reads that place, as in p.a = pt{x: p.a.y, y: p.a.x}, would read what an
+ * earlier part stored. Such a literal reads every part that reads memory before it stores any (literal_reads_first).
+ */
+static void linear_in_place(module_t *m, ast_expr_t right, lir_operand_t *dst) {
+    bool literal = right.assert_type == AST_EXPR_STRUCT_NEW || right.assert_type == AST_EXPR_TUPLE_NEW ||
+                   right.assert_type == AST_EXPR_ARRAY_NEW;
+    m->literal_reads_first = literal && linear_expr_reads_memory(&right);
+    linear_expr(m, right, dst);
+    m->literal_reads_first = false;
+}
+
+/**
+ * The literal being built takes literal_reads_first: with it, the parts that read memory are read now, a value into a
+ * register and an aggregate into a temp of its own, and the literal stores them after. NULL without; a part that
+ * reads nothing is NULL and built in place.
+ */
+static lir_operand_t **linear_literal_reads_first(module_t *m, lir_operand_t *target, int count,
+                                                  ast_expr_t *(*part)(void *, int, type_t *), void *of) {
+    bool first = m->literal_reads_first;
+    m->literal_reads_first = false;
+    if (!first || !target) return NULL;
+    lir_operand_t **early = mallocz(sizeof(lir_operand_t *) * (count > 0 ? count : 1));
+    for (int i = 0; i < count; ++i) {
+        type_t t;
+        ast_expr_t *e = part(of, i, &t);
+        if (!e || !linear_expr_reads_memory(e)) continue;
+        early[i] = t.storage_kind == STORAGE_KIND_IND ? temp_var_operand_with_alloc(m, t) : temp_var_operand(m, t);
+        linear_expr(m, *e, early[i]);
+    }
+    return early;
+}
+
+static ast_expr_t *linear_struct_part(void *of, int i, type_t *t) {
+    struct_property_t *p = ct_list_value(((ast_struct_new_t *) of)->properties, i);
+    *t = p->type;
+    return p->right;
+}
+
+static ast_expr_t *linear_list_part(void *of, int i, type_t *t) {
+    ast_expr_t *e = ct_list_value((list_t *) of, i);
+    *t = e->type;
+    return e;
+}
+
+/**
  * - 一旦将 addr 地址暴露出来，如果在 linear_expr 中存在 list push 操作就会造成 list.data 整体迁移，导致 addr 地址失效
  * - 应该总是优先编译右值，然后将右值 move 到左值中，避免出现 addr grow 的问题
  * @param m
@@ -1168,7 +1267,7 @@ static void linear_array_assign(module_t *m, ast_assign_stmt_t *stmt) {
         lir_operand_t *dst_ref = lea_operand_pointer(m, target);
         linear_write_barrier_rtype(m, stmt->left.type, dst_ref, src);
     } else {
-        linear_expr(m, stmt->right, target);
+        linear_in_place(m, stmt->right, target);
     }
 }
 
@@ -1197,7 +1296,7 @@ static void linear_tuple_assign(module_t *m, ast_assign_stmt_t *stmt) {
             dst = lea_operand_pointer(m, dst);
         }
 
-        linear_expr(m, stmt->right, dst);
+        linear_in_place(m, stmt->right, dst);
     }
 }
 
@@ -1250,7 +1349,7 @@ static void linear_map_assign(module_t *m, ast_assign_stmt_t *stmt) {
         if (stmt->right.type.storage_kind != STORAGE_KIND_IND) {
             dst = indirect_addr_operand(m, stmt->right.type, dst, 0);
         }
-        linear_expr(m, stmt->right, dst);
+        linear_in_place(m, stmt->right, dst);
     }
 }
 
@@ -1298,7 +1397,7 @@ static void linear_struct_assign(module_t *m, ast_assign_stmt_t *stmt) {
         if (stmt->left.type.storage_kind == STORAGE_KIND_IND) {
             dst_slot = lea_operand_pointer(m, dst_slot);
         }
-        linear_expr(m, stmt->right, dst_slot);
+        linear_in_place(m, stmt->right, dst_slot);
     }
 }
 
@@ -2711,6 +2810,7 @@ static lir_operand_t *linear_array_new(module_t *m, ast_expr_t expr, lir_operand
     ast_array_new_t *ast = expr.value;
     type_t type_array = expr.type;
 
+    lir_operand_t **early = linear_literal_reads_first(m, target, ast->elements->length, linear_list_part, ast->elements);
     if (!target) {
         target = temp_var_operand_with_alloc(m, type_array);
     }
@@ -2738,7 +2838,9 @@ static lir_operand_t *linear_array_new(module_t *m, ast_expr_t expr, lir_operand
 
         if (i < ast->elements->length) {
             ast_expr_t *item_expr = ct_list_value(ast->elements, i);
-            if (arr_in_heap) {
+            if (early && early[i]) {
+                linear_store(m, type_array.array->element_type, item_target, early[i]);
+            } else if (arr_in_heap) {
                 lir_operand_t *item_src = linear_expr(m, *item_expr, NULL);
                 linear_store(m, type_array.array->element_type, item_target, item_src);
             } else {
@@ -2989,6 +3091,9 @@ static lir_operand_t *linear_struct_new(module_t *m, ast_expr_t expr, lir_operan
     ast_struct_new_t *ast = expr.value;
     type_t t = expr.type;
 
+    // read before the target is created: a temp of its own reads nothing it writes
+    lir_operand_t **early =
+            linear_literal_reads_first(m, target, ast->properties->length, linear_struct_part, ast);
     if (!target) {
         target = temp_var_operand_with_alloc(m, t);
     }
@@ -3015,7 +3120,9 @@ static lir_operand_t *linear_struct_new(module_t *m, ast_expr_t expr, lir_operan
             dst = lea_operand_pointer(m, dst);
         }
 
-        if (t.in_heap) {
+        if (early && early[i]) {
+            linear_store(m, p->type, dst, early[i]);
+        } else if (t.in_heap) {
             lir_operand_t *src = linear_expr(m, *property_expr, NULL);
             linear_store(m, p->type, dst, src);
         } else {
@@ -3038,6 +3145,7 @@ static lir_operand_t *linear_struct_new(module_t *m, ast_expr_t expr, lir_operan
 static lir_operand_t *linear_tuple_new(module_t *m, ast_expr_t expr, lir_operand_t *target) {
     ast_tuple_new_t *ast = expr.value;
 
+    lir_operand_t **early = linear_literal_reads_first(m, target, ast->elements->length, linear_list_part, ast->elements);
     if (!target) {
         target = temp_var_operand_with_alloc(m, expr.type);
     }
@@ -3058,7 +3166,9 @@ static lir_operand_t *linear_tuple_new(module_t *m, ast_expr_t expr, lir_operand
             dst = lea_operand_pointer(m, dst);
         }
 
-        if (expr.type.in_heap) {
+        if (early && early[i]) {
+            linear_store(m, element->type, dst, early[i]);
+        } else if (expr.type.in_heap) {
             lir_operand_t *src = linear_expr(m, *element, NULL);
             linear_store(m, element->type, dst, src);
         } else {

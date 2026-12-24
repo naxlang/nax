@@ -208,3 +208,78 @@ fn main() {
 --- output.txt
 false false false true false true
 true false
+
+=== test_x_literal_reads_its_target
+--- main.x
+import allocator as ac
+
+type pt = struct {
+    int x
+    int y
+}
+
+type box = struct {
+    pt p
+    int z
+}
+
+type pp = struct {
+    ptr<int> a
+    ptr<int> b
+}
+
+type holder = struct {
+    pp q
+    int n
+}
+
+type wide = struct {
+    pt a
+    pt b
+    (int, int) t
+    [int; 2] r
+}
+
+fn swap_field(ptr<box> b) {
+    b.p = pt{x: b.p.y, y: b.p.x}
+}
+
+fn swap_ptrs(ptr<holder> h) {
+    h.q = pp{a: h.q.b, b: h.q.a}
+}
+
+fn swap_deref(ptr<pt> p) {
+    *p = pt{x: p.y, y: p.x}
+}
+
+fn rotate(ptr<wide> w) {
+    *w = wide{a: w.b, b: w.a, t: (w.t[1], w.t[0]), r: [w.r[1], w.r[0]]}
+}
+
+fn rotate_parts(ptr<wide> w) {
+    w.t = (w.t[1], w.t[0])
+    w.r = [w.r[1], w.r[0]]
+}
+
+fn main() {
+    var b = box{p: pt{x: 1, y: 2}, z: 3}
+    swap_field(&b)
+    var l = box{p: pt{x: 5, y: 6}, z: 3}
+    l.p = pt{x: l.p.y, y: l.p.x}
+    int one = 1
+    int two = 2
+    var h = holder{q: pp{a: &one, b: &two}}
+    swap_ptrs(&h)
+    var p = pt{x: 7, y: 8}
+    swap_deref(&p)
+    println(b.p.x, b.p.y, l.p.x, l.p.y, *h.q.a, *h.q.b, p.x, p.y)
+    var w = wide{a: pt{x: 1, y: 2}, b: pt{x: 3, y: 4}, t: (5, 6), r: [7, 8]}
+    rotate(&w)
+    println(w.a.x, w.a.y, w.b.x, w.b.y, w.t[0], w.t[1], w.r[0], w.r[1])
+    rotate_parts(&w)
+    println(w.t[0], w.t[1], w.r[0], w.r[1])
+}
+--- output.txt
+2 1 6 5 2 1 8 7
+3 4 1 2 6 5 8 7
+5 6 7 8

@@ -261,6 +261,9 @@ struct module_t {
 
     // compiler
     struct closure_t *current_closure;
+    // the literal linear_expr builds next goes into the place an assignment writes, and its fields read memory that
+    // place may hold: it reads them all before it stores any (linear_literal_reads_first)
+    bool literal_reads_first;
 
     // call init stmt
     ast_stmt_t *call_init_stmt; // analyzer 阶段写入
