@@ -112,6 +112,12 @@ static void arm64_gen_cmp(closure_t *c, lir_op_t *op, slice_t *operations, arm64
                           arm64_asm_operand_t *dest, bool is_int) {
     if (is_int) {
         arm64_asm_raw_opcode_t opcode;
+        // a 32 bit compare reads the immediate as 32 bits: 0xffffffff is -1, a cmn #1
+        if (source->type == ARM64_ASM_OPERAND_IMMEDIATE && dest->type == ARM64_ASM_OPERAND_REG && dest->size == 4 &&
+            source->immediate > 4095 && source->immediate <= UINT32_MAX && (int32_t) source->immediate < 0 &&
+            (int32_t) source->immediate >= -4095) {
+            source->immediate = (int32_t) source->immediate;
+        }
         // INT64_MIN has no negation: it is compared as it is, through the scratch register below
         if (source->type == ARM64_ASM_OPERAND_IMMEDIATE && source->immediate < 0 && source->immediate != INT64_MIN) {
             source->immediate = -source->immediate;
@@ -133,6 +139,21 @@ static void arm64_gen_cmp(closure_t *c, lir_op_t *op, slice_t *operations, arm64
         assert(dest->type == ARM64_ASM_OPERAND_FREG);
         slice_push(operations, ARM64_INST(R_FCMP, dest, source));
     }
+}
+
+// an unsigned offset in units of mem_size (unit at most for a frame slot) a load or store reaches
+static bool arm64_unsigned_reach(int64_t offset, int64_t mem_size, int64_t unit) {
+    return offset >= 0 && offset % mem_size == 0 && offset / unit <= 4095;
+}
+
+// a load or store that takes an unsigned offset scaled by its size: a MOVE, a CLV (a store of the zero register), or
+// a memory second of any other op, which convert_operand_to_free_reg loads with the same ldr
+static bool arm64_scaled_reach(lir_op_t *op, lir_operand_t *operand, bool is_stack, int64_t mem_size) {
+    return (op->code == LIR_OPCODE_MOVE || op->code == LIR_OPCODE_CLV ||
+            (operand->pos == LIR_FLAG_SECOND && !is_stack)) &&
+           (op->code == LIR_OPCODE_CLV ||
+            (!lir_operand_vector_reg(op->first) && !lir_operand_vector_reg(op->output))) &&
+           (mem_size == 1 || mem_size == 2 || mem_size == 4 || mem_size == 8);
 }
 
 static arm64_asm_operand_t *convert_operand_to_free_reg(closure_t *c, lir_op_t *op, slice_t *operations,
@@ -284,27 +305,40 @@ lir_operand_trans_arm64(closure_t *c, lir_op_t *op, lir_operand_t *operand, slic
 
     // indirect 有符号偏移范围 [-256, 255], 超出范围时 the scratch register takes the address (此处转换不需要考虑 float 类型)
     //
-    // A load or store reaches further without it: it takes an unsigned offset up to 4095 units of its own size (ldr w:
-    // a multiple of 4 up to 16380). A frame slot is such a load or store too, its unit is taken as 4 at most, a
-    // register narrower than the slot scales the offset by its own size
-    bool arm64_offset_in_reach = false;
+    // Two accesses reach further without it: a load or store takes an unsigned offset up to 4095 units of its own
+    // size (ldr w: a multiple of 4 up to 16380; a CLV is such a store of the zero register), and a LEA only adds the
+    // offset, which its own native does with an immediate (or a scratch register): the translation here would be a
+    // dead add. A frame slot is such a load or store too: its unit is taken as 4 at most, a register narrower than
+    // the slot scales the offset by its own size
     bool is_stack = operand->assert_type == LIR_OPERAND_STACK;
-    if (result && result->type == ARM64_ASM_OPERAND_INDIRECT && op->code == LIR_OPCODE_MOVE &&
-        (is_stack || (operand->assert_type == LIR_OPERAND_INDIRECT_ADDR &&
-                      !((lir_indirect_addr_t *) operand->value)->index)) &&
-        !lir_operand_vector_reg(op->first) && !lir_operand_vector_reg(op->output)) {
-        int64_t offset = result->indirect.offset;
-        int64_t unit = is_stack && mem_size > 4 ? 4 : mem_size;
-        arm64_offset_in_reach = offset >= 0 && (mem_size == 1 || mem_size == 2 || mem_size == 4 || mem_size == 8) &&
-                                offset % mem_size == 0 && offset / unit <= 4095;
+    bool no_index = operand->assert_type != LIR_OPERAND_INDIRECT_ADDR || !((lir_indirect_addr_t *) operand->value)->index;
+    bool scaled = no_index && arm64_scaled_reach(op, operand, is_stack, mem_size);
+    int64_t unit = is_stack && mem_size > 4 ? 4 : mem_size;
+    bool arm64_offset_in_reach = false;
+    if (result && result->type == ARM64_ASM_OPERAND_INDIRECT &&
+        (is_stack || operand->assert_type == LIR_OPERAND_INDIRECT_ADDR)) {
+        // arm64_native_lea adds the offset to the base itself (x29 and the slot for a frame slot)
+        arm64_offset_in_reach = (op->code == LIR_OPCODE_LEA && no_index) ||
+                                (scaled && arm64_unsigned_reach(result->indirect.offset, mem_size, unit));
     }
     if (result && result->type == ARM64_ASM_OPERAND_INDIRECT && !arm64_offset_in_reach && (
             result->indirect.offset < -256 || result->indirect.offset > 255)) {
         reg_t *tmp = arm64_scratch(c, LIR_FLAG_ALLOC_INT, QWORD);
-        arm64_asm_operand_t *offset_operand = arm64_imm_through(op, operations, result->indirect.offset, tmp);
-        slice_push(operations, ARM64_INST(R_ADD, ARM64_REG(tmp), ARM64_REG(result->indirect.reg), offset_operand));
+        // an offset below 16M: one add of its upper bits (an immediate shifted by 12) and the access reaches the
+        // low 12 bits, when they are in its reach as above, instead of a mov of the offset and an add
+        int64_t offset = result->indirect.offset;
+        int64_t low = offset & 0xfff;
+        if (op->code != LIR_OPCODE_LEA && offset > 4095 && offset < (1 << 24) &&
+            (low <= 255 || (scaled && arm64_unsigned_reach(low, mem_size, unit)))) {
+            slice_push(operations, ARM64_INST(R_ADD, ARM64_REG(tmp), ARM64_REG(result->indirect.reg),
+                                              ARM64_IMM(offset - low)));
+            result->indirect.offset = low;
+        } else {
+            arm64_asm_operand_t *offset_operand = arm64_imm_through(op, operations, offset, tmp);
+            slice_push(operations, ARM64_INST(R_ADD, ARM64_REG(tmp), ARM64_REG(result->indirect.reg), offset_operand));
+            result->indirect.offset = 0;
+        }
         result->indirect.reg = tmp;
-        result->indirect.offset = 0;
     }
 
     // 只有 MOVE(str/ldr) 指令可以操作内存地址
@@ -357,7 +391,7 @@ lir_operand_trans_arm64(closure_t *c, lir_op_t *op, lir_operand_t *operand, slic
         // sym value 特殊处理，拆解成 adrp + add 定位具体的符号位置
 
         lir_symbol_var_t *v = operand->value;
-        result = ARM64_SYM(v->ident, false, 0, 0);
+        result = ARM64_SYM(v->ident, v->is_local, 0, 0);
         result->size = v->t.storage_size;;
         return result;
     }
@@ -646,6 +680,16 @@ static slice_t *arm64_native_mov(closure_t *c, lir_op_t *op) {
 
     // a float constant reloads from its symbol: the scratch register takes the address
     if (op->first->assert_type == LIR_OPERAND_SYMBOL_VAR) {
+        lir_symbol_var_t *sym = op->first->value;
+        if (sym->is_local && op->output->assert_type == LIR_OPERAND_REG && !arm64_is_integer_operand(op->output)) {
+            // adrp scratch, sym; ldr d, [scratch, :lo12:sym]
+            reg_t *scratch = arm64_scratch(c, LIR_FLAG_ALLOC_INT, QWORD);
+            arm64_asm_operand_t *result = lir_operand_trans_arm64(c, op, op->output, operations);
+            slice_push(operations, ARM64_INST(R_ADRP, ARM64_REG(scratch), ARM64_SYM(sym->ident, true, 0, 0)));
+            slice_push(operations, ARM64_INST(R_LDR, result,
+                                              ARM64_INDIRECT_SYM(scratch, sym->ident, ASM_ARM64_RELOC_LO12, result->size)));
+            return operations;
+        }
         lir_operand_t *addr = lir_reg_operand(scratch_reg(c, LIR_FLAG_ALLOC_INT, 0)->index, type_kind_new(TYPE_ANYPTR));
         slice_concat(operations, arm64_native_lea(c, lir_op_lea(addr, op->first)));
         lir_operand_t *src = indirect_addr_operand(c->module, lir_operand_type(op->first), addr, 0);
@@ -668,7 +712,12 @@ static slice_t *arm64_native_mov(closure_t *c, lir_op_t *op) {
     if (op->first->assert_type == LIR_OPERAND_REG) {
         if (arm64_is_integer_operand(op->first)) {
             if (op->output->assert_type == LIR_OPERAND_REG) {
-                // REG -> REG
+                // REG -> REG. Widths differ when the move is a zero extension a load already did (see
+                // peephole_loaded_uext): mov moves the 32 bits, writing a w register clears the bits above
+                if (result->size != source->size) {
+                    result = ARM64_REG(reg_select(result->reg.index, TYPE_UINT32));
+                    source = ARM64_REG(reg_select(source->reg.index, TYPE_UINT32));
+                }
                 slice_push(operations, ARM64_INST(R_MOV, result, source));
             } else {
                 // REG -> MEM
@@ -794,8 +843,8 @@ static void arm64_callee_saved_move(closure_t *c, lir_op_t *op, slice_t *operati
 static slice_t *arm64_native_return(closure_t *c, lir_op_t *op) {
     slice_t *operations = slice_new();
 
-    // #naked asm has no frame to take down
-    if (c->fndef->is_naked) {
+    // #naked asm and a frameless leaf have no frame to take down
+    if (c->fndef->is_naked || c->frameless) {
         slice_push(operations, ARM64_INST(R_RET));
         return operations;
     }
@@ -1050,6 +1099,24 @@ static slice_t *arm64_native_neg(closure_t *c, lir_op_t *op) {
 }
 
 
+static slice_t *arm64_native_fmath(closure_t *c, lir_op_t *op) {
+    slice_t *operations = slice_new();
+
+    arm64_asm_operand_t *source = lir_operand_trans_arm64(c, op, op->first, operations);
+    arm64_asm_operand_t *result = lir_operand_trans_arm64(c, op, op->output, operations);
+
+    int inst = R_FSQRT;
+    switch (op->code) {
+        case ARM64_OPCODE_FRINTM: inst = R_FRINTM; break;
+        case ARM64_OPCODE_FRINTP: inst = R_FRINTP; break;
+        case ARM64_OPCODE_FRINTZ: inst = R_FRINTZ; break;
+        case ARM64_OPCODE_FRINTA: inst = R_FRINTA; break;
+        default: break;
+    }
+    slice_push(operations, ARM64_INST(inst, result, source));
+    return operations;
+}
+
 static slice_t *arm64_native_xor(closure_t *c, lir_op_t *op) {
     slice_t *operations = slice_new();
     assert(op->first->assert_type == LIR_OPERAND_REG);
@@ -1099,6 +1166,26 @@ static slice_t *arm64_native_and(closure_t *c, lir_op_t *op) {
     return operations;
 }
 
+// add, sub, and, orr, eor with the second register shifted by an amount, one instruction
+static slice_t *arm64_native_shifted(closure_t *c, lir_op_t *op) {
+    slice_t *operations = slice_new();
+    arm64_asm_operand_t *first = lir_operand_trans_arm64(c, op, op->first, operations);
+    arm64_asm_operand_t *second = lir_operand_trans_arm64(c, op, op->second, operations);
+    arm64_asm_operand_t *result = lir_operand_trans_arm64(c, op, op->output, operations);
+    assert(first->type == ARM64_ASM_OPERAND_REG && second->type == ARM64_ASM_OPERAND_REG);
+    arm64_asm_raw_opcode_t code;
+    switch (op->code) {
+        case ARM64_OPCODE_ADD_SH: code = R_ADD; break;
+        case ARM64_OPCODE_SUB_SH: code = R_SUB; break;
+        case ARM64_OPCODE_AND_SH: code = R_AND; break;
+        case ARM64_OPCODE_ORR_SH: code = R_ORR; break;
+        default: code = R_EOR; break;
+    }
+    // option 8 + kind: the shifted register form, lsl, lsr or asr
+    slice_push(operations, ARM64_INST(code, result, first, second, ARM64_EXTEND(8 + op->shift_kind, op->shift_amount)));
+    return operations;
+}
+
 static slice_t *arm64_native_shift(closure_t *c, lir_op_t *op) {
     slice_t *operations = slice_new();
 
@@ -1117,6 +1204,9 @@ static slice_t *arm64_native_shift(closure_t *c, lir_op_t *op) {
             break;
         case LIR_OPCODE_SSHR:
             slice_push(operations, ARM64_INST(R_ASR, result, source, shift_amount));
+            break;
+        case ARM64_OPCODE_ROR:
+            slice_push(operations, ARM64_INST(R_ROR, result, source, shift_amount));
             break;
         default:
             assert(false && "Unsupported shift operation");
@@ -1301,7 +1391,7 @@ static slice_t *arm64_native_safepoint(closure_t *c, lir_op_t *op) {
 
 static slice_t *arm64_native_fn_begin(closure_t *c, lir_op_t *op) {
     slice_t *operations = slice_new();
-    if (c->fndef->is_naked) {
+    if (c->fndef->is_naked || c->frameless) {
         return operations;
     }
 
@@ -1497,6 +1587,17 @@ static slice_t *arm64_native_bcc(closure_t *c, lir_op_t *op) {
         ARM64_ASM_OPERAND_IMMEDIATE);
     arm64_asm_operand_t *result = lir_operand_trans_arm64(c, op, op->output, operations);
 
+    // == 0 and != 0 are cbz and cbnz, so is == true of a bool, which holds 0 or 1
+    if ((op->code == LIR_OPCODE_BEE || op->code == LIR_OPCODE_BNE) && arm64_is_integer_operand(op->first) &&
+        first->type == ARM64_ASM_OPERAND_REG && second->type == ARM64_ASM_OPERAND_IMMEDIATE) {
+        bool is_bool = op->first->ref_var && op->first->ref_var->type.kind == TYPE_BOOL;
+        if (second->immediate == 0 || (second->immediate == 1 && is_bool)) {
+            bool nonzero = (op->code == LIR_OPCODE_BNE) == (second->immediate == 0);
+            slice_push(operations, ARM64_INST(nonzero ? R_CBNZ : R_CBZ, first, result));
+            return operations;
+        }
+    }
+
     arm64_gen_cmp(c, op, operations, second, first, arm64_is_integer_operand(op->first));
 
     // 如果相等则跳转(beq)到标签
@@ -1629,6 +1730,12 @@ arm64_native_fn arm64_native_table[] = {
     [LIR_OPCODE_SSHR] = arm64_native_shift,
     [LIR_OPCODE_USHL] = arm64_native_shift,
     [LIR_OPCODE_USHR] = arm64_native_shift,
+    [ARM64_OPCODE_ROR] = arm64_native_shift,
+    [ARM64_OPCODE_ADD_SH] = arm64_native_shifted,
+    [ARM64_OPCODE_SUB_SH] = arm64_native_shifted,
+    [ARM64_OPCODE_AND_SH] = arm64_native_shifted,
+    [ARM64_OPCODE_ORR_SH] = arm64_native_shifted,
+    [ARM64_OPCODE_EOR_SH] = arm64_native_shifted,
 
     // 算数运算
     [LIR_OPCODE_ADD] = arm64_native_add,
@@ -1645,6 +1752,12 @@ arm64_native_fn arm64_native_table[] = {
     [ARM64_OPCODE_FMADD] = arm64_native_fma,
     [ARM64_OPCODE_FMSUB] = arm64_native_fma,
     [ARM64_OPCODE_FNMSUB] = arm64_native_fma,
+
+    [ARM64_OPCODE_FRINTM] = arm64_native_fmath,
+    [ARM64_OPCODE_FRINTP] = arm64_native_fmath,
+    [ARM64_OPCODE_FRINTZ] = arm64_native_fmath,
+    [ARM64_OPCODE_FRINTA] = arm64_native_fmath,
+    [ARM64_OPCODE_FSQRT] = arm64_native_fmath,
 
     // 逻辑相关运算符
     [LIR_OPCODE_SGT] = arm64_native_scc,
@@ -1736,18 +1849,396 @@ static void arm64_native_blocks(closure_t *c) {
     }
 }
 
-void arm64_native(closure_t *c) {
-    assert(c->module);
+// an 8-byte LDR/STR of an x or d register at [base, #offset], no writeback: its operands, else false
+static bool arm64_pairable(arm64_asm_inst_t *inst, arm64_asm_operand_t **reg, arm64_asm_operand_t **mem) {
+    if ((inst->raw_opcode != R_STR && inst->raw_opcode != R_LDR) || inst->count != 2) {
+        return false;
+    }
+    arm64_asm_operand_t *r = inst->operands[0];
+    arm64_asm_operand_t *m = inst->operands[1];
+    if ((r->type != ARM64_ASM_OPERAND_REG && r->type != ARM64_ASM_OPERAND_FREG) || r->reg.size != QWORD) {
+        return false;
+    }
+    if (m->type != ARM64_ASM_OPERAND_INDIRECT || m->indirect.prepost != 0 || m->indirect.indirect_sym ||
+        !m->indirect.reg || m->indirect.reg->size != QWORD || m->size != QWORD) {
+        return false;
+    }
+    *reg = r;
+    *mem = m;
+    return true;
+}
 
-    // a lend without its cells takes them as the last slot of the frame, and the function is generated again
-    int64_t stack_offset = c->stack_offset;
+static bool arm64_same_reg(arm64_asm_operand_t *a, arm64_asm_operand_t *b) {
+    return a->type == b->type && a->reg.index == b->reg.index;
+}
+
+/**
+ * Two neighbouring 8-byte loads or stores of x or d registers at offsets 8 apart from one base become one LDP/STP:
+ * the zeroing of an aggregate word by word, the copy of its fields, a struct arg's two halves.
+ */
+static void arm64_pair_access(closure_t *c) {
+    slice_t *ops = c->asm_operations;
+    slice_t *out = slice_new();
+    for (int i = 0; i < ops->count; ++i) {
+        arm64_asm_inst_t *a = ops->take[i];
+        arm64_asm_operand_t *ra, *ma, *rb, *mb;
+        if (i + 1 < ops->count && arm64_pairable(a, &ra, &ma)) {
+            arm64_asm_inst_t *b = ops->take[i + 1];
+            if (arm64_pairable(b, &rb, &mb) && b->raw_opcode == a->raw_opcode && ra->type == rb->type &&
+                ma->indirect.reg->index == mb->indirect.reg->index &&
+                str_equal(ma->indirect.reg->name, mb->indirect.reg->name)) {
+                int64_t oa = ma->indirect.offset;
+                int64_t ob = mb->indirect.offset;
+                int64_t low = oa < ob ? oa : ob;
+                bool ok = (oa - ob == 8 || ob - oa == 8) && low % 8 == 0 && low >= -512 && low <= 504;
+                if (ok && a->raw_opcode == R_LDR) {
+                    // the first load must leave the base and the other register alone; never one register twice
+                    bool base_a = ra->type == ARM64_ASM_OPERAND_REG && ra->reg.index == ma->indirect.reg->index;
+                    bool base_b = rb->type == ARM64_ASM_OPERAND_REG && rb->reg.index == mb->indirect.reg->index;
+                    ok = !base_a && !base_b && !arm64_same_reg(ra, rb);
+                }
+                if (ok) {
+                    arm64_asm_operand_t *first = oa < ob ? ra : rb;
+                    arm64_asm_operand_t *second = oa < ob ? rb : ra;
+                    arm64_asm_inst_t *pair = NEW(arm64_asm_inst_t);
+                    *pair = *a;
+                    pair->raw_opcode = a->raw_opcode == R_STR ? R_STP : R_LDP;
+                    pair->count = 3;
+                    pair->operands[0] = first;
+                    pair->operands[1] = second;
+                    pair->operands[2] = oa < ob ? ma : mb;
+                    pair->operands[2]->size = OWORD;
+                    pair->operands[3] = NULL;
+                    slice_push(out, pair);
+                    i += 1;
+                    continue;
+                }
+            }
+        }
+        slice_push(out, a);
+    }
+    c->asm_operations = out;
+}
+
+static arm64_asm_operand_t *arm64_branch_operand(arm64_asm_inst_t *a) {
+    arm64_asm_operand_t *target = NULL;
+    if ((a->raw_opcode == R_B || (a->raw_opcode >= R_BEQ && a->raw_opcode <= R_BLE)) && a->count >= 1) {
+        target = a->operands[0];
+    } else if ((a->raw_opcode == R_CBZ || a->raw_opcode == R_CBNZ) && a->count >= 2) {
+        target = a->operands[1];
+    }
+    if (!target || target->type != ARM64_ASM_OPERAND_SYMBOL || target->symbol.offset != 0 ||
+        target->symbol.reloc_type != 0) {
+        return NULL;
+    }
+    return target;
+}
+
+static char *arm64_branch_target(arm64_asm_inst_t *a) {
+    arm64_asm_operand_t *target = arm64_branch_operand(a);
+    return target ? target->symbol.name : NULL;
+}
+
+/**
+ * A b.cc, cbz or cbnz whose target starts with a b, or a cbz (cbnz) whose target starts with a cbz (cbnz) of the same
+ * register, goes where that goes: the
+ * register is the same on the way, so the second test has the outcome of the first. The chain of a bool that `&&` or
+ * `||` makes, tested once per operand, becomes one jump when an operand decides it.
+ */
+static void arm64_thread_branches(closure_t *c) {
+    slice_t *ops = c->asm_operations;
+    table_t *first_of = table_new(); // label -> 1 + the index of the first instruction after it
+    for (int i = 0; i < ops->count; ++i) {
+        arm64_asm_inst_t *a = ops->take[i];
+        if (a->raw_opcode != R_LABEL || a->count < 1 || a->operands[0]->type != ARM64_ASM_OPERAND_SYMBOL) {
+            continue;
+        }
+        int j = i + 1;
+        while (j < ops->count && ((arm64_asm_inst_t *) ops->take[j])->raw_opcode == R_LABEL) {
+            j++;
+        }
+        if (j < ops->count) {
+            table_set(first_of, a->operands[0]->symbol.name, (void *) (intptr_t) (j + 1));
+        }
+    }
+    for (int i = 0; i < ops->count; ++i) {
+        arm64_asm_inst_t *a = ops->take[i];
+        char *name = arm64_branch_target(a);
+        if (!name) {
+            continue;
+        }
+        bool cond = a->raw_opcode != R_B;
+        char *to = name;
+        arm64_asm_operand_t *to_operand = NULL;
+        for (int k = 0; k < 16; ++k) {
+            intptr_t at = (intptr_t) table_get(first_of, to);
+            if (!at) {
+                break;
+            }
+            arm64_asm_inst_t *t = ops->take[at - 1];
+            char *next = arm64_branch_target(t);
+            if (!next || t == a) {
+                break;
+            }
+            if (t->raw_opcode != R_B) {
+                // the same test of the same register
+                if (!cond || t->raw_opcode != a->raw_opcode || t->operands[0]->type != ARM64_ASM_OPERAND_REG ||
+                    a->operands[0]->type != ARM64_ASM_OPERAND_REG ||
+                    t->operands[0]->reg.index != a->operands[0]->reg.index ||
+                    t->operands[0]->size != a->operands[0]->size) {
+                    break;
+                }
+            }
+            if (str_equal(next, name)) {
+                break;
+            }
+            to = next;
+            to_operand = arm64_branch_operand(t);
+        }
+        if (to != name) {
+            arm64_asm_inst_t *copy = NEW(arm64_asm_inst_t);
+            *copy = *a;
+            arm64_asm_operand_t *operand = NEW(arm64_asm_operand_t);
+            *operand = *to_operand;
+            copy->operands[a->raw_opcode == R_CBZ || a->raw_opcode == R_CBNZ ? 1 : 0] = operand;
+            ops->take[i] = copy;
+        }
+    }
+    table_free(first_of);
+}
+
+// how many instructions name each label, a raw inst that takes one included
+static table_t *arm64_label_refs(slice_t *ops) {
+    table_t *refs = table_new();
+    for (int i = 0; i < ops->count; ++i) {
+        arm64_asm_inst_t *a = ops->take[i];
+        if (a->raw_opcode == R_LABEL) {
+            continue;
+        }
+        if (a->raw_opcode == R_RAW) {
+            char *label = a->raw ? lir_op_raw_label(a->raw) : NULL;
+            if (label) {
+                table_incr(refs, label);
+            }
+            continue;
+        }
+        for (int k = 0; k < a->count; ++k) {
+            arm64_asm_operand_t *o = a->operands[k];
+            if (o && o->type == ARM64_ASM_OPERAND_SYMBOL && o->symbol.name) {
+                table_incr(refs, o->symbol.name);
+            }
+        }
+    }
+    return refs;
+}
+
+static bool arm64_plain_reg(arm64_asm_operand_t *o, int type) {
+    return o && o->type == type && (o->reg.size == DWORD || o->reg.size == QWORD) &&
+           (type == ARM64_ASM_OPERAND_FREG || o->reg.index != 31);
+}
+
+/**
+ * b.cc L; mov rd, rm; L: -> csel rd, rd, rm, cc (an fmov fcsel): the flags keep the value or take the other one, no
+ * branch to predict. The min, max and clamp of an `if a < x { x = a }`
+ */
+static void arm64_select_moves(closure_t *c) {
+    slice_t *ops = c->asm_operations;
+    table_t *refs = arm64_label_refs(ops);
+    slice_t *kept = slice_capacity_new(ops->count);
+    for (int i = 0; i < ops->count; ++i) {
+        arm64_asm_inst_t *a = ops->take[i];
+        char *target = a->raw_opcode >= R_BEQ && a->raw_opcode <= R_BLE ? arm64_branch_target(a) : NULL;
+        // the move after the labels of its block that nothing jumps to
+        int at = i + 1;
+        while (target && at < ops->count && ((arm64_asm_inst_t *) ops->take[at])->raw_opcode == R_LABEL) {
+            arm64_asm_inst_t *l = ops->take[at];
+            if (l->count < 1 || l->operands[0]->type != ARM64_ASM_OPERAND_SYMBOL ||
+                table_get(refs, l->operands[0]->symbol.name)) {
+                target = NULL;
+                break;
+            }
+            at++;
+        }
+        if (target && at + 1 < ops->count) {
+            arm64_asm_inst_t *m = ops->take[at];
+            int type = m->raw_opcode == R_MOV ? ARM64_ASM_OPERAND_REG : ARM64_ASM_OPERAND_FREG;
+            // the branch goes to one of the labels right after the move, other branches there do not pass the move
+            bool to_next = false;
+            for (int j = at + 1; j < ops->count && ((arm64_asm_inst_t *) ops->take[j])->raw_opcode == R_LABEL; ++j) {
+                arm64_asm_inst_t *l = ops->take[j];
+                if (l->count > 0 && l->operands[0]->type == ARM64_ASM_OPERAND_SYMBOL &&
+                    str_equal(l->operands[0]->symbol.name, target)) {
+                    to_next = true;
+                }
+            }
+            if (to_next && (m->raw_opcode == R_MOV || m->raw_opcode == R_FMOV) && m->count == 2 &&
+                arm64_plain_reg(m->operands[0], type) && arm64_plain_reg(m->operands[1], type) &&
+                m->operands[0]->reg.size == m->operands[1]->reg.size) {
+                arm64_asm_operand_t *keep = NEW(arm64_asm_operand_t);
+                *keep = *m->operands[0];
+                arm64_asm_inst_t *sel = NEW(arm64_asm_inst_t);
+                *sel = *a;
+                sel->raw_opcode = type == ARM64_ASM_OPERAND_REG ? R_CSEL : R_FCSEL;
+                sel->count = 4;
+                sel->operands[0] = m->operands[0];
+                sel->operands[1] = keep;
+                sel->operands[2] = m->operands[1];
+                sel->operands[3] = ARM64_COND(a->raw_opcode - R_BEQ);
+                slice_push(kept, sel);
+                i = at;
+                continue;
+            }
+        }
+        slice_push(kept, a);
+    }
+    table_free(refs);
+    c->asm_operations = kept;
+}
+
+/**
+ * Code after a b or a ret that no branch reaches is dropped: the `LABEL L; b M` blocks of the edges that jump
+ * threading went around, and what else nothing jumps to. A label stays, it takes no space
+ */
+static void arm64_drop_unreachable(closure_t *c) {
+    slice_t *ops = c->asm_operations;
+    table_t *used = arm64_label_refs(ops);
+    slice_t *kept = slice_capacity_new(ops->count);
+    bool dead = false;
+    for (int i = 0; i < ops->count; ++i) {
+        arm64_asm_inst_t *a = ops->take[i];
+        if (a->raw_opcode == R_LABEL) {
+            if (i == 0 || (a->count > 0 && a->operands[0]->type == ARM64_ASM_OPERAND_SYMBOL &&
+                           (!a->operands[0]->symbol.is_local || table_get(used, a->operands[0]->symbol.name)))) {
+                dead = false;
+            }
+            slice_push(kept, a);
+            continue;
+        }
+        if (dead) {
+            continue;
+        }
+        slice_push(kept, a);
+        if (a->raw_opcode == R_B || a->raw_opcode == R_RET || a->raw_opcode == R_BR) {
+            dead = true;
+        }
+    }
+    table_free(used);
+    c->asm_operations = kept;
+}
+
+static bool arm64_stack_operand(lir_operand_t *o) {
+    if (!o) {
+        return false;
+    }
+    switch (o->assert_type) {
+        case LIR_OPERAND_STACK:
+            return true;
+        case LIR_OPERAND_REG: {
+            reg_t *reg = o->value;
+            return reg->index == fp->index || reg->index == lr->index || reg == sp;
+        }
+        case LIR_OPERAND_INDIRECT_ADDR: {
+            lir_indirect_addr_t *addr = o->value;
+            return arm64_stack_operand(addr->base) || arm64_stack_operand(addr->index);
+        }
+        case LIR_OPERAND_ARGS: {
+            slice_t *args = o->value;
+            for (int i = 0; i < args->count; ++i) {
+                if (arm64_stack_operand(args->take[i])) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        default:
+            return false;
+    }
+}
+
+/**
+ * A leaf, no call, no safepoint, no inst, no stack slot, no callee-saved register and nothing sent on the stack,
+ * needs no frame: lr stays in its register to the ret, no frame chain passes through it because it calls nothing
+ */
+static bool arm64_frameless_candidate(closure_t *c) {
+    if (!c->fndef || c->fndef->is_naked || c->fndef->is_asm || c->callee_saved->count > 0 ||
+        c->call_stack_max_offset > 0) {
+        return false;
+    }
+    for (int i = 0; i < c->blocks->count; ++i) {
+        basic_block_t *block = c->blocks->take[i];
+        LINKED_FOR(block->operations) {
+            lir_op_t *op = LINKED_VALUE();
+            if (op->code == LIR_OPCODE_CALL || op->code == LIR_OPCODE_RT_CALL || op->code == LIR_OPCODE_SAFEPOINT ||
+                op->code == LIR_OPCODE_RAW_ASM) {
+                return false;
+            }
+            if (arm64_stack_operand(op->output) || arm64_stack_operand(op->first) ||
+                arm64_stack_operand(op->second) || arm64_stack_operand(op->addend)) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+// the code made frameless calls nothing and reaches no frame: no bl, no fp, lr or sp access (a lent scratch is one)
+static bool arm64_frameless_ok(closure_t *c) {
+    for (int i = 0; i < c->asm_operations->count; ++i) {
+        arm64_asm_inst_t *a = c->asm_operations->take[i];
+        if (a->raw_opcode == R_BL || a->raw_opcode == R_BLR || a->raw_opcode == R_SVC || a->raw_opcode == R_RAW) {
+            return false;
+        }
+        for (int k = 0; k < a->count; ++k) {
+            arm64_asm_operand_t *o = a->operands[k];
+            if (!o) {
+                continue;
+            }
+            if (o->type == ARM64_ASM_OPERAND_REG && (o->reg.index == fp->index || o->reg.index == lr->index)) {
+                return false;
+            }
+            if (o->type == ARM64_ASM_OPERAND_INDIRECT && o->indirect.reg &&
+                (o->indirect.reg->index == fp->index || o->indirect.reg->index == sp->index)) {
+                return false;
+            }
+            if (o->type == ARM64_ASM_OPERAND_REG_OFFSET && o->reg_offset.base &&
+                (o->reg_offset.base->index == fp->index || o->reg_offset.base->index == sp->index)) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+static void arm64_native_body(closure_t *c, int64_t stack_offset) {
+    c->stack_offset = stack_offset;
+    c->asm_operations = slice_new();
     arm64_native_blocks(c);
     if (c->lend_missing) {
         c->stack_offset = stack_offset;
         lend_slot_new(c);
         c->lend_missing = false;
         c->asm_operations = slice_new();
+        c->frameless = false;
         arm64_native_blocks(c);
         assert(!c->lend_missing);
+    }
+    arm64_pair_access(c);
+    if (!c->fndef || !(c->fndef->is_asm || c->fndef->is_naked)) {
+        arm64_thread_branches(c);
+        arm64_drop_unreachable(c);
+        arm64_select_moves(c);
+    }
+}
+
+void arm64_native(closure_t *c) {
+    assert(c->module);
+
+    // a lend without its cells takes them as the last slot of the frame, and the function is generated again
+    int64_t stack_offset = c->stack_offset;
+    c->frameless = arm64_frameless_candidate(c);
+    arm64_native_body(c, stack_offset);
+    if (c->frameless && !arm64_frameless_ok(c)) {
+        c->frameless = false;
+        arm64_native_body(c, stack_offset);
     }
 }

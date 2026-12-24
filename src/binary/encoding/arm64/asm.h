@@ -27,6 +27,7 @@ typedef enum {
     R_LSL,
     R_LSR,
     R_ASR,
+    R_ROR,
     R_SXTB,
     R_SXTH,
     R_SXTW,
@@ -46,6 +47,8 @@ typedef enum {
     R_STP,
     R_ADRP,
     R_CSET,
+    R_CSEL,
+    R_FCSEL,
     R_B,
     R_BR,
     R_BEQ,
@@ -80,6 +83,10 @@ typedef enum {
     R_FCMP,
     R_FNEG,
     R_FSQRT,
+    R_FRINTM,
+    R_FRINTP,
+    R_FRINTZ,
+    R_FRINTA,
     R_SCVTF,
     R_UCVTF,
     R_FCVT,
@@ -115,6 +122,7 @@ static char *arm64_raw_op_names[] = {
         [R_LSL] = "lsl",
         [R_LSR] = "lsr",
         [R_ASR] = "asr",
+        [R_ROR] = "ror",
         [R_SXTB] = "sxtb",
         [R_SXTH] = "sxth",
         [R_SXTW] = "sxtw",
@@ -134,6 +142,8 @@ static char *arm64_raw_op_names[] = {
         [R_STP] = "stp",
         [R_ADRP] = "adrp",
         [R_CSET] = "cset",
+        [R_CSEL] = "csel",
+        [R_FCSEL] = "fcsel",
         [R_B] = "b",
         [R_BR] = "br",
         [R_BEQ] = "b.eq",
@@ -167,6 +177,10 @@ static char *arm64_raw_op_names[] = {
         [R_FCMP] = "fcmp",
         [R_FNEG] = "fneg",
         [R_FSQRT] = "fsqrt",
+        [R_FRINTM] = "frintm",
+        [R_FRINTP] = "frintp",
+        [R_FRINTZ] = "frintz",
+        [R_FRINTA] = "frinta",
         [R_SCVTF] = "scvtf",
         [R_UCVTF] = "ucvtf",
         [R_FCVT] = "fcvt",
@@ -208,6 +222,7 @@ typedef enum {
     LSR_I,
     ASR_R,
     ASR_I,
+    ROR_I,
     SXTB,
     SXTH,
     SXTW,
@@ -227,6 +242,8 @@ typedef enum {
     STP,
     ADRP,
     CSET,
+    CSEL,
+    FCSEL,
     B,
     BR,
     BEQ,
@@ -265,6 +282,10 @@ typedef enum {
     FCMP,
     FNEG,
     FSQRT,
+    FRINTM,
+    FRINTP,
+    FRINTZ,
+    FRINTA,
     SCVTF,
     UCVTF,
     FCVT,
@@ -642,6 +663,8 @@ static inline bool arm64_branch_disp_fits(int64_t disp, int bits) {
 #define P_LSL_I(sz, rd, rn, imm) W_UBFM(sz, rd, sz, rn, -(imm) & (63 >> (1 - (sz))), (63 >> (1 - (sz))) - (imm))
 #define P_LSR_I(sz, rd, rn, imm) W_UBFM(sz, rd, sz, rn, imm, 63 >> (1 - (sz)))
 #define P_ASR_I(sz, rd, rn, imm) W_SBFM(sz, rd, sz, rn, imm, 63 >> (1 - (sz)))
+// ror rd, rn, #imm is extr rd, rn, rn, #imm
+#define P_ROR_I(sz, rd, rn, imm) (0x13800000U | ((sz) << 31) | ((sz) << 22) | ((rn) << 16) | ((imm) << 10) | ((rn) << 5) | (rd))
 #define P_CSET(sz, rd, cond) W_CSINC(sz, rd, ZERO, ZERO, (cond) ^ 1)
 
 // FP instructions.
@@ -669,6 +692,10 @@ static inline bool arm64_branch_disp_fits(int64_t disp, int bits) {
 #define FCMP(sz, rd, rn) (0x1e202000U | ((sz) << 22) | ((rn) << 16) | ((rd) << 5))
 #define FNEG(sz, rd, rn) (0x1e214000U | ((sz) << 22) | ((rn) << 5) | (rd))
 #define FSQRT(sz, rd, rn) (0x1e21c000U | ((sz) << 22) | ((rn) << 5) | (rd))
+#define FRINTM(sz, rd, rn) (0x1e254000U | ((sz) << 22) | ((rn) << 5) | (rd))
+#define FRINTP(sz, rd, rn) (0x1e24c000U | ((sz) << 22) | ((rn) << 5) | (rd))
+#define FRINTZ(sz, rd, rn) (0x1e25c000U | ((sz) << 22) | ((rn) << 5) | (rd))
+#define FRINTA(sz, rd, rn) (0x1e264000U | ((sz) << 22) | ((rn) << 5) | (rd))
 
 #define SCVTF(dsz, rt, ssz, rn) (0x1e220000 | ((dsz) << 31) | ((ssz) << 22) | ((rn) << 5) | (rt))
 #define UCVTF(dsz, rt, ssz, rn) (0x1e230000 | ((dsz) << 31) | ((ssz) << 22) | ((rn) << 5) | (rt))

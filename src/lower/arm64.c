@@ -58,6 +58,30 @@ static linked_t *arm64_lower_imm(closure_t *c, lir_op_t *op, linked_t *symbol_op
             continue;
         }
 
+        // +0.0 (all bits clear) has no fmov immediate: it is `fmov d, xzr`, a CLR of the register, instead of a load
+        // from a symbol
+        if (is_float(imm->kind) && imm->uint_value == 0) {
+            char *key = imm->kind == TYPE_FLOAT32 ? "z32" : "z64";
+            lir_operand_t *local_var_operand = table_get(c->local_imm_table, key);
+            if (local_var_operand == NULL) {
+                local_var_operand = temp_var_operand(c->module, type_kind_new(imm->kind));
+                lir_var_t *var = local_var_operand->value;
+                var->flag |= FLAG(LIR_FLAG_CONST);
+                var->imm_value.uint_value = 0;
+                linked_t *remat_ops = linked_new();
+                linked_push(remat_ops, lir_op_new(LIR_OPCODE_CLR, NULL, NULL, local_var_operand));
+                var->remat_ops = remat_ops;
+                linked_push(symbol_operations, lir_op_nop_def(local_var_operand));
+                table_set(c->local_imm_table, key, local_var_operand);
+            }
+            lir_operand_t *temp_operand = lir_reset_operand(local_var_operand, imm_operand->pos);
+            lir_var_t *var = temp_operand->value;
+            var->flag |= FLAG(LIR_FLAG_CONST);
+            imm_operand->assert_type = temp_operand->assert_type;
+            imm_operand->value = temp_operand->value;
+            continue;
+        }
+
         // arm64 浮点 const 特殊优化, 不需要借助 global symbol， 直接基于 closure table 即可
         if (is_float(imm->kind) && arm64_fmov_double_to_imm8(imm->f64_value) != 0xFF) {
             char *key = itoa(imm->int_value);
@@ -152,8 +176,52 @@ static linked_t *arm64_lower_symbol_var(closure_t *c, lir_op_t *op) {
  * 按照 arm64 规定
  * first 必须是寄存器, second 必须是寄存器或者立即数
  */
+/**
+ * The opcode that compares the operands in the other order: `a < b` is `b > a`. 0 when the opcode has none.
+ */
+static lir_opcode_t arm64_cmp_mirror(lir_opcode_t code) {
+    switch (code) {
+        case LIR_OPCODE_BEE:
+        case LIR_OPCODE_BNE:
+        case LIR_OPCODE_SEE:
+        case LIR_OPCODE_SNE:
+            return code;
+        case LIR_OPCODE_BLT: return LIR_OPCODE_BGT;
+        case LIR_OPCODE_BGT: return LIR_OPCODE_BLT;
+        case LIR_OPCODE_BLE: return LIR_OPCODE_BGE;
+        case LIR_OPCODE_BGE: return LIR_OPCODE_BLE;
+        case LIR_OPCODE_BULT: return LIR_OPCODE_BUGT;
+        case LIR_OPCODE_BUGT: return LIR_OPCODE_BULT;
+        case LIR_OPCODE_BULE: return LIR_OPCODE_BUGE;
+        case LIR_OPCODE_BUGE: return LIR_OPCODE_BULE;
+        case LIR_OPCODE_SLT: return LIR_OPCODE_SGT;
+        case LIR_OPCODE_SGT: return LIR_OPCODE_SLT;
+        case LIR_OPCODE_SLE: return LIR_OPCODE_SGE;
+        case LIR_OPCODE_SGE: return LIR_OPCODE_SLE;
+        case LIR_OPCODE_USLT: return LIR_OPCODE_USGT;
+        case LIR_OPCODE_USGT: return LIR_OPCODE_USLT;
+        case LIR_OPCODE_USLE: return LIR_OPCODE_USGE;
+        case LIR_OPCODE_USGE: return LIR_OPCODE_USLE;
+        default: return 0;
+    }
+}
+
 static linked_t *arm64_lower_cmp(closure_t *c, lir_op_t *op) {
     linked_t *list = linked_new();
+
+    // `cmp reg, #imm` takes the immediate as its second operand: an integer immediate on the left is swapped to the
+    // right, instead of being loaded into a register first
+    if (op->first->assert_type == LIR_OPERAND_IMM && op->second->assert_type != LIR_OPERAND_IMM &&
+        !is_float(lir_operand_type(op->first).map_imm_kind)) {
+        lir_opcode_t mirror = arm64_cmp_mirror(op->code);
+        if (mirror) {
+            // the operand flags say which side of the op a var is on, the allocator reads them
+            lir_operand_t *imm = op->first;
+            op->first = lir_reset_operand(op->second, LIR_FLAG_FIRST);
+            op->second = lir_reset_operand(imm, LIR_FLAG_SECOND);
+            op->code = mirror;
+        }
+    }
 
     if (!lir_operand_in_reg(op->first)) {
         op->first = arm64_convert_use_var(c, list, op->first);
@@ -300,6 +368,24 @@ static linked_t *arm64_lower_fma(closure_t *c, lir_op_t *op) {
     return list;
 }
 
+// an immediate whose bits are all zero: 0, false, null, +0.0
+static bool arm64_zero_imm(lir_imm_t *imm) {
+    if (is_integer(imm->kind) || imm->kind == TYPE_BOOL || imm->kind == TYPE_ANYPTR) {
+        return imm->int_value == 0;
+    }
+    if (imm->kind == TYPE_FLOAT32) {
+        uint32_t bits;
+        memcpy(&bits, &imm->f32_value, sizeof(bits));
+        return bits == 0;
+    }
+    if (imm->kind == TYPE_FLOAT64) {
+        uint64_t bits;
+        memcpy(&bits, &imm->f64_value, sizeof(bits));
+        return bits == 0;
+    }
+    return false;
+}
+
 static void arm64_lower_block(closure_t *c, basic_block_t *block) {
     assert(c);
     assert(block);
@@ -310,6 +396,18 @@ static void arm64_lower_block(closure_t *c, basic_block_t *block) {
 
         // an inst call takes its operands as they are
         if (op->code == LIR_OPCODE_RAW_ASM) {
+            linked_push(operations, op);
+            continue;
+        }
+
+        // a zero stored to memory is a store of the zero register (CLV), with no register to load it in (before the
+        // immediates: a float zero would be loaded from a constant first)
+        if (op->code == LIR_OPCODE_MOVE && op->first->assert_type == LIR_OPERAND_IMM &&
+            (op->output->assert_type == LIR_OPERAND_INDIRECT_ADDR || op->output->assert_type == LIR_OPERAND_STACK) &&
+            arm64_zero_imm(op->first->value)) {
+            op->code = LIR_OPCODE_CLV;
+            op->first = NULL;
+            linked_concat(operations, arm64_lower_symbol_var(c, op));
             linked_push(operations, op);
             continue;
         }
@@ -387,7 +485,7 @@ static void arm64_lower_block(closure_t *c, basic_block_t *block) {
             continue;
         }
 
-        if (lir_op_ternary(op) || op->code == LIR_OPCODE_NOT || op->code == LIR_OPCODE_NEG || lir_op_convert(op)) {
+        if (lir_op_ternary(op) || lir_op_fmath(op) || op->code == LIR_OPCODE_NOT || op->code == LIR_OPCODE_NEG || lir_op_convert(op)) {
             linked_concat(operations, arm64_lower_ternary(c, op));
             continue;
         }
@@ -409,6 +507,242 @@ static void arm64_lower_block(closure_t *c, basic_block_t *block) {
     block->operations = operations;
 }
 
+typedef struct {
+    lir_op_t *op;
+    basic_block_t *block;
+    int at; // the index of op in its block
+    lir_operand_t *operand; // the [T + offset] it reads or writes
+    lir_operand_t **slot; // the field of op that holds it
+    uint8_t pos;
+    bool store;
+} scalar_access_t;
+
+typedef struct {
+    lir_op_t *lea;
+    basic_block_t *block;
+    linked_node *node;
+    bool bad;
+    slice_t *accesses;
+} scalar_temp_t;
+
+static void scalar_visit(table_t *temps, lir_operand_t **slot, uint8_t pos, lir_op_t *op, basic_block_t *block,
+                         int at) {
+    lir_operand_t *o = slot ? *slot : NULL;
+    if (!o) {
+        return;
+    }
+    switch (o->assert_type) {
+        case LIR_OPERAND_VAR: {
+            scalar_temp_t *t = table_get(temps, ((lir_var_t *) o->value)->ident);
+            if (t && !(op == t->lea && o == op->output)) {
+                t->bad = true;
+            }
+            return;
+        }
+        case LIR_OPERAND_INDIRECT_ADDR: {
+            lir_indirect_addr_t *addr = o->value;
+            if (addr->index && addr->index->assert_type == LIR_OPERAND_VAR) {
+                scalar_temp_t *t = table_get(temps, ((lir_var_t *) addr->index->value)->ident);
+                if (t) {
+                    t->bad = true;
+                }
+            }
+            if (!addr->base || addr->base->assert_type != LIR_OPERAND_VAR) {
+                return;
+            }
+            scalar_temp_t *t = table_get(temps, ((lir_var_t *) addr->base->value)->ident);
+            if (!t) {
+                return;
+            }
+            if (op->code == LIR_OPCODE_LEA || addr->index || !is_number(addr->type.map_imm_kind)) {
+                t->bad = true;
+                return;
+            }
+            if (!pos) {
+                t->bad = true; // in a list of args, which other ops may share
+                return;
+            }
+            scalar_access_t *a = NEW(scalar_access_t);
+            a->op = op;
+            a->block = block;
+            a->at = at;
+            a->operand = o;
+            a->slot = slot;
+            a->pos = pos;
+            a->store = o == op->output;
+            slice_push(t->accesses, a);
+            return;
+        }
+        case LIR_OPERAND_ARGS: {
+            slice_t *args = o->value;
+            for (int i = 0; i < args->count; ++i) {
+                scalar_visit(temps, (lir_operand_t **) &args->take[i], 0, op, block, at);
+            }
+            return;
+        }
+        case LIR_OPERAND_PHI_BODY:
+        case LIR_OPERAND_VARS:
+        case LIR_OPERAND_PARAMS: {
+            slice_t *vars = o->value;
+            for (int i = 0; i < vars->count; ++i) {
+                scalar_temp_t *t = table_get(temps, ((lir_var_t *) vars->take[i])->ident);
+                if (t) {
+                    t->bad = true;
+                }
+            }
+            return;
+        }
+        default:
+            return;
+    }
+}
+
+static int64_t scalar_offset(scalar_access_t *a) {
+    return ((lir_indirect_addr_t *) a->operand->value)->offset;
+}
+
+static type_kind scalar_kind(scalar_access_t *a) {
+    return ((lir_indirect_addr_t *) a->operand->value)->type.map_imm_kind;
+}
+
+// the store of the field comes before the read on every path: before it in its block, or in a block above it
+static bool scalar_dominates(scalar_access_t *store, scalar_access_t *read) {
+    if (store->block == read->block) {
+        return store->at < read->at;
+    }
+    for (int i = 0; i < read->block->domers->count; ++i) {
+        if (read->block->domers->take[i] == store->block) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool scalar_temp_ok(scalar_temp_t *t) {
+    if (t->bad) {
+        return false;
+    }
+    slice_t *as = t->accesses;
+    for (int i = 0; i < as->count; ++i) {
+        scalar_access_t *a = as->take[i];
+        int64_t off = scalar_offset(a);
+        int64_t size = type_kind_sizeof(scalar_kind(a));
+        if (off < 0) {
+            return false;
+        }
+        // a float imm has no register yet after lower
+        if (a->store && a->op->first && a->op->first->assert_type == LIR_OPERAND_IMM &&
+            is_float(((lir_imm_t *) a->op->first->value)->kind)) {
+            return false;
+        }
+        int stores = 0;
+        scalar_access_t *store = NULL;
+        for (int j = 0; j < as->count; ++j) {
+            scalar_access_t *b = as->take[j];
+            int64_t boff = scalar_offset(b);
+            if (boff == off) {
+                if (scalar_kind(b) != scalar_kind(a)) {
+                    return false;
+                }
+                if (b->store) {
+                    stores++;
+                    store = b;
+                }
+            } else if (boff < off + size && off < boff + type_kind_sizeof(scalar_kind(b))) {
+                return false; // fields that overlap
+            }
+        }
+        // one store makes the field, each read of it comes after
+        if (stores != 1 || (!a->store && !scalar_dominates(store, a))) {
+            return false;
+        }
+    }
+    return as->count > 0;
+}
+
+/**
+ * A struct in a stack slot that is only written and read field by field, each field written once before its reads,
+ * keeps its fields in vars instead of the slot: the struct a fn builds to return in the float registers, the one a
+ * call returns in them, a small rect or color made and read in place. The slot holds no pointer, nothing else takes
+ * its address
+ */
+static void arm64_scalar_temps(closure_t *c) {
+    table_t *temps = table_new();
+    slice_t *list = slice_new();
+    for (int i = 0; i < c->blocks->count; ++i) {
+        basic_block_t *block = c->blocks->take[i];
+        LINKED_FOR(block->operations) {
+            lir_op_t *op = LINKED_VALUE();
+            if (op->code != LIR_OPCODE_LEA || !op->output || op->output->assert_type != LIR_OPERAND_VAR ||
+                !op->first || op->first->assert_type != LIR_OPERAND_STACK) {
+                continue;
+            }
+            lir_stack_t *stack = op->first->value;
+            lir_var_t *var = op->output->value;
+            scalar_temp_t *t = table_get(temps, var->ident);
+            if (t) {
+                t->bad = true; // made twice
+                continue;
+            }
+            t = NEW(scalar_temp_t);
+            t->lea = op;
+            t->block = block;
+            t->node = node;
+            t->bad = !stack->agg || stack->agg->has_ptr;
+            t->accesses = slice_new();
+            table_set(temps, var->ident, t);
+            slice_push(list, t);
+        }
+    }
+    if (list->count == 0) {
+        table_free(temps);
+        return;
+    }
+    for (int i = 0; i < c->blocks->count; ++i) {
+        basic_block_t *block = c->blocks->take[i];
+        int at = 0;
+        LINKED_FOR(block->operations) {
+            lir_op_t *op = LINKED_VALUE();
+            scalar_visit(temps, &op->output, LIR_FLAG_OUTPUT, op, block, at);
+            scalar_visit(temps, &op->first, LIR_FLAG_FIRST, op, block, at);
+            scalar_visit(temps, &op->second, LIR_FLAG_SECOND, op, block, at);
+            scalar_visit(temps, &op->addend, LIR_FLAG_ADDEND, op, block, at);
+            at++;
+        }
+    }
+    for (int i = 0; i < list->count; ++i) {
+        scalar_temp_t *t = list->take[i];
+        if (!scalar_temp_ok(t)) {
+            continue;
+        }
+        table_t *lanes = table_new(); // offset -> the var of the field
+        bool other_blocks = false;
+        for (int j = 0; j < t->accesses->count; ++j) {
+            scalar_access_t *a = t->accesses->take[j];
+            other_blocks |= a->block != ((scalar_access_t *) t->accesses->take[0])->block;
+            char key[32];
+            snprintf(key, sizeof(key), "%ld", (long) scalar_offset(a));
+            lir_operand_t *lane = table_get(lanes, key);
+            if (!lane) {
+                lane = temp_var_operand(c->module, type_kind_new(scalar_kind(a)));
+                table_set(lanes, strdup(key), lane);
+            }
+            // a new operand: another op may share the old one
+            *a->slot = lir_reset_operand(lane, a->pos);
+        }
+        // the live sets the peephole reads were made before these vars
+        if (other_blocks) {
+            for (int j = 0; j < t->accesses->count; ++j) {
+                scalar_access_t *a = t->accesses->take[j];
+                lower_live_everywhere(c, (*a->slot)->value);
+            }
+        }
+        table_free(lanes);
+        linked_remove(t->block->operations, t->node);
+    }
+    table_free(temps);
+}
+
 void arm64_lower(closure_t *c) {
     // 按基本块遍历所有指令
     SLICE_FOR(c->blocks) {
@@ -417,5 +751,9 @@ void arm64_lower(closure_t *c) {
 
         // 设置 block 的首尾 op
         lir_set_quick_op(block);
+    }
+    arm64_scalar_temps(c);
+    SLICE_FOR(c->blocks) {
+        lir_set_quick_op(SLICE_VALUE(c->blocks));
     }
 }

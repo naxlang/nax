@@ -150,6 +150,14 @@ static int schedule_compute_latency(lir_op_t *op) {
         case LIR_OPCODE_SUB:
             return is_float_operation ? 3 : 1; // FADD/FSUB: 3, ADD/SUB: 1
 
+        case ARM64_OPCODE_FRINTM:
+        case ARM64_OPCODE_FRINTP:
+        case ARM64_OPCODE_FRINTZ:
+        case ARM64_OPCODE_FRINTA:
+            return 3;
+        case ARM64_OPCODE_FSQRT:
+            return 12;
+
         // 取负
         case LIR_OPCODE_NEG:
             return is_float_operation ? 3 : 1; // FNEG: 3, NEG: 1
@@ -176,7 +184,15 @@ static int schedule_compute_latency(lir_op_t *op) {
         case LIR_OPCODE_SSHR:
         case LIR_OPCODE_USHR:
         case LIR_OPCODE_USHL:
+        case ARM64_OPCODE_ROR:
             return 1;
+
+        case ARM64_OPCODE_ADD_SH:
+        case ARM64_OPCODE_SUB_SH:
+        case ARM64_OPCODE_AND_SH:
+        case ARM64_OPCODE_ORR_SH:
+        case ARM64_OPCODE_EOR_SH:
+            return 2;
 
         // 比较指令
         case LIR_OPCODE_SLT:

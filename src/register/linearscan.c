@@ -171,6 +171,69 @@ static void linear_prehandle(closure_t *c) {
 
 
 /**
+ * The address of an aggregate in the frame (LEA STACK -> v, as lir_stack_alloc makes it) is one add of the frame
+ * register: like a float constant it is computed again (rematerialized) at its first use and wherever a spilled part
+ * of it is read, it is never stored to a slot. The LEA stays for stack_merge and goes once the value is allocated.
+ * Only a var defined once by such a LEA and not read by a phi qualifies: a phi wants the value in its own place
+ */
+static void mark_stack_remat(closure_t *c) {
+    if (c->fndef->is_naked || c->fndef->is_asm) {
+        return;
+    }
+    table_t *leas = table_new(); // ident -> the LEA that defines it
+    table_t *bad = table_new(); // ident -> 1, not rematerialized
+    for (int i = 0; i < c->blocks->count; ++i) {
+        basic_block_t *block = c->blocks->take[i];
+        for (linked_node *n = linked_first(block->operations); n->value; n = n->succ) {
+            lir_op_t *op = n->value;
+            bool addr = op->code == LIR_OPCODE_LEA && op->first && op->first->assert_type == LIR_OPERAND_STACK &&
+                        ((lir_stack_t *) op->first->value)->agg && op->output &&
+                        op->output->assert_type == LIR_OPERAND_VAR;
+            slice_t *defs = extract_var_operands(op, FLAG(LIR_FLAG_DEF));
+            for (int j = 0; j < defs->count; ++j) {
+                lir_var_t *var = defs->take[j];
+                if (addr && var == op->output->value && !var->must_hint && !table_exist(leas, var->ident)) {
+                    table_set(leas, var->ident, op);
+                } else {
+                    table_set(bad, var->ident, (void *) 1);
+                }
+            }
+            slice_free(defs);
+            if (op->code == LIR_OPCODE_PHI || op->code == LIR_OPCODE_RAW_ASM ||
+                (op->code == LIR_OPCODE_LEA && op->first && op->first->assert_type == LIR_OPERAND_VAR)) {
+                slice_t *uses = extract_var_operands(op, FLAG(LIR_FLAG_USE));
+                for (int j = 0; j < uses->count; ++j) {
+                    table_set(bad, ((lir_var_t *) uses->take[j])->ident, (void *) 1);
+                }
+                slice_free(uses);
+            }
+        }
+    }
+    for (int i = 0; i < c->blocks->count; ++i) {
+        basic_block_t *block = c->blocks->take[i];
+        for (linked_node *n = linked_first(block->operations); n->value; n = n->succ) {
+            lir_op_t *op = n->value;
+            slice_t *vars = extract_var_operands(op, FLAG(LIR_FLAG_DEF) | FLAG(LIR_FLAG_USE));
+            for (int j = 0; j < vars->count; ++j) {
+                lir_var_t *var = vars->take[j];
+                lir_op_t *lea = table_get(leas, var->ident);
+                if (!lea || table_exist(bad, var->ident)) {
+                    continue;
+                }
+                var->flag |= FLAG(LIR_FLAG_CONST);
+                if (lea == op && var == op->output->value) {
+                    var->remat_ops = linked_new();
+                    linked_push(var->remat_ops, lir_op_lea(operand_new(LIR_OPERAND_VAR, var), op->first));
+                }
+            }
+            slice_free(vars);
+        }
+    }
+    table_free(leas);
+    table_free(bad);
+}
+
+/**
  * Reorder non-resolve instructions (like LEA) that appear between MOVE ~ instructions 
  * before R_CALL to be placed before the first MOVE ~ in the sequence.
  * 
@@ -322,6 +385,159 @@ void mark_number(closure_t *c) {
     }
 }
 
+// one of the register operands of regs, a slice it frees, is reg
+static bool regs_name(slice_t *regs, reg_t *reg) {
+    bool found = false;
+    for (int i = 0; i < regs->count && !found; ++i) {
+        found = reg_equals(((lir_operand_t *) regs->take[i])->value, reg);
+    }
+    slice_free(regs);
+    return found;
+}
+
+// the op reads or writes the hardware register reg
+static bool op_touches_reg(lir_op_t *op, reg_t *reg) {
+    return regs_name(extract_all_operands(op, FLAG(LIR_OPERAND_REG)), reg);
+}
+
+// the op reads the hardware register reg: an operand other than a register output names it
+static bool op_reads_reg(lir_op_t *op, reg_t *reg) {
+    lir_operand_t *ops[] = {op->first, op->second, op->addend,
+                            op->output && op->output->assert_type != LIR_OPERAND_REG ? op->output : NULL};
+    for (int i = 0; i < 4; ++i) {
+        if (regs_name(recursion_extract_operands(ops[i], FLAG(LIR_OPERAND_REG)), reg)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void count_var_uses(table_t *uses, lir_operand_t *operand) {
+    slice_t *vars = recursion_extract_operands(operand, FLAG(LIR_OPERAND_REG) | FLAG(LIR_OPERAND_VAR) |
+                                                                FLAG(LIR_OPERAND_STACK));
+    for (int i = 0; i < vars->count; ++i) {
+        lir_operand_t *o = vars->take[i];
+        lir_var_t *var = o->assert_type == LIR_OPERAND_VAR ? o->value : o->ref_var;
+        if (var) {
+            table_incr(uses, var->ident);
+        }
+    }
+    slice_free(vars);
+}
+
+/**
+ * def r1 ... move r1 -> r2, the move the only read of the value: the def writes r2 and the move goes, when nothing
+ * between reads or writes r2 and no call clobbers it. The value an edge hands to a phi in another register is loaded
+ * right where the phi wants it
+ */
+static void coalesce_def_moves(closure_t *c) {
+    table_t *uses = table_new();
+    for (int i = 0; i < c->blocks->count; ++i) {
+        basic_block_t *block = c->blocks->take[i];
+        for (linked_node *n = linked_first(block->operations); n->value; n = n->succ) {
+            lir_op_t *op = n->value;
+            if (op->code == LIR_OPCODE_RAW_ASM) {
+                table_free(uses);
+                return;
+            }
+            count_var_uses(uses, op->first);
+            count_var_uses(uses, op->second);
+            count_var_uses(uses, op->addend);
+            if (op->output && op->output->assert_type != LIR_OPERAND_REG && op->output->assert_type != LIR_OPERAND_VAR &&
+                op->output->assert_type != LIR_OPERAND_STACK) {
+                count_var_uses(uses, op->output);
+            }
+        }
+    }
+    bool three_address = BUILD_ARCH == ARCH_ARM64 || BUILD_ARCH == ARCH_RISCV64;
+    for (int i = 0; i < c->blocks->count; ++i) {
+        basic_block_t *block = c->blocks->take[i];
+        for (linked_node *n = linked_first(block->operations); n->value; n = n->succ) {
+            lir_op_t *move = n->value;
+            if (move->code != LIR_OPCODE_MOVE || !move->output || !move->first ||
+                move->output->assert_type != LIR_OPERAND_REG || move->first->assert_type != LIR_OPERAND_REG ||
+                !move->first->ref_var) {
+                continue;
+            }
+            reg_t *from = move->first->value;
+            reg_t *to = move->output->value;
+            if (reg_equals(from, to) || from->size != to->size ||
+                table_count(uses, ((lir_var_t *) move->first->ref_var)->ident) != 1) {
+                continue;
+            }
+            // back to the def, through ops that leave the target alone
+            linked_node *d = n->prev;
+            while (d && d->value) {
+                lir_op_t *op = d->value;
+                if (op->output && op->output->assert_type == LIR_OPERAND_REG &&
+                    op->output->ref_var == move->first->ref_var) {
+                    break;
+                }
+                if (op->code == LIR_OPCODE_LABEL || lir_op_call(op) || op->code == LIR_OPCODE_SAFEPOINT ||
+                    op->code == LIR_OPCODE_CALL || op_touches_reg(op, to)) {
+                    d = NULL;
+                    break;
+                }
+                d = d->prev;
+            }
+            if (!d || !d->value) {
+                continue;
+            }
+            // the move the last read of the source register: a phi of a successor that took the same register reads it
+            // with no move at all
+            bool read_after = false;
+            linked_node *k = n->succ;
+            for (; k->value; k = k->succ) {
+                lir_op_t *op = k->value;
+                if (op->output && op->output->assert_type == LIR_OPERAND_REG && reg_equals(op->output->value, from) &&
+                    !op_reads_reg(op, from)) {
+                    break;
+                }
+                if (op_touches_reg(op, from)) {
+                    read_after = true;
+                    break;
+                }
+            }
+            if (!k->value) {
+                for (int s = 0; s < block->succs->count && !read_after; ++s) {
+                    basic_block_t *succ = block->succs->take[s];
+                    read_after = reg_held_at(c, from, OP(linked_first(succ->operations))->id);
+                }
+            }
+            if (read_after) {
+                continue;
+            }
+            lir_op_t *def = d->value;
+            if (!(def->code == LIR_OPCODE_MOVE || (three_address && (lir_op_mov_hint_like(def) || lir_op_scc(def)))) ||
+                ((reg_t *) def->output->value)->size != from->size || !reg_equals(def->output->value, from) ||
+                op_touches_reg(def, to)) {
+                continue;
+            }
+            // the intervals still say the target is free up to the move: the ops between take no scratch in it
+            reg_t *whole = covert_alloc_reg(to);
+            if (!whole) {
+                continue;
+            }
+            for (linked_node *k = d->succ; k != n; k = k->succ) {
+                ((lir_op_t *) k->value)->held_regs |= (uint64_t) 1 << whole->alloc_id;
+            }
+            // the moves after it at its id, the rest of the moves an edge makes into the successor's registers, saw the
+            // target taken by the move itself (reg_taken_at reads every op at an id): it stays taken for them
+            for (linked_node *k = n->succ; k->value && ((lir_op_t *) k->value)->id == move->id; k = k->succ) {
+                ((lir_op_t *) k->value)->held_regs |= (uint64_t) 1 << whole->alloc_id;
+            }
+            lir_operand_t *output = NEW(lir_operand_t);
+            *output = *def->output;
+            output->value = to;
+            def->output = output;
+            linked_node *next = n->prev;
+            linked_remove(block->operations, n);
+            n = next;
+        }
+    }
+    table_free(uses);
+}
+
 /**
  * // order blocks and asm_operations (including loop detection)
  * COMPUTE_BLOCK_ORDER
@@ -355,6 +571,8 @@ void reg_alloc(closure_t *c) {
 
     linear_prehandle(c);
 
+    mark_stack_remat(c);
+
     interval_build(c);
 
     debug_closure_interval(c, "interval_build");
@@ -377,6 +595,10 @@ void reg_alloc(closure_t *c) {
     handle_parallel_moves(c);
 
     split_stack_moves(c);
+
+    if (!c->fndef->is_asm) {
+        coalesce_def_moves(c);
+    }
 
     linear_posthandle(c, origin_blocks);
 }

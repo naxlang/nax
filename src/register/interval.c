@@ -105,6 +105,11 @@ static alloc_kind_e alloc_kind_of_def(closure_t *c, lir_op_t *op, lir_var_t *var
             }
         }
     }
+    // the address of a frame aggregate is computed again at its uses, its LEA needs no register
+    if (op->code == LIR_OPCODE_LEA && (var->flag & FLAG(LIR_FLAG_CONST))) {
+        return ALLOC_KIND_FLOAT;
+    }
+
     if (op->code == LIR_OPCODE_CLV) {
         return ALLOC_KIND_SHOULD;
     }
@@ -173,7 +178,7 @@ static alloc_kind_e alloc_kind_of_use(closure_t *c, lir_op_t *op, lir_var_t *var
 
     if ((BUILD_ARCH == ARCH_ARM64 || BUILD_ARCH == ARCH_RISCV64) &&
                 (lir_op_ternary(op) || op->code == LIR_OPCODE_NOT || op->code == LIR_OPCODE_NEG) ||
-        lir_op_call(op) || lir_op_fma(op) || lir_op_convert(op)) {
+        lir_op_call(op) || lir_op_fma(op) || lir_op_fmath(op) || lir_op_convert(op)) {
         return ALLOC_KIND_MUST;
     }
 
@@ -410,6 +415,12 @@ static interval_t *interval_new_child(closure_t *c, interval_t *i) {
     return child;
 }
 
+// the value of i is computed again where it is read, its parts are never stored or loaded
+static bool remat_value(interval_t *i) {
+    interval_t *root = i->parent ? i->parent : i;
+    return root->is_const_float && root->remat_ops;
+}
+
 static bool resolve_blocked(int8_t *block_regs, interval_t *from, interval_t *to) {
     if (to->spilled) {
         return false;
@@ -538,7 +549,7 @@ static interval_t *operand_interval(closure_t *c, lir_operand_t *operand) {
     if (operand->assert_type == LIR_OPERAND_VAR) {
         lir_var_t *var = operand->value;
         interval_t *interval = table_get(c->interval_table, var->ident);
-        assert(interval);
+        assertf(interval, "closure=%s var=%s has no interval", c->linkident, var->ident);
         return interval;
     }
     if (operand->assert_type == LIR_OPERAND_REG) {
@@ -716,6 +727,11 @@ void interval_build(closure_t *c) {
                     assertf(hint_interval, "phi body var=%s not build interval", var->ident);
                     // 新定义的 phi interval 优先使用 phi body 中已经分配的寄存器，避免产生冗余的 mov
                     slice_push(def_interval->phi_hints, hint_interval);
+                    // and a body var the loop makes for the next round takes the register of the phi, which the
+                    // loop header has by then, so the back edge needs no move
+                    if (!hint_interval->phi_def && !hint_interval->fixed && hint_interval != def_interval) {
+                        hint_interval->phi_def = def_interval;
+                    }
                 }
             }
 
@@ -837,6 +853,31 @@ void interval_build(closure_t *c) {
             }
         }
         block->alloc_live_in = lives;
+
+        // a var live in at a loop header lives through the whole loop (above it only got the ranges), but the blocks of
+        // the loop body were handled before the header and their alloc_live_in lacks it. resolve_data_flow reads
+        // alloc_live_in for the spills and loads on the edges: without it (ssa_live_in only has the vars from before
+        // ssa, not those lower adds) a var spilled on some paths of the loop gets no store on the edges of the others,
+        // and the load on the back edge reads a slot nothing wrote.
+        if (block->loop.header) {
+            int8_t loop_index = block->loop.index;
+            for (int j = 0; j < c->blocks->count; ++j) {
+                basic_block_t *inner = c->blocks->take[j];
+                if (inner == block || !inner->alloc_live_in || !inner->loop.index_map[loop_index]) {
+                    continue;
+                }
+                for (int k = 0; k < lives->count; ++k) {
+                    lir_var_t *var = lives->take[k];
+                    bool exists = false;
+                    for (int m = 0; m < inner->alloc_live_in->count && !exists; ++m) {
+                        exists = str_equal(((lir_var_t *) inner->alloc_live_in->take[m])->ident, var->ident);
+                    }
+                    if (!exists) {
+                        slice_push(inner->alloc_live_in, var);
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1133,10 +1174,11 @@ int interval_find_optimal_split_pos(closure_t *c, interval_t *current, int befor
     int id = before - 1;
 
     // 检查默认切分点是否在循环中，如果是则尝试找到循环外的切分点
-    int first_use = first_use_pos(current, 0)->value;
-    if (first_use >= before) {
+    use_pos_t *first = first_use_pos(current, 0);
+    if (!first || first->value >= before) {
         return id;
     }
+    int first_use = first->value;
 
     // the split goes after every use before `before`, a use left behind it falls into the spilled child and is
     // loaded again at a position the allocator has already passed
@@ -1170,10 +1212,14 @@ int interval_find_optimal_split_pos(closure_t *c, interval_t *current, int befor
             }
 
             // 默认切分点在循环中，尝试在 last_use 之后、before 之前找到一个循环外的位置
+            // else the block of the least loop depth there, so that the move runs once an iteration of an outer loop
+            // and not once an iteration of the inner one
+            int best = id;
+            uint8_t best_depth = b->loop.depth;
             for (int j = i; j >= 0; --j) {
                 basic_block_t *candidate = c->blocks->take[j];
                 // 跳过循环内的 block
-                if (candidate->loop.depth > 0) {
+                if (candidate->loop.depth >= best_depth) {
                     continue;
                 }
 
@@ -1197,17 +1243,21 @@ int interval_find_optimal_split_pos(closure_t *c, interval_t *current, int befor
                 } else if (candidate->succs->count == 2) {
                     split_pos = candidate_end - 3; // 存在两个 branch 语句
                 } else {
-                    assert(false);
+                    continue; // a block that returns
                 }
 
                 // 确保切分位置在有效范围内
                 if (split_pos > last_use && split_pos < before) {
-                    return split_pos;
+                    if (candidate->loop.depth == 0) {
+                        return split_pos;
+                    }
+                    best = split_pos;
+                    best_depth = candidate->loop.depth;
                 }
             }
 
             // 没有找到循环外的有效位置，使用默认 id
-            break;
+            return best;
         }
     }
 
@@ -1535,7 +1585,7 @@ static uint64_t interval_taken_at(closure_t *c, int id) {
 }
 
 static uint64_t op_regs_taken(lir_op_t *op) {
-    uint64_t taken = 0;
+    uint64_t taken = op->held_regs;
     slice_t *regs = extract_all_operands(op, FLAG(LIR_OPERAND_REG));
     for (int j = 0; j < regs->count; ++j) {
         reg_t *whole = covert_alloc_reg(((lir_operand_t *) regs->take[j])->value);
@@ -1544,6 +1594,12 @@ static uint64_t op_regs_taken(lir_op_t *op) {
         }
     }
     return taken;
+}
+
+// an interval holds a value in reg at id
+bool reg_held_at(closure_t *c, reg_t *reg, int id) {
+    reg_t *whole = covert_alloc_reg(reg);
+    return whole && (interval_taken_at(c, id) >> whole->alloc_id & 1);
 }
 
 /**
@@ -1670,8 +1726,8 @@ void interval_spill_slot(closure_t *c, interval_t *i) {
     i->assigned = 0;
     i->spilled = true;
 
-    // 可重物化的常量不需要分配栈空间
-    if (i->is_const_float && i->remat_ops) {
+    // 可重物化的常量不需要分配栈空间, nor does any part of one: a spilled part is computed again where it is read
+    if (remat_value(i)) {
         return;
     }
 
@@ -1853,16 +1909,18 @@ void resolve_mappings(closure_t *c, resolver_t *r) {
     // 避免出现同一个寄存器的 output 覆盖 input
     int8_t block_regs[UINT8_MAX] = {0};
     // from 如果使用了寄存器，则需要 block 这些寄存器，避免被其他人覆盖
+    // A rematerialized value is computed again into its target and never reads its own register, so it blocks nothing
+    // and never takes part in a cycle.
     SLICE_FOR(r->from_list) {
         interval_t *i = SLICE_VALUE(r->from_list);
-        if (i->assigned) {
+        if (i->assigned && !remat_value(i)) {
             block_regs[i->assigned] += 1;
         }
     }
 
-    int spill_candidate = -1;
     while (r->from_list->count > 0) {
         bool processed = false;
+        int spill_candidate = -1;
         for (int i = 0; i < r->from_list->count; ++i) {
             interval_t *from = r->from_list->take[i];
             interval_t *to = r->to_list->take[i];
@@ -1870,7 +1928,9 @@ void resolve_mappings(closure_t *c, resolver_t *r) {
             if (resolve_blocked(block_regs, from, to)) {
                 // this interval cannot be processed now because target is not free
                 // it starts in a register, so it is a possible candidate for spilling
-                spill_candidate = i;
+                if (!remat_value(from)) {
+                    spill_candidate = i;
+                }
                 continue;
             }
 
@@ -1893,7 +1953,7 @@ void resolve_mappings(closure_t *c, resolver_t *r) {
                 block_insert_mov(r->insert_block, r->insert_id, from, to, true, '!');
             }
 
-            if (from->assigned) {
+            if (from->assigned && !remat_value(from)) {
                 block_regs[from->assigned] -= 1;
             }
 
@@ -2419,7 +2479,7 @@ void replace_virtual_register(closure_t *c) {
 
                 interval_t *interval = operand_child_at(parent, op, var);
                 assert(interval);
-                if (parent->is_const_float && op->code == LIR_OPCODE_MOVE &&
+                if (parent->is_const_float && (op->code == LIR_OPCODE_MOVE || op->code == LIR_OPCODE_LEA) &&
                     (var->flag & FLAG(LIR_FLAG_DEF) && interval->spilled)) {
                     linked_remove(block->operations, current); // mov f -> spill.stack, 当前指令已经删除，直接跳过即可
                     break;
