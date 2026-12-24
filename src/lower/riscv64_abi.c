@@ -419,7 +419,7 @@ linked_t *riscv64_lower_call(closure_t *c, lir_op_t *op) {
         if (arg_pos.main & 1) {
             // 申请临时空间存储结构体数据, callee 则不需要进行相关申请
             lir_operand_t *stack_ptr_operand = lower_temp_var_operand(c, result, arg_type);
-            linked_t *temps = lir_memory_mov(c->module, arg_type.storage_size, stack_ptr_operand, arg_operand);
+            linked_t *temps = lir_memory_mov_type(c->module, arg_type, stack_ptr_operand, arg_operand);
             linked_concat(result, temps);
             args->take[i] = stack_ptr_operand; // 参数替换
         }
@@ -725,7 +725,7 @@ linked_t *riscv64_lower_return(closure_t *c, lir_op_t *op) {
     } else {
         if (return_size > 16) {
             assert(c->return_big_operand);
-            linked_concat(result, lir_memory_mov(c->module, return_size, c->return_big_operand, return_operand));
+            linked_concat(result, lir_memory_mov_type(c->module, return_type, c->return_big_operand, return_operand));
         } else {
             // 非结构体基础类型，直接通过 a0/f0 寄存器即可
             lir_operand_t *dst;

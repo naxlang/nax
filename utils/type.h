@@ -767,6 +767,15 @@ struct_property_t *type_struct_property(type_struct_t *s, char *key);
 
 int64_t type_tuple_offset(type_tuple_t *t, uint64_t index);
 
+// a field type_each_field visits, at its offset: false stops the walk
+typedef bool (*type_field_fn)(type_t t, int64_t offset, void *ctx);
+
+/**
+ * Visits the fields of t laid at base in order, going into structs, tuples and arrays: fn sees each field of another
+ * kind (a scalar, a pointer, a string or vec header ...). False when fn returns false for one.
+ */
+bool type_each_field(type_t t, int64_t base, type_field_fn fn, void *ctx);
+
 /**
  * 一般标量类型其值默认会存储在 stack 中
  * 其他复合类型默认会在堆上创建，stack 中仅存储一个 ptr 指向堆内存。
@@ -870,6 +879,11 @@ static inline bool is_number(type_kind kind) {
 
 static inline bool is_vector(type_kind kind) {
     return kind >= TYPE_I8X16 && kind <= TYPE_V512;
+}
+
+// the unsigned integer of 1, 2, 4 or 8 bytes
+static inline type_kind uint_kind_of(int64_t size) {
+    return size == 8 ? TYPE_UINT64 : size == 4 ? TYPE_UINT32 : size == 2 ? TYPE_UINT16 : TYPE_UINT8;
 }
 
 // the type of one lane of a vector, 0 for v128, v256 and v512

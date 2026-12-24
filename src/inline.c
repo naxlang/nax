@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "src/agg_opt.h"
 #include "src/build/config.h"
 #include "src/error.h"
 #include "src/lir.h"
@@ -880,7 +881,7 @@ static linked_t *splice_call(closure_t *caller, closure_t *callee, callee_info_t
                 break;
             case PARAM_COPY: {
                 push_op(&sp, out, lir_stack_alloc(caller, param->type, dst));
-                linked_t *copy = lir_memory_mov(sp.m, param->type.storage_size, dst, arg);
+                linked_t *copy = lir_memory_mov_type(sp.m, param->type, dst, arg);
                 for (linked_node *n = copy->front; n != copy->rear; n = n->succ) {
                     push_op(&sp, out, n->value);
                 }
@@ -952,7 +953,7 @@ static linked_t *splice_call(closure_t *caller, closure_t *callee, callee_info_t
                     push_op(&sp, out, lir_op_lea(ref, src));
                     src = ref;
                 }
-                linked_t *copy = lir_memory_mov(sp.m, return_type.storage_size, copy_dst, src);
+                linked_t *copy = lir_memory_mov_type(sp.m, return_type, copy_dst, src);
                 for (linked_node *c = copy->front; c != copy->rear; c = c->succ) {
                     push_op(&sp, out, c->value);
                 }
@@ -1260,7 +1261,7 @@ static void heur_callee(graph_t *g, closure_t *c, callee_info_t *info) {
             table_set(label_pos, ((lir_symbol_label_t *) ops[i]->output->value)->ident, (void *) (intptr_t) (i + 1));
         }
     }
-    bool *loops = lir_loop_spans(ops, n);
+    bool *loops = lir_loop_spans(ops, NULL, n);
     table_t *pending = table_new();
     int open = 0;
     for (int i = 0; i < n; ++i) {
@@ -1400,6 +1401,341 @@ static int call_credit(callee_info_t *info, slice_t *args, type_t return_type, b
     return credit;
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// folding the branches of inlined code that constants decide
+//
+// An argument that is a constant leaves a compare of constants in the inlined callee, BEE IMM[false], IMM[true]:
+// the branch goes away when it is not taken and becomes a jump when it is, and the code no path reaches then goes.
+// This is what passConstToIfAdj above counts on. Only branches to a label of the inliner are folded, and only while
+// a path still gets through each inlined body: when the constants make one an endless loop, the caller keeps its
+// branches, or its code after the body would become unreachable, and with it the missing return cfg reports there
+// and the end of the fn, where native puts the safepoint stubs.
+// ---------------------------------------------------------------------------------------------------------------
+
+// the label a LABEL, a jump or a branch names
+static char *op_label(lir_op_t *op) {
+    return ((lir_symbol_label_t *) op->output->value)->ident;
+}
+
+// `<ident>.L<site>`: a label the inliner made (splice_suffix); linear names its labels `<ident>_<n>`
+static bool clone_label(const char *ident) {
+    size_t n = strlen(ident);
+    size_t i = n;
+    while (i > 0 && ident[i - 1] >= '0' && ident[i - 1] <= '9') {
+        i--;
+    }
+    return i < n && i >= 2 && ident[i - 1] == 'L' && ident[i - 2] == '.';
+}
+
+// the ops a path from the entry reaches, as cfg_build links them: on past each op but a jump, and to the label of
+// each branch; at gives the index of each label, plus one
+static bool *reached_ops(lir_op_t **ops, int n, bool *dead, table_t *at) {
+    bool *seen = calloc(n + 1, sizeof(bool));
+    int *todo = malloc((n + 1) * sizeof(int));
+    int top = 0;
+    todo[top++] = 0;
+    while (top > 0) {
+        for (int i = todo[--top]; i < n && !seen[i]; ++i) {
+            seen[i] = true;
+            if (dead[i] || !lir_op_branch(ops[i])) {
+                continue;
+            }
+            int to = (int) (intptr_t) table_get(at, op_label(ops[i])) - 1;
+            assert(to >= 0);
+            if (!seen[to]) {
+                todo[top++] = to;
+            }
+            if (ops[i]->code == LIR_OPCODE_BAL) {
+                break;
+            }
+        }
+    }
+    free(todo);
+    return seen;
+}
+
+// the value an integer or bool of kind holds: cut to its size, then sign or zero extended
+static bool fold_normalize(type_kind kind, int64_t v, int64_t *out) {
+    if (kind == TYPE_BOOL) {
+        *out = v != 0;
+        return true;
+    }
+    if (!is_integer(kind)) {
+        return false;
+    }
+    int64_t size = type_kind_sizeof(kind);
+    if (size < 8) {
+        int bits = (int) size * 8;
+        uint64_t mask = (1ULL << bits) - 1;
+        uint64_t u = (uint64_t) v & mask;
+        if (is_signed(kind) && (u >> (bits - 1))) {
+            u |= ~mask;
+        }
+        v = (int64_t) u;
+    }
+    *out = v;
+    return true;
+}
+
+// the value of an integer or bool operand: an immediate, or a var in consts
+static bool fold_value(table_t *consts, lir_operand_t *o, int64_t *out) {
+    if (!o) {
+        return false;
+    }
+    if (o->assert_type == LIR_OPERAND_IMM) {
+        lir_imm_t *imm = o->value;
+        if (imm->kind == TYPE_BOOL) {
+            *out = imm->bool_value;
+            return true;
+        }
+        return fold_normalize(imm->kind, imm->int_value, out);
+    }
+    if (o->assert_type == LIR_OPERAND_VAR && table_exist(consts, ((lir_var_t *) o->value)->ident)) {
+        *out = *(int64_t *) table_get(consts, ((lir_var_t *) o->value)->ident);
+        return true;
+    }
+    return false;
+}
+
+// a and b as the compare code compares them; false when code is not a compare
+static bool fold_compare(lir_opcode_t code, int64_t a, int64_t b, bool *out) {
+    uint64_t ua = (uint64_t) a, ub = (uint64_t) b;
+    switch (code) {
+        case LIR_OPCODE_SEE:
+        case LIR_OPCODE_BEE:
+            *out = a == b;
+            return true;
+        case LIR_OPCODE_SNE:
+        case LIR_OPCODE_BNE:
+            *out = a != b;
+            return true;
+        case LIR_OPCODE_SLT:
+        case LIR_OPCODE_BLT:
+            *out = a < b;
+            return true;
+        case LIR_OPCODE_SLE:
+        case LIR_OPCODE_BLE:
+            *out = a <= b;
+            return true;
+        case LIR_OPCODE_SGT:
+        case LIR_OPCODE_BGT:
+            *out = a > b;
+            return true;
+        case LIR_OPCODE_SGE:
+        case LIR_OPCODE_BGE:
+            *out = a >= b;
+            return true;
+        case LIR_OPCODE_USLT:
+        case LIR_OPCODE_BULT:
+            *out = ua < ub;
+            return true;
+        case LIR_OPCODE_USLE:
+        case LIR_OPCODE_BULE:
+            *out = ua <= ub;
+            return true;
+        case LIR_OPCODE_USGT:
+        case LIR_OPCODE_BUGT:
+            *out = ua > ub;
+            return true;
+        case LIR_OPCODE_USGE:
+        case LIR_OPCODE_BUGE:
+            *out = ua >= ub;
+            return true;
+        default:
+            return false;
+    }
+}
+
+// the value op makes from constant operands; integer and bool ops that cannot trap only
+static bool fold_op(table_t *consts, lir_op_t *op, int64_t *out) {
+    type_kind kind = ((lir_var_t *) op->output->value)->type.kind;
+    if (kind != TYPE_BOOL && !is_integer(kind)) {
+        return false;
+    }
+    int64_t a, b;
+    bool cmp;
+    switch (op->code) {
+        case LIR_OPCODE_MOVE:
+        case LIR_OPCODE_UEXT:
+        case LIR_OPCODE_SEXT:
+        case LIR_OPCODE_TRUNC: {
+            if (!fold_value(consts, op->first, &a)) {
+                return false;
+            }
+            type_kind from = op->first->assert_type == LIR_OPERAND_IMM ? ((lir_imm_t *) op->first->value)->kind
+                                                                       : ((lir_var_t *) op->first->value)->type.kind;
+            if (op->code == LIR_OPCODE_MOVE && from != kind && !(is_integer(from) && is_integer(kind))) {
+                return false;
+            }
+            if (op->code == LIR_OPCODE_UEXT && is_integer(from) && type_kind_sizeof(from) < 8) {
+                a &= (int64_t) ((1ULL << (type_kind_sizeof(from) * 8)) - 1);
+            }
+            return fold_normalize(kind, a, out);
+        }
+        case LIR_OPCODE_NOT:
+            if (!fold_value(consts, op->first, &a)) {
+                return false;
+            }
+            return fold_normalize(kind, kind == TYPE_BOOL ? !a : ~a, out);
+        case LIR_OPCODE_NEG:
+            if (kind == TYPE_BOOL || !fold_value(consts, op->first, &a)) {
+                return false;
+            }
+            return fold_normalize(kind, (int64_t) (0 - (uint64_t) a), out);
+        default:
+            break;
+    }
+    if (!fold_value(consts, op->first, &a) || !fold_value(consts, op->second, &b)) {
+        return false;
+    }
+    if (fold_compare(op->code, a, b, &cmp)) {
+        return kind == TYPE_BOOL && fold_normalize(kind, cmp, out);
+    }
+    if (kind == TYPE_BOOL) {
+        return false;
+    }
+    uint64_t ua = (uint64_t) a, ub = (uint64_t) b;
+    switch (op->code) {
+        case LIR_OPCODE_ADD:
+            return fold_normalize(kind, (int64_t) (ua + ub), out);
+        case LIR_OPCODE_SUB:
+            return fold_normalize(kind, (int64_t) (ua - ub), out);
+        case LIR_OPCODE_MUL:
+            return fold_normalize(kind, (int64_t) (ua * ub), out);
+        case LIR_OPCODE_AND:
+            return fold_normalize(kind, a & b, out);
+        case LIR_OPCODE_OR:
+            return fold_normalize(kind, a | b, out);
+        case LIR_OPCODE_XOR:
+            return fold_normalize(kind, a ^ b, out);
+        default:
+            return false; // shifts and divisions: their range and traps differ by target
+    }
+}
+
+/**
+ * Folds the compare branches to a label of the inliner whose operands are constants: immediates, and vars one
+ * reached op makes from constants. A branch not taken is marked dead, a taken one becomes a jump. True when it folded
+ * one.
+ */
+static bool fold_round(closure_t *c, lir_op_t **ops, int n, bool *dead, bool *reached) {
+    // the defs of each var a path reaches: the params, and every op that writes it
+    table_t *defs = table_new();
+    for (int i = 0; i < n; ++i) {
+        lir_op_t *op = ops[i];
+        if (!reached[i] || dead[i]) {
+            continue;
+        }
+        if (op->code == LIR_OPCODE_FN_BEGIN) {
+            slice_t *params = op->output->value;
+            for (int k = 0; k < params->count; ++k) {
+                table_incr(defs, ((lir_var_t *) params->take[k])->ident);
+            }
+        } else if (op->output && op->output->assert_type == LIR_OPERAND_VAR) {
+            table_incr(defs, ((lir_var_t *) op->output->value)->ident);
+        }
+    }
+
+    // the vars one reached op makes from constants, and that no address reaches
+    table_t *consts = table_new();
+    bool grew;
+    do {
+        grew = false;
+        for (int i = 0; i < n; ++i) {
+            lir_op_t *op = ops[i];
+            if (!reached[i] || dead[i] || !op->output || op->output->assert_type != LIR_OPERAND_VAR) {
+                continue;
+            }
+            lir_var_t *v = op->output->value;
+            if (table_exist(consts, v->ident) || table_count(defs, v->ident) != 1 ||
+                table_exist(c->stack_pins, v->old)) {
+                continue;
+            }
+            int64_t value;
+            if (!fold_op(consts, op, &value)) {
+                continue;
+            }
+            int64_t *slot = NEW(int64_t);
+            *slot = value;
+            table_set(consts, v->ident, slot);
+            grew = true;
+        }
+    } while (grew);
+
+    bool folded = false;
+    for (int i = 0; i < n; ++i) {
+        lir_op_t *op = ops[i];
+        int64_t a, b;
+        bool taken;
+        if (!reached[i] || dead[i] || !lir_op_branch_cmp(op) || !clone_label(op_label(op)) ||
+            !fold_value(consts, op->first, &a) || !fold_value(consts, op->second, &b)) {
+            continue;
+        }
+        fold_compare(op->code, a, b, &taken);
+        if (taken) {
+            ops[i] = lir_op_bal(op->output);
+        } else {
+            dead[i] = true;
+        }
+        folded = true;
+    }
+    table_free(defs);
+    table_free(consts);
+    return folded;
+}
+
+/**
+ * After the inlining of c, ends holding the index of the last op of each inlined body: folds until no branch folds,
+ * as a branch folded away can leave another one with constant operands when the code it cut off defined a var twice.
+ * The folds stay when a path still reaches the end of each inlined body it reached before, so the code of the caller
+ * a path reaches is the same; the code no path reaches then goes, as cfg_pruning would drop it.
+ */
+static void fold_inlined(closure_t *c, slice_t *ends) {
+    int n;
+    lir_op_t **ops = lir_op_array(c->operations, &n);
+    bool *dead = calloc(n + 1, sizeof(bool));
+    table_t *at = table_new();
+    for (int i = 0; i < n; ++i) {
+        if (ops[i]->code == LIR_OPCODE_LABEL) {
+            table_set(at, op_label(ops[i]), (void *) (intptr_t) (i + 1));
+        }
+    }
+
+    bool *before = reached_ops(ops, n, dead, at);
+    bool *after = before;
+    bool folded = false;
+    while (fold_round(c, ops, n, dead, after)) {
+        folded = true;
+        if (after != before) {
+            free(after);
+        }
+        after = reached_ops(ops, n, dead, at);
+    }
+
+    bool kept = true;
+    for (int i = 0; i < ends->count && kept; ++i) {
+        int e = (int) (intptr_t) ends->take[i];
+        kept = !before[e] || after[e];
+    }
+    if (folded && kept) {
+        linked_t *out = linked_new();
+        for (int i = 0; i < n; ++i) {
+            if (!dead[i] && after[i]) {
+                linked_push(out, ops[i]);
+            }
+        }
+        c->operations = out;
+    }
+
+    if (after != before) {
+        free(after);
+    }
+    free(before);
+    table_free(at);
+    free(dead);
+    free(ops);
+}
+
 static void inline_closure(graph_t *g, inode_t *node) {
     closure_t *caller = node->c;
     if (caller->fndef->is_asm) {
@@ -1424,8 +1760,9 @@ static void inline_closure(graph_t *g, inode_t *node) {
     int frame_added = 0;
     int pos = -1;
     int nops = 0;
+    slice_t *ends = slice_new(); // the index of the last op of each inlined body
     lir_op_t **cops = lir_op_array(caller->operations, &nops);
-    bool *marks = lir_loop_spans(cops, nops);
+    bool *marks = lir_loop_spans(cops, NULL, nops);
 
     for (linked_node *n = caller->operations->front; n != caller->operations->rear; n = n->succ) {
         lir_op_t *op = n->value;
@@ -1521,6 +1858,9 @@ static void inline_closure(graph_t *g, inode_t *node) {
                 }
                 ops += body->count;
                 inlined++;
+                if (body->count > 0) {
+                    slice_push(ends, (void *) (intptr_t) (out->count - 1));
+                }
                 if (fresh && op->output && op->output->assert_type == LIR_OPERAND_VAR) {
                     table_set(st.fresh, ((lir_var_t *) op->output->value)->ident, (void *) (intptr_t) (st.epoch + 1));
                 }
@@ -1541,7 +1881,9 @@ static void inline_closure(graph_t *g, inode_t *node) {
 
     if (inlined > 0) {
         caller->operations = out;
+        fold_inlined(caller, ends);
     }
+    slice_free(ends);
     free(marks);
     free(cops);
 }
@@ -1598,6 +1940,8 @@ void inline_modules(slice_t *modules) {
     for (int i = 0; i < g.order->count; ++i) {
         int v = (int) (intptr_t) g.order->take[i];
         inline_closure(&g, &g.nodes[v]);
+        // the aggregates the closure keeps are scalars from here on, also in the clones of it
+        agg_opt(g.nodes[v].c);
         g.nodes[v].done = true;
     }
 }

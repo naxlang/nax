@@ -126,6 +126,13 @@ fn arena_t.alloc(*self, int size):anyptr {
     return p
 }
 
+// allocatable interface impl: arena memory is reused after a tail free, so it is cleared here
+fn arena_t.alloc_zeroed(*self, int size):anyptr {
+    anyptr p = self.alloc(size)
+    libc.memset(p, 0, size as u64)
+    return p
+}
+
 // allocatable interface impl: deallocate memory at `p`
 // arena only supports tail-free optimization
 fn arena_t.dealloc(*self, anyptr p) {

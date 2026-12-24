@@ -1,0 +1,53 @@
+// The bool an inlined callee returns is tested by an if in a loop. A path of the callee that returns a known value goes
+// straight to where the test would take it, past the join of the returned values, which now reaches that block from
+// one more pred. The loop's var is spilled around a call on another path and loaded again where those paths meet: the
+// path that skips the call must not take a load of a slot it never wrote.
+
+#inline never
+fn glyph_props(int g):int {
+    var p = 0
+    if g % 3 == 0 { p = p | 2 }
+    if g % 5 == 0 { p = p | 8 }
+    return p
+}
+
+#inline never
+fn mark_set_has(int g, int set):bool {
+    return (g + set) % 2 == 0
+}
+
+#inline always
+fn allows(int props, int g):bool {
+    if props == 0 { return true }
+    var gp = glyph_props(g)
+    if (gp & (props & 0x0e)) != 0 { return false }
+    if (gp & 0x08) != 0 {
+        if (props & 0x10) != 0 {
+            return mark_set_has(g, (props >> 16) & 0xffff)
+        }
+        return (props & 0xff00) == (gp & 0xff00)
+    }
+    return true
+}
+
+fn next_allowed(vec<int> glyphs, int index, int props):int {
+    var next = index + 1
+    for next < glyphs.len() {
+        if allows(props, glyphs[next]) { break }
+        next += 1
+    }
+    if next >= glyphs.len() { return -1 }
+    return next
+}
+
+fn main() {
+    var glyphs = [7, 3, 6, 9, 10, 4, 15, 11]
+    println(next_allowed(glyphs, 0, 0))
+    println(next_allowed(glyphs, 2, 0))
+    println(next_allowed(glyphs, 0, 2))
+    println(next_allowed(glyphs, 3, 2))
+    println(next_allowed(glyphs, 0, 0x18))
+    println(next_allowed(glyphs, 5, 0x10018))
+    println(next_allowed(glyphs, 6, 2))
+    println(next_allowed(glyphs, 7, 0))
+}

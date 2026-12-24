@@ -1,0 +1,97 @@
+=== test_x_build_in_result
+--- main.x
+type range_t = struct {
+    u32 start
+    u32 end
+}
+
+type spec_t = struct {
+    range_t text
+    f32 size
+    u32 color
+    bool wrap
+    int a
+    int b
+    i64 x1
+    i64 x2
+    i64 x3
+    i64 x4
+    i64 x5
+    i64 x6
+    i64 x7
+}
+
+type ui_t = struct {
+    u64 next
+    f32 size
+    bool single
+    u32 fg
+}
+
+type outer_t = struct {
+    ptr<ui_t> ui
+    u64 id
+    spec_t spec
+    bool heading
+}
+
+// spec is built before the literal it goes into is laid out at the return: its fields go straight into the result
+// (agg_opt copy_into_one), the reads of self between do not reach the result
+#inline never
+fn ui_t.text_from(*self, range_t r):outer_t {
+    self.next += 1
+    var spec = spec_t{}
+    spec.text = r
+    spec.size = self.size
+    spec.color = self.fg
+    spec.wrap = !self.single
+    spec.a = 1
+    spec.x7 = 7
+    return outer_t{ui: self, id: self.next, spec: spec, heading: false}
+}
+
+anyptr g_p = 0 as anyptr
+
+#inline never
+fn stash(ptr<outer_t> p) {
+    g_p = p as anyptr
+}
+
+// r's address went to stash: a write through g_p may be to r.spec, so s stays apart from it
+#inline never
+fn escaped(int x):int {
+    var r = outer_t{}
+    stash(&r)
+    var s = spec_t{}
+    s.a = x
+    var p = g_p as ptr<outer_t>
+    p.spec.a = 99
+    s.b = p.spec.a
+    r.spec = s
+    return r.spec.a + r.spec.b
+}
+
+// a write of r.spec.a between: s.a must be what r.spec.a ends with
+#inline never
+fn overlap(int x):int {
+    var r = outer_t{}
+    var s = spec_t{}
+    s.a = x
+    r.spec.a = 7
+    s.b = r.spec.a + 1
+    r.spec = s
+    return r.spec.a * 100 + r.spec.b
+}
+
+fn main() {
+    var ui = ui_t{size: 14.0, fg: 7}
+    var t = ui.text_from(range_t{start: 1, end: 5})
+    println(t.id, t.spec.text.start, t.spec.text.end, t.spec.size, t.spec.color, t.spec.wrap, t.spec.a, t.spec.b, t.spec.x7, t.heading)
+    var t2 = ui.text_from(range_t{start: 2, end: 9})
+    println(t2.id, t2.spec.text.end, t2.ui.next)
+    println(escaped(1), overlap(3))
+}
+--- output.txt
+1 1 5 14.000000 7 true 1 0 7 false
+2 9 2
+100 308

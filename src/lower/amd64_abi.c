@@ -96,7 +96,7 @@ linked_t *amd64_lower_return(closure_t *c, lir_op_t *op) {
     if (count == 0) {
         // 通过寄存器进行传递，此时 c->return_operand 中存储了目标空间(可能是 caller 申请的内存空间，在 fn_begin 中将该空间的指针传递给了 c->return_operand)
         assert(c->return_big_operand);
-        linked_t *temps = lir_memory_mov(c->module, return_size, c->return_big_operand, return_operand);
+        linked_t *temps = lir_memory_mov_type(c->module, return_type, c->return_big_operand, return_operand);
         linked_concat(result, temps);
 
         // 将 return big_operand 中的值存储在 rax 中
@@ -497,7 +497,7 @@ static linked_t *amd64_windows_lower_args(closure_t *c, lir_op_t *op) {
         lir_operand_t *copy = indirect_addr_operand(c->module, arg_type, rsp_operand, copy_offsets[i]);
         lir_operand_t *copy_ref = lower_temp_var_operand(c, result, type_kind_new(TYPE_ANYPTR));
         linked_push(result, lir_op_lea(copy_ref, copy));
-        linked_concat(result, lir_memory_mov(c->module, arg_type.storage_size, copy_ref, arg));
+        linked_concat(result, lir_memory_mov_type(c->module, arg_type, copy_ref, arg));
         passed_args[i] = copy_ref;
     }
 
@@ -721,7 +721,7 @@ static linked_t *amd64_lower_args(closure_t *c, lir_op_t *op) {
             lir_operand_t *dst_ref = lower_temp_var_operand(c, result, type_kind_new(TYPE_ANYPTR));
             linked_push(result, lir_op_lea(dst_ref, dst));
 
-            linked_t *temps = lir_memory_mov(c->module, arg_type.storage_size, dst_ref, arg_operand);
+            linked_t *temps = lir_memory_mov_type(c->module, arg_type, dst_ref, arg_operand);
             linked_concat(result, temps);
         } else {
             linked_push(result, lir_op_move(dst, arg_operand));

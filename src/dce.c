@@ -89,13 +89,13 @@ static void dce_scan(dce_t *d, closure_t *c) {
 }
 
 static void dce_index_data(dce_t *d, slice_t *symbols) {
-    for (int i = 0; i < symbols->count; ++i) {
+    for (int i = 0; symbols && i < symbols->count; ++i) {
         asm_global_symbol_t *symbol = symbols->take[i];
         table_set(d->data_index, symbol->name, symbol);
     }
 }
 
-void dce_modules(slice_t *modules) {
+void dce_modules(slice_t *modules, bool final) {
     dce_t d = {0};
     for (int i = 0; i < modules->count; ++i) {
         module_t *m = modules->take[i];
@@ -115,6 +115,7 @@ void dce_modules(slice_t *modules) {
     int k = 0;
     for (int i = 0; i < modules->count; ++i) {
         module_t *m = modules->take[i];
+        dce_index_data(&d, m->dce_symbols);
         for (int j = 0; j < m->closures->count; ++j) {
             closure_t *c = m->closures->take[j];
             d.closures[k] = c;
@@ -152,6 +153,15 @@ void dce_modules(slice_t *modules) {
     for (int i = 0; i < modules->count; ++i) {
         module_t *m = modules->take[i];
 
+        // the asm symbols of removed closures stay while live code may reference them
+        slice_t *symbols = slice_new();
+        for (int j = 0; m->dce_symbols && j < m->dce_symbols->count; ++j) {
+            asm_global_symbol_t *symbol = m->dce_symbols->take[j];
+            if (table_exist(d.data_live, symbol->name)) {
+                slice_push(symbols, symbol);
+            }
+        }
+
         slice_t *closures = slice_new();
         for (int j = 0; j < m->closures->count; ++j, ++k) {
             closure_t *c = m->closures->take[j];
@@ -172,15 +182,22 @@ void dce_modules(slice_t *modules) {
                 ssa(c);
             }
             m->rel_path = rel_path;
-            // assembled with the global vars of the module while live code references it, see build_assembler
             for (int s = 0; s < c->asm_symbols->count; ++s) {
                 asm_global_symbol_t *symbol = c->asm_symbols->take[s];
                 if (table_exist(d.data_live, symbol->name)) {
-                    slice_push(m->asm_global_symbols, symbol);
+                    slice_push(symbols, symbol);
                 }
             }
         }
         m->closures = closures;
+
+        if (final) {
+            // assembled with the global vars of the module, see build_assembler
+            slice_concat(m->asm_global_symbols, symbols);
+            m->dce_symbols = NULL;
+        } else {
+            m->dce_symbols = symbols;
+        }
     }
 
     free(d.closures);

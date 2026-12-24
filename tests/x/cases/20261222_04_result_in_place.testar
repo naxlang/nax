@@ -1,0 +1,139 @@
+=== test_x_result_in_place
+--- main.x
+type range_t = struct {
+    u32 start
+    u32 end
+}
+
+type text_t = struct {
+    u64 id
+    range_t text
+    f32 size
+    u64 f1
+    u64 f2
+    u64 f3
+    u64 f4
+    u64 f5
+    bool heading
+}
+
+type ui_t = struct {
+    int len
+    int sum
+    u64 next
+    f32 font_size
+}
+
+#inline never
+fn ui_t.write_bytes(*self, anyptr bytes, int n):void {
+    var i = 0
+    for i < n {
+        var b = (bytes as int + i) as anyptr as ptr<u8>
+        self.sum += *b as int
+        self.len += 1
+        i += 1
+    }
+}
+
+fn ui_t.write_str(*self, string s):void {
+    self.write_bytes(s.ref(), s.len())
+}
+
+#inline never
+fn ui_t.text_from(*self, range_t r):text_t {
+    self.next += 1
+    return text_t{id: self.next, text: r, size: self.font_size, f1: 1, f5: 5}
+}
+
+#inline never
+fn text_t.show(*self):void {
+    println(self.id, self.text.start, self.text.end, self.size, self.f1, self.f5, self.heading)
+}
+
+// the result of text_from goes straight into t: no copy of it in card
+#inline never
+fn card(ptr<ui_t> ui) {
+    var title = ui.len as u32
+    ui.write_str('第 ')
+    ui.write_str(' 条')
+    var t = ui.text_from(range_t{start: title, end: ui.len as u32})
+    t.heading = true
+    t.show()
+}
+
+type pair_t = struct {
+    int a
+    int b
+    int c
+    int d
+}
+
+// reads p while it writes its result: a caller passing the place the result goes keeps a copy
+#inline never
+fn next_of(ptr<pair_t> p):pair_t {
+    var r = pair_t{}
+    r.a = p.a + 1
+    r.b = p.a
+    r.c = p.c + 10
+    r.d = p.a + p.b
+    return r
+}
+
+#inline never
+fn make(int i):pair_t {
+    return pair_t{a: i, b: i * 2, c: i * 3, d: i * 4}
+}
+
+ptr<pair_t> kept = null
+
+#inline never
+fn keep(ptr<pair_t> p) {
+    kept = p
+}
+
+// r may live where the caller's result goes: it is written before kept is read
+#inline never
+fn peek_then_make(int i):pair_t {
+    var r = pair_t{}
+    r.a = i
+    if kept != null {
+        r.b = kept.a
+    }
+    return r
+}
+
+fn main() {
+    var ui = ui_t{len: 0, sum: 0, next: 0, font_size: 14.0}
+    card(&ui)
+    card(&ui)
+    println(ui.len, ui.sum)
+
+    var p = make(3)
+    p = next_of(&p)
+    println(p.a, p.b, p.c, p.d)
+
+    // in a loop the place may be one the callee sees through an earlier pass
+    var i = 0
+    for i < 3 {
+        var q = peek_then_make(i + 7)
+        keep(&q)
+        println(q.a, q.b)
+        i += 1
+    }
+
+    // string headers taken apart in .x
+    string s = 'hello'
+    string e = ''
+    ui.write_str(s)
+    ui.write_str(e)
+    println(ui.len, s.len(), e.len())
+}
+--- output.txt
+1 0 8 14.000000 1 5 true
+2 8 16 14.000000 1 5 true
+16 2374
+4 3 19 9
+7 0
+8 7
+9 8
+21 5 0

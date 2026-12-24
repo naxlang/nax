@@ -4,6 +4,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "binary/elf/elf.h"
 #include "utils/bitmap.h"
@@ -291,6 +292,9 @@ struct module_t {
     int asm_temp_var_decl_count;
     slice_t *asm_operations; // 和架构相关
     slice_t *asm_global_symbols; // 和架构无关
+    // the asm symbols of the closures dce removed (a vtable one of them made first in the module); one goes into
+    // asm_global_symbols when the last dce pass finds live code that references it, see src/dce.c
+    slice_t *dce_symbols;
 
     // elf target.o
     string object_file;
@@ -363,6 +367,7 @@ typedef struct {
     value_casting imm_value;
     linked_t *remat_ops; // 重物化指令序列 (LEA + MOVE)
     reg_t *must_hint; // 期望分配的固定寄存器(用于 call 参数)
+    bool by_ref; // a call arg the callee may get without a copy: nothing reads its aggregate after the call
 } lir_var_t;
 
 typedef struct {
@@ -583,6 +588,9 @@ typedef struct lir_op_t {
     int id; // 编号, 也就是寄存器分配期间的 position, 一般都是顺序编码的
     char resolve_char;
     bool raw_call; // `CALL f(R5, R8)` in an asm body: the call instruction alone, no abi, no register clobber
+    // a CALL whose result goes through the result register (x8) straight into the aggregate this var points to:
+    // lowering passes it instead of a slot of its own (ssa_opt call_result_in_place)
+    lir_operand_t *result_ref;
     // a move the register allocator inserted: the parent intervals of the var it reads and of the var it writes
     struct interval_t *move_from;
     struct interval_t *move_to;
@@ -652,6 +660,11 @@ typedef struct closure_t {
 
     // lir_operand_t, 大返回值引导
     void *return_big_operand;
+    // the var a RETURN returns, whose LEA of its stack slot lowering may make the caller's return buffer instead
+    // (src/ssa_opt.c nrvo_mark): the copy to the buffer at the return goes away. nrvo_more: others made and
+    // returned in a block nothing reaches from nrvo_ident's, which have the buffer to themselves too
+    char *nrvo_ident;
+    table_t *nrvo_more;
     type_t type;
 
     linked_t *operations; // 指令列表
@@ -710,6 +723,11 @@ typedef struct closure_t {
 
     ast_fndef_t *fndef;
 } closure_t;
+
+// whether lowering puts `ident` in the caller's return buffer (ssa_opt nrvo_mark)
+static inline bool closure_nrvo(closure_t *c, char *ident) {
+    return c->nrvo_ident && (strcmp(c->nrvo_ident, ident) == 0 || (c->nrvo_more && table_exist(c->nrvo_more, ident)));
+}
 
 /**
  * 段表与相应的二进制数据合并

@@ -338,6 +338,13 @@ linked_t *arm64_lower_fn_begin(closure_t *c, lir_op_t *op) {
     return result;
 }
 
+// the callee writes a result of type t where x8 points: a struct over 16 bytes that is not an HFA, or an array
+bool arm64_result_by_ref(type_t t) {
+    int64_t pos = -1;
+    arm64_pcs_aux(1, &t, &pos);
+    return pos == 1;
+}
+
 linked_t *arm64_lower_call(closure_t *c, lir_op_t *op) {
     assert(c != NULL);
     assert(op != NULL);
@@ -397,12 +404,16 @@ linked_t *arm64_lower_call(closure_t *c, lir_op_t *op) {
         lir_operand_t *arg_operand = args->take[i];
         int64_t arg_pos = args_pos[i + 1]; // 跳过 fn result
         type_t arg_type = lir_operand_type(arg_operand);
+        if ((arg_pos & 1) && arg_operand->assert_type == LIR_OPERAND_VAR &&
+            ((lir_var_t *) arg_operand->value)->by_ref) {
+            continue; // the slot itself: nothing reads it after the call (ssa_opt call_args_by_ref)
+        }
         if (arg_pos & 1) {
             // sub rsp -> size
             // mov arg -> rsp_offset
             // replace to new temp_point_operand
             lir_operand_t *stack_ptr_operand = lower_temp_var_operand(c, result, arg_type);
-            linked_t *temps = lir_memory_mov(c->module, arg_type.storage_size, stack_ptr_operand, arg_operand);
+            linked_t *temps = lir_memory_mov_type(c->module, arg_type, stack_ptr_operand, arg_operand);
             linked_concat(result, temps);
             args->take[i] = stack_ptr_operand; // 参数替换, 类型依旧不变
         }
@@ -434,7 +445,7 @@ linked_t *arm64_lower_call(closure_t *c, lir_op_t *op) {
             lir_operand_t *dst_ref = lower_temp_var_operand(c, result, type_kind_new(TYPE_ANYPTR));
             linked_push(result, lir_op_lea(dst_ref, dst));
 
-            linked_t *temps = lir_memory_mov(c->module, arg_type.storage_size, dst_ref, arg_operand);
+            linked_t *temps = lir_memory_mov_type(c->module, arg_type, dst_ref, arg_operand);
             linked_concat(result, temps);
         }
     }
@@ -454,8 +465,9 @@ linked_t *arm64_lower_call(closure_t *c, lir_op_t *op) {
             // 直接存储在通用寄存器中
             if (is_abi_struct_like(arg_type) && !(arg_pos & 1)) {
                 // 结构体存储在寄存器中
-                reg_t *lo_hint_reg = reg_select(reg_index, TYPE_UINT64);
-                type_t lo_type = type_kind_new(TYPE_UINT64);
+                // each word in the width of its field when it holds one, as arm64_lower_return loads them
+                type_t lo_type = lir_word_type(arg_type, 0);
+                reg_t *lo_hint_reg = reg_select(reg_index, lo_type.map_imm_kind);
                 // 创建带hint的临时变量
                 lir_operand_t *lo_temp_var = lower_temp_var_with_hint(c, result, lo_type, lo_hint_reg);
                 lir_operand_t *src_operand = indirect_addr_operand(c->module, lo_type, arg_operand, 0);
@@ -464,8 +476,8 @@ linked_t *arm64_lower_call(closure_t *c, lir_op_t *op) {
 
                 if (size > 8) {
                     assert(size <= 16);
-                    reg_t *hi_hint_reg = reg_select(reg_index + 1, TYPE_UINT64);
-                    type_t hi_type = type_kind_new(TYPE_UINT64);
+                    type_t hi_type = lir_word_type(arg_type, QWORD);
+                    reg_t *hi_hint_reg = reg_select(reg_index + 1, hi_type.map_imm_kind);
                     lir_operand_t *hi_temp_var = lower_temp_var_with_hint(c, result, hi_type, hi_hint_reg);
                     src_operand = indirect_addr_operand(c->module, hi_type, arg_operand, QWORD);
                     linked_push(result, lir_op_call_arg_move(hi_temp_var, src_operand));
@@ -539,12 +551,20 @@ linked_t *arm64_lower_call(closure_t *c, lir_op_t *op) {
         assert(call_result_type.storage_kind == STORAGE_KIND_IND);
 
         lir_operand_t *result_reg_operand = operand_new(LIR_OPERAND_REG, x8);
-        linked_push(result, lir_stack_alloc(c, call_result_type, call_result)); // 为返回值分配占空间
-        linked_push(result, lir_op_move(result_reg_operand, call_result));
+        lir_operand_t *buffer = call_result;
+        if (op->result_ref) {
+            buffer = op->result_ref; // the slot the result is copied to after the call: the callee writes it
+        } else if (c->return_big_operand && closure_nrvo(c, ((lir_var_t *) call_result->value)->ident)) {
+            // `return f()` (ssa_opt nrvo_mark): f writes this function's own return buffer
+            linked_push(result, lir_op_move(call_result, c->return_big_operand));
+        } else {
+            linked_push(result, lir_stack_alloc(c, call_result_type, call_result)); // 为返回值分配占空间
+        }
+        linked_push(result, lir_op_move(result_reg_operand, buffer));
 
         // 使用 mus hint 机制处理 x8
         lir_operand_t *x8_temp_var = lower_temp_var_with_hint(c, result, type_kind_new(TYPE_ANYPTR), x8);
-        linked_push(result, lir_op_call_arg_move(x8_temp_var, call_result));
+        linked_push(result, lir_op_call_arg_move(x8_temp_var, buffer));
         slice_push(use_vars, x8_temp_var->value);
 
         op->second = lir_reset_operand(operand_new(LIR_OPERAND_VARS, use_vars), LIR_FLAG_SECOND);
@@ -672,6 +692,14 @@ linked_t *arm64_lower_return(closure_t *c, lir_op_t *op) {
     type_t return_type = c->fndef->return_type;
     uint64_t return_size = return_type.storage_size;
 
+    // the var already lives in the caller's buffer (arm64_lower_block, LEA)
+    if (c->return_big_operand && return_operand->assert_type == LIR_OPERAND_VAR &&
+        closure_nrvo(c, ((lir_var_t *) return_operand->value)->ident)) {
+        op->first = NULL;
+        linked_push(result, op);
+        return result;
+    }
+
     if (is_abi_struct_like(return_type)) {
         int32_t fsize = 0;
         int32_t hfa_count = arm64_hfa(return_type, &fsize);
@@ -688,13 +716,17 @@ linked_t *arm64_lower_return(closure_t *c, lir_op_t *op) {
             }
         } else if (return_size <= 16) {
             // 小于等于 16 字节的结构体，使用 x0 和 x1 返回
-            lir_operand_t *src_lo = indirect_addr_operand(c->module, type_kind_new(TYPE_UINT64), return_operand, 0);
-            lir_operand_t *dst_lo = operand_new(LIR_OPERAND_REG, x0);
+            // each word in the width of its field when it holds one (lir_word_type): the load then takes the value
+            // from the store that wrote it. ldrb/ldrh/ldr w clear the rest of the register
+            type_t lo_type = lir_word_type(return_type, 0);
+            lir_operand_t *src_lo = indirect_addr_operand(c->module, lo_type, return_operand, 0);
+            lir_operand_t *dst_lo = operand_new(LIR_OPERAND_REG, reg_select(x0->index, lo_type.map_imm_kind));
             linked_push(result, lir_op_move(dst_lo, src_lo));
 
             if (return_size > 8) {
-                lir_operand_t *src_hi = indirect_addr_operand(c->module, type_kind_new(TYPE_UINT64), return_operand, 8);
-                lir_operand_t *dst_hi = operand_new(LIR_OPERAND_REG, x1);
+                type_t hi_type = lir_word_type(return_type, 8);
+                lir_operand_t *src_hi = indirect_addr_operand(c->module, hi_type, return_operand, 8);
+                lir_operand_t *dst_hi = operand_new(LIR_OPERAND_REG, reg_select(x1->index, hi_type.map_imm_kind));
                 linked_push(result, lir_op_move(dst_hi, src_hi));
             }
         } else {
@@ -702,11 +734,11 @@ linked_t *arm64_lower_return(closure_t *c, lir_op_t *op) {
             // fn begin 时 x8 寄存器中存储的指针被传递给了 c->return_operand
             // 大于 16 字节的结构体，通过内存返回，linear_return 时已经将相关数据存储在了 return_operand 中,
             // 这里也许需要进行 super move? 将数据移动到 c->return_operand 中的指向。
-            linked_concat(result, lir_memory_mov(c->module, return_size, c->return_big_operand, return_operand));
+            linked_concat(result, lir_memory_mov_type(c->module, return_type, c->return_big_operand, return_operand));
         }
     } else {
         if (return_size > 16) {
-            linked_concat(result, lir_memory_mov(c->module, return_size, c->return_big_operand, return_operand));
+            linked_concat(result, lir_memory_mov_type(c->module, return_type, c->return_big_operand, return_operand));
         } else {
             // 非结构体类型
             lir_operand_t *dst;

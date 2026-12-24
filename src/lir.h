@@ -496,8 +496,8 @@ static inline slice_t *recursion_extract_operands(lir_operand_t *operand, uint64
     return result;
 }
 
-// every var an operand of the linear lir names (lir_var_t*, no copies): the base and index of a memory operand and the
-// vars of an arg list included
+// every var an operand names (lir_var_t*, no copies): the base and index of a memory operand and the vars of a list
+// included
 static inline void lir_operand_vars(lir_operand_t *o, slice_t *out) {
     if (!o) {
         return;
@@ -520,6 +520,15 @@ static inline void lir_operand_vars(lir_operand_t *o, slice_t *out) {
             slice_t *args = o->value;
             for (int i = 0; i < args->count; ++i) {
                 lir_operand_vars(args->take[i], out);
+            }
+            return;
+        }
+        case LIR_OPERAND_PHI_BODY:
+        case LIR_OPERAND_VARS:
+        case LIR_OPERAND_PARAMS: {
+            slice_t *vars = o->value;
+            for (int i = 0; i < vars->count; ++i) {
+                slice_push(out, vars->take[i]);
             }
             return;
         }
@@ -1655,10 +1664,17 @@ static inline char *safepoint_sym_with_fn(closure_t *c, char *sym, int index) {
 
 linked_t *lir_memory_mov(module_t *m, uint64_t size, lir_operand_t *dst, lir_operand_t *src);
 
+linked_t *lir_memory_mov_type(module_t *m, type_t t, lir_operand_t *dst, lir_operand_t *src);
+
+type_t lir_word_type(type_t t, uint64_t w);
+
 // the ops of a list as an array of *n
 lir_op_t **lir_op_array(linked_t *operations, int *n);
 
-// the ops of each span from a label to a jump back to it, a loop: marks[i] for ops[i]
-bool *lir_loop_spans(lir_op_t **ops, int n);
+/**
+ * The ops of each span from a label to a jump back to it, a loop: marks[i] for ops[i], an op dead[i] says is gone
+ * (dead may be NULL) left out.
+ */
+bool *lir_loop_spans(lir_op_t **ops, bool *dead, int n);
 
 #endif // NAX_SRC_LIR_H_

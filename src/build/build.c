@@ -43,6 +43,7 @@
 #include "src/semantic/interface.h"
 #include "src/semantic/infer.h"
 #include "src/ssa.h"
+#include "src/ssa_opt.h"
 #include "utils/helper.h"
 #include "utils/log.h"
 
@@ -1716,12 +1717,17 @@ static void build_compiler(slice_t *modules, bool is_archive) {
         linear(m);
     }
 
+    // fns nothing reachable from main calls skip inline, agg_opt and the backend
+    if (!is_archive) {
+        dce_modules(modules, false);
+    }
+
     // inline: calls of small callees are replaced by their operations
     inline_modules(modules);
 
-    // fns nothing reachable from main calls (a callee inlined at every call site among them) skip the backend
+    // a callee inlined at every call site is dead now
     if (!is_archive) {
-        dce_modules(modules);
+        dce_modules(modules, true);
     }
 
     // cfg -> ssa -> lower -> reg_alloc -> native
@@ -1741,6 +1747,9 @@ static void build_compiler(slice_t *modules, bool is_archive) {
             ssa(c);
 
             debug_block_lir(c, "ssa");
+
+            ssa_opt(c);
+            debug_block_lir(c, "ssa_opt");
             mark_number(c);
 
             // lir 向 arch 靠拢
@@ -1750,6 +1759,7 @@ static void build_compiler(slice_t *modules, bool is_archive) {
             // #naked asm runs exactly in the order it is written
             if (!c->fndef->is_naked) {
                 cross_peephole(c);
+                lir_dce(c);
                 debug_block_lir(c, "peephole");
 
                 schedule(c);

@@ -458,6 +458,43 @@ int64_t type_tuple_offset(type_tuple_t *t, uint64_t index) {
     return 0;
 }
 
+bool type_each_field(type_t t, int64_t base, type_field_fn fn, void *ctx) {
+    if (t.storage_kind != STORAGE_KIND_IND) {
+        return fn(t, base, ctx);
+    }
+    if (t.kind == TYPE_STRUCT && t.struct_ && t.struct_->properties) {
+        int64_t offset = 0;
+        for (int i = 0; i < t.struct_->properties->length; ++i) {
+            struct_property_t *p = ct_list_value(t.struct_->properties, i);
+            offset = align_up(offset, p->type.align);
+            if (!type_each_field(p->type, base + offset, fn, ctx)) {
+                return false;
+            }
+            offset += p->type.storage_size;
+        }
+        return true;
+    }
+    if (t.kind == TYPE_TUPLE && t.tuple && t.tuple->elements) {
+        for (int i = 0; i < t.tuple->elements->length; ++i) {
+            type_t *e = ct_list_value(t.tuple->elements, i);
+            if (!type_each_field(*e, base + type_tuple_offset(t.tuple, i), fn, ctx)) {
+                return false;
+            }
+        }
+        return true;
+    }
+    if (t.kind == TYPE_ARR && t.array) {
+        type_t e = t.array->element_type;
+        for (uint64_t i = 0; i < t.array->length; ++i) {
+            if (!type_each_field(e, base + (int64_t) (i * e.storage_size), fn, ctx)) {
+                return false;
+            }
+        }
+        return true;
+    }
+    return fn(t, base, ctx);
+}
+
 static char *_type_format_visited(type_t t, struct sc_map_s64 *visited);
 static char *type_format_visited(type_t t, struct sc_map_s64 *visited);
 

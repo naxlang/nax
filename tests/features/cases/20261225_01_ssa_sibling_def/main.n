@@ -1,0 +1,22 @@
+// a var written in a branch that returns: the code after the branch reads the value from before it
+fn f(bool c):int {
+    var v = 1
+    if c {
+        v = 5
+        return v
+    }
+    return v
+}
+
+fn g(bool c, int x):int {
+    int v = x + 1
+    if c {
+        v = x * 3
+        return v
+    }
+    return v + 10
+}
+
+fn main() {
+    println(f(true), f(false), g(true, 4), g(false, 4))
+}

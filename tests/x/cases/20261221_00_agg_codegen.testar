@@ -1,0 +1,188 @@
+=== test_x_agg_const_index
+--- main.x
+type counts_t = struct {
+    u64 parent
+    [u32; 27] counts
+}
+
+fn counts_t.bump(*self, int kind):u32 {
+    self.counts[kind] += 1
+    return self.counts[kind]
+}
+
+// the index is a constant once bump is inlined
+fn pick9(ptr<counts_t> c):u32 {
+    return c.bump(9)
+}
+
+fn ends(ptr<counts_t> c):u32 {
+    return c.counts[26] + c.counts[0]
+}
+
+fn out(ptr<counts_t> c):u32 {
+    return c.bump(27)
+}
+
+fn main() {
+    var c = counts_t{}
+    var a = pick9(&c)
+    var b = pick9(&c)
+    println(a, b, c.counts[9], ends(&c))
+    c.counts[26] = 5
+    c.counts[0] = 2
+    println(ends(&c))
+
+    [int; 3] list = [1, 2, 3]
+    int i = 3
+    var x = list[i] catch e {
+        -1
+    }
+    var y = list[2] catch e {
+        -1
+    }
+    println(x, y)
+    println(out(&c))
+}
+--- output.txt
+1 2 2 0
+7
+-1 3
+panic: 'index out of range [27] with length 27' at nax-test/main.x:7:20
+
+=== test_x_agg_zero_fill
+--- main.x
+type inner_t = struct {
+    u8 flag
+    f64 value
+    i32 small
+}
+
+type big_t = struct {
+    u8 a
+    i64 b
+    string name
+    [i32; 10] nums
+    inner_t inner
+    vec<int> list
+    bool ok
+    [inner_t; 3] inners
+    u16 tag
+    i64 last
+}
+
+fn show(big_t x) {
+    int sum = 0
+    for int k = 0; k < 10; k += 1 {
+        sum += x.nums[k] as int
+    }
+    println(x.a as int, x.b, x.name.len(), sum, x.inner.flag as int, x.inner.small, x.list.len(), x.ok,
+            x.inners[2].small, x.tag as int, x.last)
+}
+
+fn main() {
+    var x = big_t{b: 7, tag: 9 as u16}
+    show(x)
+    x.name = 'hi'
+    println(x.name, x.list.len())
+
+    [big_t; 2] pair = [big_t{}, big_t{name: 'b'}]
+    show(pair[0])
+    println(pair[1].name, pair[1].list.len())
+
+    for int i = 0; i < 3; i += 1 {
+        var z = big_t{a: i as u8, last: -1}
+        show(z)
+        z.b = 99
+        z.nums[3] = 4
+        z.inner.small = 8
+        z.inners[2].small = 6
+        z.name = 'dirty'
+    }
+}
+--- output.txt
+0 7 0 0 0 0 0 false 0 9 0
+hi 0
+0 0 0 0 0 0 0 false 0 0 0
+b 0
+0 0 0 0 0 0 0 false 0 0 -1
+1 0 0 0 0 0 0 false 0 0 -1
+2 0 0 0 0 0 0 false 0 0 -1
+
+=== test_x_agg_copy_merge
+--- main.x
+type style_t = struct {
+    int dir
+    int w
+    int h
+    [i64; 40] pad
+    string label
+}
+
+fn style_init(ptr<style_t> s) {
+    s.dir = 2
+    s.w = 1
+    s.pad[39] = 3
+}
+
+#inline never
+fn style_default():style_t {
+    var s = style_t{}
+    style_init(&s)
+    return s
+}
+
+fn style_t.width(self, int w):style_t {
+    var s = self
+    s.w = w
+    return s
+}
+
+fn style_t.height(self, int h):style_t {
+    var s = self
+    s.h = h
+    return s
+}
+
+fn keep(ptr<style_t> p):ptr<style_t> {
+    return p
+}
+
+fn style_t.at(*self, int k):i64 {
+    return self.pad[k]
+}
+
+// the index is a constant once at is inlined: no check is left
+fn pad_last(ptr<style_t> s):i64 {
+    return s.at(39)
+}
+
+fn main() {
+    var a = style_default()
+    var b = a.width(3)
+    var c = b.height(4).width(5)
+    println(a.dir, a.w, a.h, b.w, b.h, c.w, c.h, c.pad[39], pad_last(&c))
+
+    // the source of a copy that is used again stays its own
+    var d = c
+    d.w = 9
+    println(c.w, d.w)
+
+    // an address of the copy taken after it
+    var e = style_default().width(6)
+    var p = keep(&e)
+    p.h = 7
+    println(e.w, e.h)
+
+    [style_t; 3] list = [style_t{}, style_t{}, style_t{}]
+    for int i = 0; i < 3; i += 1 {
+        var s = style_default().width(i).height(i * 10)
+        list[i] = s
+        s.w = 100
+    }
+    println(list[0].w, list[2].w, list[2].h, list[1].dir, list[1].pad[39])
+}
+--- output.txt
+2 1 0 3 0 5 4 3 3
+5 9
+6 7
+0 2 20 2 3
