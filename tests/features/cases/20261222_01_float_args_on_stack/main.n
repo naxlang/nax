@@ -1,0 +1,44 @@
+// Float arguments past the eighth v register go on the stack: two four-float structs fill v0-v7, so the floats and
+// the struct after them are passed in memory, each in its own slot.
+type rect_t = struct {
+    f32 x
+    f32 y
+    f32 w
+    f32 h
+}
+
+type color_t = struct {
+    f32 r
+    f32 g
+    f32 b
+    f32 a
+}
+
+type frame_t = struct {
+    int n
+}
+
+fn frame_t.shadow(*self, rect_t rect, rect_t radius, f32 blur, f32 offset, color_t color, bool covered):f32 {
+    println(rect.x, rect.h, radius.x, radius.h, blur, offset, color.r, color.a, covered, self.n)
+    return blur + offset
+}
+
+fn ten(f64 a, f32 b, f64 c, f32 d, f64 e, f32 f, f64 g, f32 h, f64 i, f32 j, int k, f64 l):f64 {
+    println(a, b, c, d, e, f, g, h, i, j, k, l)
+    return a + i + l
+}
+
+fn mixed(rect_t a, f64 b, f64 c, f64 d, f64 e, f32 f, int g, color_t h, f32 i):f32 {
+    println(a.w, b, e, f, g, h.g, h.a, i)
+    return f + i
+}
+
+fn main() {
+    var f = frame_t{n: 3}
+    var r = rect_t{x: 16.0, y: 18.0, w: 768.0, h: 67.0}
+    var c = rect_t{x: 6.0, y: 6.0, w: 6.0, h: 6.5}
+    var col = color_t{r: 0.25, g: 0.5, b: 0.75, a: 0.07}
+    println(f.shadow(r, c, 12.0 as f32, 2.0 as f32, col, true))
+    println(ten(1.5, 2.5 as f32, 3.5, 4.5 as f32, 5.5, 6.5 as f32, 7.5, 8.5 as f32, 9.5, 10.5 as f32, 11, 12.5))
+    println(mixed(r, 1.0, 2.0, 3.0, 4.0, 5.0 as f32, 6, col, 7.0 as f32))
+}

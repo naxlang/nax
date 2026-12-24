@@ -108,8 +108,8 @@ static int64_t arm64_pcs_aux(int64_t n, type_t *args_types, int64_t *args_pos) {
         }
 
 
-        // c.1
-        if (is_float(args_types[i].map_imm_kind)) {
+        // c.1: a float takes the next v register while one is left; past v7 it goes on the stack (C.5, C.6)
+        if (is_float(args_types[i].map_imm_kind) && nv < 8) {
             args_pos[i] = 16 + (nv++ << 1);
             continue;
         }
