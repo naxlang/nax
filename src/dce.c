@@ -89,7 +89,7 @@ static void dce_scan(dce_t *d, closure_t *c) {
 }
 
 static void dce_index_data(dce_t *d, slice_t *symbols) {
-    for (int i = 0; symbols && i < symbols->count; ++i) {
+    for (int i = 0; i < symbols->count; ++i) {
         asm_global_symbol_t *symbol = symbols->take[i];
         table_set(d->data_index, symbol->name, symbol);
     }

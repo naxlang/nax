@@ -36,6 +36,7 @@ typedef struct {
     lir_op_t *fn_begin;
     slice_t *params; // lir_var_t*
     table_t *defs; // var ident -> number of ops that define it (as the output)
+    table_t *def_op; // var ident -> the first op that defines it
     table_t *lea_agg; // var ident -> stack_agg_t*, a var that a LEA of an aggregate defines
     table_t *labels; // label ident -> 1, the labels the closure defines
     table_t *targets; // label ident -> 1, the labels some branch jumps to
@@ -45,6 +46,9 @@ typedef struct {
     bool *param_imm; // ... and an immediate arg can too, no use of it needs a var
     bool no_store; // no op writes memory and nothing is called: memory does not change while the clone runs
     int cost;
+    uint8_t *param_flags; // PARAM_FEEDS_IF, PARAM_MAY_FEED_IF; NULL when no param is a scalar it never assigns
+    bool never_returns; // the body goes straight into a call that does not return
+    bool ret_const; // every return gives the same constant
 } callee_info_t;
 
 typedef struct {
@@ -55,7 +59,8 @@ typedef struct {
     bool on_stack;
     bool recursive; // in a cycle of the call graph, a call to itself is one
     slice_t *edges; // int, closure indexes
-    callee_info_t *info; // built at its first call site, after the closure has done its own inlining
+    callee_info_t *info; // built when first asked for, after the closure has done its own inlining
+    bool done; // the closure has done its own inlining
 } inode_t;
 
 static int op_cost(lir_op_t *op) {
@@ -67,13 +72,8 @@ static int op_cost(lir_op_t *op) {
         case LIR_OPCODE_SAFEPOINT:
         case LIR_OPCODE_PHI:
             return 0;
-        case LIR_OPCODE_CALL: {
-            int nargs = 0;
-            if (op->second && op->second->assert_type == LIR_OPERAND_ARGS) {
-                nargs = ((slice_t *) op->second->value)->count;
-            }
-            return 8 + nargs;
-        }
+        case LIR_OPCODE_CALL:
+            return 8 + ((slice_t *) op->second->value)->count;
         case LIR_OPCODE_RT_CALL:
         case LIR_OPCODE_MEMCPY:
             return 6;
@@ -148,44 +148,6 @@ static bool op_param_read_only(lir_op_t *op, lir_var_t *param) {
 
     return operand_read_only_use(op, op->first, param) && operand_read_only_use(op, op->second, param) &&
            operand_read_only_use(op, op->addend, param) && operand_read_only_use(op, op->output, param);
-}
-
-static const char *operand_reject(lir_operand_t *o, bool lea_first) {
-    if (!o) {
-        return NULL;
-    }
-    switch (o->assert_type) {
-        case LIR_OPERAND_VAR:
-        case LIR_OPERAND_IMM:
-        case LIR_OPERAND_SYMBOL_LABEL:
-        case LIR_OPERAND_SYMBOL_VAR:
-        case LIR_OPERAND_SYMBOL_TLS:
-            return NULL;
-        case LIR_OPERAND_STACK: {
-            lir_stack_t *stack = o->value;
-            if (!lea_first || !stack->agg) {
-                return "stack slot outside a LEA";
-            }
-            return NULL;
-        }
-        case LIR_OPERAND_INDIRECT_ADDR: {
-            lir_indirect_addr_t *addr = o->value;
-            const char *r = operand_reject(addr->base, false);
-            return r ? r : operand_reject(addr->index, false);
-        }
-        case LIR_OPERAND_ARGS: {
-            slice_t *args = o->value;
-            for (int i = 0; i < args->count; ++i) {
-                const char *r = operand_reject(args->take[i], false);
-                if (r) {
-                    return r;
-                }
-            }
-            return NULL;
-        }
-        default:
-            return "register operand";
-    }
 }
 
 // a symbol of another module that is local to it cannot be reached from this one
@@ -290,23 +252,22 @@ static bool imm_position_ok(lir_op_t *op, int slot, lir_operand_t *o, lir_var_t 
 static callee_info_t *callee_analyze(closure_t *c) {
     callee_info_t *info = NEW(callee_info_t);
     info->defs = table_new();
+    info->def_op = table_new();
     info->lea_agg = table_new();
     info->labels = table_new();
     info->targets = table_new();
     info->rets = slice_new();
     info->cost = closure_cost(c);
 
+    // before cfg the ops of a fn that is not asm name vars, immediates, symbols, memory through a var, and stack
+    // slots only in the LEA that makes an aggregate: all of it can be cloned
     ast_fndef_t *fndef = c->fndef;
-    if (fndef->is_asm || fndef->is_naked) {
+    if (fndef->is_asm) {
         info->reject = "asm";
         return info;
     }
-    if (fndef->captures && fndef->captures->length > 0) {
+    if (fndef->captures->length > 0) {
         info->reject = "captures";
-        return info;
-    }
-    if (fndef->is_async) {
-        info->reject = "async";
         return info;
     }
 
@@ -319,11 +280,8 @@ static callee_info_t *callee_analyze(closure_t *c) {
         }
 
         switch (op->code) {
-            case LIR_OPCODE_PUSH:
-            case LIR_OPCODE_POP:
             case LIR_OPCODE_RET:
-            case LIR_OPCODE_RAW_ASM:
-                info->reject = "raw op";
+                info->reject = "ret in a match";
                 return info;
             case LIR_OPCODE_FN_BEGIN:
                 info->fn_begin = op;
@@ -334,30 +292,16 @@ static callee_info_t *callee_analyze(closure_t *c) {
             default:
                 break;
         }
-        if (op->raw_call) {
-            info->reject = "raw call";
-            return info;
-        }
-
-        bool lea_stack = op->code == LIR_OPCODE_LEA;
-        const char *r = NULL;
-        if (op->code != LIR_OPCODE_FN_BEGIN) {
-            r = operand_reject(op->first, lea_stack);
-            if (!r) r = operand_reject(op->second, false);
-            if (!r) r = operand_reject(op->addend, false);
-            if (!r) r = operand_reject(op->output, false);
-        }
-        if (r) {
-            info->reject = r;
-            return info;
-        }
-
         if (op->code != LIR_OPCODE_LABEL && op->output && op->output->assert_type == LIR_OPERAND_SYMBOL_LABEL) {
             table_set(info->targets, ((lir_symbol_label_t *) op->output->value)->ident, (void *) 1);
         }
 
         if (op->output && op->output->assert_type == LIR_OPERAND_VAR) {
-            table_incr(info->defs, ((lir_var_t *) op->output->value)->ident);
+            char *ident = ((lir_var_t *) op->output->value)->ident;
+            table_incr(info->defs, ident);
+            if (!table_get(info->def_op, ident)) {
+                table_set(info->def_op, ident, op);
+            }
             if (op->code == LIR_OPCODE_LEA && op->first->assert_type == LIR_OPERAND_STACK) {
                 lir_stack_t *stack = op->first->value;
                 if (stack->agg) {
@@ -371,14 +315,6 @@ static callee_info_t *callee_analyze(closure_t *c) {
         }
     }
 
-    if (!info->fn_begin) {
-        info->reject = "no body";
-        return info;
-    }
-    if (info->fn_begin->output->assert_type != LIR_OPERAND_PARAMS) {
-        info->reject = "unexpected fn_begin";
-        return info;
-    }
     info->params = info->fn_begin->output->value;
 
     info->param_ro = calloc(info->params->count + 1, sizeof(bool));
@@ -1062,7 +998,7 @@ static int closure_agg_bytes(closure_t *c) {
 
 // a call that stays a call; one of a #inline fn is an error
 static void site_no(closure_t *caller, closure_t *callee, lir_op_t *call, char *target, const char *why) {
-    if (callee && callee->fndef->inline_kind == AST_INLINE_FORCE) {
+    if (callee->fndef->inline_kind == AST_INLINE_FORCE) {
         module_t *m = caller->module;
         if (caller->fndef->rel_path) {
             m->rel_path = caller->fndef->rel_path;
@@ -1070,6 +1006,384 @@ static void site_no(closure_t *caller, closure_t *callee, lir_op_t *call, char *
         dump_errorf(m, CT_STAGE_LINEAR, call->line, lir_col(call->column), "cannot inline the call of #inline fn '%s': %s",
                     callee->fndef->fn_name ? callee->fndef->fn_name : target, why);
     }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// call site scoring, after Go's inline heuristics (cmd/compile/internal/inline/inlheur, GOEXPERIMENT=newinliner)
+//
+// A callee may be up to twice the threshold (inlheur.BudgetExpansion), and a call site of it is inlined when its
+// score, the callee's net cost moved by the adjustments below, is at most the threshold (inlineCostOK). Each
+// adjustment applies once per site, a "must" one in place of its "may" one (adjustScore). The values are Go's,
+// scaled from its budget of 80 to the threshold of the caller's mode.
+//
+// Not carried over, as nothing here would gain from them: the interface and indirect call adjustments (no pass
+// turns a call through an interface or a fn value into a direct one), and initFuncAdj (globals are evaluated
+// while compiling, there is no init function).
+// ---------------------------------------------------------------------------------------------------------------
+
+#define HEUR_BUDGET 80 // inlineMaxBudget, the scale of the values below
+
+// the adjustments, a bit each in the mask of a site
+enum {
+    ADJ_PANIC_PATH, // panicPathAdj
+    ADJ_IN_LOOP, // inLoopAdj
+    ADJ_CONST_TO_IF, // passConstToIfAdj
+    ADJ_CONST_TO_NESTED_IF, // passConstToNestedIfAdj
+    ADJ_RETURN_CONST_TO_IF, // returnFeedsConstToIfAdj
+};
+
+static const int heur_adj[] = {40, -5, -20, -15, -15}; // Go's values, by the adjustment
+
+#define PARAM_FEEDS_IF 1 // ParamFeedsIfOrSwitch: a branch every run of the callee takes folds if the param is constant
+#define PARAM_MAY_FEED_IF 2 // ParamMayFeedIfOrSwitch: a branch some runs take does
+
+// Go's value of the adjustment, scaled to the threshold and rounded half away from zero
+static int heur_value(int adj, int threshold) {
+    int v = heur_adj[adj] * threshold;
+    return v >= 0 ? (v + HEUR_BUDGET / 2) / HEUR_BUDGET : -((-v + HEUR_BUDGET / 2) / HEUR_BUDGET);
+}
+
+// adjustScore: an adjustment counts once per site, a "must" one replaces its "may" one
+static void heur_apply(int adj, int threshold, int *score, int *mask) {
+    if (adj == ADJ_CONST_TO_IF && (*mask & (1 << ADJ_CONST_TO_NESTED_IF))) {
+        *score -= heur_value(ADJ_CONST_TO_NESTED_IF, threshold);
+        *mask &= ~(1 << ADJ_CONST_TO_NESTED_IF);
+    } else if (adj == ADJ_CONST_TO_NESTED_IF && (*mask & (1 << ADJ_CONST_TO_IF))) {
+        return;
+    }
+    if (!(*mask & (1 << adj))) {
+        *score += heur_value(adj, threshold);
+        *mask |= 1 << adj;
+    }
+}
+
+// the kinds Go's heuristics look at: a scalar or a pointer (IsScalar || HasNil), no float
+static bool heur_scalar(type_kind k) {
+    return is_integer_or_anyptr(k) || k == TYPE_BOOL || k == TYPE_PTR || k == TYPE_REF;
+}
+
+typedef enum {
+    DISP_NOINFO,
+    DISP_LITERALS,
+    DISP_SIMPLE,
+} disp_t;
+
+static disp_t disp_combine(disp_t a, disp_t b) {
+    if (a == DISP_NOINFO || b == DISP_NOINFO) {
+        return DISP_NOINFO;
+    }
+    return a == DISP_LITERALS && b == DISP_LITERALS ? DISP_LITERALS : DISP_SIMPLE;
+}
+
+/**
+ * ShouldFoldIfNameConstant: whether o is made of the var `name`, constants and integer or bool operators only, so
+ * that it folds to a constant if `name` is one. Through vars one op defines (defs: ident -> count, def_op: ident ->
+ * op); no float, no shift or division (their range or traps), no memory.
+ */
+static disp_t heur_classify(lir_operand_t *o, char *name, table_t *defs, table_t *def_op, int depth, bool *seen) {
+    if (o->assert_type == LIR_OPERAND_IMM) {
+        return heur_scalar(((lir_imm_t *) o->value)->kind) ? DISP_LITERALS : DISP_NOINFO;
+    }
+    if (o->assert_type != LIR_OPERAND_VAR) {
+        return DISP_NOINFO;
+    }
+    lir_var_t *v = o->value;
+    if (str_equal(v->ident, name)) {
+        *seen = true;
+        return DISP_SIMPLE;
+    }
+    if (depth > 8 || table_count(defs, v->ident) != 1) {
+        return DISP_NOINFO;
+    }
+    if (!heur_scalar(v->type.kind)) {
+        return DISP_NOINFO;
+    }
+    lir_op_t *def = table_get(def_op, v->ident);
+    switch (def->code) {
+        case LIR_OPCODE_MOVE:
+        case LIR_OPCODE_UEXT:
+        case LIR_OPCODE_SEXT:
+        case LIR_OPCODE_TRUNC:
+        case LIR_OPCODE_NOT:
+        case LIR_OPCODE_NEG:
+            return heur_classify(def->first, name, defs, def_op, depth + 1, seen);
+        case LIR_OPCODE_ADD:
+        case LIR_OPCODE_SUB:
+        case LIR_OPCODE_MUL:
+        case LIR_OPCODE_AND:
+        case LIR_OPCODE_OR:
+        case LIR_OPCODE_XOR:
+        case LIR_OPCODE_SEE:
+        case LIR_OPCODE_SNE:
+        case LIR_OPCODE_SLT:
+        case LIR_OPCODE_SLE:
+        case LIR_OPCODE_SGT:
+        case LIR_OPCODE_SGE:
+        case LIR_OPCODE_USLT:
+        case LIR_OPCODE_USLE:
+        case LIR_OPCODE_USGT:
+        case LIR_OPCODE_USGE:
+            return disp_combine(heur_classify(def->first, name, defs, def_op, depth + 1, seen),
+                                heur_classify(def->second, name, defs, def_op, depth + 1, seen));
+        default:
+            return DISP_NOINFO;
+    }
+}
+
+// the branch folds away when `name` is a constant
+static bool heur_branch_folds(lir_op_t *op, char *name, table_t *defs, table_t *def_op) {
+    if (!lir_op_branch_cmp(op)) {
+        return false;
+    }
+    bool seen = false;
+    disp_t d = disp_combine(heur_classify(op->first, name, defs, def_op, 0, &seen),
+                            heur_classify(op->second, name, defs, def_op, 0, &seen));
+    return d == DISP_SIMPLE && seen;
+}
+
+static callee_info_t *node_info(graph_t *g, int idx);
+
+static const char *heur_exit_symbols[] = {"rt_panic", RT_CALL_THROW_INDEX_OUT_ERROR, "exit", "_exit", "abort", NULL};
+
+// a call that does not return: os.Exit and runtime.throw in Go, here the runtime's panics, exit, and a closure
+// that goes straight into one of them
+static bool heur_exit_call(graph_t *g, lir_op_t *op) {
+    if ((op->code != LIR_OPCODE_CALL && op->code != LIR_OPCODE_RT_CALL) || op->first->assert_type != LIR_OPERAND_SYMBOL_LABEL) {
+        return false;
+    }
+    char *ident = ((lir_symbol_label_t *) op->first->value)->ident;
+    for (int i = 0; heur_exit_symbols[i]; ++i) {
+        if (strcmp(ident, heur_exit_symbols[i]) == 0) {
+            return true;
+        }
+    }
+    int idx = graph_find(g, ident);
+    callee_info_t *info = idx >= 0 ? node_info(g, idx) : NULL;
+    return info && info->never_returns; // FuncPropNeverReturns
+}
+
+// the ops from `from` on, up to a label or a branch, reach a call that does not return
+static bool heur_straight_to_exit(graph_t *g, lir_op_t **ops, int n, int from) {
+    for (int i = from; i < n; ++i) {
+        lir_op_t *op = ops[i];
+        if (op->code == LIR_OPCODE_LABEL || lir_op_branch(op) || op->code == LIR_OPCODE_RETURN) {
+            return false;
+        }
+        if (heur_exit_call(g, op)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// the constant an operand is: an immediate, or a var one move of an immediate defines
+static bool heur_const(lir_operand_t *o, table_t *defs, table_t *def_op, int64_t *value) {
+    if (o->assert_type == LIR_OPERAND_VAR) {
+        char *ident = ((lir_var_t *) o->value)->ident;
+        if (table_count(defs, ident) != 1) {
+            return false;
+        }
+        lir_op_t *def = table_get(def_op, ident);
+        if (def->code != LIR_OPCODE_MOVE) {
+            return false;
+        }
+        o = def->first;
+    }
+    if (o->assert_type != LIR_OPERAND_IMM) {
+        return false;
+    }
+    lir_imm_t *imm = o->value;
+    if (imm->kind == TYPE_BOOL) {
+        *value = imm->bool_value;
+        return true;
+    }
+    if (!heur_scalar(imm->kind)) {
+        return false;
+    }
+    *value = imm->int_value;
+    return true;
+}
+
+/**
+ * The properties of a callee Go's heuristics look at: what its params feed (analyze_func_params.go), whether it
+ * returns at all (analyze_func_flags.go) and whether it always returns the same constant
+ * (analyze_func_returns.go).
+ */
+static void heur_callee(graph_t *g, closure_t *c, callee_info_t *info) {
+    int n;
+    lir_op_t **ops = lir_op_array(c->operations, &n);
+    table_t *def_op = info->def_op;
+
+    // FuncPropNeverReturns: the body goes straight into a call that does not return
+    for (int i = 0; i < n; ++i) {
+        if (ops[i]->code == LIR_OPCODE_FN_BEGIN) {
+            info->never_returns = heur_straight_to_exit(g, ops, n, i + 1);
+            break;
+        }
+    }
+
+    // ResultAlwaysSameConstant
+    if (info->rets->count > 0) {
+        bool same = true;
+        int64_t first = 0;
+        for (int i = 0; i < info->rets->count; ++i) {
+            lir_op_t *ret = info->rets->take[i];
+            int64_t v;
+            if (!heur_const(ret->first, info->defs, def_op, &v) || (i > 0 && v != first)) {
+                same = false;
+                break;
+            }
+            first = v;
+        }
+        info->ret_const = same;
+    }
+
+    bool any = false;
+    for (int i = 0; i < info->params->count; ++i) {
+        lir_var_t *p = info->params->take[i];
+        // a scalar the callee never assigns (paramsAnalyzer: IsScalar or HasNil, not Reassigned)
+        if (info->param_fwd[i] && heur_scalar(p->type.kind)) {
+            any = true;
+        }
+    }
+    if (!any) {
+        free(ops);
+        return;
+    }
+    info->param_flags = calloc(info->params->count + 1, sizeof(uint8_t));
+
+    // condLevelTracker: a branch is conditional inside a loop, or between a forward jump and its label; a jump
+    // to the end or the error label (a return) does not make the code after it conditional
+    table_t *label_pos = table_new();
+    for (int i = 0; i < n; ++i) {
+        if (ops[i]->code == LIR_OPCODE_LABEL) {
+            table_set(label_pos, ((lir_symbol_label_t *) ops[i]->output->value)->ident, (void *) (intptr_t) (i + 1));
+        }
+    }
+    bool *loops = lir_loop_spans(ops, n);
+    table_t *pending = table_new();
+    int open = 0;
+    for (int i = 0; i < n; ++i) {
+        lir_op_t *op = ops[i];
+        if (op->code == LIR_OPCODE_LABEL) {
+            char *ident = ((lir_symbol_label_t *) op->output->value)->ident;
+            open -= table_count(pending, ident);
+            table_set(pending, ident, (void *) 0);
+            continue;
+        }
+        bool cond = open > 0 || loops[i];
+        if (lir_op_branch_cmp(op)) {
+            for (int k = 0; k < info->params->count; ++k) {
+                lir_var_t *p = info->params->take[k];
+                if (info->param_fwd[k] && heur_branch_folds(op, p->ident, info->defs, def_op)) {
+                    info->param_flags[k] |= cond ? PARAM_MAY_FEED_IF : PARAM_FEEDS_IF;
+                }
+            }
+        } else if (op->code == LIR_OPCODE_CALL && !op->raw_call && op->first->assert_type == LIR_OPERAND_SYMBOL_LABEL) {
+            // deriveFlagsFromCallee: a param passed on as it is to a callee whose param feeds a branch (Go has no
+            // props of the fn it analyzes, a call to itself gives none)
+            int idx = graph_find(g, ((lir_symbol_label_t *) op->first->value)->ident);
+            callee_info_t *inner = idx >= 0 && g->nodes[idx].c != c ? node_info(g, idx) : NULL;
+            slice_t *args = op->second->value;
+            if (inner && inner->param_flags) {
+                for (int a = 0; a < args->count; ++a) {
+                    lir_operand_t *arg = args->take[a];
+                    uint8_t pf = inner->param_flags[a];
+                    if (!pf || arg->assert_type != LIR_OPERAND_VAR) {
+                        continue;
+                    }
+                    char *ident = ((lir_var_t *) arg->value)->ident;
+                    if (table_count(info->defs, ident) == 1) {
+                        lir_op_t *def = table_get(def_op, ident);
+                        if (def && def->code == LIR_OPCODE_MOVE && def->first->assert_type == LIR_OPERAND_VAR) {
+                            ident = ((lir_var_t *) def->first->value)->ident;
+                        }
+                    }
+                    for (int k = 0; k < info->params->count; ++k) {
+                        lir_var_t *p = info->params->take[k];
+                        if (!info->param_fwd[k] || !str_equal(p->ident, ident)) {
+                            continue;
+                        }
+                        if ((pf & PARAM_FEEDS_IF) && !cond) {
+                            info->param_flags[k] |= PARAM_FEEDS_IF;
+                        } else {
+                            info->param_flags[k] |= PARAM_MAY_FEED_IF;
+                        }
+                    }
+                }
+            }
+        }
+        if (lir_op_branch(op) && op->output && op->output->assert_type == LIR_OPERAND_SYMBOL_LABEL) {
+            char *target = ((lir_symbol_label_t *) op->output->value)->ident;
+            int at = (int) (intptr_t) table_get(label_pos, target) - 1;
+            if (at > i && !str_equal(target, c->end_label) && !(c->error_label && str_equal(target, c->error_label))) {
+                table_set(pending, target, (void *) (intptr_t) (table_count(pending, target) + 1));
+                open++;
+            }
+        }
+    }
+    free(loops);
+    free(ops);
+}
+
+/**
+ * computeCallSiteScore: the net cost of inlining the call at ops[pos] of the caller, moved by the adjustments of
+ * the call site.
+ */
+static int heur_score(graph_t *g, closure_t *caller, lir_op_t **ops, int n, int pos, bool in_loop, table_t *defs,
+                      table_t *def_op, callee_info_t *info, int base, int threshold) {
+    int score = base;
+    int mask = 0;
+    lir_op_t *call = ops[pos];
+    // CallSiteOnPanicPath (Go leaves main.main out, to not annoy its users)
+    if (!str_equal(caller->fndef->symbol_name ? caller->fndef->symbol_name : "", "main.main") &&
+        heur_straight_to_exit(g, ops, n, pos + 1)) {
+        heur_apply(ADJ_PANIC_PATH, threshold, &score, &mask);
+    }
+    if (in_loop) {
+        heur_apply(ADJ_IN_LOOP, threshold, &score, &mask);
+    }
+    slice_t *args = call->second->value;
+    if (info->param_flags) {
+        for (int i = 0; i < args->count; ++i) {
+            int64_t v;
+            uint8_t pf = info->param_flags[i];
+            if (!pf || !heur_const(args->take[i], defs, def_op, &v)) {
+                continue;
+            }
+            if (pf & PARAM_MAY_FEED_IF) {
+                heur_apply(ADJ_CONST_TO_NESTED_IF, threshold, &score, &mask);
+            }
+            if (pf & PARAM_FEEDS_IF) {
+                heur_apply(ADJ_CONST_TO_IF, threshold, &score, &mask);
+            }
+        }
+    }
+    // rescoreBasedOnCallResultUses: a result that is always the same constant and feeds a branch
+    if (info->ret_const && call->output && call->output->assert_type == LIR_OPERAND_VAR &&
+        table_count(defs, ((lir_var_t *) call->output->value)->ident) == 1) {
+        char *r = ((lir_var_t *) call->output->value)->ident;
+        for (int i = pos + 1; i < n; ++i) {
+            if (heur_branch_folds(ops[i], r, defs, def_op)) {
+                heur_apply(ADJ_RETURN_CONST_TO_IF, threshold, &score, &mask);
+                break;
+            }
+        }
+    }
+    return score;
+}
+
+// the info of a closure that has done its own inlining, NULL before that
+static callee_info_t *node_info(graph_t *g, int idx) {
+    inode_t *node = &g->nodes[idx];
+    if (!node->info && node->done) {
+        // set before heur_callee: a call back into this closure finds the info as it is so far
+        node->info = callee_analyze(node->c);
+        if (!node->info->reject) {
+            heur_callee(g, node->c, node->info);
+        }
+    }
+    return node->info;
 }
 
 static int call_credit(callee_info_t *info, slice_t *args, type_t return_type, bool has_result) {
@@ -1088,19 +1402,8 @@ static int call_credit(callee_info_t *info, slice_t *args, type_t return_type, b
 
 static void inline_closure(graph_t *g, inode_t *node) {
     closure_t *caller = node->c;
-    if (caller->fndef->is_asm || caller->fndef->is_naked) {
-        // a call of a #inline fn needs a caller that can take it
-        LINKED_FOR(caller->operations) {
-            lir_op_t *op = LINKED_VALUE();
-            if (op->code == LIR_OPCODE_CALL && !op->raw_call && op->first->assert_type == LIR_OPERAND_SYMBOL_LABEL) {
-                char *target = ((lir_symbol_label_t *) op->first->value)->ident;
-                int idx = graph_find(g, target);
-                if (idx >= 0 && g->nodes[idx].c->fndef->inline_kind == AST_INLINE_FORCE) {
-                    site_no(caller, g->nodes[idx].c, op, target, "the caller is asm or naked");
-                }
-            }
-        }
-        return;
+    if (caller->fndef->is_asm) {
+        return; // its calls are machine calls the asm makes itself
     }
 
     caller_state_t st = {0};
@@ -1127,7 +1430,7 @@ static void inline_closure(graph_t *g, inode_t *node) {
     for (linked_node *n = caller->operations->front; n != caller->operations->rear; n = n->succ) {
         lir_op_t *op = n->value;
         pos++;
-        st.in_loop = marks && marks[pos];
+        st.in_loop = marks[pos];
 
         if (op->code == LIR_OPCODE_CALL && !op->raw_call && op->first->assert_type == LIR_OPERAND_SYMBOL_LABEL) {
             char *target = ((lir_symbol_label_t *) op->first->value)->ident;
@@ -1145,38 +1448,16 @@ static void inline_closure(graph_t *g, inode_t *node) {
                 if (callee->fndef->inline_kind == AST_INLINE_NEVER) {
                     break;
                 }
-                if (caller_x && !callee->fndef->is_x) {
-                    site_no(caller, callee, op, target, "the callee is not in x mode");
-                    break;
-                }
-                if (!callee_node->info) {
-                    callee_node->info = callee_analyze(callee);
-                }
-                callee_info_t *info = callee_node->info;
+                // a callee that is not recursive comes before its callers: it is done
+                callee_info_t *info = node_info(g, idx);
                 if (info->reject) {
                     site_no(caller, callee, op, target, info->reject);
                     break;
                 }
 
+                // infer matched the args to the params: an aggregate goes in as a var holding its address
                 slice_t *args = op->second->value;
-                if (args->count != info->params->count) {
-                    site_no(caller, callee, op, target, "arg count");
-                    break;
-                }
-                bool ok = true;
-                for (int i = 0; i < args->count && ok; ++i) {
-                    lir_var_t *param = info->params->take[i];
-                    lir_operand_t *arg = args->take[i];
-                    if (is_ind(param->type) && arg->assert_type != LIR_OPERAND_VAR) {
-                        ok = false;
-                    } else if (!is_ind(param->type) && !scalar_compatible(arg, param)) {
-                        ok = false;
-                    }
-                }
-                if (!ok) {
-                    site_no(caller, callee, op, target, "arg shape");
-                    break;
-                }
+                assert(args->count == info->params->count);
 
                 // a symbol the callee reaches must be reachable from here
                 bool reachable = true;
@@ -1210,7 +1491,10 @@ static void inline_closure(graph_t *g, inode_t *node) {
                 int credit = call_credit(info, args, callee->fndef->return_type, op->output != NULL);
                 int cost = info->cost;
                 bool force = callee->fndef->inline_kind == AST_INLINE_FORCE;
-                if (!force && cost - credit > threshold) {
+                // Go's scoring: a callee up to twice the threshold, inlined where the score of the site is within it
+                if (!force && (cost - credit > 2 * threshold ||
+                               heur_score(g, caller, cops, nops, pos, st.in_loop, st.counts->defs, st.counts->def_op,
+                                          info, cost - credit, threshold) > threshold)) {
                     site_no(caller, callee, op, target, "too big");
                     break;
                 }
@@ -1314,5 +1598,6 @@ void inline_modules(slice_t *modules) {
     for (int i = 0; i < g.order->count; ++i) {
         int v = (int) (intptr_t) g.order->take[i];
         inline_closure(&g, &g.nodes[v]);
+        g.nodes[v].done = true;
     }
 }
