@@ -1,6 +1,7 @@
 // Calls with constant arguments the inliner folds the callee's branches for: signed and unsigned compares,
-// narrow integers that wrap, negated bools, negative values, and a constant fed through arithmetic. spin(true) is
-// an endless loop: its branches stay, as without them nothing would reach the end of endless, nor its safepoint stub.
+// narrow integers that wrap, negated bools, negative values, and a constant fed through arithmetic. spin(true) and
+// spin_until(false) are endless loops: their branches stay, as without them nothing would reach the end of endless,
+// nor its safepoint stub.
 fn sign(int k):int {
     if k < 0 { return -1 }
     if k == 0 { return 0 }
@@ -52,9 +53,21 @@ fn spin(bool run):int {
     return n
 }
 
+fn spin_until(bool stop):int {
+    var n = 0
+    for true {
+        n += 1
+        if stop {
+            break
+        }
+    }
+    return n
+}
+
 #noinline
 fn endless() {
     spin(true)
+    spin_until(false)
 }
 
 var quiet = true
@@ -76,5 +89,5 @@ fn main() {
     println(s)
     println(mixed(2, 3), mixed(4, 3), mixed(9, 3))
     println(big_unsigned(18446744073709551615), big_unsigned(5))
-    println(spin(false))
+    println(spin(false), spin_until(true))
 }

@@ -12,7 +12,7 @@ static void test_basic() {
                 "19506\n"
                 "30 300 3\n"
                 "1 0\n"
-                "0\n";
+                "0 1\n";
     assert_string_equal(raw, str);
 }
 
