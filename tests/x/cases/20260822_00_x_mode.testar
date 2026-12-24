@@ -161,3 +161,50 @@ fn main() {
 }
 --- output.txt
 226 41
+
+=== test_x_logical_reads_its_target
+--- main.x
+type node_t = struct {
+    f32 w
+    bool shrink
+}
+
+// && and || assigned to a place their last part reads: the part reads the old value, not the first part's result
+fn and_field(ptr<node_t> node, bool has_fixed, u32 count) {
+    node.shrink = !has_fixed && count == 0 && node.shrink
+}
+
+fn or_field(ptr<node_t> node, bool a) {
+    node.shrink = a || node.shrink
+}
+
+fn and_var(bool h, bool x0):bool {
+    var x = x0
+    x = !h && x
+    return x
+}
+
+fn or_var(bool h, bool x0):bool {
+    var x = x0
+    x = h || x
+    return x
+}
+
+fn nested(ptr<node_t> node, bool a, bool b):bool {
+    node.shrink = a && (b || node.shrink) && !node.shrink
+    return node.shrink
+}
+
+fn main() {
+    var n = node_t{}
+    and_field(&n, false, 0)
+    var o = node_t{}
+    or_field(&o, false)
+    var k = node_t{}
+    var j = node_t{shrink: true}
+    println(n.shrink, o.shrink, and_var(false, false), and_var(false, true), or_var(false, false), or_var(true, false))
+    println(nested(&k, true, true), nested(&j, true, false))
+}
+--- output.txt
+false false false true false true
+true false

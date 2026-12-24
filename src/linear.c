@@ -2313,16 +2313,21 @@ static lir_operand_t *linear_logical_and(module_t *m, ast_expr_t expr, lir_opera
 static lir_operand_t *linear_binary(module_t *m, ast_expr_t expr, lir_operand_t *target) {
     ast_binary_expr_t *binary_expr = expr.value;
 
-    if (!target) {
-        target = temp_var_operand_with_alloc(m, expr.type);
+    // && and || write their first part into the result before they read the second, and the second can read the
+    // place the caller assigns to (node.shrink = !a && node.shrink): a result of the caller's is built in a temp
+    // and moved there at the end
+    if (binary_expr->op == AST_OP_OR_OR || binary_expr->op == AST_OP_AND_AND) {
+        lir_operand_t *result = temp_var_operand_with_alloc(m, expr.type);
+        if (binary_expr->op == AST_OP_OR_OR) {
+            linear_logical_or(m, expr, result);
+        } else {
+            linear_logical_and(m, expr, result);
+        }
+        return linear_super_move(m, expr.type, target, result);
     }
 
-    // 特殊 binary 处理
-    if (binary_expr->op == AST_OP_OR_OR) {
-        return linear_logical_or(m, expr, target);
-    }
-    if (binary_expr->op == AST_OP_AND_AND) {
-        return linear_logical_and(m, expr, target);
+    if (!target) {
+        target = temp_var_operand_with_alloc(m, expr.type);
     }
 
     lir_operand_t *left_target = linear_expr(m, binary_expr->left, NULL);
