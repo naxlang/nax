@@ -1870,8 +1870,8 @@ static void analyzer_constant_folding(module_t *m, ast_expr_t *expr) {
                 }
             } else {
                 // 整数运算
-                int64_t left_val = strtoll(left_literal->value, NULL, 0);
-                int64_t right_val = strtoll(right_literal->value, NULL, 0);
+                int64_t left_val = literal_int64(left_literal->value, NULL);
+                int64_t right_val = literal_int64(right_literal->value, NULL);
                 int64_t result = 0;
 
                 switch (binary_expr->op) {
@@ -1966,7 +1966,7 @@ static void analyzer_constant_folding(module_t *m, ast_expr_t *expr) {
                     }
                 } else {
                     // 整数一元运算
-                    int64_t operand_val = strtoll(operand_literal->value, NULL, 0);
+                    int64_t operand_val = literal_int64(operand_literal->value, NULL);
                     int64_t result = 0;
 
                     switch (unary_expr->op) {

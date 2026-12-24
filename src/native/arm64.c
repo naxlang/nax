@@ -112,14 +112,15 @@ static void arm64_gen_cmp(closure_t *c, lir_op_t *op, slice_t *operations, arm64
                           arm64_asm_operand_t *dest, bool is_int) {
     if (is_int) {
         arm64_asm_raw_opcode_t opcode;
-        if (source->type == ARM64_ASM_OPERAND_IMMEDIATE && source->immediate < 0) {
+        // INT64_MIN has no negation: it is compared as it is, through the scratch register below
+        if (source->type == ARM64_ASM_OPERAND_IMMEDIATE && source->immediate < 0 && source->immediate != INT64_MIN) {
             source->immediate = -source->immediate;
             opcode = R_CMN;
         } else {
             opcode = R_CMP;
         }
 
-        if (source->type == ARM64_ASM_OPERAND_IMMEDIATE && source->immediate > 4095) {
+        if (source->type == ARM64_ASM_OPERAND_IMMEDIATE && (source->immediate > 4095 || source->immediate < 0)) {
             // the immediate goes through the scratch register
             arm64_asm_operand_t *free_reg = ARM64_REG(arm64_scratch(c, LIR_FLAG_ALLOC_INT, source->size <= 4 ? DWORD : QWORD));
             arm64_mov_imm(op, operations, free_reg, source->immediate);

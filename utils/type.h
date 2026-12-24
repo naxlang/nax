@@ -1,6 +1,7 @@
 #ifndef NAX_TYPE_H
 #define NAX_TYPE_H
 
+#include <errno.h>
 #include <float.h>
 #include <pthread.h>
 #include <stdarg.h>
@@ -1225,6 +1226,15 @@ static inline bool integer_range_check(type_kind kind, int64_t i) {
         default:
             return false;
     }
+}
+
+// Whether integer literal s fits kind. A literal past INT64_MAX fits only u64, as in Rust; one past UINT64_MAX fits none.
+static inline bool integer_literal_fits(type_kind kind, const char *s) {
+    errno = 0;
+    uint64_t u = strtoull(s, NULL, 0);
+    if (errno == ERANGE) return false;
+    if (s[0] != '-' && u > INT64_MAX) return kind == TYPE_UINT64;
+    return integer_range_check(kind, strtoll(s, NULL, 0));
 }
 
 static inline bool float_range_check(type_kind kind, double f) {
