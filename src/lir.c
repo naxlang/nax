@@ -145,3 +145,35 @@ linked_t *lir_memory_mov(module_t *m, uint64_t size, lir_operand_t *dst, lir_ope
 
     return result;
 }
+
+lir_op_t **lir_op_array(linked_t *operations, int *n) {
+    lir_op_t **ops = calloc(operations->count + 1, sizeof(lir_op_t *));
+    int i = 0;
+    LINKED_FOR(operations) {
+        ops[i++] = LINKED_VALUE();
+    }
+    *n = i;
+    return ops;
+}
+
+bool *lir_loop_spans(lir_op_t **ops, int n) {
+    bool *marks = calloc(n + 1, sizeof(bool));
+    table_t *pos = table_new();
+    for (int i = 0; i < n; ++i) {
+        if (ops[i]->code == LIR_OPCODE_LABEL) {
+            table_set(pos, ((lir_symbol_label_t *) ops[i]->output->value)->ident, (void *) (intptr_t) (i + 1));
+        }
+    }
+    for (int i = 0; i < n; ++i) {
+        lir_op_t *op = ops[i];
+        if (op->code == LIR_OPCODE_LABEL || !op->output || op->output->assert_type != LIR_OPERAND_SYMBOL_LABEL) {
+            continue;
+        }
+        char *ident = ((lir_symbol_label_t *) op->output->value)->ident;
+        for (int k = (int) (intptr_t) table_get(pos, ident) - 1; k >= 0 && k <= i; ++k) {
+            marks[k] = true;
+        }
+    }
+    table_free(pos);
+    return marks;
+}

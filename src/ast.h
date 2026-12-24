@@ -367,6 +367,7 @@ typedef struct {
     ast_expr_t *index; // a variable or a register, NULL without one
     uint8_t scale;
     int64_t disp;
+    slice_t *layouts; // ast_expr_t*, the @offsetof and @sizeof terms: infer resolves them, linear adds them to disp
 } ast_asm_mem_t;
 
 typedef struct {
@@ -848,6 +849,12 @@ typedef struct {
 } ast_capture_t;
 
 // 这里包含 body, 所以属于 def
+typedef enum {
+    AST_INLINE_AUTO = 0,
+    AST_INLINE_ALWAYS, // #inline always: every direct call is inlined, a call that cannot be is an error
+    AST_INLINE_NEVER, // #inline never: every call stays a call
+} ast_inline_kind_t;
+
 struct ast_fndef_t {
     // 可执行文件中的 label, symbol 中表现为 FN 类型，但是如果 fn 引用了外部的环境，则不能直接调用该 fn, 需要将 fn 关联的环境一起传递进来
     char *symbol_name;
@@ -902,6 +909,7 @@ struct ast_fndef_t {
     bool is_asm; // declared with asm, the body is asm statements
     bool is_naked; // #naked asm: no prologue, no epilogue and no abi moves
     list_t *naked_results; // ast_var_decl_t, #naked asm: the registers its results are in
+    uint8_t inline_kind; // ast_inline_kind_t: #inline always forces the inlining of its calls, #inline never forbids it
     table_t *asm_reg_types; // asm: register name -> type_t*, the registers `T REG =` gave a type
     table_t *asm_reg_mentions; // asm: register name -> name, the registers the body named so far
     uint8_t target_arch; // the arch every #target alternative names, 0 when not locked to one

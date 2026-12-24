@@ -1202,6 +1202,14 @@ static void analyzer_asm_mem(module_t *m, ast_expr_t *expr) {
             continue;
         }
 
+        if (term->assert_type == AST_MACRO_EXPR_OFFSETOF || term->assert_type == AST_MACRO_EXPR_SIZEOF) {
+            if (!mem->layouts) {
+                mem->layouts = slice_new();
+            }
+            slice_push(mem->layouts, term);
+            continue;
+        }
+
         ast_expr_t *index = term;
         int64_t scale = 1;
         if (term->assert_type == AST_EXPR_BINARY) {
@@ -1214,7 +1222,7 @@ static void analyzer_asm_mem(module_t *m, ast_expr_t *expr) {
 
         SET_LINE_COLUMN(index);
         ANALYZER_ASSERTF(index->assert_type == AST_EXPR_IDENT || index->assert_type == AST_EXPR_ASM_REG,
-                         "memory operand term must be a constant or an index");
+                         "memory operand term must be a constant, @offsetof, @sizeof or an index");
         ANALYZER_ASSERTF(!mem->index, "memory operand has more than one index");
         ANALYZER_ASSERTF(scale == 1 || scale == 2 || scale == 4 || scale == 8,
                          "memory index scale must be 1, 2, 4 or 8");

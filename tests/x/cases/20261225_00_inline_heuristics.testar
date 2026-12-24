@@ -1,0 +1,328 @@
+=== test_x_inline_heuristics
+--- main.x
+// under the threshold
+fn mix(int x):int {
+    int a0 = x * 3 + 1
+    int a1 = a0 ^ (a0 << 2)
+    int a2 = a1 * 5 + 3
+    int a3 = a2 ^ (a2 << 1)
+    int a4 = a3 * 7 + 5
+    int a5 = a4 ^ (a4 << 3)
+    int a6 = a5 * 4 + 7
+    int a7 = a6 ^ (a6 << 2)
+    int a8 = a7 * 6 + 9
+    int a9 = a8 ^ (a8 << 1)
+    int a10 = a9 * 3 + 11
+    int a11 = a10 ^ (a10 << 3)
+    int a12 = a11 * 5 + 13
+    int a13 = a12 ^ (a12 << 2)
+    int a14 = a13 * 7 + 15
+    int a15 = a14 ^ (a14 << 1)
+    return a15
+}
+
+// over the threshold, mode decides a branch every run reaches
+fn pick(int mode, int x):int {
+    if mode == 1 {
+        int a0 = x * 3 + 1
+        int a1 = a0 ^ (a0 << 2)
+        int a2 = a1 * 5 + 3
+        int a3 = a2 ^ (a2 << 1)
+        int a4 = a3 * 7 + 5
+        int a5 = a4 ^ (a4 << 3)
+        int a6 = a5 * 4 + 7
+        int a7 = a6 ^ (a6 << 2)
+        int a8 = a7 * 6 + 9
+        int a9 = a8 ^ (a8 << 1)
+        int a10 = a9 * 3 + 11
+        return a10
+    }
+    int b0 = x * 4 + 1
+    int b1 = b0 ^ (b0 << 3)
+    int b2 = b1 * 6 + 3
+    int b3 = b2 ^ (b2 << 2)
+    int b4 = b3 * 3 + 5
+    int b5 = b4 ^ (b4 << 1)
+    int b6 = b5 * 5 + 7
+    int b7 = b6 ^ (b6 << 3)
+    int b8 = b7 * 7 + 9
+    int b9 = b8 ^ (b8 << 2)
+    int b10 = b9 * 4 + 11
+    return b10
+}
+
+// mode decides a branch only some runs reach
+fn nest(int mode, int x):int {
+    int s = x
+    if x > 0 {
+        if mode == 1 {
+            int a0 = x * 3 + 1
+            int a1 = a0 ^ (a0 << 2)
+            int a2 = a1 * 5 + 3
+            int a3 = a2 ^ (a2 << 1)
+            int a4 = a3 * 7 + 5
+            int a5 = a4 ^ (a4 << 3)
+            int a6 = a5 * 4 + 7
+            int a7 = a6 ^ (a6 << 2)
+            int a8 = a7 * 6 + 9
+            int a9 = a8 ^ (a8 << 1)
+            int a10 = a9 * 3 + 11
+            s = a10
+        } else {
+            int b0 = x * 4 + 1
+            int b1 = b0 ^ (b0 << 3)
+            int b2 = b1 * 6 + 3
+            int b3 = b2 ^ (b2 << 2)
+            int b4 = b3 * 3 + 5
+            int b5 = b4 ^ (b4 << 1)
+            int b6 = b5 * 5 + 7
+            int b7 = b6 ^ (b6 << 3)
+            int b8 = b7 * 7 + 9
+            int b9 = b8 ^ (b8 << 2)
+            int b10 = b9 * 4 + 11
+            s = b10
+        }
+    }
+    return s
+}
+
+// mode decides a branch every run reaches and one some runs reach
+fn both(int mode, int x):int {
+    int s = x
+    if mode == 1 {
+        s = s + 1
+    }
+    if x > 0 {
+        if mode == 2 {
+            int a0 = x * 3 + 1
+            int a1 = a0 ^ (a0 << 2)
+            int a2 = a1 * 5 + 3
+            int a3 = a2 ^ (a2 << 1)
+            int a4 = a3 * 7 + 5
+            int a5 = a4 ^ (a4 << 3)
+            int a6 = a5 * 4 + 7
+            int a7 = a6 ^ (a6 << 2)
+            int a8 = a7 * 6 + 9
+            int a9 = a8 ^ (a8 << 1)
+            int a10 = a9 * 3 + 11
+            int a11 = a10 ^ (a10 << 3)
+            s = s + a11
+        } else {
+            int b0 = x * 4 + 1
+            int b1 = b0 ^ (b0 << 3)
+            int b2 = b1 * 6 + 3
+            int b3 = b2 ^ (b2 << 2)
+            int b4 = b3 * 3 + 5
+            int b5 = b4 ^ (b4 << 1)
+            int b6 = b5 * 5 + 7
+            int b7 = b6 ^ (b6 << 3)
+            int b8 = b7 * 7 + 9
+            int b9 = b8 ^ (b8 << 2)
+            int b10 = b9 * 4 + 11
+            int b11 = b10 ^ (b10 << 1)
+            s = s - b11
+        }
+    }
+    return s
+}
+
+int sink = 0
+
+// always returns the same constant
+fn same(int x):bool {
+    if x > 0 {
+        int a0 = x * 3 + 1
+        int a1 = a0 ^ (a0 << 2)
+        int a2 = a1 * 5 + 3
+        int a3 = a2 ^ (a2 << 1)
+        int a4 = a3 * 7 + 5
+        int a5 = a4 ^ (a4 << 3)
+        int a6 = a5 * 4 + 7
+        int a7 = a6 ^ (a6 << 2)
+        int a8 = a7 * 6 + 9
+        int a9 = a8 ^ (a8 << 1)
+        sink = a9
+        return true
+    }
+    int b0 = x * 4 + 1
+    int b1 = b0 ^ (b0 << 3)
+    int b2 = b1 * 6 + 3
+    int b3 = b2 ^ (b2 << 2)
+    int b4 = b3 * 3 + 5
+    int b5 = b4 ^ (b4 << 1)
+    int b6 = b5 * 5 + 7
+    int b7 = b6 ^ (b6 << 3)
+    int b8 = b7 * 7 + 9
+    int b9 = b8 ^ (b8 << 2)
+    sink = b9
+    return true
+}
+
+// passes mode on to pick
+fn fwd(int mode, int x):int {
+    int a0 = x * 3 + 1
+    int a1 = a0 ^ (a0 << 2)
+    int a2 = a1 * 5 + 3
+    int a3 = a2 ^ (a2 << 1)
+    int a4 = a3 * 7 + 5
+    int a5 = a4 ^ (a4 << 3)
+    int a6 = a5 * 4 + 7
+    int a7 = a6 ^ (a6 << 2)
+    int a8 = a7 * 6 + 9
+    int a9 = a8 ^ (a8 << 1)
+    int a10 = a9 * 3 + 11
+    int a11 = a10 ^ (a10 << 3)
+    int a12 = a11 * 5 + 13
+    int a13 = a12 ^ (a12 << 2)
+    int a14 = a13 * 7 + 15
+    int a15 = a14 ^ (a14 << 1)
+    int a16 = a15 * 4 + 17
+    int a17 = a16 ^ (a16 << 3)
+    int a18 = a17 * 6 + 19
+    int a19 = a18 ^ (a18 << 2)
+    int a20 = a19 * 3 + 21
+    return pick(mode, a20)
+}
+
+#inline never
+fn die(int x) {
+    panic("die")
+}
+
+#inline never
+fn plain(int x):int {
+    return mix(x) + 1
+}
+
+#inline never
+fn on_panic(int x):int {
+    int r = mix(x)
+    panic("bad")
+    return r
+}
+
+#inline never
+fn on_die(int x):int {
+    int r = mix(x)
+    die(r)
+    return r
+}
+
+#inline never
+fn pick_const(int x):int {
+    return pick(1, x)
+}
+
+#inline never
+fn pick_var(int mode, int x):int {
+    return pick(mode, x)
+}
+
+#inline never
+fn nest_const(int x):int {
+    return nest(1, x)
+}
+
+#inline never
+fn nest_var(int mode, int x):int {
+    return nest(mode, x)
+}
+
+#inline never
+fn both_const(int x):int {
+    return both(1, x)
+}
+
+#inline never
+fn same_if(int x):int {
+    if same(x) {
+        return sink
+    }
+    return 0
+}
+
+#inline never
+fn same_kept(int x):int {
+    bool b = same(x)
+    return sink
+}
+
+// grows past its limit: the calls after that stay calls
+#inline never
+fn many(int x):int {
+    int s = x
+    s = s + mix(s + 0)
+    s = s + mix(s + 1)
+    s = s + mix(s + 2)
+    s = s + mix(s + 3)
+    s = s + mix(s + 4)
+    s = s + mix(s + 5)
+    s = s + mix(s + 6)
+    s = s + mix(s + 7)
+    s = s + mix(s + 8)
+    s = s + mix(s + 9)
+    s = s + mix(s + 10)
+    s = s + mix(s + 11)
+    s = s + mix(s + 12)
+    s = s + mix(s + 13)
+    s = s + mix(s + 14)
+    s = s + mix(s + 15)
+    s = s + mix(s + 16)
+    s = s + mix(s + 17)
+    s = s + mix(s + 18)
+    s = s + mix(s + 19)
+    s = s + mix(s + 20)
+    s = s + mix(s + 21)
+    s = s + mix(s + 22)
+    s = s + mix(s + 23)
+    s = s + mix(s + 24)
+    s = s + mix(s + 25)
+    s = s + mix(s + 26)
+    s = s + mix(s + 27)
+    s = s + mix(s + 28)
+    s = s + mix(s + 29)
+    s = s + mix(s + 30)
+    s = s + mix(s + 31)
+    s = s + mix(s + 32)
+    s = s + mix(s + 33)
+    s = s + mix(s + 34)
+    s = s + mix(s + 35)
+    s = s + mix(s + 36)
+    s = s + mix(s + 37)
+    s = s + mix(s + 38)
+    s = s + mix(s + 39)
+    s = s + mix(s + 40)
+    s = s + mix(s + 41)
+    s = s + mix(s + 42)
+    s = s + mix(s + 43)
+    s = s + mix(s + 44)
+    s = s + mix(s + 45)
+    s = s + mix(s + 46)
+    s = s + mix(s + 47)
+    return s
+}
+#inline never
+fn fwd_const(int x):int {
+    return fwd(1, x)
+}
+
+#inline never
+fn fwd_var(int mode, int x):int {
+    return fwd(mode, x)
+}
+
+fn main() {
+    int p = plain(3)
+    if p == 0 {
+        println(on_panic(1), on_die(1))
+        int q = mix(5)
+        panic("main")
+    }
+    println(p, pick_const(4), pick_var(1, 4), pick_var(2, 5))
+    println(nest_const(4), nest_var(1, 4), nest_var(2, -5), both_const(6))
+    println(same_if(7), same_kept(-7), fwd_const(8), fwd_var(1, 8), fwd_var(3, 9), many(2))
+}
+--- output.txt
+62237520741 15767978 15767978 266550531
+15767978 15767978 -5 -343403038
+4468685 64162142 -7468199464869100950 -7468199464869100950 -5683927958567627869 5961365107911872130

@@ -1,0 +1,518 @@
+=== test_x_inline_scalar
+--- main.x
+fn clamp(int v, int lo, int hi):int {
+    if v < lo {
+        return lo
+    }
+    if v > hi {
+        return hi
+    }
+    return v
+}
+
+fn fmax(f32 a, f32 b):f32 {
+    if a > b {
+        return a
+    }
+    return b
+}
+
+fn fmin(f32 a, f32 b):f32 {
+    if a < b {
+        return a
+    }
+    return b
+}
+
+fn sum_to(int n):int {
+    int s = 0
+    for int i = 0; i < n; i += 1 {
+        s += clamp(i, 2, 5)
+    }
+    return s
+}
+
+fn nothing(int a) {
+    if a < 0 {
+        return
+    }
+}
+
+fn main() {
+    println(clamp(-3, 0, 9), clamp(4, 0, 9), clamp(12, 0, 9))
+    println(fmax(1.5, 2.5), fmin(1.5, 2.5), fmax(fmin(3.0, 4.0), 2.0))
+    println(sum_to(10))
+    nothing(-1)
+    nothing(1)
+}
+--- output.txt
+0 4 9
+2.500000 1.500000 3.000000
+38
+
+=== test_x_inline_aggregate
+--- main.x
+type style_t = struct {
+    int w
+    int p
+    int gap
+}
+
+type rect_t = struct {
+    f32 x
+    f32 y
+    f32 w
+    f32 h
+}
+
+fn style_w(style_t s, int n):style_t {
+    s.w = n
+    return s
+}
+
+fn style_p(style_t s, int n):style_t {
+    s.p = n
+    return s
+}
+
+fn style_gap(style_t s, int n):style_t {
+    s.gap = n
+    return s
+}
+
+// the param keeps its own copy: the caller's value does not change
+fn touch(style_t s):int {
+    s.w = 100
+    return s.w + s.p
+}
+
+fn fresh(int a):style_t {
+    style_t s = style_t{w: a, p: a + 1, gap: a + 2}
+    return s
+}
+
+fn pick(bool first, style_t a, style_t b):style_t {
+    if first {
+        return a
+    }
+    return b
+}
+
+fn area(rect_t a, rect_t b):f32 {
+    return a.w * a.h + b.w * b.h
+}
+
+fn inner(rect_t r):f32 {
+    return r.x + r.y
+}
+
+fn outer(rect_t r):f32 {
+    return inner(r) + inner(r) + r.w
+}
+
+fn main() {
+    style_t s0 = style_t{w: 1, p: 2, gap: 3}
+    var s = style_gap(style_p(style_w(s0, 7), 24), 14)
+    println(s.w, s.p, s.gap, s0.w, s0.p, s0.gap)
+
+    var t = touch(s0)
+    println(t, s0.w)
+
+    var f = fresh(5)
+    var g = fresh(9)
+    println(f.w, f.p, f.gap, g.w, g.p, g.gap)
+
+    var a = pick(true, f, g)
+    var b = pick(false, f, g)
+    f.w = 50
+    println(a.w, b.w, f.w, g.w)
+
+    rect_t r = rect_t{x: 1.0, y: 2.0, w: 3.0, h: 4.0}
+    println(area(r, r), outer(r))
+
+    // a value of a loop: every iteration builds its own
+    int total = 0
+    for int i = 0; i < 4; i += 1 {
+        var c = style_gap(style_p(style_w(s0, i), i * 2), i * 3)
+        total += c.w + c.p + c.gap
+    }
+    println(total, s0.w)
+}
+--- output.txt
+7 24 14 1 2 3
+102 1
+5 6 7 9 10 11
+5 9 50 9
+24.000000 9.000000
+36 1
+
+=== test_x_inline_errable_defer
+--- main.x
+errdef BAD
+
+fn parse(int at):errable<int,string> {
+    if at < 0 {
+        throw 'negative'
+    }
+    return at * 2
+}
+
+fn relay(int at):errable<int,string> {
+    return parse(at)
+}
+
+fn check(int at):int! {
+    if at > 100 {
+        throw BAD
+    }
+    return at
+}
+
+fn first(int at):int {
+    var v = relay(at) catch msg {
+        -1
+    }
+    return v
+}
+
+fn logged(int at):int {
+    defer println('leave', at)
+    return at + 1
+}
+
+fn guarded(int at):int! {
+    var v = check(at)
+    return v + 1
+}
+
+fn main() {
+    println(first(4), first(-4))
+    println(logged(1), logged(2))
+    var a = guarded(5) catch e {
+        -9
+    }
+    var b = guarded(500) catch e {
+        -9
+    }
+    println(a, b)
+}
+--- output.txt
+8 -1
+leave 1
+leave 2
+2 3
+6 -9
+
+=== test_x_inline_copy_elim
+--- main.x
+type big_t = struct {
+    int a
+    int b
+    int c
+    int d
+    int e
+    int f
+    int g
+    int h
+    int i
+    int j
+}
+
+fn with_a(big_t r, int v):big_t {
+    r.a = v
+    return r
+}
+
+fn with_b(big_t r, int v):big_t {
+    r.b = v
+    return r
+}
+
+fn sum(big_t r):int {
+    return r.a + r.b + r.c + r.j
+}
+
+// a builder chain in a loop: the value of the last round survives the loop, the literal is rebuilt every round
+fn loop_build(int n):int {
+    int total = 0
+    big_t keep = big_t{c: 5, j: 7}
+    for int i = 0; i < n; i += 1 {
+        big_t r = with_b(with_a(big_t{c: 1, j: 2}, i), i * 2)
+        total += sum(r)
+        if i == 2 {
+            keep = r
+        }
+    }
+    return total + sum(keep)
+}
+
+// the source of a copy is read after it: both stay
+fn copy_then_write(int v):int {
+    big_t base = big_t{a: 1, b: 2, c: 3, j: 4}
+    big_t other = base
+    other.a = v
+    return sum(base) * 100 + sum(other)
+}
+
+// partly initialised on a path, a copy made later in the round must see the old fields
+fn partial(int n):int {
+    big_t t = big_t{c: 9}
+    int total = 0
+    for int i = 0; i < n; i += 1 {
+        if i % 2 == 0 {
+            t.a = i
+        }
+        big_t s = t
+        s.b += 1
+        total += sum(s)
+    }
+    return total
+}
+
+fn main() {
+    println(loop_build(5))
+    println(copy_then_write(50))
+    println(partial(6))
+}
+--- output.txt
+54
+1059
+72
+
+=== test_x_inline_branch_results
+--- main.x
+type big_t = struct {
+    int a
+    int b
+    int c
+    int d
+    int e
+    int f
+    int g
+    int h
+    int i
+    int j
+    bool flag
+}
+
+// a callee that returns an argument on one path and a fresh value on the other: the result slot is written in two blocks
+fn pick(big_t r, int v):big_t {
+    if v > 0 {
+        r.a = v
+        return r
+    }
+    if v == 0 {
+        return r
+    }
+    return big_t{a: -v, c: 9, j: 4}
+}
+
+fn dim(big_t r, int v):big_t {
+    if v % 2 == 0 {
+        big_t out = r
+        out.b = v
+        return out
+    }
+    return pick(r, v)
+}
+
+fn sum(big_t r):int {
+    return r.a + r.b + r.c + r.j
+}
+
+fn branchy(int n):int {
+    int total = 0
+    for int i = -3; i < n; i += 1 {
+        big_t base = big_t{a: i, c: 1, j: 2}
+        big_t r = dim(pick(base, i), i + 1)
+        total += sum(r)
+    }
+    return total
+}
+
+// a local copy of the struct behind a pointer, written on some paths and left alone on the others, with an early return
+fn apply(ptr<big_t> line, int p):int {
+    var l = *line
+    if p < 0 {
+        l.a = 5
+        l.flag = false
+        (*line).a = p
+        return p
+    }
+    int n = 0
+    for int i = 0; i < p; i += 1 {
+        n += l.a + i
+        l.b = n
+    }
+    (*line).b = l.b
+    return n + l.b
+}
+
+fn main() {
+    println(branchy(10))
+    var line = big_t{a: 3, b: 4, c: 5, j: 6}
+    println(apply(&line, 4), line.a, line.b)
+    println(apply(&line, -2), line.a, line.b)
+}
+
+--- output.txt
+152
+36 3 18
+-2 -2 18
+
+=== test_x_inline_aggregate_error_path
+--- main.x
+import allocator as ac
+
+type choice_t = struct {
+    int index
+    bool changed
+}
+
+// a small struct result, scalar replaced after inlining, from a callee whose vec index can throw: the error path reaches
+// the end label without a value, so each scalar of the struct needs a definition there too
+#inline always
+fn step(int current, int count, vec<int> keys, int up):choice_t {
+    var at = current
+    var changed = false
+    for int i = 0; i < count; i += 1 {
+        var key = keys[i]
+        if key == up {
+            if at > 0 {
+                at -= 1
+                changed = true
+            }
+        } else if key < 0 {
+            if at < count - 1 {
+                at += 1
+                changed = true
+            }
+        }
+    }
+    return choice_t{index: at, changed: changed}
+}
+
+#inline always
+fn choose(int current, int count, vec<int> keys):choice_t {
+    return step(current, count, keys, 7)
+}
+
+fn run(int current, vec<int> keys):int {
+    var c = choose(current, keys.len(), keys)
+    if c.changed {
+        return c.index + 100
+    }
+    return c.index
+}
+
+fn main() {
+    var keys = vec<int>.alloc(&ac.heap, -1, 5)
+    keys[0] = 7
+    keys[3] = 7
+    var down = vec<int>.alloc(&ac.heap, -1, 2)
+    var other = vec<int>.alloc(&ac.heap, 3, 1)
+    println(run(2, keys), run(0, down), run(0, other))
+    keys.deinit()
+    down.deinit()
+    other.deinit()
+}
+--- output.txt
+103 101 0
+
+=== test_x_inline_force_recursive
+--- main.x
+#inline always
+fn fact(int n):int {
+    if n <= 1 {
+        return 1
+    }
+    return n * fact(n - 1)
+}
+
+fn main() {
+    println(fact(5))
+}
+
+--- output.txt
+nax-test/main.x:6:25: cannot inline the call of #inline always fn 'fact': recursive
+
+=== test_x_inline_redeclared
+--- main.x
+#inline always
+#inline never
+fn add(int a, int b):int {
+    return a + b
+}
+
+fn main() {
+    println(add(1, 2))
+}
+
+--- output.txt
+nax-test/main.x:2:13: #inline redeclared
+
+=== test_x_inline_without_kind
+--- main.x
+#inline
+fn add(int a, int b):int {
+    return a + b
+}
+
+fn main() {
+    println(add(1, 2))
+}
+
+--- output.txt
+nax-test/main.x:1:15: #inline must be followed by always or never
+
+=== test_x_inline_not_fn
+--- main.x
+#inline always
+type pair_t = struct {
+    int a
+}
+
+fn main() {
+}
+
+--- output.txt
+nax-test/main.x:2:4: #inline can only be applied to fn
+
+=== test_x_inline_attributes
+--- main.x
+#inline always
+fn big(int a):int {
+    int s = 0
+    for int i = 0; i < a; i += 1 {
+        s += i * a
+        s += i % 7
+        s += i / 3
+        s -= a
+        s += i & 5
+        s += i | 9
+        s += i ^ 3
+    }
+    return s
+}
+
+#inline never
+fn tiny(int a):int {
+    return a + 1
+}
+
+fn fact(int n):int {
+    if n <= 1 {
+        return 1
+    }
+    return n * fact(n - 1)
+}
+
+fn twice(int a):int {
+    return tiny(a) + tiny(a)
+}
+
+fn main() {
+    println(big(10) + twice(3), fact(5))
+}
+--- output.txt
+578 120

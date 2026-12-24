@@ -339,7 +339,7 @@ static void coff_amd64_record_caller(
     caller_t caller = {
             .offset = closure_size,
             .line = operation->line,
-            .column = operation->column,
+            .column = caller_column_encode(operation->column),
             .data = closure,
     };
     if (target) caller.target_name_offset = strtable_put(target->name);

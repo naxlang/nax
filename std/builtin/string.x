@@ -5,11 +5,16 @@ import allocator.types.{allocatable}
 import reflect.{vec_t}
 import libc
 
-#linkid rt_string_length
-pub fn string.len(*self):int
+// read from the header in place: a call into the runtime for one load costs more than the load
+pub fn string.len(*self):int {
+    ptr<vec_t> rs = self as anyptr as ptr<vec_t>
+    return rs.length
+}
 
-#linkid rt_string_ref
-pub fn string.ref(*self):anyptr
+pub fn string.ref(*self):anyptr {
+    ptr<vec_t> rs = self as anyptr as ptr<vec_t>
+    return rs.data
+}
 
 pub fn string.char(*self):u8 {
     return (*self)[0]

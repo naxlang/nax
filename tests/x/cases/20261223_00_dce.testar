@@ -1,0 +1,98 @@
+=== test_x_dce_dead_fn_errors
+--- main.x
+fn never():int {
+    var a = 12
+}
+
+fn main() {
+    println(1)
+}
+
+--- output.txt
+nax-test/main.x:1:3: fn main.never missing return
+
+=== test_x_dce_reach
+--- main.x
+type shape = interface{
+    fn area():int
+    fn name():int
+}
+
+// only dead code converts to measured
+type measured = interface{
+    fn perimeter():int
+}
+
+type square:shape, measured = struct{
+    int side
+}
+
+#inline never
+fn square.area(*self):int {
+    return self.side * self.side
+}
+
+// reached only through the vtable of square as shape
+#inline never
+fn square.name(*self):int {
+    return 7
+}
+
+// in the vtable of square as measured only, which dead code makes
+#inline never
+fn square.perimeter(*self):int {
+    return self.side * 4
+}
+
+fn square.unused(*self):int {
+    return 1
+}
+
+// called only by dead code
+#inline never
+fn unused_helper():int {
+    return 3
+}
+
+#inline never
+fn unused_top():int {
+    square sq = square{side: 1}
+    measured m = &sq
+    return unused_helper() + exported(1) + m.perimeter()
+}
+
+#inline never
+fn add(int a, int b):int {
+    return a + b
+}
+
+// dead, and the first fn to convert square to shape: main uses the vtable it made
+#inline never
+fn as_shape_unused(ptr<square> p):shape {
+    return p
+}
+
+#inline never
+fn shown(shape s):int {
+    return s.area() + s.name()
+}
+
+// a name the C side may call
+#linkid nax_dce_exported
+fn exported(int a):int {
+    return a + 1
+}
+
+// small: inlined at its only call site
+fn twice(int a):int {
+    return a * 2
+}
+
+fn main() {
+    square sq = square{side: 3}
+    var f = add
+    println(shown(&sq), f(1, 2), twice(4))
+}
+
+--- output.txt
+16 3 8

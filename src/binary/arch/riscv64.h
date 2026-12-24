@@ -600,7 +600,7 @@ static inline void elf_riscv64_operation_encodings(elf_context_t *ctx, module_t 
                             .data = c,
                             .offset = fn_offset,
                             .line = operation->line,
-                            .column = operation->column,
+                            .column = caller_column_encode(operation->column),
                     };
                     if (call_target) {
                         caller.target_name_offset = strtable_put(call_target);

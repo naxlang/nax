@@ -92,6 +92,38 @@ fn main() {
 255 -1 4660 -2
 7 52 18
 
+=== test_asm_memory_layout
+--- main.x
+type pair_t = struct {
+    i64 a
+    i32 b
+    i32 c
+    i64 d
+}
+
+// @offsetof and @sizeof add up to the displacement, also next to an index
+asm layout_forms(ptr<[pair_t;3]> ps, i64 idx): i64 {
+    i64 a = LD [ps + @offsetof(pair_t, d)]
+    i32 c = LD [ps + @sizeof(pair_t) + @offsetof(pair_t, c)]
+    i64 c64 = SEXT c
+    i64 at = MUL idx, @sizeof(pair_t)
+    i64 d = LD [ps + at + @offsetof(pair_t, d)]
+    sum = ADD a, c64
+    sum = ADD sum, d
+    [ps + @sizeof(pair_t) + @offsetof(pair_t, a)] = ST sum
+    RET sum
+}
+
+fn main() {
+    [pair_t;3] ps = [pair_t{a: 1, b: 2, c: 3, d: 4}, pair_t{a: 5, b: 6, c: -7, d: 8}, pair_t{a: 9, b: 10, c: 11, d: 12}]
+    println(layout_forms(&ps, 2))
+    println(ps[1].a, ps[1].c)
+}
+
+--- output.txt
+9
+9 -7
+
 === test_asm_integer
 --- main.x
 const STRIDE = 3

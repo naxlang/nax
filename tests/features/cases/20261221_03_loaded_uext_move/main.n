@@ -1,0 +1,91 @@
+// A u16 loaded from a vec and widened in an inlined callee: the widening of a just loaded value is a move, which
+// may join a 32-bit register to a 64-bit one. Each call gives what it gives uninlined.
+import allocator as ac
+
+type face_t = struct {
+    bool ok
+    anyptr data
+    int len
+    int num_glyphs
+    int hmtx_off
+    int num_hmetrics
+    int hvar_off
+}
+
+type coords_t = struct {
+    int count
+    [i16; 16] v
+}
+
+fn sfnt_advance(face_t f, u16 glyph):int {
+    if !f.ok || f.num_hmetrics <= 0 { return 0 }
+    var gid = glyph as int
+    if gid >= f.num_glyphs { return 0 }
+    return gid * 3 + f.hmtx_off
+}
+
+fn hvar_delta(face_t f, u16 glyph, coords_t c):int {
+    var s = 0
+    var i = 0
+    for i < c.count {
+        s += (c.v[i] as int) * (glyph as int) + f.hvar_off
+        s = s ^ (s >> 3)
+        s += f.len * i
+        i += 1
+    }
+    return s
+}
+
+fn advance_fixed(face_t f, u16 glyph, coords_t coords):int {
+    var gid = glyph as int
+    if !f.ok || gid >= f.num_glyphs { return 0 }
+    var advance = sfnt_advance(f, glyph) << 16
+    if coords.count > 0 && f.hvar_off > 0 {
+        advance += hvar_delta(f, glyph, coords)
+        if advance < 0 { advance = 0 }
+    }
+    return advance
+}
+
+fn round64(f32 v):int {
+    var x = ((v * (64.0 as f32)) as f64) + 0.5
+    var t = x as int
+    if (t as f64) > x { t -= 1 }
+    return t
+}
+
+fn advance64(face_t f, u16 glyph, coords_t coords):int {
+    var fixed = advance_fixed(f, glyph, coords)
+    if (fixed & 0xFFFF) == 0 { return (fixed >> 16) * 64 }
+    return round64(((fixed as f64) / 65536.0) as f32)
+}
+
+fn run(face_t f, vec<u16> glyphs, coords_t coords):vec<i32> {
+    var out = vec<i32>.alloc(&ac.heap, 0 as i32, 0)
+    var index = 0
+    for index < glyphs.len() {
+        var glyph = glyphs[index]
+        out.push(advance64(f, glyph, coords) as i32)
+        index += 1
+    }
+    return out
+}
+
+fn main() {
+    var f = face_t{ok: true, len: 7, num_glyphs: 100, hmtx_off: 5, num_hmetrics: 3, hvar_off: 2}
+    var c = coords_t{count: 2}
+    c.v[0] = 100 as i16
+    c.v[1] = -3 as i16
+    var g = vec<u16>.alloc(&ac.heap, 0 as u16, 0)
+    g.push(1 as u16)
+    g.push(2 as u16)
+    g.push(50 as u16)
+    g.push(99 as u16)
+    g.push(200 as u16)
+    var r = run(f, g, c)
+    var k = 0
+    for k < r.len() {
+        println(r[k])
+        k += 1
+    }
+}
