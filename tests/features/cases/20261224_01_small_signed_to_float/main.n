@@ -1,0 +1,25 @@
+// A negative i8 or i16 converted to a float keeps its sign: it is widened with its sign before the conversion.
+fn from8(i8 a):f64 {
+    return a as f64
+}
+
+fn from16(i16 a):f64 {
+    return a as f64
+}
+
+fn from8_32(i8 a):f32 {
+    return a as f32
+}
+
+fn from16_32(i16 a):f32 {
+    return a as f32
+}
+
+fn main() {
+    i8 a = -5
+    i16 b = -1234
+    i8 c = -128
+    i16 d = 32767
+    println(from8(a), from16(b), from8_32(c), from16_32(d))
+    println(from8(127 as i8), from16(-32768 as i16))
+}
