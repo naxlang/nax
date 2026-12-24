@@ -464,6 +464,24 @@ fn main() {
 --- output.txt
 nax-test/main.x:2:4: #inline and #noinline can only be applied to fn
 
+=== test_x_inline_endless_keeps_errors
+--- main.x
+fn spin(bool run) {
+    for run {
+    }
+}
+
+fn never():int {
+    spin(true)
+}
+
+fn main() {
+    println(1)
+}
+
+--- output.txt
+nax-test/main.x:6:2: fn main.never missing return
+
 === test_x_inline_attributes
 --- main.x
 #inline
