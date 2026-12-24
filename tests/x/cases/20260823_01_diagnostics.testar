@@ -132,3 +132,38 @@ fn main() {
 
 --- output.txt
 nax-test/main.x:4:5: no field named 'deinit' found in type 'xfn(...):int(i64)'
+
+=== test_string_concat
+--- main.x
+fn main() {
+    string a = 'ab'
+    string b = a + 'cd'
+    println(b.len())
+}
+
+--- output.txt
+nax-test/main.x:3:21: string concatenation is not supported in .x, use string.alloc with an allocator
+
+=== test_string_as_vec
+--- main.x
+fn main() {
+    string a = 'ab'
+    var v = a as [u8]
+    println(v.len())
+}
+
+--- output.txt
+nax-test/main.x:3:13: string as vec<u8> is not supported in .x, copy it into a vec<u8>.alloc
+
+=== test_vec_as_string
+--- main.x
+fn size(vec<u8> v):int {
+    var s = v as string
+    return s.len()
+}
+
+fn main() {
+}
+
+--- output.txt
+nax-test/main.x:2:13: vec<u8> as string is not supported in .x, use string.alloc with an allocator
