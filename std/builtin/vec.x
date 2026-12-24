@@ -66,24 +66,30 @@ pub fn vec<T>.grow(*self) {
     a.dealloc(old_data)
 }
 
+// the gc push takes the address of v, kept out of push so that v stays a value there
+#noinline
+fn vec<T>.push_gc(*self, T v) {
+    ptr<T> ref = &v
+    int element_hash = @reflect_hash(T)
+    vec_gc_push(self as anyptr, element_hash, ref as anyptr)
+}
+
 pub fn vec<T>.push(*self, T v) {
     ptr<vec_t> rv = self as anyptr as ptr<vec_t>
     if rv.allocator == 0 {
-        ptr<T> ref = &v
-        int element_hash = @reflect_hash(T)
-        return vec_gc_push(self as anyptr, element_hash, ref as anyptr)
+        return self.push_gc(v)
     }
 
     if rv.length == rv.capacity {
         self.grow()
     }
 
-    // check index and assign
+    // a store of the element in place, as an assignment
     var index = rv.length
     rv.length += 1
     var offset = (@sizeof(T) * index) as anyptr
-    anyptr p = rv.data + offset
-    libc.memmove(p, &v as anyptr, @sizeof(T))
+    var p = (rv.data + offset) as ptr<T>
+    *p = v
 }
 
 pub fn vec<T>.deinit(*self) {

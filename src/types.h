@@ -662,6 +662,7 @@ typedef struct closure_t {
 
     int64_t call_stack_max_offset; // 用于函数调用时需要通过内存进行传递的参数, 多个函数调用取最大栈空间即可
     bitmap_t *stack_gc_bits;
+    int safepoint_count; // the safepoints native made so far, each has its .preempt.N / .sp.end.N labels
     slice_t *stack_aggs; // stack_agg_t*, in the order lir_stack_alloc made them
     table_t *stack_pins; // var ident before ssa -> the var, a & or an as anyptr took the address it points to
 

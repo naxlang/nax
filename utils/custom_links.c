@@ -18,6 +18,22 @@ uint64_t ct_strtable_cap = 0;
 char *ct_strtable_data = NULL;
 struct sc_map_s64 ct_startable_map;
 
+// - inline paths
+slice_t *ct_inline_paths = NULL;
+
+int inline_path_index(char *rel_path) {
+    if (!ct_inline_paths) {
+        ct_inline_paths = slice_new();
+    }
+    for (int i = 0; i < ct_inline_paths->count; ++i) {
+        if (str_equal(ct_inline_paths->take[i], rel_path)) {
+            return i + 1;
+        }
+    }
+    slice_push(ct_inline_paths, rel_path);
+    return ct_inline_paths->count;
+}
+
 // - data
 uint64_t ct_data_len = 0;
 uint64_t ct_data_cap = 0;

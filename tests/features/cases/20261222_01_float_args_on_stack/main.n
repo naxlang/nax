@@ -18,16 +18,19 @@ type frame_t = struct {
     int n
 }
 
+#noinline
 fn frame_t.shadow(*self, rect_t rect, rect_t radius, f32 blur, f32 offset, color_t color, bool covered):f32 {
     println(rect.x, rect.h, radius.x, radius.h, blur, offset, color.r, color.a, covered, self.n)
     return blur + offset
 }
 
+#noinline
 fn ten(f64 a, f32 b, f64 c, f32 d, f64 e, f32 f, f64 g, f32 h, f64 i, f32 j, int k, f64 l):f64 {
     println(a, b, c, d, e, f, g, h, i, j, k, l)
     return a + i + l
 }
 
+#noinline
 fn mixed(rect_t a, f64 b, f64 c, f64 d, f64 e, f32 f, int g, color_t h, f32 i):f32 {
     println(a.w, b, e, f, g, h.g, h.a, i)
     return f + i

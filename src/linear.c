@@ -4511,7 +4511,17 @@ static lir_operand_t *linear_asm_operand(module_t *m, ast_expr_t *expr);
 static lir_operand_t *linear_asm_mem(module_t *m, ast_expr_t *expr, type_t t, int64_t extra) {
     ast_asm_mem_t *mem = expr->value;
     lir_operand_t *base = linear_asm_operand(m, mem->base);
-    lir_operand_t *result = indirect_addr_operand(m, t, base, mem->disp + extra);
+    int64_t disp = mem->disp + extra;
+    for (int i = 0; mem->layouts && i < mem->layouts->count; ++i) {
+        ast_expr_t *term = mem->layouts->take[i];
+        if (term->assert_type == AST_MACRO_EXPR_OFFSETOF) {
+            ast_macro_offsetof_expr_t *ast = term->value;
+            disp += (int64_t) type_struct_offset(ast->target_type.struct_, ast->field);
+        } else {
+            disp += (int64_t) ((ast_macro_sizeof_expr_t *) term->value)->target_type.storage_size;
+        }
+    }
+    lir_operand_t *result = indirect_addr_operand(m, t, base, disp);
     if (mem->index) {
         lir_indirect_addr_t *addr = result->value;
         addr->index = linear_asm_operand(m, mem->index);

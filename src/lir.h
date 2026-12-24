@@ -496,6 +496,38 @@ static inline slice_t *recursion_extract_operands(lir_operand_t *operand, uint64
     return result;
 }
 
+// every var an operand of the linear lir names (lir_var_t*, no copies): the base and index of a memory operand and the
+// vars of an arg list included
+static inline void lir_operand_vars(lir_operand_t *o, slice_t *out) {
+    if (!o) {
+        return;
+    }
+    switch (o->assert_type) {
+        case LIR_OPERAND_VAR:
+            slice_push(out, o->value);
+            return;
+        case LIR_OPERAND_INDIRECT_ADDR: {
+            lir_indirect_addr_t *addr = o->value;
+            if (addr->base && addr->base->assert_type == LIR_OPERAND_VAR) {
+                slice_push(out, addr->base->value);
+            }
+            if (addr->index && addr->index->assert_type == LIR_OPERAND_VAR) {
+                slice_push(out, addr->index->value);
+            }
+            return;
+        }
+        case LIR_OPERAND_ARGS: {
+            slice_t *args = o->value;
+            for (int i = 0; i < args->count; ++i) {
+                lir_operand_vars(args->take[i], out);
+            }
+            return;
+        }
+        default:
+            return;
+    }
+}
+
 static inline slice_t *extract_all_operands(lir_op_t *op, uint64_t operand_flag) {
     slice_t *result = recursion_extract_operands(op->output, operand_flag);
     slice_concat_free(result, recursion_extract_operands(op->first, operand_flag));
@@ -1614,6 +1646,19 @@ static inline char *local_sym_with_fn(closure_t *c, char *sym) {
     return str_connect3(".", c->linkident, sym);
 }
 
+// the label of the index-th safepoint of c: sym.N, as .preempt.0 and .sp.end.0
+static inline char *safepoint_sym_with_fn(closure_t *c, char *sym, int index) {
+    char suffix[32];
+    snprintf(suffix, sizeof(suffix), "%s.%d", sym, index);
+    return local_sym_with_fn(c, suffix);
+}
+
 linked_t *lir_memory_mov(module_t *m, uint64_t size, lir_operand_t *dst, lir_operand_t *src);
+
+// the ops of a list as an array of *n
+lir_op_t **lir_op_array(linked_t *operations, int *n);
+
+// the ops of each span from a label to a jump back to it, a loop: marks[i] for ops[i]
+bool *lir_loop_spans(lir_op_t **ops, int n);
 
 #endif // NAX_SRC_LIR_H_

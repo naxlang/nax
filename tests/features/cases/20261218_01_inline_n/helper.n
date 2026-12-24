@@ -1,0 +1,42 @@
+errdef NEG_VALUE
+
+pub type vec2_t = struct {
+    int x
+    int y
+}
+
+pub fn add(int a, int b):int {
+    return a + b
+}
+
+pub fn vec2(int x, int y):vec2_t {
+    return vec2_t{x: x, y: y}
+}
+
+pub fn dot(vec2_t a, vec2_t b):int {
+    return a.x * b.x + a.y * b.y
+}
+
+pub fn checked(int v):int! {
+    if v < 0 {
+        throw NEG_VALUE
+    }
+    return v * 2
+}
+
+pub fn pick([int] list, int i):int {
+    return list[i]
+}
+
+pub fn make_list(int n):[int] {
+    [int] list = []
+    for int i = 0; i < n; i += 1 {
+        list.push(i)
+    }
+    return list
+}
+
+#noinline
+pub fn slow_add(int a, int b):int {
+    return a + b
+}

@@ -1359,13 +1359,15 @@ static slice_t *arm64_native_fn_end(closure_t *c, lir_op_t *op) {
     }
 
     if (!c->fndef->is_x) {
-        // assist preempt label
-        char *preempt_ident = local_sym_with_fn(c, ".preempt");
-        slice_push(operations, ARM64_INST(R_LABEL, ARM64_SYM(preempt_ident, true, 0, 0)));
-        slice_push(operations, ARM64_INST(R_BL, ARM64_SYM(ASSIST_PREEMPT_YIELD_IDENT, false, 0, 0)));
+        // a stub for each safepoint
+        for (int i = 0; i < c->safepoint_count; ++i) {
+            char *preempt_ident = safepoint_sym_with_fn(c, ".preempt", i);
+            slice_push(operations, ARM64_INST(R_LABEL, ARM64_SYM(preempt_ident, true, 0, 0)));
+            slice_push(operations, ARM64_INST(R_BL, ARM64_SYM(ASSIST_PREEMPT_YIELD_IDENT, false, 0, 0)));
 
-        char *safepoint_ident = local_sym_with_fn(c, ".sp.end");
-        slice_push(operations, ARM64_INST(R_B, ARM64_SYM(safepoint_ident, true, 0, 0)));
+            char *safepoint_ident = safepoint_sym_with_fn(c, ".sp.end", i);
+            slice_push(operations, ARM64_INST(R_B, ARM64_SYM(safepoint_ident, true, 0, 0)));
+        }
     }
 
 
@@ -1379,11 +1381,12 @@ static slice_t *arm64_native_safepoint(closure_t *c, lir_op_t *op) {
     reg_t *flag = op->output->value;
     slice_push(operations, ARM64_INST(R_LDR, ARM64_REG(flag), ARM64_INDIRECT(x27, 0, 0, QWORD)));
 
-    char *preempt_ident = local_sym_with_fn(c, ".preempt");
+    int sp_index = c->safepoint_count++;
+    char *preempt_ident = safepoint_sym_with_fn(c, ".preempt", sp_index);
     slice_push(operations, ARM64_INST(R_CBNZ, ARM64_REG(flag), ARM64_SYM(preempt_ident, true, 0, 0)));
 
     // 增加一个跳回 label, preempt.end
-    char *safepoint_ident = local_sym_with_fn(c, ".sp.end");
+    char *safepoint_ident = safepoint_sym_with_fn(c, ".sp.end", sp_index);
     slice_push(operations, ARM64_INST(R_LABEL, ARM64_SYM(safepoint_ident, true, 0, 0)));
 
     return operations;
@@ -2211,12 +2214,14 @@ static bool arm64_frameless_ok(closure_t *c) {
 
 static void arm64_native_body(closure_t *c, int64_t stack_offset) {
     c->stack_offset = stack_offset;
+    c->safepoint_count = 0;
     c->asm_operations = slice_new();
     arm64_native_blocks(c);
     if (c->lend_missing) {
         c->stack_offset = stack_offset;
         lend_slot_new(c);
         c->lend_missing = false;
+        c->safepoint_count = 0;
         c->asm_operations = slice_new();
         c->frameless = false;
         arm64_native_blocks(c);

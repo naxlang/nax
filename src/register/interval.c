@@ -853,6 +853,32 @@ void interval_build(closure_t *c) {
             }
         }
         block->alloc_live_in = lives;
+
+        // a var live in at a loop header lives through the whole loop (above it only got the ranges), but the blocks of
+        // the loop body were handled before the header and their alloc_live_in lacks it. resolve_data_flow reads
+        // alloc_live_in for the spills and loads on the edges: without it (ssa_live_in only has the vars from before
+        // ssa, not those lower adds) a var spilled on some paths of the loop gets no store on the edges of the others,
+        // and the load on the back edge reads a slot nothing wrote.
+        if (block->loop.header) {
+            int8_t loop_index = block->loop.index;
+            for (int j = 0; j < c->blocks->count; ++j) {
+                basic_block_t *inner = c->blocks->take[j];
+                if (inner == block || !inner->alloc_live_in || !inner->loop.index_map[loop_index]) {
+                    continue;
+                }
+                table_t *has = table_new();
+                for (int k = 0; k < inner->alloc_live_in->count; ++k) {
+                    table_set(has, ((lir_var_t *) inner->alloc_live_in->take[k])->ident, inner);
+                }
+                for (int k = 0; k < lives->count; ++k) {
+                    lir_var_t *var = lives->take[k];
+                    if (table_set(has, var->ident, inner)) {
+                        slice_push(inner->alloc_live_in, var);
+                    }
+                }
+                table_free(has);
+            }
+        }
     }
 }
 

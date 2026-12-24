@@ -19,8 +19,10 @@
 #include "src/build/test_runner.h"
 #include "src/build/windows_linker.h"
 #include "src/cfg.h"
+#include "src/dce.h"
 #include "src/debug/debug.h"
 #include "src/error.h"
+#include "src/inline.h"
 #include "src/ld/ld.h"
 #include "src/linear.h"
 #include "src/lower/amd64.h"
@@ -1665,7 +1667,8 @@ static void cleanup_temp_dir() {
     }
 }
 
-static void build_compiler(slice_t *modules) {
+// is_archive: the archive is linked into programs this build does not see, every fn of it stays
+static void build_compiler(slice_t *modules, bool is_archive) {
     // generics pass
     // module 基于广度 import 进入，倒叙遍历解决依赖问题
     for (int i = modules->count - 1; i >= 0; --i) {
@@ -1707,12 +1710,23 @@ static void build_compiler(slice_t *modules) {
         infer(m);
     }
 
-    // infer + compiler
+    // linear: 先把所有 module 编译为 lir，inline 需要在 caller 处看到 callee 的 lir
     for (int i = 0; i < modules->count; ++i) {
         module_t *m = modules->take[i];
-
-        // 编译为 lir
         linear(m);
+    }
+
+    // inline: calls of small callees are replaced by their operations
+    inline_modules(modules);
+
+    // fns nothing reachable from main calls (a callee inlined at every call site among them) skip the backend
+    if (!is_archive) {
+        dce_modules(modules);
+    }
+
+    // cfg -> ssa -> lower -> reg_alloc -> native
+    for (int i = 0; i < modules->count; ++i) {
+        module_t *m = modules->take[i];
 
         for (int j = 0; j < m->closures->count; ++j) {
             closure_t *c = m->closures->take[j];
@@ -1843,7 +1857,7 @@ void build(char *build_entry, bool is_archive) {
     slice_t *modules = build_modules(package_conf);
 
     // 编译(所有的模块都编译完成后再统一进行汇编与链接)
-    build_compiler(modules);
+    build_compiler(modules, is_archive);
 
     // 汇编
     build_assembler(modules);

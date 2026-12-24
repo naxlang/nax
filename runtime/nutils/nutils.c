@@ -193,7 +193,12 @@ static inline void panic_dump(caller_t *caller, char *msg) {
     if (caller && caller->data) {
         path = STRTABLE(((fndef_t *) caller->data)->relpath_offset);
         line = caller->line;
-        column = caller->column;
+        column = caller->column & 0xFFFFFFFFULL;
+        // 内联产生的 op 高 32 位携带 callee 所在文件 (strtable offset + 1)
+        uint64_t path_off = caller->column >> 32;
+        if (path_off) {
+            path = STRTABLE(path_off - 1);
+        }
     }
     char *dump_msg = tlsprintf("panic: '%s' at %s:%llu:%llu\n", msg, path,
                                (unsigned long long) line,

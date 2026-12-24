@@ -2,6 +2,7 @@
 #include "tests/test.h"
 
 // every floor/ceil/trunc/round/sqrt call of main.x is one instruction on arm64, other targets keep the libm call
+// (floors and floors64 are #noinline: an inlined fn is dropped before lower, its own ops still name the call)
 static int libm_calls(char *name) {
     symbol_t *symbol = symbol_table_get_noref(name);
     assert_true(symbol && symbol->type == SYMBOL_FN);

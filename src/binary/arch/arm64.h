@@ -493,7 +493,7 @@ static inline void elf_arm64_operation_encodings(elf_context_t *ctx, module_t *m
                             .data = c,
                             .offset = fn_offset,
                             .line = operation->line,
-                            .column = operation->column,
+                            .column = caller_column_encode(operation->column),
                     };
                     if (call_target) {
                         caller.target_name_offset = strtable_put(call_target);
@@ -726,7 +726,7 @@ static void mach_arm64_operation_encodings(mach_context_t *ctx, slice_t *closure
                             .data = c,
                             .offset = fn_offset,
                             .line = operation->line,
-                            .column = operation->column,
+                            .column = caller_column_encode(operation->column),
                     };
                     if (call_target) {
                         caller.target_name_offset = strtable_put(call_target);

@@ -1526,14 +1526,15 @@ static slice_t *amd64_native_fn_end(closure_t *c, lir_op_t *op) {
     }
 
     if (!c->fndef->is_x) {
-        // assist preempt label
-        char *preempt_ident = local_sym_with_fn(c, ".preempt");
-        slice_push(operations, AMD64_INST("label", AMD64_SYMBOL(preempt_ident, true)));
-        slice_push(operations, AMD64_INST("call", AMD64_SYMBOL(ASSIST_PREEMPT_YIELD_IDENT, false)));
+        // a stub for each safepoint
+        for (int i = 0; i < c->safepoint_count; ++i) {
+            char *preempt_ident = safepoint_sym_with_fn(c, ".preempt", i);
+            slice_push(operations, AMD64_INST("label", AMD64_SYMBOL(preempt_ident, true)));
+            slice_push(operations, AMD64_INST("call", AMD64_SYMBOL(ASSIST_PREEMPT_YIELD_IDENT, false)));
 
-
-        char *safepoint_ident = local_sym_with_fn(c, ".sp.end");
-        slice_push(operations, AMD64_INST("jmp", AMD64_SYMBOL(safepoint_ident, true)));
+            char *safepoint_ident = safepoint_sym_with_fn(c, ".sp.end", i);
+            slice_push(operations, AMD64_INST("jmp", AMD64_SYMBOL(safepoint_ident, true)));
+        }
     }
 
 
@@ -1606,10 +1607,11 @@ static slice_t *amd64_native_safepoint(closure_t *c, lir_op_t *op) {
     slice_push(operations,
                AMD64_INST("cmp", SIB_REG(r14, NULL, 0, 0, QWORD), AMD64_UINT8(0)));
 
-    char *preempt_ident = local_sym_with_fn(c, ".preempt");
+    int sp_index = c->safepoint_count++;
+    char *preempt_ident = safepoint_sym_with_fn(c, ".preempt", sp_index);
     slice_push(operations, AMD64_INST("jne", AMD64_SYMBOL(preempt_ident, true)));
 
-    char *safepoint_ident = local_sym_with_fn(c, ".sp.end");
+    char *safepoint_ident = safepoint_sym_with_fn(c, ".sp.end", sp_index);
     slice_push(operations, AMD64_INST("label", AMD64_SYMBOL(safepoint_ident, true)));
 
     // je 如何跳过 当前指令 和 call rel32 指令
