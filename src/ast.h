@@ -851,8 +851,8 @@ typedef struct {
 // 这里包含 body, 所以属于 def
 typedef enum {
     AST_INLINE_AUTO = 0,
-    AST_INLINE_FORCE, // #inline: every direct call is inlined, a call that cannot be is an error
-    AST_INLINE_NEVER, // #noinline
+    AST_INLINE_ALWAYS, // #inline always: every direct call is inlined, a call that cannot be is an error
+    AST_INLINE_NEVER, // #inline never: every call stays a call
 } ast_inline_kind_t;
 
 struct ast_fndef_t {
@@ -909,7 +909,7 @@ struct ast_fndef_t {
     bool is_asm; // declared with asm, the body is asm statements
     bool is_naked; // #naked asm: no prologue, no epilogue and no abi moves
     list_t *naked_results; // ast_var_decl_t, #naked asm: the registers its results are in
-    uint8_t inline_kind; // ast_inline_kind_t: #inline forces the inlining of its calls, #noinline forbids it
+    uint8_t inline_kind; // ast_inline_kind_t: #inline always forces the inlining of its calls, #inline never forbids it
     table_t *asm_reg_types; // asm: register name -> type_t*, the registers `T REG =` gave a type
     table_t *asm_reg_mentions; // asm: register name -> name, the registers the body named so far
     uint8_t target_arch; // the arch every #target alternative names, 0 when not locked to one

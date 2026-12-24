@@ -184,56 +184,56 @@ fn fwd(int mode, int x):int {
     return pick(mode, a20)
 }
 
-#noinline
+#inline never
 fn die(int x) {
     panic("die")
 }
 
-#noinline
+#inline never
 fn plain(int x):int {
     return mix(x) + 1
 }
 
-#noinline
+#inline never
 fn on_panic(int x):int {
     int r = mix(x)
     panic("bad")
     return r
 }
 
-#noinline
+#inline never
 fn on_die(int x):int {
     int r = mix(x)
     die(r)
     return r
 }
 
-#noinline
+#inline never
 fn pick_const(int x):int {
     return pick(1, x)
 }
 
-#noinline
+#inline never
 fn pick_var(int mode, int x):int {
     return pick(mode, x)
 }
 
-#noinline
+#inline never
 fn nest_const(int x):int {
     return nest(1, x)
 }
 
-#noinline
+#inline never
 fn nest_var(int mode, int x):int {
     return nest(mode, x)
 }
 
-#noinline
+#inline never
 fn both_const(int x):int {
     return both(1, x)
 }
 
-#noinline
+#inline never
 fn same_if(int x):int {
     if same(x) {
         return sink
@@ -241,14 +241,14 @@ fn same_if(int x):int {
     return 0
 }
 
-#noinline
+#inline never
 fn same_kept(int x):int {
     bool b = same(x)
     return sink
 }
 
 // grows past its limit: the calls after that stay calls
-#noinline
+#inline never
 fn many(int x):int {
     int s = x
     s = s + mix(s + 0)
@@ -301,12 +301,12 @@ fn many(int x):int {
     s = s + mix(s + 47)
     return s
 }
-#noinline
+#inline never
 fn fwd_const(int x):int {
     return fwd(1, x)
 }
 
-#noinline
+#inline never
 fn fwd_var(int mode, int x):int {
     return fwd(mode, x)
 }

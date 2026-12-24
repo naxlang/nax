@@ -476,12 +476,12 @@ fn main() {
 === test_x_stack_closure_abi
 --- main.x
 // the test is about the return value crossing the call boundary, so the calls must stay
-#noinline
+#inline never
 fn total(int a, int b, int c, int d, int e, int f, int g, int h, int i):fn():int {
     return fn():int { return a + b + c + d + e + f + g + h + i }
 }
 
-#noinline
+#inline never
 fn small(int n):fn():int {
     return fn():int { return n }
 }

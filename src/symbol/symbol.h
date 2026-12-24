@@ -29,7 +29,8 @@
 #define MACRO_TARGET "target"
 #define MACRO_NAKED "naked"
 #define MACRO_INLINE "inline"
-#define MACRO_NOINLINE "noinline"
+#define MACRO_INLINE_ALWAYS "always"
+#define MACRO_INLINE_NEVER "never"
 
 #define MACRO_SIZEOF "sizeof"
 #define MACRO_OFFSETOF "offsetof"

@@ -2,14 +2,14 @@
 --- main.x
 import libc
 
-#noinline
+#inline never
 fn floors(f32 x):f32 { return libc.floorf(x) }
 fn ceils(f32 x):f32 { return libc.ceilf(x) }
 fn truncs(f32 x):f32 { return libc.truncf(x) }
 fn rounds(f32 x):f32 { return libc.roundf(x) }
 fn sqrts(f32 x):f32 { return libc.sqrtf(x) }
 
-#noinline
+#inline never
 fn floors64(f64 x):f64 { return libc.floor(x) }
 fn ceils64(f64 x):f64 { return libc.ceil(x) }
 fn truncs64(f64 x):f64 { return libc.trunc(x) }

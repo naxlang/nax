@@ -3894,11 +3894,15 @@ static ast_stmt_t *parser_label(module_t *m) {
             }
         } else if (str_equal(token->literal, MACRO_NAKED)) {
             fndef->is_naked = true;
-        } else if (str_equal(token->literal, MACRO_INLINE) || str_equal(token->literal, MACRO_NOINLINE)) {
-            uint8_t kind = str_equal(token->literal, MACRO_INLINE) ? AST_INLINE_FORCE : AST_INLINE_NEVER;
-            PARSER_ASSERTF(fndef->inline_kind == AST_INLINE_AUTO || fndef->inline_kind == kind,
-                           "#inline and #noinline cannot be used together");
-            fndef->inline_kind = kind;
+        } else if (str_equal(token->literal, MACRO_INLINE)) {
+            PARSER_ASSERTF(fndef->inline_kind == AST_INLINE_AUTO, "#inline redeclared");
+            char *kind = parser_is(m, TOKEN_IDENT) ? parser_advance(m)->literal : "";
+            if (str_equal(kind, MACRO_INLINE_ALWAYS)) {
+                fndef->inline_kind = AST_INLINE_ALWAYS;
+            } else {
+                PARSER_ASSERTF(str_equal(kind, MACRO_INLINE_NEVER), "#inline must be followed by always or never");
+                fndef->inline_kind = AST_INLINE_NEVER;
+            }
         } else {
             // any other label is a macro applied to the declaration below it. Only #target may come before it, the
             // other labels belong to the declaration and are passed to the macro with it
@@ -3942,7 +3946,7 @@ static ast_stmt_t *parser_label(module_t *m) {
     }
 
     if (fndef->inline_kind != AST_INLINE_AUTO) {
-        PARSER_ASSERTF(parser_is(m, TOKEN_FN), "#inline and #noinline can only be applied to fn");
+        PARSER_ASSERTF(parser_is(m, TOKEN_FN), "#inline can only be applied to fn");
     }
 
     // a declaration for another target is parsed and dropped, together with the macro calls in it

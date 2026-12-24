@@ -36,7 +36,7 @@ pub fn make_list(int n):[int] {
     return list
 }
 
-#noinline
+#inline never
 pub fn slow_add(int a, int b):int {
     return a + b
 }

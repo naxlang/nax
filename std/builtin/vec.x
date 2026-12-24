@@ -67,7 +67,7 @@ pub fn vec<T>.grow(*self) {
 }
 
 // the gc push takes the address of v, kept out of push so that v stays a value there
-#noinline
+#inline never
 fn vec<T>.push_gc(*self, T v) {
     ptr<T> ref = &v
     int element_hash = @reflect_hash(T)

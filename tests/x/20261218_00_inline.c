@@ -20,7 +20,7 @@ static bool calls(char *name, char *callee) {
 int main(void) {
     feature_testar_test(NULL);
 
-    // the shape of the last case: the small fn is inlined, #noinline and recursion stay calls.
+    // the shape of the last case: the small fn is inlined, #inline never and recursion stay calls.
     // twice is inlined into main, where the calls of tiny are then; dce (src/dce.c) drops twice itself
     assert_true(calls("main.main", "main.tiny"));
     assert_true(calls("main.fact", "main.fact"));

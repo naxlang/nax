@@ -27,19 +27,19 @@ type square:shape, measured = struct{
     int side
 }
 
-#noinline
+#inline never
 fn square.area(*self):int {
     return self.side * self.side
 }
 
 // reached only through the vtable of square as shape
-#noinline
+#inline never
 fn square.name(*self):int {
     return 7
 }
 
 // in the vtable of square as measured only, which dead code makes
-#noinline
+#inline never
 fn square.perimeter(*self):int {
     return self.side * 4
 }
@@ -49,30 +49,30 @@ fn square.unused(*self):int {
 }
 
 // called only by dead code
-#noinline
+#inline never
 fn unused_helper():int {
     return 3
 }
 
-#noinline
+#inline never
 fn unused_top():int {
     square sq = square{side: 1}
     measured m = &sq
     return unused_helper() + exported(1) + m.perimeter()
 }
 
-#noinline
+#inline never
 fn add(int a, int b):int {
     return a + b
 }
 
 // dead, and the first fn to convert square to shape: main uses the vtable it made
-#noinline
+#inline never
 fn as_shape_unused(ptr<square> p):shape {
     return p
 }
 
-#noinline
+#inline never
 fn shown(shape s):int {
     return s.area() + s.name()
 }

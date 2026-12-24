@@ -1,6 +1,6 @@
 #include "tests/test.h"
 
-// .n inlining: a leaf in a hot loop, aggregates, errable, heap allocation under GC, #noinline, recursion, and
+// .n inlining: a leaf in a hot loop, aggregates, errable, heap allocation under GC, #inline never, recursion, and
 // a panic inside an inlined callee that lives in another file still reports the callee's own position.
 static void test_basic() {
     char *raw = exec_output();

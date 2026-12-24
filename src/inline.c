@@ -996,14 +996,14 @@ static int closure_agg_bytes(closure_t *c) {
     return total;
 }
 
-// a call that stays a call; one of a #inline fn is an error
+// a call that stays a call; one of a #inline always fn is an error
 static void site_no(closure_t *caller, closure_t *callee, lir_op_t *call, char *target, const char *why) {
-    if (callee->fndef->inline_kind == AST_INLINE_FORCE) {
+    if (callee->fndef->inline_kind == AST_INLINE_ALWAYS) {
         module_t *m = caller->module;
         if (caller->fndef->rel_path) {
             m->rel_path = caller->fndef->rel_path;
         }
-        dump_errorf(m, CT_STAGE_LINEAR, call->line, lir_col(call->column), "cannot inline the call of #inline fn '%s': %s",
+        dump_errorf(m, CT_STAGE_LINEAR, call->line, lir_col(call->column), "cannot inline the call of #inline always fn '%s': %s",
                     callee->fndef->fn_name ? callee->fndef->fn_name : target, why);
     }
 }
@@ -1490,7 +1490,7 @@ static void inline_closure(graph_t *g, inode_t *node) {
 
                 int credit = call_credit(info, args, callee->fndef->return_type, op->output != NULL);
                 int cost = info->cost;
-                bool force = callee->fndef->inline_kind == AST_INLINE_FORCE;
+                bool force = callee->fndef->inline_kind == AST_INLINE_ALWAYS;
                 // Go's scoring: a callee up to twice the threshold, inlined where the score of the site is within it
                 if (!force && (cost - credit > 2 * threshold ||
                                heur_score(g, caller, cops, nops, pos, st.in_loop, st.counts->defs, st.counts->def_op,

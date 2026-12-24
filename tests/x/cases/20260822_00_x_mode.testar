@@ -139,12 +139,12 @@ fn main() {
 --- main.x
 import allocator as ac
 
-#noinline
+#inline never
 fn pick(vec<int> v, i32 k):int {
     return v[10 * k + 196]
 }
 
-#noinline
+#inline never
 fn scale(i32 k):i32 {
     i32 a = 10 * k
     i32 b = -2 * k + 1
@@ -242,27 +242,27 @@ type wide = struct {
     [int; 2] r
 }
 
-#noinline
+#inline never
 fn swap_field(ptr<box> b) {
     b.p = pt{x: b.p.y, y: b.p.x}
 }
 
-#noinline
+#inline never
 fn swap_ptrs(ptr<holder> h) {
     h.q = pp{a: h.q.b, b: h.q.a}
 }
 
-#noinline
+#inline never
 fn swap_deref(ptr<pt> p) {
     *p = pt{x: p.y, y: p.x}
 }
 
-#noinline
+#inline never
 fn rotate(ptr<wide> w) {
     *w = wide{a: w.b, b: w.a, t: (w.t[1], w.t[0]), r: [w.r[1], w.r[0]]}
 }
 
-#noinline
+#inline never
 fn rotate_parts(ptr<wide> w) {
     w.t = (w.t[1], w.t[0])
     w.r = [w.r[1], w.r[0]]
