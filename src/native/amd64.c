@@ -1001,8 +1001,8 @@ static slice_t *amd64_native_sitof(closure_t *c, lir_op_t *op) {
         reg_t *first_reg = first->value;
         amd64_asm_operand_t *new_first = AMD64_REG(reg_select(first_reg->index, TYPE_UINT32));
 
-        // 清空寄存器的高位部分
-        slice_push(operations, AMD64_INST("movzx", new_first, first));
+        // a signed i8 or i16 is widened with its sign: movzx would make -1234 into 64302
+        slice_push(operations, AMD64_INST("movsx", new_first, first));
         first = new_first;
     }
 

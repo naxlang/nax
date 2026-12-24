@@ -932,27 +932,6 @@ static bool can_assign_to_any(type_t t) {
 }
 
 /**
- * integer literal 可以转换为 float 类型，不做检查
- * float literal 可以转换为 integer 类型，不做检查
- * float literal 可以转换为 float 类型，不做检查
- *
- * integer literal 之间的转换需要进行 fit 检查
- */
-static bool literal_as_check(module_t *m, ast_literal_t *literal, type_t target_type) {
-    assert(is_number(target_type.kind));
-
-    type_kind literal_kind = literal->kind;
-    type_kind target_kind = target_type.kind;
-
-    if (is_integer(literal->kind) && is_integer(target_type.kind)) {
-        int64_t i = atoll(literal->value);
-        return integer_range_check(target_kind, i);
-    }
-
-    return true;
-}
-
-/**
  * 直接根据 arg 进行 hash
  * @param args
  * @return
@@ -1088,6 +1067,16 @@ static type_t infer_binary(module_t *m, ast_binary_expr_t *expr, type_t target_t
     }
 
     // +/-/*/ ，由做表达式的类型决定, 并且如果左右表达式类型不一致，则抛出异常
+    // A number literal on the left with nothing to type it takes the type of the right side, as one on the right takes
+    // the left's: 10 * k is of k's type, as k * 10 is.
+    // An index asks for any integer (integer_t), which types such a literal no more than nothing does. A shift's
+    // count says nothing of the type shifted.
+    bool any_integer = left_target_type.ident_kind == TYPE_IDENT_BUILTIN && str_equal(left_target_type.ident, INTEGER_T_IDENT);
+    if ((!is_number(left_target_type.kind) || any_integer) && expr->op != AST_OP_LSHIFT &&
+        expr->op != AST_OP_RSHIFT && ast_is_number_literal(&expr->left) && !ast_is_number_literal(&expr->right)) {
+        type_t right_first = infer_right_expr(m, &expr->right, any_integer ? left_target_type : type_kind_new(TYPE_UNKNOWN));
+        if (is_number(right_first.kind)) left_target_type = right_first;
+    }
     // A numeric operand inherits the type of a captured variable, never its storage.
     if (is_number(left_target_type.kind)) left_target_type.in_heap = false;
     type_t left_type = infer_right_expr(m, &expr->left, left_target_type);
@@ -1168,7 +1157,14 @@ static type_t infer_binary(module_t *m, ast_binary_expr_t *expr, type_t target_t
  */
 static type_t infer_as_expr(module_t *m, ast_expr_t *expr) {
     ast_as_expr_t *as_expr = expr->value;
-    type_t src_type = infer_expr(m, &as_expr->src, type_kind_new(TYPE_UNKNOWN), type_kind_new(TYPE_UNKNOWN));
+    // An integer literal cast to an integer type is of that type, as in Rust: 0x9e3779b97f4a7c15 as u64
+    type_t src_target = type_kind_new(TYPE_UNKNOWN);
+    if (!as_expr->union_tag && as_expr->src.assert_type == AST_EXPR_LITERAL &&
+        is_integer(((ast_literal_t *) as_expr->src.value)->kind)) {
+        type_t target_type = reduction_type(m, as_expr->target_type);
+        if (is_integer(target_type.kind)) src_target = target_type;
+    }
+    type_t src_type = infer_expr(m, &as_expr->src, src_target, type_kind_new(TYPE_UNKNOWN));
     INFER_ASSERTF(src_type.kind != TYPE_UNKNOWN, "unknown as source type");
     as_expr->src.type = src_type;
 
@@ -1250,15 +1246,8 @@ static type_t infer_as_expr(module_t *m, ast_expr_t *expr) {
         return target_type;
     }
 
-    // number 之间可以相互进行类型转换, 但是需要进行 literal check
+    // number 之间可以相互进行类型转换
     if (is_number(as_expr->src.type.kind) && is_number(target_type.kind)) {
-        // literal check, 避免不合适的类型转换
-        if (as_expr->src.assert_type == AST_EXPR_LITERAL) {
-            ast_literal_t *literal = as_expr->src.value;
-            INFER_ASSERTF(literal_as_check(m, as_expr->src.value, target_type), "literal %s out of '%s' range",
-                          literal->value, type_origin_format(target_type));
-        }
-
         return target_type;
     }
 
@@ -3542,11 +3531,10 @@ static type_t infer_literal(module_t *m, ast_expr_t *expr, type_t target_type) {
     // float 转换为 int 会导致数据丢失，所以不进行自动转换, 请手动使用 as 转换
     // an errset_t value only comes from an errset name, never from an integer literal
     if (is_integer(literal_type.kind) && is_integer_or_anyptr(target_kind) && !str_equal(target_type.ident, ERRSET_IDENT)) {
-        int64_t i = atoll(literal->value);
         if (target_kind == TYPE_ANYPTR) {
             target_kind = TYPE_UINT;
         }
-        if (integer_range_check(target_kind, i)) {
+        if (integer_literal_fits(target_kind, literal->value)) {
             // range 匹配直接返回，否则应该直接报错
             literal->kind = target_kind;
             return target_type;
@@ -3555,6 +3543,9 @@ static type_t infer_literal(module_t *m, ast_expr_t *expr, type_t target_type) {
         INFER_ASSERTF(false, "literal '%s' out of range for type '%s'", literal->value, type_format(target_type));
     }
 
+    // an integer literal nothing types is an int, and must fit one
+    INFER_ASSERTF(!is_integer(literal_type.kind) || integer_literal_fits(literal_type.kind, literal->value),
+                  "literal '%s' out of range for type '%s'", literal->value, type_format(literal_type));
     return literal_type;
 }
 

@@ -168,6 +168,15 @@ static char tlsprintf_buf[1024];
 #define min(a, b) ((a) < (b) ? (a) : (b))
 
 
+// The 64 bits of integer literal `s`: past INT64_MAX it keeps its bits, as in `0x9e3779b97f4a7c15 as u64`, where
+// strtoll would clamp it to INT64_MAX.
+static inline int64_t literal_int64(const char *s, char **end) {
+    if (s[0] == '-') {
+        return strtoll(s, end, 0);
+    }
+    return (int64_t) strtoull(s, end, 0);
+}
+
 static inline void *reallocator(void *ptr, uint64_t size) {
     void *ptr1;
     if (size == 0) {

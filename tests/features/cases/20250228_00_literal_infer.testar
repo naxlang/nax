@@ -106,3 +106,19 @@ fn main() {
     assert(set_list[0].contains(3))
     assert(!set_list[0].contains(4))
 }
+
+=== test_literal_past_int64
+--- main.n
+fn main() {
+    var a = 18446744073709551615
+}
+--- output.txt
+nax-test/main.n:2:32: literal '18446744073709551615' out of range for type 'i64'
+
+=== test_literal_as_out_of_range
+--- main.n
+fn main() {
+    var b = 256 as u8
+}
+--- output.txt
+nax-test/main.n:2:15: literal '256' out of range for type 'u8'

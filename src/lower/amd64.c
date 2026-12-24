@@ -370,6 +370,51 @@ static void amd64_prepare_neg_float(lir_op_t *op) {
     op->second = operand_new(LIR_OPERAND_IMM, neg_zero_imm);
 }
 
+// A float == or != and its branches. ucomiss reports unordered (a NaN) as equal, ZF = 1, so sete and je would find a
+// NaN equal to everything. `a == b` is `a >= b && b >= a` instead: setae is 0 on unordered.
+static bool amd64_float_eq(closure_t *c, lir_op_t *op) {
+    return !c->fndef->is_asm &&
+           (op->code == LIR_OPCODE_SEE || op->code == LIR_OPCODE_SNE || op->code == LIR_OPCODE_BEE ||
+            op->code == LIR_OPCODE_BNE) &&
+           is_float(lir_operand_type(op->first).map_imm_kind);
+}
+
+static linked_t *amd64_lower_float_eq(closure_t *c, lir_op_t *op) {
+    linked_t *list = linked_new();
+    lir_operand_t *a = op->first;
+    lir_operand_t *b = op->second;
+    if (a->assert_type != LIR_OPERAND_VAR) {
+        a = amd64_convert_first_to_temp(c, list, a);
+    }
+    if (b->assert_type != LIR_OPERAND_VAR) {
+        b = amd64_convert_first_to_temp(c, list, b);
+    }
+
+    type_t bool_type = type_kind_new(TYPE_BOOL);
+    lir_operand_t *ge = temp_var_operand_with_alloc(c->module, bool_type);
+    lir_operand_t *le = temp_var_operand_with_alloc(c->module, bool_type);
+    linked_push(list, lir_op_new(LIR_OPCODE_SGE, lir_reset_operand(a, LIR_FLAG_FIRST),
+                                 lir_reset_operand(b, LIR_FLAG_SECOND), ge));
+    linked_push(list, lir_op_new(LIR_OPCODE_SGE, lir_reset_operand(b, LIR_FLAG_FIRST),
+                                 lir_reset_operand(a, LIR_FLAG_SECOND), le));
+
+    bool branch = op->code == LIR_OPCODE_BEE || op->code == LIR_OPCODE_BNE;
+    bool equal = op->code == LIR_OPCODE_SEE || op->code == LIR_OPCODE_BEE;
+    lir_operand_t *eq = branch || !equal ? temp_var_operand_with_alloc(c->module, bool_type) : op->output;
+    linked_concat(list, amd64_lower_ternary(c, lir_op_new(LIR_OPCODE_AND, lir_reset_operand(ge, LIR_FLAG_FIRST),
+                                                          lir_reset_operand(le, LIR_FLAG_SECOND), eq)));
+    if (branch) {
+        // jump when the equality is what the branch asks for
+        lir_opcode_t code = equal ? LIR_OPCODE_BNE : LIR_OPCODE_BEE;
+        linked_push(list, lir_op_new(code, lir_reset_operand(eq, LIR_FLAG_FIRST), bool_operand(false), op->output));
+    } else if (!equal) {
+        // a != b is (a == b) == false
+        linked_push(list, lir_op_new(LIR_OPCODE_SEE, lir_reset_operand(eq, LIR_FLAG_FIRST), bool_operand(false),
+                                     op->output));
+    }
+    return list;
+}
+
 static void amd64_lower_block(closure_t *c, basic_block_t *block) {
     linked_t *operations = linked_new();
     LINKED_FOR(block->operations) {
@@ -400,6 +445,12 @@ static void amd64_lower_block(closure_t *c, basic_block_t *block) {
                 lir_op_t *sym_op = sym_node->value;
                 insert_head = linked_insert_after(insert_operations, insert_head, sym_op);
             }
+        }
+
+        // after amd64_lower_imm: a float immediate is read from its symbol
+        if (amd64_float_eq(c, op)) {
+            linked_concat(operations, amd64_lower_float_eq(c, op));
+            continue;
         }
 
         if (lir_op_call(op) && op->second->value != NULL) {

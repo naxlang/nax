@@ -60,6 +60,22 @@ lir_opcode_t ast_op_to_for_continue[] = {
     [AST_OP_NE] = LIR_OPCODE_BNE,
 };
 
+/**
+ * A float compare with a NaN is false, and the branch that skips the then-block of `if a < b` is the one that is taken
+ * when `a < b` is false, NaN included: `!(a < b)`, which for floats is not `a >= b`. The native compares take care of
+ * that for `>` and `>=` (arm64 gt/ge and amd64 ja/jae are false on NaN, the le/lt and jbe/jb that invert them are true),
+ * so a float `<` or `<=` swaps its operands into `>` or `>=`, and a float BLT or BLE only ever inverts a BGE or BGT.
+ */
+static ast_expr_op_t float_cmp_canonical(ast_expr_op_t op, lir_operand_t **left, lir_operand_t **right) {
+    if (op != AST_OP_LT && op != AST_OP_LE) {
+        return op;
+    }
+    lir_operand_t *t = *left;
+    *left = *right;
+    *right = t;
+    return op == AST_OP_LT ? AST_OP_GT : AST_OP_GE;
+}
+
 lir_opcode_t ast_op_to_if_alert[] = {
     [AST_OP_LT] = LIR_OPCODE_BGE,
     [AST_OP_LE] = LIR_OPCODE_BGT,
@@ -1091,9 +1107,21 @@ static lir_operand_t *linear_ident(module_t *m, ast_expr_t expr, lir_operand_t *
     exit(1);
 }
 
+// x code stores without barriers. it holds no gc value: it cannot allocate one (no gc_malloc, no heap escape of a
+// local), it calls .n only through go, which takes and returns no gc type, and its frames have no safepoint the gc
+// scans at. the coroutine closure of a go in an .x file is .n code (is_x false), so it keeps its barriers.
+static bool linear_barrier_free(module_t *m) {
+    return m->current_closure ? m->current_closure->fndef->is_x : m->is_x;
+}
+
+// a single pointer stored where the gc may have scanned already
+static bool linear_need_barrier_ptr(module_t *m, type_t t) {
+    return !linear_barrier_free(m) && is_gc_alloc(t.kind);
+}
+
 // a value with pointers, such as a string or a struct, copied as a block where the gc may have scanned already
-static bool linear_need_barrier_rtype(type_t t) {
-    return t.storage_kind == STORAGE_KIND_IND && ct_rtype_has_ptr(t);
+static bool linear_need_barrier_rtype(module_t *m, type_t t) {
+    return !linear_barrier_free(m) && t.storage_kind == STORAGE_KIND_IND && ct_rtype_has_ptr(t);
 }
 
 static lir_operand_t *linear_value_ref(module_t *module, lir_operand_t *operand) {
@@ -1115,14 +1143,113 @@ static void linear_write_barrier_rtype(module_t *m, type_t t, lir_operand_t *dst
 }
 
 static void linear_store(module_t *module, type_t type, lir_operand_t *dst, lir_operand_t *src) {
-    if (!module->is_x && is_gc_alloc(type.kind)) {
+    if (linear_need_barrier_ptr(module, type)) {
         push_rt_call(module, RT_CALL_WRITE_BARRIER, NULL, 2, lea_operand_pointer(module, dst), src);
-    } else if (!module->is_x && linear_need_barrier_rtype(type)) {
+    } else if (linear_need_barrier_rtype(module, type)) {
         lir_operand_t *dst_ref = linear_value_ref(module, dst);
         linear_write_barrier_rtype(module, type, dst_ref, src);
     } else {
         linear_super_move(module, type, dst, src);
     }
+}
+
+/**
+ * Whether evaluating e may read memory: anything but literals, locals and the operators over them. What it does not
+ * know reads.
+ */
+static bool linear_expr_reads_memory(ast_expr_t *e) {
+    switch (e->assert_type) {
+        case AST_EXPR_LITERAL:
+        case AST_EXPR_IDENT:
+        case AST_MACRO_EXPR_SIZEOF:
+        case AST_MACRO_EXPR_OFFSETOF:
+        case AST_MACRO_EXPR_REFLECT_HASH:
+        case AST_MACRO_EXPR_TYPE_EQ:
+        case AST_MACRO_EXPR_DEFAULT:
+            return false;
+        case AST_EXPR_BINARY: {
+            ast_binary_expr_t *b = e->value;
+            return linear_expr_reads_memory(&b->left) || linear_expr_reads_memory(&b->right);
+        }
+        case AST_EXPR_UNARY: {
+            ast_unary_expr_t *u = e->value;
+            return u->op == AST_OP_IA || linear_expr_reads_memory(&u->operand);
+        }
+        case AST_EXPR_AS: {
+            ast_as_expr_t *a = e->value;
+            return linear_expr_reads_memory(&a->src);
+        }
+        case AST_EXPR_TERNARY: {
+            ast_ternary_expr_t *t = e->value;
+            return linear_expr_reads_memory(&t->condition) || linear_expr_reads_memory(&t->consequent) ||
+                   linear_expr_reads_memory(&t->alternate);
+        }
+        case AST_EXPR_STRUCT_NEW: {
+            ast_struct_new_t *s = e->value;
+            for (int i = 0; i < s->properties->length; ++i) {
+                struct_property_t *p = ct_list_value(s->properties, i);
+                if (p->right && linear_expr_reads_memory(p->right)) return true;
+            }
+            return false;
+        }
+        case AST_EXPR_TUPLE_NEW:
+        case AST_EXPR_ARRAY_NEW: {
+            list_t *elements = e->assert_type == AST_EXPR_TUPLE_NEW ? ((ast_tuple_new_t *) e->value)->elements
+                                                                     : ((ast_array_new_t *) e->value)->elements;
+            for (int i = 0; i < elements->length; ++i) {
+                if (linear_expr_reads_memory(ct_list_value(elements, i))) return true;
+            }
+            return false;
+        }
+        default:
+            return true;
+    }
+}
+
+/**
+ * The right side of an assignment that is built in the place it writes: a struct, tuple or array literal stores its
+ * parts there one by one, so a part that reads that place, as in p.a = pt{x: p.a.y, y: p.a.x}, would read what an
+ * earlier part stored. Such a literal reads every part that reads memory before it stores any (literal_reads_first).
+ */
+static void linear_in_place(module_t *m, ast_expr_t right, lir_operand_t *dst) {
+    bool literal = right.assert_type == AST_EXPR_STRUCT_NEW || right.assert_type == AST_EXPR_TUPLE_NEW ||
+                   right.assert_type == AST_EXPR_ARRAY_NEW;
+    m->literal_reads_first = literal && linear_expr_reads_memory(&right);
+    linear_expr(m, right, dst);
+    m->literal_reads_first = false;
+}
+
+/**
+ * The literal being built takes literal_reads_first: with it, the parts that read memory are read now, a value into a
+ * register and an aggregate into a temp of its own, and the literal stores them after. NULL without; a part that
+ * reads nothing is NULL and built in place.
+ */
+static lir_operand_t **linear_literal_reads_first(module_t *m, lir_operand_t *target, int count,
+                                                  ast_expr_t *(*part)(void *, int, type_t *), void *of) {
+    bool first = m->literal_reads_first;
+    m->literal_reads_first = false;
+    if (!first || !target) return NULL;
+    lir_operand_t **early = mallocz(sizeof(lir_operand_t *) * (count > 0 ? count : 1));
+    for (int i = 0; i < count; ++i) {
+        type_t t;
+        ast_expr_t *e = part(of, i, &t);
+        if (!e || !linear_expr_reads_memory(e)) continue;
+        early[i] = t.storage_kind == STORAGE_KIND_IND ? temp_var_operand_with_alloc(m, t) : temp_var_operand(m, t);
+        linear_expr(m, *e, early[i]);
+    }
+    return early;
+}
+
+static ast_expr_t *linear_struct_part(void *of, int i, type_t *t) {
+    struct_property_t *p = ct_list_value(((ast_struct_new_t *) of)->properties, i);
+    *t = p->type;
+    return p->right;
+}
+
+static ast_expr_t *linear_list_part(void *of, int i, type_t *t) {
+    ast_expr_t *e = ct_list_value((list_t *) of, i);
+    *t = e->type;
+    return e;
 }
 
 /**
@@ -1139,8 +1266,9 @@ static void linear_vec_assign(module_t *m, ast_assign_stmt_t *stmt) {
     lir_operand_t *src = linear_expr(m, stmt->right, NULL);
 
     // target 中保存的是一个指针数据，指向的类型是 right.type; an element stored directly gets its memory operand
-    bool barrier = vec_element_type.storage_kind == STORAGE_KIND_PTR || vec_element_type.kind == TYPE_ANYPTR;
-    bool direct = !barrier && !linear_need_barrier_rtype(vec_element_type) &&
+    bool barrier = !linear_barrier_free(m) &&
+                   (vec_element_type.storage_kind == STORAGE_KIND_PTR || vec_element_type.kind == TYPE_ANYPTR);
+    bool direct = !barrier && !linear_need_barrier_rtype(m, vec_element_type) &&
                   vec_element_type.storage_kind == STORAGE_KIND_DIR;
     lir_operand_t *target = linear_inline_vec_element_addr(m, vec_target, index_target, vec_element_type, NULL,
                                                            direct ? &vec_element_type : NULL);
@@ -1148,7 +1276,7 @@ static void linear_vec_assign(module_t *m, ast_assign_stmt_t *stmt) {
     if (barrier) {
         // target 已经是指针了，不需要再次计算 slot
         push_rt_call(m, RT_CALL_WRITE_BARRIER, NULL, 2, target, src);
-    } else if (linear_need_barrier_rtype(vec_element_type)) {
+    } else if (linear_need_barrier_rtype(m, vec_element_type)) {
         linear_write_barrier_rtype(m, vec_element_type, target, src);
     } else {
         linear_super_move(m, vec_element_type, target, src);
@@ -1158,17 +1286,17 @@ static void linear_vec_assign(module_t *m, ast_assign_stmt_t *stmt) {
 static void linear_array_assign(module_t *m, ast_assign_stmt_t *stmt) {
     // ptr 返回的是一个 indirect, 所以需要进行 lea 处理
     lir_operand_t *target = linear_array_access(m, stmt->left, NULL);
-    if (is_gc_alloc(stmt->left.type.kind)) {
+    if (linear_need_barrier_ptr(m, stmt->left.type)) {
         lir_operand_t *new_obj = linear_expr(m, stmt->right, NULL);
         lir_operand_t *dst_slot = lea_operand_pointer(m, target);
 
         push_rt_call(m, RT_CALL_WRITE_BARRIER, NULL, 2, dst_slot, new_obj);
-    } else if (linear_need_barrier_rtype(stmt->left.type)) {
+    } else if (linear_need_barrier_rtype(m, stmt->left.type)) {
         lir_operand_t *src = linear_expr(m, stmt->right, NULL);
         lir_operand_t *dst_ref = lea_operand_pointer(m, target);
         linear_write_barrier_rtype(m, stmt->left.type, dst_ref, src);
     } else {
-        linear_expr(m, stmt->right, target);
+        linear_in_place(m, stmt->right, target);
     }
 }
 
@@ -1184,11 +1312,11 @@ static void linear_tuple_assign(module_t *m, ast_assign_stmt_t *stmt) {
     uint64_t offset = type_tuple_offset(tuple_type.tuple, tuple_access->index);
     lir_operand_t *dst = indirect_addr_operand(m, stmt->left.type, tuple_target, offset);
 
-    if (is_gc_alloc(stmt->left.type.kind)) {
+    if (linear_need_barrier_ptr(m, stmt->left.type)) {
         lir_operand_t *obj = linear_expr(m, stmt->right, NULL);
         lir_operand_t *dst_slot = lea_operand_pointer(m, dst);
         push_rt_call(m, RT_CALL_WRITE_BARRIER, NULL, 2, dst_slot, obj);
-    } else if (linear_need_barrier_rtype(stmt->left.type)) {
+    } else if (linear_need_barrier_rtype(m, stmt->left.type)) {
         lir_operand_t *src = linear_expr(m, stmt->right, NULL);
         lir_operand_t *dst_ref = lea_operand_pointer(m, dst);
         linear_write_barrier_rtype(m, stmt->left.type, dst_ref, src);
@@ -1197,7 +1325,7 @@ static void linear_tuple_assign(module_t *m, ast_assign_stmt_t *stmt) {
             dst = lea_operand_pointer(m, dst);
         }
 
-        linear_expr(m, stmt->right, dst);
+        linear_in_place(m, stmt->right, dst);
     }
 }
 
@@ -1239,18 +1367,18 @@ static void linear_map_assign(module_t *m, ast_assign_stmt_t *stmt) {
     push_rt_call(m, RT_CALL_MAP_ASSIGN, dst, 2, map_target, key_ref);
 
 
-    if (is_gc_alloc(stmt->left.type.kind)) {
+    if (linear_need_barrier_ptr(m, stmt->left.type)) {
         // 不包含 struct/array
         lir_operand_t *obj = linear_expr(m, stmt->right, NULL);
         push_rt_call(m, RT_CALL_WRITE_BARRIER, NULL, 2, dst, obj);
-    } else if (linear_need_barrier_rtype(stmt->left.type)) {
+    } else if (linear_need_barrier_rtype(m, stmt->left.type)) {
         lir_operand_t *src = linear_expr(m, stmt->right, NULL);
         linear_write_barrier_rtype(m, stmt->left.type, dst, src);
     } else {
         if (stmt->right.type.storage_kind != STORAGE_KIND_IND) {
             dst = indirect_addr_operand(m, stmt->right.type, dst, 0);
         }
-        linear_expr(m, stmt->right, dst);
+        linear_in_place(m, stmt->right, dst);
     }
 }
 
@@ -1282,14 +1410,14 @@ static void linear_struct_assign(module_t *m, ast_assign_stmt_t *stmt) {
     lir_operand_t *dst_slot = indirect_addr_operand(m, stmt->left.type, struct_target, offset);
 
     // TODO stmt->right.type.in_heap? handle
-    if (is_gc_alloc(stmt->left.type.kind)) {
+    if (linear_need_barrier_ptr(m, stmt->left.type)) {
         lir_operand_t *obj = linear_expr(m, stmt->right, NULL);
 
         dst_slot = lea_operand_pointer(m, dst_slot);
         //        obj = lea_operand_pointer(m, obj);
 
         push_rt_call(m, RT_CALL_WRITE_BARRIER, NULL, 2, dst_slot, obj);
-    } else if (linear_need_barrier_rtype(stmt->left.type)) {
+    } else if (linear_need_barrier_rtype(m, stmt->left.type)) {
         lir_operand_t *src = linear_expr(m, stmt->right, NULL);
         lir_operand_t *dst_ref = lea_operand_pointer(m, dst_slot);
         linear_write_barrier_rtype(m, stmt->left.type, dst_ref, src);
@@ -1298,7 +1426,7 @@ static void linear_struct_assign(module_t *m, ast_assign_stmt_t *stmt) {
         if (stmt->left.type.storage_kind == STORAGE_KIND_IND) {
             dst_slot = lea_operand_pointer(m, dst_slot);
         }
-        linear_expr(m, stmt->right, dst_slot);
+        linear_in_place(m, stmt->right, dst_slot);
     }
 }
 
@@ -1313,12 +1441,12 @@ static void linear_ia_ptr_assign(module_t *m, ast_assign_stmt_t *stmt) {
     lir_operand_t *ptr_operand = linear_expr(m, unary_expr->operand, NULL);
 
     // the pointer can point into the heap, as a field or an element does
-    if (is_gc_alloc(stmt->left.type.kind)) {
+    if (linear_need_barrier_ptr(m, stmt->left.type)) {
         push_rt_call(m, RT_CALL_WRITE_BARRIER, NULL, 2, ptr_operand, src);
         return;
     }
 
-    if (linear_need_barrier_rtype(stmt->left.type)) {
+    if (linear_need_barrier_rtype(m, stmt->left.type)) {
         linear_write_barrier_rtype(m, stmt->left.type, ptr_operand, src);
         return;
     }
@@ -1591,12 +1719,17 @@ static void linear_cmp_neg(module_t *m, ast_expr_t *cond, lir_operand_t *cmp_tar
         lir_operand_t *left_target = linear_expr(m, binary_expr->left, NULL);
         lir_operand_t *right_target = linear_expr(m, binary_expr->right, NULL);
 
+        // a float `a < b` is compared as `b > a`: see float_cmp_canonical
+        ast_expr_op_t cmp_op = binary_expr->op;
+        if (is_float(binary_expr->left.type.kind)) {
+            cmp_op = float_cmp_canonical(cmp_op, &left_target, &right_target);
+        }
 
         lir_opcode_t opcode;
         if (is_if) {
-            opcode = ast_op_to_if_alert[binary_expr->op];
+            opcode = ast_op_to_if_alert[cmp_op];
         } else {
-            opcode = ast_op_to_for_continue[binary_expr->op];
+            opcode = ast_op_to_for_continue[cmp_op];
         }
 
         if (is_unsigned(binary_expr->left.type.kind)) {
@@ -2154,13 +2287,13 @@ static lir_operand_t *linear_call_impl(module_t *m, ast_expr_t expr, lir_operand
 
                 // no check
                 lir_operand_t *index_target = int_operand(index);
-                bool direct = !is_gc_alloc(vec_element_type.kind) &&
+                bool direct = !linear_need_barrier_ptr(m, vec_element_type) &&
                               vec_element_type.storage_kind != STORAGE_KIND_IND;
                 lir_operand_t *arg_dst_target = linear_inline_vec_element_addr_no_check(m, rest_vec_target,
                     index_target, vec_element_type, direct ? &vec_element_type : NULL);
 
                 // 基于 vec_element_type 判断 assign 的 item 类型
-                if (is_gc_alloc(vec_element_type.kind)) {
+                if (linear_need_barrier_ptr(m, vec_element_type)) {
                     // TODO check barrier is enable
                     push_rt_call(m, RT_CALL_WRITE_BARRIER, NULL, 2, arg_dst_target, rest_src_target);
                 } else {
@@ -2313,21 +2446,29 @@ static lir_operand_t *linear_logical_and(module_t *m, ast_expr_t expr, lir_opera
 static lir_operand_t *linear_binary(module_t *m, ast_expr_t expr, lir_operand_t *target) {
     ast_binary_expr_t *binary_expr = expr.value;
 
-    if (!target) {
-        target = temp_var_operand_with_alloc(m, expr.type);
+    // && and || write their first part into the result before they read the second, and the second can read the
+    // place the caller assigns to (node.shrink = !a && node.shrink): a result of the caller's is built in a temp
+    // and moved there at the end
+    if (binary_expr->op == AST_OP_OR_OR || binary_expr->op == AST_OP_AND_AND) {
+        lir_operand_t *result = temp_var_operand_with_alloc(m, expr.type);
+        if (binary_expr->op == AST_OP_OR_OR) {
+            linear_logical_or(m, expr, result);
+        } else {
+            linear_logical_and(m, expr, result);
+        }
+        return linear_super_move(m, expr.type, target, result);
     }
 
-    // 特殊 binary 处理
-    if (binary_expr->op == AST_OP_OR_OR) {
-        return linear_logical_or(m, expr, target);
-    }
-    if (binary_expr->op == AST_OP_AND_AND) {
-        return linear_logical_and(m, expr, target);
+    if (!target) {
+        target = temp_var_operand_with_alloc(m, expr.type);
     }
 
     lir_operand_t *left_target = linear_expr(m, binary_expr->left, NULL);
     lir_operand_t *right_target = linear_expr(m, binary_expr->right, NULL);
     lir_opcode_t opcode = ast_op_convert[binary_expr->op];
+    if (is_float(binary_expr->left.type.kind) && ast_op_is_cmp(binary_expr->op)) {
+        opcode = ast_op_convert[float_cmp_canonical(binary_expr->op, &left_target, &right_target)];
+    }
     if (is_unsigned(binary_expr->left.type.kind)) {
         if (opcode == LIR_OPCODE_SSHR) {
             opcode = LIR_OPCODE_USHR;
@@ -2349,6 +2490,9 @@ static lir_operand_t *linear_binary(module_t *m, ast_expr_t expr, lir_operand_t 
     if (binary_expr->left.type.kind == TYPE_STRING && binary_expr->right.type.kind == TYPE_STRING) {
         switch (opcode) {
             case LIR_OPCODE_ADD: {
+                // the joined string is gc managed storage, as a vec literal is: x mode has no gc heap, nor the
+                // coroutine and safepoint the runtime concat looks for
+                LINEAR_ASSERTF(!m->is_x, "string concatenation is not supported in .x, use string.alloc with an allocator");
                 lir_operand_t *out_ptr = linear_lea_builtin_value_struct(m, target);
                 left_target = linear_lea_builtin_value_struct(m, left_target);
                 right_target = linear_lea_builtin_value_struct(m, right_target);
@@ -2706,6 +2850,7 @@ static lir_operand_t *linear_array_new(module_t *m, ast_expr_t expr, lir_operand
     ast_array_new_t *ast = expr.value;
     type_t type_array = expr.type;
 
+    lir_operand_t **early = linear_literal_reads_first(m, target, ast->elements->length, linear_list_part, ast->elements);
     if (!target) {
         target = temp_var_operand_with_alloc(m, type_array);
     }
@@ -2733,7 +2878,9 @@ static lir_operand_t *linear_array_new(module_t *m, ast_expr_t expr, lir_operand
 
         if (i < ast->elements->length) {
             ast_expr_t *item_expr = ct_list_value(ast->elements, i);
-            if (arr_in_heap) {
+            if (early && early[i]) {
+                linear_store(m, type_array.array->element_type, item_target, early[i]);
+            } else if (arr_in_heap) {
                 lir_operand_t *item_src = linear_expr(m, *item_expr, NULL);
                 linear_store(m, type_array.array->element_type, item_target, item_src);
             } else {
@@ -2984,6 +3131,9 @@ static lir_operand_t *linear_struct_new(module_t *m, ast_expr_t expr, lir_operan
     ast_struct_new_t *ast = expr.value;
     type_t t = expr.type;
 
+    // read before the target is created: a temp of its own reads nothing it writes
+    lir_operand_t **early =
+            linear_literal_reads_first(m, target, ast->properties->length, linear_struct_part, ast);
     if (!target) {
         target = temp_var_operand_with_alloc(m, t);
     }
@@ -3010,7 +3160,9 @@ static lir_operand_t *linear_struct_new(module_t *m, ast_expr_t expr, lir_operan
             dst = lea_operand_pointer(m, dst);
         }
 
-        if (t.in_heap) {
+        if (early && early[i]) {
+            linear_store(m, p->type, dst, early[i]);
+        } else if (t.in_heap) {
             lir_operand_t *src = linear_expr(m, *property_expr, NULL);
             linear_store(m, p->type, dst, src);
         } else {
@@ -3033,6 +3185,7 @@ static lir_operand_t *linear_struct_new(module_t *m, ast_expr_t expr, lir_operan
 static lir_operand_t *linear_tuple_new(module_t *m, ast_expr_t expr, lir_operand_t *target) {
     ast_tuple_new_t *ast = expr.value;
 
+    lir_operand_t **early = linear_literal_reads_first(m, target, ast->elements->length, linear_list_part, ast->elements);
     if (!target) {
         target = temp_var_operand_with_alloc(m, expr.type);
     }
@@ -3053,7 +3206,9 @@ static lir_operand_t *linear_tuple_new(module_t *m, ast_expr_t expr, lir_operand
             dst = lea_operand_pointer(m, dst);
         }
 
-        if (expr.type.in_heap) {
+        if (early && early[i]) {
+            linear_store(m, element->type, dst, early[i]);
+        } else if (expr.type.in_heap) {
             lir_operand_t *src = linear_expr(m, *element, NULL);
             linear_store(m, element->type, dst, src);
         } else {
@@ -3688,6 +3843,8 @@ static lir_operand_t *linear_as_expr(module_t *m, ast_expr_t expr, lir_operand_t
 
     // string -> list u8
     if (as_expr->src.type.kind == TYPE_STRING && is_vec_u8(as_expr->target_type)) {
+        // a copy in gc managed storage, which x mode does not have
+        LINEAR_ASSERTF(!m->is_x, "string as vec<u8> is not supported in .x, copy it into a vec<u8>.alloc");
         // OP_PUSH(lir_op_move(target, src_operand));
         lir_operand_t *out_ptr = linear_lea_builtin_value_struct(m, target);
         src_operand = linear_lea_builtin_value_struct(m, src_operand);
@@ -3697,6 +3854,8 @@ static lir_operand_t *linear_as_expr(module_t *m, ast_expr_t expr, lir_operand_t
 
     // list u8 -> string
     if (is_vec_u8(as_expr->src.type) && as_expr->target_type.kind == TYPE_STRING) {
+        // a copy in gc managed storage, which x mode does not have
+        LINEAR_ASSERTF(!m->is_x, "vec<u8> as string is not supported in .x, use string.alloc with an allocator");
         //        OP_PUSH(lir_op_move(target, src_operand));
         lir_operand_t *out_ptr = linear_lea_builtin_value_struct(m, target);
         src_operand = linear_lea_builtin_value_struct(m, src_operand);

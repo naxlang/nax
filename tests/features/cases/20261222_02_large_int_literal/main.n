@@ -1,0 +1,23 @@
+// Integer literals past INT64_MAX keep their 64 bits when cast, instead of clamping to INT64_MAX.
+var seed = 0x517cc1b727220a95 as u64
+var golden = 0x9e3779b97f4a7c15 as u64
+
+fn all_ones():u64 { return 18446744073709551615 as u64 }
+
+fn fnv(u64 a):u64 {
+    var h = 0xcbf29ce484222325 as u64
+    h = h ^ a
+    return h * (0x100000001b3 as u64)
+}
+
+fn main() {
+    println(golden)
+    println(seed)
+    println(all_ones())
+    println(fnv(0xffffffff as u64))
+    println((0x8000000000000000 as u64) >> 63)
+    println(0xffffffffffffffff as u64 == all_ones())
+    println(3 as u64 * (0x9e3779b97f4a7c15 as u64))
+    println(-9223372036854775807 - 1)
+    println(9223372036854775807)
+}
