@@ -298,26 +298,24 @@ static bool peephole_strength_reduction_mul2(closure_t *c, basic_block_t *block,
 }
 
 /**
- * FMA 模式识别优化
- * 识别 MUL + ADD 或 MUL + SUB 模式并合并为 MADD/MSUB/FMADD/FMSUB/FNMSUB
+ * Integer multiply-add: MUL + ADD/SUB -> MADD/MSUB. The integer result is the same as the two instructions.
  *
- * Pattern 1: MUL + ADD -> MADD/FMADD
+ * A float mul and add or sub stays two instructions, in fn and asm bodies alike: FMADD/FMSUB/FNMSUB round once
+ * where FMUL + FADD round twice, so the last bit would differ from Rust (which never contracts) and from nax's
+ * own amd64 and riscv64 builds. A fused float op is written explicitly with an inst in an asm body.
+ *
+ * Pattern 1: MUL + ADD -> MADD
  *   MUL first, second -> mul_result
  *   ADD mul_result, addend -> result  或  ADD addend, mul_result -> result
- *   => MADD/FMADD first, [second, addend] -> result
+ *   => MADD first, [second, addend] -> result
  *      result = addend + first * second
  *
- * Pattern 2a: MUL + SUB -> FNMSUB (仅浮点)
- *   MUL first, second -> mul_result
- *   SUB mul_result, subtrahend -> result  (mul_result 是被减数)
- *   => FNMSUB first, [second, subtrahend] -> result
- *      result = first * second - subtrahend
- *
- * Pattern 2b: MUL + SUB -> MSUB/FMSUB
+ * Pattern 2: MUL + SUB -> MSUB
  *   MUL first, second -> mul_result
  *   SUB minuend, mul_result -> result  (mul_result 是减数)
- *   => MSUB/FMSUB first, [second, minuend] -> result
+ *   => MSUB first, [second, minuend] -> result
  *      result = minuend - first * second
+ *   SUB mul_result, x has no integer instruction and stays two.
  */
 static bool peephole_fma_recognition(closure_t *c, basic_block_t *block, slice_t *ops, int *cursor, slice_t *new_ops) {
     // 检查是否有足够的指令
@@ -343,9 +341,8 @@ static bool peephole_fma_recognition(closure_t *c, basic_block_t *block, slice_t
         return false;
     }
 
-    // a float mul and add of an asm body stay two instructions, fusing them rounds once and the result would differ
-    // from the other targets. The fused one is written with an inst
-    if (c->fndef->is_asm && is_float_operand(mul_op->first)) {
+    // a float mul and add never fuse, see above
+    if (is_float_operand(mul_op->first)) {
         return false;
     }
 
@@ -361,103 +358,36 @@ static bool peephole_fma_recognition(closure_t *c, basic_block_t *block, slice_t
         return false;
     }
 
-    // SUB ra, imm -> output 转换为 ADD ra, -imm -> output
-    // 这样可以增加 FMA 命中率
-    if (next_op->code == LIR_OPCODE_SUB && next_op->second &&
-        next_op->second->assert_type == LIR_OPERAND_IMM) {
-        lir_imm_t *imm = next_op->second->value;
-        // 创建取负后的立即数
-        lir_imm_t *neg_imm = NEW(lir_imm_t);
-        neg_imm->kind = imm->kind;
-        if (imm->kind == TYPE_FLOAT32) {
-            neg_imm->f32_value = -imm->f32_value;
-        } else if (imm->kind == TYPE_FLOAT64) {
-            neg_imm->f64_value = -imm->f64_value;
-        } else {
-            neg_imm->int_value = -imm->int_value;
-        }
-        // 将 SUB 转换为 ADD
-        next_op->code = LIR_OPCODE_ADD;
-        next_op->second->value = neg_imm;
-    }
-
-    // 确定 FMA 操作数
+    // 确定 MADD/MSUB 操作数
     lir_operand_t *mul_first = mul_op->first;
     lir_operand_t *mul_second = mul_op->second;
     lir_operand_t *mul_output = mul_op->output;
     lir_operand_t *other_operand = NULL; // addend 或 minuend
-    bool is_valid_pattern = false;
-
-    if (next_op->code == LIR_OPCODE_ADD) {
-        // ADD: 检查哪个操作数是 MUL 的输出
-        if (lir_operand_equal(next_op->first, mul_output)) {
-            other_operand = next_op->second; // ADD(mul_result, addend)
-            is_valid_pattern = true;
-        } else if (lir_operand_equal(next_op->second, mul_output)) {
-            other_operand = next_op->first; // ADD(addend, mul_result)
-            is_valid_pattern = true;
-        }
-    } else if (next_op->code == LIR_OPCODE_SUB) {
-        // SUB Pattern 2a: SUB(mul_result, subtrahend) -> FNMSUB
-        // result = mul_result - subtrahend = (first * second) - subtrahend
-        // FNMSUB 计算 Rd = Rn * Rm - Ra
-        if (lir_operand_equal(next_op->first, mul_output)) {
-            other_operand = next_op->second; // subtrahend
-            is_valid_pattern = true;
-        }
-        // SUB Pattern 2b: SUB(minuend, mul_result) -> FMSUB
-        // result = minuend - mul_result = minuend - (first * second)
-        // FMSUB 计算 Rd = Ra - Rn * Rm
-        else if (lir_operand_equal(next_op->second, mul_output)) {
-            other_operand = next_op->first; // minuend
-            is_valid_pattern = true;
-        }
-    }
-
-    if (!is_valid_pattern || !other_operand) {
-        return false;
-    }
-
-    // 确定是浮点还是整数 FMA
-    bool is_float = is_float_operand(mul_first);
     lir_opcode_t fma_opcode;
 
-    if (next_op->code == LIR_OPCODE_ADD) {
-        fma_opcode = is_float ? ARM64_OPCODE_FMADD : ARM64_OPCODE_MADD;
+    if (next_op->code == LIR_OPCODE_ADD && lir_operand_equal(next_op->first, mul_output)) {
+        other_operand = next_op->second; // ADD(mul_result, addend)
+        fma_opcode = ARM64_OPCODE_MADD;
+    } else if (next_op->code == LIR_OPCODE_ADD && lir_operand_equal(next_op->second, mul_output)) {
+        other_operand = next_op->first; // ADD(addend, mul_result)
+        fma_opcode = ARM64_OPCODE_MADD;
+    } else if (next_op->code == LIR_OPCODE_SUB && lir_operand_equal(next_op->second, mul_output)) {
+        other_operand = next_op->first; // SUB(minuend, mul_result)
+        fma_opcode = ARM64_OPCODE_MSUB;
     } else {
-        // SUB 模式：区分 FNMSUB 和 FMSUB
-        if (lir_operand_equal(next_op->first, mul_output)) {
-            // Pattern 2a: SUB(mul_result, x) -> (a*b) - x -> FNMSUB
-            // FNMSUB 只有浮点版本，整数没有对应指令
-            if (!is_float) {
-                return false;
-            }
-            fma_opcode = ARM64_OPCODE_FNMSUB;
-        } else {
-            // Pattern 2b: SUB(x, mul_result) -> x - (a*b) -> FMSUB/MSUB
-            fma_opcode = is_float ? ARM64_OPCODE_FMSUB : ARM64_OPCODE_MSUB;
-        }
+        return false;
     }
 
     // 经过 lower 后，mul 的 first 和 second 必须是 VAR 类型
     assert(mul_first->assert_type == LIR_OPERAND_VAR);
     assert(mul_second->assert_type == LIR_OPERAND_VAR);
 
-    // 经过 lower 后，只有 ADD 的 second 可能是 IMM
-    // 整数模式下，如果 other_operand 是 IMM，额外的 MOV 会抵消 FMA 收益，跳过
-    // 浮点模式下，FMOV imm8 可能更高效，仍然进行转换
-    if (other_operand->assert_type != LIR_OPERAND_VAR) {
-        if (!is_float) {
-            // 整数模式下不进行 FMA 转换
-            return false;
-        }
-        // 浮点模式下，生成 MOV 指令将立即数加载到临时变量
-        lir_operand_t *temp = temp_var_operand(c->module, lir_operand_type(other_operand));
-        slice_push(new_ops, lir_op_move(temp, other_operand));
-        other_operand = lir_reset_operand(temp, LIR_FLAG_ADDEND);
+    // 经过 lower 后，只有 ADD 的 second 可能是 IMM，额外的 MOV 会抵消 MADD 收益，跳过
+    if (!other_operand || other_operand->assert_type != LIR_OPERAND_VAR) {
+        return false;
     }
 
-    // 修改 next_op 为 FMA 指令
+    // 修改 next_op 为 MADD/MSUB 指令
     // first: mul_first (Rn), second: mul_second (Rm), addend: other_operand (Ra)
     next_op->code = fma_opcode;
     next_op->first = lir_reset_operand(mul_first, LIR_FLAG_FIRST);
@@ -466,7 +396,7 @@ static bool peephole_fma_recognition(closure_t *c, basic_block_t *block, slice_t
     set_operand_flag(next_op->addend);
     // output 保持不变
 
-    // 不保留 MUL 指令，只保留转换后的 FMA 指令
+    // 不保留 MUL 指令，只保留转换后的 MADD/MSUB 指令
     slice_push(new_ops, next_op);
     *cursor += 2; // 跳过 MUL 和 ADD/SUB 指令
 

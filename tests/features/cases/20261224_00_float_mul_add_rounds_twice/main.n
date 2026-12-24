@@ -1,0 +1,44 @@
+// A float multiply followed by an add or a subtract rounds twice, as Rust and the other targets do: fused into one
+// instruction it would round once, and 0.1 * 10.0 - 1.0 would be 5.55e-17 instead of 0. An integer multiply-add is
+// the same either way.
+fn mul_add(f64 a, f64 b, f64 c):f64 {
+    return a * b + c
+}
+
+fn add_mul(f64 a, f64 b, f64 c):f64 {
+    return c + a * b
+}
+
+fn sub_mul(f64 a, f64 b, f64 c):f64 {
+    return c - a * b
+}
+
+fn mul_sub(f64 a, f64 b, f64 c):f64 {
+    return a * b - c
+}
+
+fn mul_add32(f32 a, f32 b, f32 c):f32 {
+    return a * b + c
+}
+
+fn mul_sub32(f32 a, f32 b, f32 c):f32 {
+    return a * b - c
+}
+
+fn int_mul_add(int a, int b, int c):int {
+    return a * b + c
+}
+
+fn int_sub_mul(int a, int b, int c):int {
+    return c - a * b
+}
+
+fn main() {
+    println(mul_add(0.1, 10.0, -1.0) == 0.0, add_mul(0.1, 10.0, -1.0) == 0.0)
+    println(sub_mul(0.1, 10.0, 1.0) == 0.0, mul_sub(0.1, 10.0, 1.0) == 0.0)
+    f32 tenth = 0.1
+    f32 ten = 10.0
+    f32 one = 1.0
+    println(mul_add32(tenth, ten, -one) == 0.0, mul_sub32(tenth, ten, one) == 0.0)
+    println(int_mul_add(3, 4, 5), int_sub_mul(3, 4, 5))
+}
