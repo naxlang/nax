@@ -1,0 +1,81 @@
+// A float compare with a NaN is false, so the branch around the then-block of `if a < b` is taken on NaN: it is
+// `!(a < b)`, which for floats is not `a >= b`.
+fn lt(f64 a, f64 b):bool { return a < b }
+fn le(f64 a, f64 b):bool { return a <= b }
+fn gt(f64 a, f64 b):bool { return a > b }
+fn ge(f64 a, f64 b):bool { return a >= b }
+fn lt32(f32 a, f32 b):bool { return a < b }
+fn le32(f32 a, f32 b):bool { return a <= b }
+
+// the four compares, each in a branch and in its inverse: a bit per taken branch
+fn branches(f64 a, f64 b):int {
+    var bits = 0
+    if a < b { bits |= 1 }
+    if a <= b { bits |= 2 }
+    if a > b { bits |= 4 }
+    if a >= b { bits |= 8 }
+    if !(a < b) { bits |= 16 }
+    if !(a <= b) { bits |= 32 }
+    if !(a > b) { bits |= 64 }
+    if !(a >= b) { bits |= 128 }
+    return bits
+}
+
+fn chains(f32 a, f32 lo, f32 hi):int {
+    var bits = 0
+    if a >= lo && a < hi { bits |= 1 }
+    if a < lo || a >= hi { bits |= 2 }
+    if !(a >= lo) || !(a <= hi) { bits |= 4 }
+    return bits
+}
+
+// clamp as cpui writes it: a NaN stays NaN
+fn clamp01(f32 v):f32 {
+    if v < 0.0 { return 0.0 }
+    if v > 1.0 { return 1.0 }
+    return v
+}
+
+// == and != in a branch, against a constant and in a value
+fn eqs(f64 a, f64 b):int {
+    var bits = 0
+    if a == b { bits |= 1 }
+    if a != b { bits |= 2 }
+    if !(a == b) { bits |= 4 }
+    if a == 1.5 { bits |= 8 }
+    if a != 1.5 { bits |= 16 }
+    var e = a == b
+    var n = a != b
+    if e { bits |= 32 }
+    if n { bits |= 64 }
+    return bits
+}
+
+fn main() {
+    var z = 0.0
+    var nan = z / z
+    var one = 1.0
+    println(lt(nan, one), le(nan, one), gt(nan, one), ge(nan, one), lt(one, nan), le(one, nan), gt(one, nan), ge(one, nan))
+    println(lt(1.0, 2.0), le(2.0, 2.0), gt(2.0, 1.0), ge(1.0, 2.0), lt32(1.5, 0.5), le32(0.5, 0.5))
+    println(lt32(nan as f32, 1.0), le32(1.0, nan as f32))
+    println(branches(nan, one), branches(one, nan), branches(1.0, 2.0), branches(2.0, 2.0), branches(3.0, 2.0))
+    println(chains(nan as f32, 0.0, 1.0), chains(0.5, 0.0, 1.0), chains(1.0, 0.0, 1.0), chains(-1.0, 0.0, 1.0))
+    var c = clamp01(nan as f32)
+    println(c != c, clamp01(-2.0), clamp01(0.25), clamp01(7.0))
+
+    // a loop stops on NaN
+    var n = 0
+    var x = 0.0
+    var step = 1.0
+    for x < 3.0 {
+        x += step
+        n += 1
+        if n == 2 { step = nan }
+    }
+    println(n)
+
+    // two compares of a value with itself in one call
+    var y = 1.5
+    println(y == y, y != y, nan == nan, nan != nan)
+    println(eqs(nan, nan), eqs(1.5, 1.5), eqs(1.5, 2.0), eqs(nan, 1.5), eqs(0.0, -0.0))
+}

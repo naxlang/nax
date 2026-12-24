@@ -60,6 +60,22 @@ lir_opcode_t ast_op_to_for_continue[] = {
     [AST_OP_NE] = LIR_OPCODE_BNE,
 };
 
+/**
+ * A float compare with a NaN is false, and the branch that skips the then-block of `if a < b` is the one that is taken
+ * when `a < b` is false, NaN included: `!(a < b)`, which for floats is not `a >= b`. The native compares take care of
+ * that for `>` and `>=` (arm64 gt/ge and amd64 ja/jae are false on NaN, the le/lt and jbe/jb that invert them are true),
+ * so a float `<` or `<=` swaps its operands into `>` or `>=`, and a float BLT or BLE only ever inverts a BGE or BGT.
+ */
+static ast_expr_op_t float_cmp_canonical(ast_expr_op_t op, lir_operand_t **left, lir_operand_t **right) {
+    if (op != AST_OP_LT && op != AST_OP_LE) {
+        return op;
+    }
+    lir_operand_t *t = *left;
+    *left = *right;
+    *right = t;
+    return op == AST_OP_LT ? AST_OP_GT : AST_OP_GE;
+}
+
 lir_opcode_t ast_op_to_if_alert[] = {
     [AST_OP_LT] = LIR_OPCODE_BGE,
     [AST_OP_LE] = LIR_OPCODE_BGT,
@@ -1690,12 +1706,17 @@ static void linear_cmp_neg(module_t *m, ast_expr_t *cond, lir_operand_t *cmp_tar
         lir_operand_t *left_target = linear_expr(m, binary_expr->left, NULL);
         lir_operand_t *right_target = linear_expr(m, binary_expr->right, NULL);
 
+        // a float `a < b` is compared as `b > a`: see float_cmp_canonical
+        ast_expr_op_t cmp_op = binary_expr->op;
+        if (is_float(binary_expr->left.type.kind)) {
+            cmp_op = float_cmp_canonical(cmp_op, &left_target, &right_target);
+        }
 
         lir_opcode_t opcode;
         if (is_if) {
-            opcode = ast_op_to_if_alert[binary_expr->op];
+            opcode = ast_op_to_if_alert[cmp_op];
         } else {
-            opcode = ast_op_to_for_continue[binary_expr->op];
+            opcode = ast_op_to_for_continue[cmp_op];
         }
 
         if (is_unsigned(binary_expr->left.type.kind)) {
@@ -2432,6 +2453,9 @@ static lir_operand_t *linear_binary(module_t *m, ast_expr_t expr, lir_operand_t 
     lir_operand_t *left_target = linear_expr(m, binary_expr->left, NULL);
     lir_operand_t *right_target = linear_expr(m, binary_expr->right, NULL);
     lir_opcode_t opcode = ast_op_convert[binary_expr->op];
+    if (is_float(binary_expr->left.type.kind) && ast_op_is_cmp(binary_expr->op)) {
+        opcode = ast_op_convert[float_cmp_canonical(binary_expr->op, &left_target, &right_target)];
+    }
     if (is_unsigned(binary_expr->left.type.kind)) {
         if (opcode == LIR_OPCODE_SSHR) {
             opcode = LIR_OPCODE_USHR;

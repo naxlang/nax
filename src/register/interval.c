@@ -1255,8 +1255,11 @@ void interval_add_use_pos(closure_t *c, interval_t *i, int position, alloc_kind_
         return;
     }
 
+    // an op that reads a var twice (`SNE y, y`) gives it two uses at one position: a must use goes first among them, so
+    // the first use at a position is the strongest one (first_use_pos sees that the register is needed there)
     linked_node *current = linked_first(pos_list);
-    while (current->value != NULL && ((use_pos_t *) current->value)->value < position) {
+    while (current->value != NULL && (((use_pos_t *) current->value)->value < position ||
+                                      (((use_pos_t *) current->value)->value == position && kind != ALLOC_KIND_MUST))) {
         current = current->succ;
     }
 

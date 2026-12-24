@@ -157,6 +157,14 @@ static linked_t *riscv64_lower_cmp(closure_t *c, lir_op_t *op) {
     // a float compare branches on the int its set gives
     if (lir_op_branch_cmp(op) && is_float(lir_operand_type(op->first).map_imm_kind)) {
         lir_operand_t *flag = temp_var_operand_with_alloc(c->module, type_kind_new(TYPE_INT64));
+        // a float BLT or BLE is the inverse of a BGE or BGT (linear compares a float `a < b` as `b > a`), so it is
+        // taken on NaN as well, as on arm64 and amd64: it branches when flt/fle of the other order gives 0
+        if (op->code == LIR_OPCODE_BLT || op->code == LIR_OPCODE_BLE) {
+            lir_opcode_t inverse = op->code == LIR_OPCODE_BLT ? LIR_OPCODE_SGE : LIR_OPCODE_SGT;
+            linked_push(list, lir_op_new(inverse, op->first, op->second, flag));
+            linked_push(list, lir_op_new(LIR_OPCODE_BEE, flag, int_operand(0), op->output));
+            return list;
+        }
         linked_push(list, lir_op_new(riscv64_branch_scc(op->code), op->first, op->second, flag));
         linked_push(list, lir_op_new(LIR_OPCODE_BNE, flag, int_operand(0), op->output));
         return list;
