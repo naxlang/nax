@@ -276,15 +276,7 @@ void stack_merge(closure_t *c) {
         stack_agg_t *agg = items[i].agg;
         int64_t end = items[i].start + agg->size;
         ((lir_stack_t *) agg->operand->value)->slot = -end;
-
-        rtype_t rtype = *(rtype_t *) ct_list_value(ct_rtype_list, ct_rtype_index(type_hash(agg->type)));
-        uint8_t *malloc_gc_bits = CTDATA(rtype.malloc_gc_bits_offset);
-        uint64_t bit_index_count = agg->type.storage_size / POINTER_SIZE;
-        for (int j = 0; j < bit_index_count; ++j) {
-            if (bitmap_test(malloc_gc_bits, j)) {
-                bitmap_grow_set(c->stack_gc_bits, (end - 1) / POINTER_SIZE - j, true);
-            }
-        }
+        stack_gc_bits_mark(c, agg->type, end);
     }
 
     free(items);

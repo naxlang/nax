@@ -203,6 +203,7 @@ typedef struct {
 typedef struct {
     string ident;
     type_t t;
+    bool is_local; // defined in this module (a constant of the closure): addressed directly, not through the GOT
 } lir_symbol_var_t; // 外部符号引用, 外部符号引用
 
 typedef struct {
@@ -922,6 +923,23 @@ static inline lir_op_t *lir_call(char *name, lir_operand_t *result, int arg_coun
 }
 
 /**
+ * Marks in the gc bits of c the words of a value of type t that ends end bytes below the frame base and holds a
+ * pointer: true when one does. A word it does not mark is left as it is.
+ */
+static inline bool stack_gc_bits_mark(closure_t *c, type_t t, int64_t end) {
+    rtype_t rtype = *(rtype_t *) ct_list_value(ct_rtype_list, ct_rtype_index(type_hash(t)));
+    uint8_t *malloc_gc_bits = CTDATA(rtype.malloc_gc_bits_offset);
+    bool has_ptr = false;
+    for (uint64_t i = 0; i < t.storage_size / POINTER_SIZE; ++i) {
+        if (bitmap_test(malloc_gc_bits, i)) {
+            bitmap_grow_set(c->stack_gc_bits, (end - 1) / POINTER_SIZE - i, true);
+            has_ptr = true;
+        }
+    }
+    return has_ptr;
+}
+
+/**
  * 返回 stack, 可以用来直接 push 值进去
  * @param c
  * @param t
@@ -947,20 +965,8 @@ static inline lir_op_t *lir_stack_alloc(closure_t *c, type_t t, lir_operand_t *d
     rtype_t rtype = *(rtype_t *) ct_list_value(ct_rtype_list, ct_rtype_index(type_hash(t)));
     assert(rtype.gc_heap_size == size);
 
-    // 16, 0, 1
-    uint64_t bit_index_end = (c->stack_offset - 1) / POINTER_SIZE;
-    uint64_t bit_index_count = size / POINTER_SIZE;
-    if (bit_index_count == 0) {
-        bit_index_count = 1;
-    }
     stack_agg_t *agg = NEW(stack_agg_t);
-    for (int i = 0; i < bit_index_count; ++i) {
-        // ct 阶段读取
-        uint8_t *malloc_gc_bits = CTDATA(rtype.malloc_gc_bits_offset);
-        bool test = bitmap_test(malloc_gc_bits, i);
-        bitmap_grow_set(c->stack_gc_bits, bit_index_end - i, test);
-        agg->has_ptr |= test;
-    }
+    agg->has_ptr = stack_gc_bits_mark(c, t, c->stack_offset);
 
     lir_operand_t *src_operand = lir_stack_operand(m, -c->stack_offset, size, t.map_imm_kind);
 
@@ -1362,12 +1368,25 @@ static inline bool lir_op_term(lir_op_t *op) {
     return (op->code == LIR_OPCODE_ADD || op->code == LIR_OPCODE_SUB);
 }
 
+static inline bool lir_op_fmath(lir_op_t *op) {
+    return op->code == ARM64_OPCODE_FRINTM ||
+           op->code == ARM64_OPCODE_FRINTP ||
+           op->code == ARM64_OPCODE_FRINTZ ||
+           op->code == ARM64_OPCODE_FRINTA ||
+           op->code == ARM64_OPCODE_FSQRT;
+}
+
 static inline bool lir_op_fma(lir_op_t *op) {
     return op->code == ARM64_OPCODE_FMADD ||
            op->code == ARM64_OPCODE_FMSUB ||
            op->code == ARM64_OPCODE_FNMSUB ||
            op->code == ARM64_OPCODE_MADD ||
            op->code == ARM64_OPCODE_MSUB;
+}
+
+static inline bool lir_code_shifted(lir_opcode_t code) {
+    return code == ARM64_OPCODE_ADD_SH || code == ARM64_OPCODE_SUB_SH || code == ARM64_OPCODE_AND_SH ||
+           code == ARM64_OPCODE_ORR_SH || code == ARM64_OPCODE_EOR_SH;
 }
 
 static inline bool lir_op_ternary(lir_op_t *op) {
@@ -1382,7 +1401,8 @@ static inline bool lir_op_ternary(lir_op_t *op) {
            op->code == LIR_OPCODE_USHL ||
            op->code == LIR_OPCODE_SSHR ||
            op->code == LIR_OPCODE_AND ||
-           op->code == LIR_OPCODE_OR || op->code == LIR_OPCODE_XOR;
+           op->code == LIR_OPCODE_OR || op->code == LIR_OPCODE_XOR || op->code == ARM64_OPCODE_ROR ||
+           lir_code_shifted(op->code);
 }
 
 
@@ -1425,6 +1445,8 @@ static inline bool lir_can_mov_eliminable(lir_opcode_t code) {
            code == LIR_OPCODE_SSHR ||
            code == LIR_OPCODE_USHR ||
            code == LIR_OPCODE_USHL ||
+           code == ARM64_OPCODE_ROR ||
+           lir_code_shifted(code) ||
            code == LIR_OPCODE_AND ||
            code == LIR_OPCODE_OR ||
            code == LIR_OPCODE_XOR ||

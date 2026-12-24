@@ -335,6 +335,7 @@ typedef struct basic_block_t {
     slice_t *def;
     slice_t *live_out;
     table_t *use_count; // peephole: var->ident -> use count (intptr_t)
+    table_t *reads_outside; // peephole: var->ident -> its reads in the other blocks of the fn
     slice_t *ssa_live_in; // ssa 阶段计算的精确 live in
     // 一个变量如果在当前块被使用，或者再当前块的后继块中被使用，则其属于入口活跃
     slice_t *alloc_live_in; // reg alloc interval build 阶段产生临时 live in，未计算循环产生的 live in 所以是不完整的
@@ -395,12 +396,14 @@ typedef struct interval_t {
     // 当有多个空闲 register 时，优先分配 hint 对应的 register
     struct interval_t *reg_hint;
     slice_t *phi_hints; // phi def interval 对应的多个 body interval,def interval 优先分配 body var 已经分配的寄存器
+    struct interval_t *phi_def; // a phi body var: the phi it feeds, its register saves the move on that edge
     uint8_t assigned; // 分配的 reg id, 通过 alloc_regs[assigned] 可以定位唯一寄存器
 
     lir_flag_t alloc_type; // VR_FLAG_ALLOC_INT,VR_FLAG_ALLOC_FLOAT
     bool fixed; // 是否是物理寄存器所产生的 interval, index 对应物理寄存器的编号，通常小于 40
 
-    bool is_const_float; // 定义常量产生的 var, 比如 mov imm -> v
+    bool is_const_float; // 定义常量产生的 var, 比如 mov imm -> v; also the address of a frame aggregate, see mark_stack_remat
+    bool after_call; // the part of a value right after a call it waited across in its slot, see allocate_walk
     linked_t *remat_ops; // 重物化指令序列 (LEA + MOVE)
 } interval_t;
 
@@ -537,6 +540,24 @@ typedef enum {
     ARM64_OPCODE_FMADD, // Rd = Ra + Rn * Rm (floating-point)
     ARM64_OPCODE_FMSUB, // Rd = Ra - Rn * Rm (floating-point)
     ARM64_OPCODE_FNMSUB, // Rd = Rn * Rm - Ra (floating-point)
+
+    // rotate right: first an integer var of 4 or 8 bytes, second the imm amount in 1..bits-1 (ARM64)
+    ARM64_OPCODE_ROR,
+
+    // first op (second shifted by the op's shift_kind and shift_amount): integer vars of 4 or 8 bytes (ARM64)
+    ARM64_OPCODE_ADD_SH,
+    ARM64_OPCODE_SUB_SH,
+    ARM64_OPCODE_AND_SH,
+    ARM64_OPCODE_ORR_SH,
+    ARM64_OPCODE_EOR_SH,
+
+    // float math the call to libm floorf/ceilf/truncf/roundf/sqrtf (and the f64 forms) becomes: one instruction, no call.
+    // first is the float input, output the float result of the same width
+    ARM64_OPCODE_FRINTM, // floor
+    ARM64_OPCODE_FRINTP, // ceil
+    ARM64_OPCODE_FRINTZ, // trunc
+    ARM64_OPCODE_FRINTA, // round, ties away from zero
+    ARM64_OPCODE_FSQRT,
 } lir_opcode_t;
 
 typedef struct lir_operand_t lir_operand_t;
@@ -565,6 +586,11 @@ typedef struct lir_op_t {
     // a move the register allocator inserted: the parent intervals of the var it reads and of the var it writes
     struct interval_t *move_from;
     struct interval_t *move_to;
+    // allocation ids that hold a value at the op though no interval says so, see coalesce_def_moves: no scratch
+    uint64_t held_regs;
+    // the ARM64_OPCODE_*_SH ops: second shifted by shift_amount, shift_kind 0 lsl, 1 lsr, 2 asr
+    uint8_t shift_kind;
+    uint8_t shift_amount;
 
     int line;
     int column;
@@ -671,6 +697,7 @@ typedef struct closure_t {
     int reg_taken_count;
     int64_t lend_slot; // a cell per scratch where a lent register waits, 0 until a lend needs it
     bool lend_missing; // a lend found no lend_slot, native generates the function again with one
+    bool frameless; // a leaf that touches no stack: no fp/lr frame is made (arm64)
     basic_block_t *scratch_block;
     lir_op_t *scratch_op;
     bool scratch_taken_known;

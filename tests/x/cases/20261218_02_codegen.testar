@@ -1,0 +1,87 @@
+=== test_x_codegen_imm_left_and_far_fields
+--- main.x
+type big_t = struct {
+    [u8; 300] pad
+    u8 b
+    i16 c
+    i32 d
+    f32 e
+    f64 f
+    i64 g
+    [u8; 20000] gap
+    i32 k
+    f64 m
+}
+
+fn fill(ptr<big_t> p) {
+    p.b = 200 as u8
+    p.c = -1234 as i16
+    p.d = 70000
+    p.e = 1.5
+    p.f = 2.25
+    p.g = 5000000000
+    p.k = -9
+    p.m = 0.125
+}
+
+fn total(ptr<big_t> p):f64 {
+    return (p.b as f64) + (p.c as f64) + (p.d as f64) + (p.e as f64) + p.f + (p.g as f64) + (p.k as f64) + p.m
+}
+
+// a constant on the left of every comparison
+fn cmps(int x):int {
+    int r = 0
+    if 3 < x { r += 1 }
+    if 3 <= x { r += 2 }
+    if 3 > x { r += 4 }
+    if 3 >= x { r += 8 }
+    if 3 == x { r += 16 }
+    if 3 != x { r += 32 }
+    return r
+}
+
+fn cmps_neg(int x):int {
+    int r = 0
+    if -5 < x { r += 1 }
+    if -5 <= x { r += 2 }
+    if -5 > x { r += 4 }
+    if -5 >= x { r += 8 }
+    if -5 == x { r += 16 }
+    if -5 != x { r += 32 }
+    return r
+}
+
+fn big_const(int x):int {
+    int r = 0
+    if 100000 < x { r += 1 }
+    if 100000 >= x { r += 2 }
+    return r
+}
+
+fn flags(int x, u32 y, f32 z):int {
+    int r = 0
+    bool a = 7 > x
+    bool b = 7 < x
+    if a { r += 1 }
+    if b { r += 2 }
+    if (3 as u32) < y { r += 4 }
+    if (3 as u32) > y { r += 8 }
+    if 2.5 < (z as f64) { r += 16 }
+    return r
+}
+
+fn main() {
+    big_t b = big_t{}
+    fill(&b)
+    println(total(&b))
+    println(cmps(2), cmps(3), cmps(4))
+    println(cmps_neg(-6), cmps_neg(-5), cmps_neg(0))
+    println(big_const(99999), big_const(100001), big_const(100000))
+    println(flags(5, 4000000000 as u32, 3.0), flags(9, 1, 1.0))
+}
+--- output.txt
+5000068960.875000
+44 26 35
+44 26 35
+2 1 2
+21 10

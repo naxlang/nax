@@ -145,6 +145,12 @@ static uint8_t find_hint_reg(interval_t *current) {
         }
     }
 
+    // 策略 3: the phi this var feeds, a loop header phi has its register before the loop body is allocated
+    interval_t *phi_def = current->phi_def;
+    if (phi_def != NULL && phi_def->assigned > 0) {
+        return phi_def->assigned;
+    }
+
     return hint_reg_id;
 }
 
@@ -177,6 +183,46 @@ static int first_call_in(allocate_t *a, interval_t *current) {
         }
     }
     return INT32_MAX;
+}
+
+// the call current starts at, split at the call or the position before it; 0 for none
+static int call_starting(allocate_t *a, interval_t *current) {
+    int from = current->first_range->from;
+    int lo = 0, hi = a->call_ids->count;
+    while (lo < hi) {
+        int mid = (lo + hi) / 2;
+        if ((int) (intptr_t) a->call_ids->take[mid] < from) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    if (lo < a->call_ids->count) {
+        int call = (int) (intptr_t) a->call_ids->take[lo];
+        if (call == from || call == from + 1) {
+            return call;
+        }
+    }
+    return 0;
+}
+
+// the part of the same value that ends where current starts, NULL for none
+static interval_t *part_before(interval_t *current) {
+    interval_t *root = current->parent ? current->parent : current;
+    int from = current->first_range->from;
+    if (root != current && root->last_range->to == from) {
+        return root;
+    }
+    if (!root->children) {
+        return NULL;
+    }
+    LINKED_FOR(root->children) {
+        interval_t *child = LINKED_VALUE();
+        if (child != current && child->last_range->to == from) {
+            return child;
+        }
+    }
+    return NULL;
 }
 
 // the interval is live at a call
@@ -425,6 +471,8 @@ static void assign_interval(closure_t *c, allocate_t *a, interval_t *i, uint8_t 
     spill_interval(c, a, i, stack_pos->value);
 }
 
+static bool allocate_whole_free_reg(closure_t *c, allocate_t *a);
+
 void allocate_walk(closure_t *c) {
     allocate_t *a = malloc(sizeof(allocate_t));
     a->unhandled = unhandled_new(c);
@@ -457,6 +505,28 @@ void allocate_walk(closure_t *c) {
         handle_active(a);
         // handle inactive
         handle_inactive(a);
+
+        // a child that starts at a call, split there for the registers the call clobbers: it waits in its slot across
+        // the call only and comes back right after it, so the paths that do not make the call keep it in a register
+        int call = a->current->is_const_float || interval_must_stack_pos(a->current) ? 0 :
+                   call_starting(a, a->current);
+        if (call > 0 && a->current->last_range->to > call + 1) {
+            interval_t *rest = interval_split_at(c, a->current, call + 1);
+            rest->after_call = true;
+            interval_t *before = part_before(a->current);
+            if (before) {
+                rest->reg_hint = before;
+            }
+            sort_to_unhandled(a->unhandled, rest);
+            spill_interval(c, a, a->current, 0);
+            linked_push(a->handled, a->current);
+            continue;
+        }
+
+        // back after a call: a register free from here on, used or not, else as any other part
+        if (a->current->after_call && !interval_must_stack_pos(a->current) && allocate_whole_free_reg(c, a)) {
+            continue;
+        }
 
         use_pos_t *first_use = first_use_pos(a->current, 0);
         if (!first_use || first_use->kind == ALLOC_KIND_STACK) {
@@ -545,15 +615,9 @@ static uint8_t max_pos_index(const int list[UINT8_MAX]) {
     return max_index;
 }
 
-/**
- * 由于不需要 spill 任何寄存器，所以不需要考虑 fixed interval
- * @param c
- * @param a
- * @return
- */
-bool allocate_free_reg(closure_t *c, allocate_t *a) {
-    int free_pos[UINT8_MAX];
-    memset(free_pos, -1, sizeof(free_pos));
+// the position up to which each register is free for current
+static void free_positions(closure_t *c, allocate_t *a, int *free_pos) {
+    memset(free_pos, -1, sizeof(int) * UINT8_MAX);
 
     for (int i = 1; i < alloc_reg_count(); ++i) {
         reg_t *reg = alloc_regs[i];
@@ -593,6 +657,73 @@ bool allocate_free_reg(closure_t *c, allocate_t *a) {
             set_pos(free_pos, i, vector_call);
         }
     }
+}
+
+// a register free from the start of current, assigned up to where it is taken again; false when none is
+static bool allocate_whole_free_reg(closure_t *c, allocate_t *a) {
+    int free_pos[UINT8_MAX];
+    free_positions(c, a, free_pos);
+    uint8_t reg_id = find_free_reg(a, a->current, free_pos);
+    // the register it had before the call, unless another stays free longer
+    int from = a->current->first_range->from;
+    uint8_t hint = find_hint_reg(a->current);
+    if (hint && free_pos[hint] > from + 1 &&
+        (free_pos[hint] >= a->current->last_range->to || !reg_id || free_pos[hint] >= free_pos[reg_id])) {
+        reg_id = hint;
+    } else if (reg_id) {
+        // not the register another value back after the same call had before it, so that one can have it again
+        bool taken[UINT8_MAX] = {0};
+        LINKED_FOR(a->unhandled) {
+            interval_t *next = LINKED_VALUE();
+            if (next->first_range->from != from) {
+                break;
+            }
+            if (next->after_call) {
+                taken[find_hint_reg(next)] = true;
+            }
+        }
+        if (taken[reg_id]) {
+            uint8_t best = 0;
+            for (int i = 1; i < alloc_reg_count(); ++i) {
+                if (!taken[i] && free_pos[i] > from + 1 && (!best || free_pos[i] > free_pos[best])) {
+                    best = i;
+                }
+            }
+            if (best) {
+                reg_id = best;
+            }
+        }
+    }
+    if (!reg_id || free_pos[reg_id] <= from + 1) {
+        return false;
+    }
+    if (free_pos[reg_id] < a->current->last_range->to) {
+        // taken again, such as by the next call, before it is used: it would only go back to its slot, so it waits there
+        use_pos_t *first_use = first_use_pos(a->current, 0);
+        if (!first_use || first_use->value >= free_pos[reg_id]) {
+            return false;
+        }
+        // up to where the register is taken again; the rest goes on as a new part
+        int split = interval_find_optimal_split_pos(c, a->current, free_pos[reg_id]);
+        if (split <= from) {
+            return false;
+        }
+        sort_to_unhandled(a->unhandled, interval_split_at(c, a->current, split));
+    }
+    assign_interval(c, a, a->current, reg_id);
+    linked_push(a->active, a->current);
+    return true;
+}
+
+/**
+ * 由于不需要 spill 任何寄存器，所以不需要考虑 fixed interval
+ * @param c
+ * @param a
+ * @return
+ */
+bool allocate_free_reg(closure_t *c, allocate_t *a) {
+    int free_pos[UINT8_MAX];
+    free_positions(c, a, free_pos);
 
     // 找到空闲时间最长的寄存器,返回空闲直接最长的寄存器的 id
     uint8_t reg_id = find_free_reg(a, a->current, free_pos);

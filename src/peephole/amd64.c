@@ -183,13 +183,15 @@ static bool amd64_address_fits(int64_t offset, int64_t size, int64_t scale) {
     return offset >= INT32_MIN && offset <= INT32_MAX;
 }
 
-static inline void amd64_peephole_handle_block(closure_t *c, basic_block_t *block) {
+static inline void amd64_peephole_handle_block(closure_t *c, basic_block_t *block, table_t *reads) {
     slice_t *ops = slice_new();
 
     LINKED_FOR(block->operations) {
         lir_op_t *op = LINKED_VALUE();
         slice_push(ops, op);
+        peephole_count_reads(reads, op, -1);
     }
+    block->reads_outside = reads; // the reads of the other blocks, which the rewrites of this one leave as they are
 
     peephole_build_use_count(block, ops);
     peephole_fold_address(block, ops, amd64_address_fits);
@@ -228,7 +230,9 @@ static inline void amd64_peephole_handle_block(closure_t *c, basic_block_t *bloc
         lir_op_t *op = ops->take[i];
         assert(op);
         linked_push(new_operations, op);
+        peephole_count_reads(reads, op, 1);
     }
+    block->reads_outside = NULL;
 
     slice_free(ops);
     linked_free(block->operations);
@@ -237,8 +241,10 @@ static inline void amd64_peephole_handle_block(closure_t *c, basic_block_t *bloc
 }
 
 void amd64_peephole_pre(closure_t *c) {
+    table_t *reads = peephole_fn_reads(c);
     for (int i = 0; i < c->blocks->count; ++i) {
         basic_block_t *block = c->blocks->take[i];
-        amd64_peephole_handle_block(c, block);
+        amd64_peephole_handle_block(c, block, reads);
     }
+    table_free(reads);
 }

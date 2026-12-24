@@ -1,0 +1,64 @@
+=== test_x_fmath_intrinsics
+--- main.x
+import libc
+
+fn floors(f32 x):f32 { return libc.floorf(x) }
+fn ceils(f32 x):f32 { return libc.ceilf(x) }
+fn truncs(f32 x):f32 { return libc.truncf(x) }
+fn rounds(f32 x):f32 { return libc.roundf(x) }
+fn sqrts(f32 x):f32 { return libc.sqrtf(x) }
+
+fn floors64(f64 x):f64 { return libc.floor(x) }
+fn ceils64(f64 x):f64 { return libc.ceil(x) }
+fn truncs64(f64 x):f64 { return libc.trunc(x) }
+fn rounds64(f64 x):f64 { return libc.round(x) }
+fn sqrts64(f64 x):f64 { return libc.sqrt(x) }
+
+fn show(f32 x) {
+    println(floors(x), ceils(x), truncs(x), rounds(x))
+}
+
+fn show64(f64 x) {
+    println(floors64(x), ceils64(x), truncs64(x), rounds64(x))
+}
+
+fn main() {
+    show(2.5)
+    show(-2.5)
+    show(3.4)
+    show(-3.4)
+    show(0.5)
+    show(-0.5)
+    show(8388607.5)
+    show(0.0)
+    show64(2.5)
+    show64(-2.5)
+    show64(-3.6)
+    show64(4503599627370495.5)
+    println(sqrts(16.0), sqrts(2.0), sqrts64(2.25), sqrts64(10.0))
+    // inputs derived at run time, 100 samples of floor(x) + ceil(x) - 2 * round(x)
+    f32 acc = 0.0
+    for int i = 0; i < 100; i += 1 {
+        f32 x = (i as f32) * 0.37 - 17.0
+        acc += floors(x) + ceils(x) - 2.0 * rounds(x)
+    }
+    println(acc)
+    f32 nan = libc.sqrtf(-1.0)
+    println(nan != nan, floors(nan) != floors(nan), ceils(nan) != ceils(nan))
+}
+--- output.txt
+2.000000 3.000000 2.000000 3.000000
+-3.000000 -2.000000 -2.000000 -3.000000
+3.000000 4.000000 3.000000 3.000000
+-4.000000 -3.000000 -3.000000 -3.000000
+0.000000 1.000000 0.000000 1.000000
+-1.000000 -0.000000 -0.000000 -1.000000
+8388607.000000 8388608.000000 8388607.000000 8388608.000000
+0.000000 0.000000 0.000000 0.000000
+2.000000 3.000000 2.000000 3.000000
+-3.000000 -2.000000 -2.000000 -3.000000
+-4.000000 -3.000000 -3.000000 -4.000000
+4503599627370495.000000 4503599627370496.000000 4503599627370495.000000 4503599627370496.000000
+4.000000 1.414214 1.500000 3.162278
+-1.000000
+true true true

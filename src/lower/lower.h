@@ -47,6 +47,7 @@ static inline void lower_imm_symbol(closure_t *c, lir_operand_t *imm_operand, li
     lir_symbol_var_t *symbol_var = NEW(lir_symbol_var_t);
     symbol_var->t = type_kind_new(imm->kind);
     symbol_var->ident = global_symbol->name;
+    symbol_var->is_local = true;
 
     lir_operand_t *local_var_operand = NULL;
     // float 采用共享插入方案，然后尝试通过 interval split 进行优化

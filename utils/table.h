@@ -43,4 +43,13 @@ table_entry *table_find_entry(table_entry *entries, int capacity, string key);
 
 void table_adjust(table_t *t, int capacity);
 
+// a table of counts: the count of key, 0 when it has none
+static inline int table_count(table_t *t, string key) {
+    return (int) (intptr_t) table_get(t, key);
+}
+
+static inline void table_incr(table_t *t, string key) {
+    table_set(t, key, (void *) (intptr_t) (table_count(t, key) + 1));
+}
+
 #endif //NAX_SRC_LIB_TABLE_H_
