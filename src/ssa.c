@@ -49,6 +49,16 @@ static bool self_is_imm_dom(slice_t *be_doms, basic_block_t *self, uint64_t awai
  * @return
  */
 static basic_block_t *calc_imm_domer(slice_t *doms, basic_block_t *self) {
+    // The strict dominators of self form a chain, each dominated by those above it, so the nearest one is the one
+    // dominated by all the others: the one with exactly one dominator fewer than self. Finding it this way is linear,
+    // where testing every pair below is cubic in the depth of the chain, which inlining makes deep.
+    for (int i = 0; i < doms->count; ++i) {
+        basic_block_t *dom = doms->take[i];
+        if (dom->id != self->id && dom->domers->count == doms->count - 1) {
+            return dom;
+        }
+    }
+
     for (int i = 0; i < doms->count; ++i) {
         basic_block_t *dom = doms->take[i];
 
@@ -599,7 +609,9 @@ slice_t *ssa_calc_dom_blocks(closure_t *c, basic_block_t *block) {
     // 遍历当前 block 的 preds 的 dom_list, 然后求交集
     // 如果一个基本块支配着 i 每一个前驱，那么其数量等于 i 前驱的数量
     // block_label_count 记录着当前基本块支配着的节点的数量
-    uint64_t block_label_count[UINT16_MAX] = {0};
+    // only the first blocks->count entries are read, and the loop below clears them: no initializer, which cleared
+    // all 512KB for every block
+    uint64_t block_label_count[UINT16_MAX];
     for (int id = 0; id < c->blocks->count; ++id) {
         block_label_count[id] = 0;
     }

@@ -380,6 +380,9 @@ typedef struct interval_t {
     interval_range_t *first_range;
     interval_range_t *last_range;
     linked_t *ranges;
+    // allocate_walk's place in ranges: the first range that ends after walk_pos, NULL to start from the first
+    linked_node *walk_range;
+    int walk_pos;
     slice_t *range_list;
     linked_t *use_pos_list; // 存储 use_position 列表
     struct interval_t *parent;

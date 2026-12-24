@@ -76,6 +76,8 @@ bool interval_expired(interval_t *i, int position, bool is_input);
  */
 bool interval_covered(interval_t *i, int position, bool is_input);
 
+bool interval_covered_walk(interval_t *i, int position);
+
 /**
  * 寻找 current 和 select 的第一个相交点
  * position = current.first_from, 并且 position not cover by select

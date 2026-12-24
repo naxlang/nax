@@ -875,6 +875,50 @@ bool interval_expired(interval_t *i, int position, bool is_input) {
     return position >= last_to;
 }
 
+// the first range of i that ends after position. allocate_walk asks at positions that only grow, so a search goes on
+// from where the last one stopped and the walk passes each range once; an earlier position starts from the first range
+static linked_node *walk_range_at(interval_t *i, int position) {
+    linked_node *node = i->walk_range;
+    if (!node || position < i->walk_pos) {
+        node = linked_first(i->ranges);
+    }
+    while (node->value && ((interval_range_t *) node->value)->to <= position) {
+        node = node->succ;
+    }
+    i->walk_range = node;
+    i->walk_pos = position;
+    return node;
+}
+
+// interval_covered(i, position, false) for allocate_walk, whose positions only grow
+bool interval_covered_walk(interval_t *i, int position) {
+    if (i->ranges->count == 0 || position >= i->last_range->to || position < i->first_range->from) {
+        return false;
+    }
+    linked_node *node = walk_range_at(i, position);
+    return node->value && ((interval_range_t *) node->value)->from <= position;
+}
+
+// the index of the block whose label is at position, -1 for none: label ids grow with the block order
+static int block_at_label(closure_t *c, int position) {
+    int low = 0;
+    int high = c->blocks->count - 1;
+    while (low <= high) {
+        int mid = low + (high - low) / 2;
+        basic_block_t *b = c->blocks->take[mid];
+        int id = OP(linked_first(b->operations))->id;
+        if (id == position) {
+            return mid;
+        }
+        if (id < position) {
+            low = mid + 1;
+        } else {
+            high = mid - 1;
+        }
+    }
+    return -1;
+}
+
 bool interval_covered(interval_t *i, int position, bool is_input) {
     if (i->ranges->count == 0) {
         return false;
@@ -973,7 +1017,8 @@ int interval_next_intersect(closure_t *c, interval_t *current, interval_t *selec
     int select_first_cover = -1;
 
     linked_node *current_node = linked_first(current->ranges);
-    linked_node *select_node = linked_first(select->ranges);
+    // the ranges of select that end before current starts can neither meet current nor be its first cover
+    linked_node *select_node = walk_range_at(select, current_first_from);
 
     while (current_node && current_node->value && select_node && select_node->value) {
         interval_range_t *current_range = current_node->value;
@@ -1036,26 +1081,18 @@ END:
     assert(result > 0);
 
     // result 位于 label 时，这是一个不可用位置，所以增加其覆盖范围。便于更加正确的计算 reg 的生命周期
-    for (int i = c->blocks->count - 1; i >= 0; --i) {
-        basic_block_t *b = c->blocks->take[i];
-        lir_op_t *label_op = linked_first(b->operations)->value;
+    // 计算交集的时候刻意避免了 before = label 的位置
+    // 在 before 之前找到一个合适的位置进行溢出。这里直接向前推断到
+    int label_block = block_at_label(c, result);
+    if (label_block >= 0) {
+        assert(label_block > 0);
+        basic_block_t *b = c->blocks->take[label_block - 1];
 
-        if (label_op->id < result) {
-            break;
-        }
-
-        // 计算交集的时候刻意避免了 before = label 的位置
-        // 在 before 之前找到一个合适的位置进行溢出。这里直接向前推断到
-        if (label_op->id == result) {
-            assert(i > 0);
-            b = c->blocks->take[i - 1];
-
-            if (b->succs->count == 1) {
-                return OP(b->last_op)->id - 1; // 插入在 branch 之前即可
-            } else {
-                assert(b->succs->count == 2); // 存在两个 branch 语句，所以需要 - 3
-                return OP(b->last_op)->id - 3;
-            }
+        if (b->succs->count == 1) {
+            return OP(b->last_op)->id - 1; // 插入在 branch 之前即可
+        } else {
+            assert(b->succs->count == 2); // 存在两个 branch 语句，所以需要 - 3
+            return OP(b->last_op)->id - 3;
         }
     }
 
@@ -1187,6 +1224,7 @@ int interval_find_optimal_split_pos(closure_t *c, interval_t *current, int befor
  */
 void interval_add_range(closure_t *c, interval_t *i, int from, int to) {
     assert(from <= to);
+    i->walk_range = NULL;
 
     if (linked_empty(i->ranges)) {
         interval_range_t *range = NEW(interval_range_t);
@@ -1379,10 +1417,12 @@ interval_t *interval_split_at(closure_t *c, interval_t *i, int position) {
         }
     }
     i->ranges = left_ranges;
+    i->walk_range = NULL;
     i->first_range = linked_first(i->ranges)->value;
     i->last_range = linked_last(i->ranges)->value;
 
     child->ranges = right_ranges;
+    child->walk_range = NULL;
     child->first_range = linked_first(child->ranges)->value;
     child->last_range = linked_last(child->ranges)->value;
 
