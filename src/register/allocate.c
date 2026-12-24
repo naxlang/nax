@@ -293,7 +293,7 @@ static void handle_active(allocate_t *a) {
     while (current->value != NULL) {
         interval_t *select = (interval_t *) current->value;
         bool is_expired = interval_expired(select, position, false);
-        bool is_covers = interval_covered(select, position, false);
+        bool is_covers = interval_covered_walk(select, position);
 
         if (!is_covers || is_expired) {
             // TODO remove 了，current 就没有了，所以后面就不能再读取 succ
@@ -320,7 +320,7 @@ static void handle_inactive(allocate_t *a) {
     while (current->value != NULL) {
         interval_t *select = (interval_t *) current->value;
         bool is_expired = interval_expired(select, position, false);
-        bool is_covers = interval_covered(select, position, false);
+        bool is_covers = interval_covered_walk(select, position);
 
         if (is_covers || is_expired) {
             linked_remove(a->inactive, current);
