@@ -943,6 +943,16 @@ ast_fndef_t *ast_fndef_copy(module_t *m, ast_fndef_t *temp);
 
 ast_expr_t *ast_expr_copy(module_t *m, ast_expr_t *temp);
 
+// a number literal, or one negated: -1
+static inline bool ast_is_number_literal(ast_expr_t *e) {
+    if (e->assert_type == AST_EXPR_UNARY && ((ast_unary_expr_t *) e->value)->op == AST_OP_NEG) {
+        e = &((ast_unary_expr_t *) e->value)->operand;
+    }
+    if (e->assert_type != AST_EXPR_LITERAL) return false;
+    ast_literal_t *literal = e->value;
+    return is_number(literal->kind);
+}
+
 static bool ast_is_arithmetic_op(ast_expr_op_t op) {
     return op == AST_OP_LSHIFT ||
            op == AST_OP_RSHIFT ||

@@ -1067,6 +1067,16 @@ static type_t infer_binary(module_t *m, ast_binary_expr_t *expr, type_t target_t
     }
 
     // +/-/*/ ，由做表达式的类型决定, 并且如果左右表达式类型不一致，则抛出异常
+    // A number literal on the left with nothing to type it takes the type of the right side, as one on the right takes
+    // the left's: 10 * k is of k's type, as k * 10 is.
+    // An index asks for any integer (integer_t), which types such a literal no more than nothing does. A shift's
+    // count says nothing of the type shifted.
+    bool any_integer = left_target_type.ident_kind == TYPE_IDENT_BUILTIN && str_equal(left_target_type.ident, INTEGER_T_IDENT);
+    if ((!is_number(left_target_type.kind) || any_integer) && expr->op != AST_OP_LSHIFT &&
+        expr->op != AST_OP_RSHIFT && ast_is_number_literal(&expr->left) && !ast_is_number_literal(&expr->right)) {
+        type_t right_first = infer_right_expr(m, &expr->right, any_integer ? left_target_type : type_kind_new(TYPE_UNKNOWN));
+        if (is_number(right_first.kind)) left_target_type = right_first;
+    }
     // A numeric operand inherits the type of a captured variable, never its storage.
     if (is_number(left_target_type.kind)) left_target_type.in_heap = false;
     type_t left_type = infer_right_expr(m, &expr->left, left_target_type);
