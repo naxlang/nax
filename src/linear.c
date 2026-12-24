@@ -2187,33 +2187,6 @@ select_end:*/
  * @param expr
  * @return
  */
-/**
- * A call to the libm float function floor/ceil/trunc/round/sqrt (the f32 forms end in 'f') is one instruction on
- * arm64: no call, so no spill of the live float registers around it and the caller may stay a leaf. Other targets
- * keep the call. Returns 0 when `ident` is not one of them or the argument type does not match.
- */
-static lir_opcode_t linear_fmath_opcode(char *ident, type_t arg_type) {
-    if (BUILD_ARCH != ARCH_ARM64) {
-        return 0;
-    }
-    char *names[] = {"floor", "ceil", "trunc", "round", "sqrt"};
-    lir_opcode_t codes[] = {ARM64_OPCODE_FRINTM, ARM64_OPCODE_FRINTP, ARM64_OPCODE_FRINTZ, ARM64_OPCODE_FRINTA,
-                            ARM64_OPCODE_FSQRT};
-    for (int i = 0; i < 5; ++i) {
-        size_t n = strlen(names[i]);
-        if (strncmp(ident, names[i], n) != 0) {
-            continue;
-        }
-        if (ident[n] == '\0' && arg_type.kind == TYPE_FLOAT64) {
-            return codes[i];
-        }
-        if (ident[n] == 'f' && ident[n + 1] == '\0' && arg_type.kind == TYPE_FLOAT32) {
-            return codes[i];
-        }
-    }
-    return 0;
-}
-
 static lir_operand_t *linear_call_impl(module_t *m, ast_expr_t expr, lir_operand_t *target, bool check_error) {
     ast_call_t *call = expr.value;
     lir_operand_t *fn_target = NULL;
@@ -2296,17 +2269,6 @@ static lir_operand_t *linear_call_impl(module_t *m, ast_expr_t expr, lir_operand
     assert(type_fn);
     assert(fn_target);
 
-    if (is_global_fn && fn_target->assert_type == LIR_OPERAND_SYMBOL_LABEL && call->args->length == 1 &&
-        !type_fn->is_rest && !is_errable_return(type_fn)) {
-        ast_expr_t *arg = ct_list_value(call->args, 0);
-        lir_opcode_t code = linear_fmath_opcode(((lir_symbol_label_t *) fn_target->value)->ident, arg->type);
-        if (code && call->return_type.kind == arg->type.kind) {
-            lir_operand_t *src = linear_expr(m, *arg, NULL);
-            lir_operand_t *result = temp_var_operand(m, call->return_type);
-            OP_PUSH(lir_op_new(code, src, NULL, result));
-            return linear_super_move(m, expr.type, target, result);
-        }
-    }
 
     // call 所有的参数都丢到 params 变量中
     for (int i = 0; i < type_fn->param_types->length; ++i) {

@@ -386,6 +386,42 @@ static bool arm64_zero_imm(lir_imm_t *imm) {
     return false;
 }
 
+/**
+ * A call of the libm float function floor/ceil/trunc/round/sqrt (the f32 forms end in 'f') becomes its instruction:
+ * no call, so no spill of the live float registers around it and the caller may stay a leaf. asm keeps its calls
+ */
+static void arm64_lower_fmath(closure_t *c, lir_op_t *op) {
+    if (c->fndef->is_asm || op->code != LIR_OPCODE_CALL || op->raw_call || !op->output ||
+        op->first->assert_type != LIR_OPERAND_SYMBOL_LABEL) {
+        return;
+    }
+    slice_t *args = op->second->value;
+    if (!args || args->count != 1) {
+        return;
+    }
+    type_kind kind = lir_operand_type(args->take[0]).map_imm_kind;
+    if (!is_float(kind) || lir_operand_type(op->output).map_imm_kind != kind) {
+        return;
+    }
+    char *ident = ((lir_symbol_label_t *) op->first->value)->ident;
+    char *names[] = {"floor", "ceil", "trunc", "round", "sqrt"};
+    lir_opcode_t codes[] = {ARM64_OPCODE_FRINTM, ARM64_OPCODE_FRINTP, ARM64_OPCODE_FRINTZ, ARM64_OPCODE_FRINTA,
+                            ARM64_OPCODE_FSQRT};
+    for (int i = 0; i < 5; ++i) {
+        size_t n = strlen(names[i]);
+        if (strncmp(ident, names[i], n) != 0) {
+            continue;
+        }
+        char *suffix = kind == TYPE_FLOAT32 ? "f" : "";
+        if (str_equal(ident + n, suffix)) {
+            op->code = codes[i];
+            op->first = lir_reset_operand(args->take[0], LIR_FLAG_FIRST);
+            op->second = NULL;
+        }
+        return;
+    }
+}
+
 static void arm64_lower_block(closure_t *c, basic_block_t *block) {
     assert(c);
     assert(block);
@@ -399,6 +435,8 @@ static void arm64_lower_block(closure_t *c, basic_block_t *block) {
             linked_push(operations, op);
             continue;
         }
+
+        arm64_lower_fmath(c, op);
 
         // a zero stored to memory is a store of the zero register (CLV), with no register to load it in (before the
         // immediates: a float zero would be loaded from a constant first)
@@ -752,7 +790,9 @@ void arm64_lower(closure_t *c) {
         // 设置 block 的首尾 op
         lir_set_quick_op(block);
     }
-    arm64_scalar_temps(c);
+    if (!c->fndef->is_asm) {
+        arm64_scalar_temps(c);
+    }
     SLICE_FOR(c->blocks) {
         lir_set_quick_op(SLICE_VALUE(c->blocks));
     }

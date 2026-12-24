@@ -2222,8 +2222,8 @@ static void arm64_native_body(closure_t *c, int64_t stack_offset) {
         arm64_native_blocks(c);
         assert(!c->lend_missing);
     }
-    arm64_pair_access(c);
     if (!c->fndef || !(c->fndef->is_asm || c->fndef->is_naked)) {
+        arm64_pair_access(c);
         arm64_thread_branches(c);
         arm64_drop_unreachable(c);
         arm64_select_moves(c);

@@ -640,17 +640,10 @@ static inline void arm64_peephole_handle_block(closure_t *c, basic_block_t *bloc
                 continue;
             }
 
-            if (peephole_rotate_recognition(c, block, ops, &cursor, new_ops)) {
-                changed = true;
-                continue;
-            }
-
-            if (peephole_loaded_uext(c, block, ops, &cursor, new_ops)) {
-                changed = true;
-                continue;
-            }
-
-            if (peephole_shifted_operand(c, block, ops, &cursor, new_ops)) {
+            // asm writes the instructions it wants, these only rewrite the code the compiler made
+            if (!c->fndef->is_asm && (peephole_rotate_recognition(c, block, ops, &cursor, new_ops) ||
+                                      peephole_loaded_uext(c, block, ops, &cursor, new_ops) ||
+                                      peephole_shifted_operand(c, block, ops, &cursor, new_ops))) {
                 changed = true;
                 continue;
             }

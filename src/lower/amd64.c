@@ -11,15 +11,6 @@ static lir_operand_t *amd64_convert_first_to_temp(closure_t *c, linked_t *list, 
     return lir_reset_operand(temp, first->pos);
 }
 
-// A fixed register (al, rax, cl) is written while the operand is read: a memory operand whose base var sits in that
-// register is clobbered before the allocator can spill the var, so the operand goes through a temp first.
-static lir_operand_t *amd64_fixed_source(closure_t *c, linked_t *list, lir_operand_t *source) {
-    if (source->assert_type == LIR_OPERAND_INDIRECT_ADDR) {
-        return amd64_convert_first_to_temp(c, list, source);
-    }
-    return source;
-}
-
 
 static linked_t *amd64_lower_neg(closure_t *c, lir_op_t *op) {
     linked_t *list = linked_new();
@@ -180,7 +171,7 @@ static linked_t *amd64_lower_shift(closure_t *c, lir_op_t *op) {
 
     // second to cl/rcx
     lir_operand_t *fit_cx_operand = lir_reg_operand(cl->index, lir_operand_type(op->second));
-    linked_push(list, lir_op_move(fit_cx_operand, amd64_fixed_source(c, list, op->second)));
+    linked_push(list, lir_op_move(fit_cx_operand, op->second));
 
     type_t t = lir_operand_type(op->output);
     lir_operand_t *temp = temp_var_operand(c->module, type_kind_new(t.map_imm_kind));
@@ -209,7 +200,7 @@ static linked_t *amd64_lower_mul(closure_t *c, lir_op_t *op) {
         }
 
         // mov first -> al
-        linked_push(list, lir_op_move(ax_operand, amd64_fixed_source(c, list, op->first)));
+        linked_push(list, lir_op_move(ax_operand, op->first));
 
         // mul al, second -> al (only care about low bits)
         linked_push(list, lir_op_new(op->code, ax_operand, op->second, ax_operand));
@@ -295,7 +286,7 @@ static linked_t *amd64_lower_factor(closure_t *c, lir_op_t *op) {
         // 将被除数加载到AL
         lir_operand_t *al_operand = operand_new(LIR_OPERAND_REG, al);
         lir_operand_t *ah_operand = operand_new(LIR_OPERAND_REG, ah);
-        linked_push(list, lir_op_move(al_operand, amd64_fixed_source(c, list, op->first)));
+        linked_push(list, lir_op_move(al_operand, op->first));
 
         lir_operand_t *dividend_operand = lir_regs_operand(2, al_operand->value, ah_operand->value);
 
@@ -328,7 +319,7 @@ static linked_t *amd64_lower_factor(closure_t *c, lir_op_t *op) {
         }
 
         // 将被除数加载到AX/EAX/RAX
-        linked_push(list, lir_op_move(ax_operand, amd64_fixed_source(c, list, op->first)));
+        linked_push(list, lir_op_move(ax_operand, op->first));
 
         // 选择结果寄存器
         lir_operand_t *result_operand = ax_operand; // 商
