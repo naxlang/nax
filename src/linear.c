@@ -3561,9 +3561,18 @@ static lir_operand_t *linear_is_expr(module_t *m, ast_expr_t expr, lir_operand_t
 
     uint64_t target_rtype_hash = type_hash(is_expr->target_type);
     if (is_expr->src->type.kind == TYPE_INTERFACE) {
+        // the hash of the rtype behind the vtable, as interface_is reads it, in place of the call
         lir_operand_t *interface_ptr = temp_var_operand(m, type_kind_new(TYPE_ANYPTR));
         OP_PUSH(lir_op_move(interface_ptr, src_operand));
-        push_rt_call(m, RT_CALL_INTERFACE_IS, target, 2, interface_ptr, int_operand(target_rtype_hash));
+        lir_operand_t *vtable = temp_var_operand(m, type_kind_new(TYPE_ANYPTR));
+        OP_PUSH(lir_op_move(vtable, indirect_addr_operand(m, type_kind_new(TYPE_ANYPTR), interface_ptr,
+                                                          offsetof(n_interface_t, vtable))));
+        lir_operand_t *rtype = temp_var_operand(m, type_kind_new(TYPE_ANYPTR));
+        OP_PUSH(lir_op_move(rtype, indirect_addr_operand(m, type_kind_new(TYPE_ANYPTR), vtable,
+                                                         offsetof(n_vtable_t, rtype))));
+        lir_operand_t *actual_hash =
+                indirect_addr_operand(m, type_kind_new(TYPE_INT64), rtype, offsetof(rtype_t, hash));
+        OP_PUSH(lir_op_new(LIR_OPCODE_SEE, int_operand(target_rtype_hash), actual_hash, target));
     } else if (is_expr->src->type.kind == TYPE_ANY) {
         lir_operand_t *any_ptr = temp_var_operand(m, type_kind_new(TYPE_ANYPTR));
         OP_PUSH(lir_op_move(any_ptr, src_operand));
@@ -3920,15 +3929,6 @@ static lir_operand_t *linear_as_expr(module_t *m, ast_expr_t expr, lir_operand_t
     }
 
     if (as_expr->target_type.kind == TYPE_INTERFACE) {
-        // infer lets .x convert only a pointer, so the value is boxed in .n only
-        lir_operand_t *interface_value;
-        if (as_expr->src.type.storage_kind == STORAGE_KIND_IND) {
-            interface_value = temp_var_operand(m, type_kind_new(TYPE_ANYPTR));
-            OP_PUSH(lir_op_move(interface_value, src_operand));
-        } else {
-            interface_value = lea_operand_pointer(m, src_operand);
-        }
-
         type_interface_t *interface_type = as_expr->target_type.interface;
         lir_operand_t *out_ptr = temp_var_operand(m, type_kind_new(TYPE_ANYPTR));
         lir_operand_t *out_src = target;
@@ -3957,6 +3957,27 @@ static lir_operand_t *linear_as_expr(module_t *m, ast_expr_t expr, lir_operand_t
         vtable_symbol->t = type_kind_new(TYPE_ANYPTR);
         lir_operand_t *vtable_ref = temp_var_operand(m, type_kind_new(TYPE_ANYPTR));
         OP_PUSH(lir_op_lea(vtable_ref, operand_new(LIR_OPERAND_SYMBOL_VAR, vtable_symbol)));
+
+        if (m->is_x) {
+            // the pointer .x converts is the value of the interface as it is: two stores, where the runtime call
+            // would copy it from memory
+            OP_PUSH(lir_op_move(indirect_addr_operand(m, type_kind_new(TYPE_ANYPTR), out_ptr,
+                                                      offsetof(n_interface_t, value)),
+                                src_operand));
+            OP_PUSH(lir_op_move(indirect_addr_operand(m, type_kind_new(TYPE_ANYPTR), out_ptr,
+                                                      offsetof(n_interface_t, vtable)),
+                                vtable_ref));
+            return target;
+        }
+
+        // infer lets .x convert only a pointer, so the value is boxed in .n only
+        lir_operand_t *interface_value;
+        if (as_expr->src.type.storage_kind == STORAGE_KIND_IND) {
+            interface_value = temp_var_operand(m, type_kind_new(TYPE_ANYPTR));
+            OP_PUSH(lir_op_move(interface_value, src_operand));
+        } else {
+            interface_value = lea_operand_pointer(m, src_operand);
+        }
 
         push_rt_call(m, RT_CALL_INTERFACE_CASTING, NULL, 3, out_ptr, vtable_ref, interface_value);
         return target;
