@@ -1649,8 +1649,10 @@ static amd64_asm_operand_t *amd64_memcpy_mem(reg_t *base, int64_t disp) {
  * MEMCPY (dst, src[, count]) -> data, #n, the same shape as arm64_native_memcpy:
  *
  *   n <= 256:  movups data, [src + o]; movups [dst + o], data     for each whole 16 bytes
- *   n > 256:   count = n / 16, set before the op
- *           L: movups data, [src]; movups [dst], data; add src, 16; add dst, 16; sub count, 1; jne L
+ *   n > 256:   count = n / 64, set before the op
+ *           L: movups data, [src + o]; movups [dst + o], data     o = 0, 16, 32, 48
+ *              add src, 64; add dst, 64; sub count, 1; jne L      a taken jump each 64 bytes, as glibc's memcpy
+ *              the 0..63 bytes left as n <= 256 copies them
  *              sub src, done; sub dst, done                         src and dst are inputs, give them back
  *
  * The 1..15 bytes left are one more 16 byte copy that ends at n, overlapping bytes already copied. The flags are
@@ -1689,19 +1691,28 @@ static slice_t *amd64_native_memcpy(closure_t *c, lir_op_t *op) {
     amd64_asm_operand_t *src_operand = AMD64_REG(src);
     amd64_asm_operand_t *dst_operand = AMD64_REG(dst);
 
-    done = size & ~15;
+    int64_t step = lir_memcpy_step();
+    done = size / step * step;
     slice_push(operations, AMD64_INST("label", AMD64_SYMBOL(loop_ident, true)));
-    slice_push(operations, AMD64_INST(mov, data, amd64_memcpy_mem(src, 0)));
-    slice_push(operations, AMD64_INST(mov, amd64_memcpy_mem(dst, 0), data));
-    slice_push(operations, AMD64_INST("add", src_operand, amd64_alu_imm(src_operand, AMD64_UINT32(16))));
-    slice_push(operations, AMD64_INST("add", dst_operand, amd64_alu_imm(dst_operand, AMD64_UINT32(16))));
+    for (int64_t o = 0; o < step; o += 16) {
+        slice_push(operations, AMD64_INST(mov, data, amd64_memcpy_mem(src, o)));
+        slice_push(operations, AMD64_INST(mov, amd64_memcpy_mem(dst, o), data));
+    }
+    slice_push(operations, AMD64_INST("add", src_operand, amd64_alu_imm(src_operand, AMD64_UINT32(step))));
+    slice_push(operations, AMD64_INST("add", dst_operand, amd64_alu_imm(dst_operand, AMD64_UINT32(step))));
     slice_push(operations, AMD64_INST("sub", count, amd64_alu_imm(count, AMD64_UINT32(1))));
     slice_push(operations, AMD64_INST("jne", AMD64_SYMBOL(loop_ident, true)));
 
-    if (done < size) {
-        int64_t offset = size - done - 16; // -15..-1
-        slice_push(operations, AMD64_INST(mov, data, amd64_memcpy_mem(src, offset)));
-        slice_push(operations, AMD64_INST(mov, amd64_memcpy_mem(dst, offset), data));
+    // the bytes left, counted from where src and dst point now
+    int64_t left = size - done;
+    int64_t o = 0;
+    for (; o + 16 <= left; o += 16) {
+        slice_push(operations, AMD64_INST(mov, data, amd64_memcpy_mem(src, o)));
+        slice_push(operations, AMD64_INST(mov, amd64_memcpy_mem(dst, o), data));
+    }
+    if (o < left) {
+        slice_push(operations, AMD64_INST(mov, data, amd64_memcpy_mem(src, left - 16)));
+        slice_push(operations, AMD64_INST(mov, amd64_memcpy_mem(dst, left - 16), data));
     }
 
     slice_push(operations, AMD64_INST("sub", src_operand, amd64_alu_imm(src_operand, AMD64_UINT32(done))));

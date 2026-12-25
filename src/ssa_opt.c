@@ -11,6 +11,7 @@
 #include "src/lir.h"
 #include "src/register/register.h"
 #include "src/agg_opt.h"
+#include "src/lower/amd64_abi.h"
 #include "src/lower/arm64_abi.h"
 #include "src/ssa.h"
 #include "utils/linked.h"
@@ -1528,6 +1529,18 @@ static bool *reach_from(closure_t *c, basic_block_t *b) {
     return reach;
 }
 
+// the callee writes a result of type rt where a pointer the caller passes points: x8 on arm64, the first argument
+// register on amd64
+static bool result_by_ref(type_t rt) {
+    if (rt.kind != TYPE_STRUCT && rt.kind != TYPE_ARR) {
+        return false;
+    }
+    if (BUILD_ARCH == ARCH_ARM64) {
+        return arm64_result_by_ref(rt);
+    }
+    return BUILD_ARCH == ARCH_AMD64 && amd64_result_by_ref(rt);
+}
+
 // whether r is made once, by `LEA STACK` of an aggregate slot nothing else names (the slot is r's alone)
 static bool nrvo_candidate(closure_t *c, char *r) {
     int defs = 0;
@@ -1546,12 +1559,10 @@ static bool nrvo_candidate(closure_t *c, char *r) {
     if (defs != 1) {
         return false;
     }
-    // `return f()`: the result f writes where x8 points goes to the caller's buffer at once. Only .x: in .n the
-    // collector may read the buffer while f runs, before f has written it (as for call_result_in_place)
+    // `return f()`: the result f writes where the caller's pointer points goes to the caller's buffer at once. Only
+    // .x: in .n the collector may read the buffer while f runs, before f has written it (as for call_result_in_place)
     if (def->code == LIR_OPCODE_CALL) {
-        type_t rt = lir_operand_type(def->output);
-        return BUILD_ARCH == ARCH_ARM64 && c->fndef->is_x && !def->raw_call && !def->result_ref &&
-               (rt.kind == TYPE_STRUCT || rt.kind == TYPE_ARR) && arm64_result_by_ref(rt);
+        return c->fndef->is_x && !def->raw_call && !def->result_ref && result_by_ref(lir_operand_type(def->output));
     }
     if (def->code != LIR_OPCODE_LEA || def->first->assert_type != LIR_OPERAND_STACK) {
         return false;
@@ -1574,12 +1585,12 @@ static bool nrvo_candidate(closure_t *c, char *r) {
 
 /**
  * A var a RETURN returns, when one `LEA STACK -> r` of a slot nothing else names makes it, or one call whose result
- * goes where x8 points: lowering may make r the caller's return buffer instead of the slot (c->nrvo_ident), as the
- * buffer is a slot of the caller's own that nothing here can reach otherwise. Of several such vars, the one most
- * RETURNs return (the last on a tie). Each other one made and returned in one block that the block making r does not
- * reach has the buffer too (c->nrvo_more): where it is made, r is not and never was. A RETURN of anything else still
- * copies its value to the buffer: it ends the function, so r is not read after the copy, and a value of the return
- * type overlaps r all or not at all. Only a mark: the LIR does not change.
+ * goes where the caller's pointer points (result_by_ref): lowering may make r the caller's return buffer instead of
+ * the slot (c->nrvo_ident), as the buffer is a slot of the caller's own that nothing here can reach otherwise. Of
+ * several such vars, the one most RETURNs return (the last on a tie). Each other one made and returned in one block
+ * that the block making r does not reach has the buffer too (c->nrvo_more): where it is made, r is not and never was.
+ * A RETURN of anything else still copies its value to the buffer: it ends the function, so r is not read after the
+ * copy, and a value of the return type overlaps r all or not at all. Only a mark: the LIR does not change.
  */
 static void nrvo_mark(closure_t *c) {
     c->nrvo_ident = NULL;
@@ -2120,14 +2131,14 @@ static bool op_names_derived(lir_op_t *op, table_t *derived) {
 }
 
 /**
- * `CALL f -> T; MEMCPY D <- T`: a result the callee writes where x8 points, copied at once into an aggregate slot
- * of its type that nothing names before the copy, D its only LEA, and T read by the copy alone. The callee may write
- * D's slot itself: call->result_ref = D, read by lowering, and the copy goes. Not in a loop: the callee could
- * otherwise read, through an address D gave away on an earlier pass, what it is writing.
+ * `CALL f -> T; MEMCPY D <- T`: a result the callee writes where the caller's pointer points (result_by_ref), copied
+ * at once into an aggregate slot of its type that nothing names before the copy, D its only LEA, and T read by the
+ * copy alone. The callee may write D's slot itself: call->result_ref = D, read by lowering, and the copy goes. Not in
+ * a loop: the callee could otherwise read, through an address D gave away on an earlier pass, what it is writing.
  */
 static bool call_result_in_place(closure_t *c) {
     // .x only: in .n the collector may read D's slot while the callee runs, before the callee has written it
-    if (BUILD_ARCH != ARCH_ARM64 || !c->fndef->is_x) {
+    if (!c->fndef->is_x) {
         return false;
     }
     bool changed = false;
@@ -2140,11 +2151,19 @@ static bool call_result_in_place(closure_t *c) {
                 continue;
             }
             type_t rt = lir_operand_type(call->output);
-            if ((rt.kind != TYPE_STRUCT && rt.kind != TYPE_ARR) || !arm64_result_by_ref(rt)) {
+            if (!result_by_ref(rt)) {
                 continue;
             }
             linked_node *cp_node = node->succ;
             lir_op_t *cp = cp_node->value;
+            // `x := f()` may name x's slot between the two: `CALL f -> T; LEA STACK -> D; MEMCPY D <- T`
+            linked_node *lea_node = NULL;
+            if (cp->code == LIR_OPCODE_LEA && cp->first && cp->first->assert_type == LIR_OPERAND_STACK &&
+                cp_node->succ != block->operations->rear) {
+                lea_node = cp_node;
+                cp_node = cp_node->succ;
+                cp = cp_node->value;
+            }
             // a copy larger than LIR_MEMCPY_UNROLL_MAX is a loop: `MOVE IMM -> n; MEMCPY (D, T, n)`
             linked_node *count_node = NULL;
             if (cp->code == LIR_OPCODE_MOVE && cp->first && cp->first->assert_type == LIR_OPERAND_IMM &&
@@ -2231,12 +2250,12 @@ static bool call_result_in_place(closure_t *c) {
             if (slot_refs != 1) {
                 continue;
             }
-            // the LEA before the call in its block, so that lowering finds D defined
+            // the LEA before the call in its block, so that lowering finds D defined, or right after it
             bool lea_before = false;
             for (linked_node *n = block->operations->front; n != node; n = n->succ) {
                 lea_before |= n->value == lea;
             }
-            if (!lea_before) {
+            if (lea_node ? lea_node->value != lea : !lea_before) {
                 continue;
             }
 
@@ -2270,6 +2289,11 @@ static bool call_result_in_place(closure_t *c) {
             }
 
             call->result_ref = lir_operand_copy(dst);
+            if (lea_node) {
+                // the LEA reads nothing: it may define D before the call
+                linked_remove(block->operations, lea_node);
+                linked_insert_before(block->operations, node, lea);
+            }
             linked_remove(block->operations, cp_node);
             if (count_node) {
                 linked_remove(block->operations, count_node);

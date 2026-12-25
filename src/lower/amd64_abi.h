@@ -15,6 +15,8 @@ int64_t amd64_type_classify(type_t t, amd64_class_t *lo, amd64_class_t *hi, uint
 
 int64_t amd64_abi_type_classify(type_t t, amd64_class_t *lo, amd64_class_t *hi, uint64_t offset);
 
+bool amd64_result_by_ref(type_t t);
+
 linked_t *amd64_lower_call(closure_t *c, lir_op_t *op);
 
 linked_t *amd64_lower_fn_begin(closure_t *c, lir_op_t *op);

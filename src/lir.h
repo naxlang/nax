@@ -840,6 +840,9 @@ static inline lir_op_t *lir_op_lea(lir_operand_t *dst, lir_operand_t *src) {
 #define LIR_MEMCPY_UNROLL_MAX 256
 
 static inline int64_t lir_memcpy_step() {
+    if (BUILD_ARCH == ARCH_AMD64) {
+        return 64;
+    }
     return BUILD_ARCH == ARCH_RISCV64 ? 32 : 16;
 }
 

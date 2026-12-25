@@ -77,6 +77,13 @@ int64_t amd64_abi_type_classify(type_t t, amd64_class_t *lo, amd64_class_t *hi,
     return amd64_type_classify(t, lo, hi, offset);
 }
 
+// the callee writes a result of type t where the pointer in the first argument register points
+bool amd64_result_by_ref(type_t t) {
+    amd64_class_t lo = AMD64_CLASS_NO;
+    amd64_class_t hi = AMD64_CLASS_NO;
+    return amd64_abi_type_classify(t, &lo, &hi, 0) == 0;
+}
+
 #define AMD64_EIGHTBYTE_FIELDS 8
 
 // the scalars of t laid out from offset, their offsets and sizes in out; false when there are more than max
@@ -171,8 +178,12 @@ linked_t *amd64_lower_return(closure_t *c, lir_op_t *op) {
     if (count == 0) {
         // 通过寄存器进行传递，此时 c->return_operand 中存储了目标空间(可能是 caller 申请的内存空间，在 fn_begin 中将该空间的指针传递给了 c->return_operand)
         assert(c->return_big_operand);
-        linked_t *temps = lir_memory_mov_type(c->module, return_type, c->return_big_operand, return_operand);
-        linked_concat(result, temps);
+        // a var nrvo_mark picked already lives in the caller's buffer (amd64_lower_block, LEA): no copy
+        if (return_operand->assert_type != LIR_OPERAND_VAR ||
+            !closure_nrvo(c, ((lir_var_t *) return_operand->value)->ident)) {
+            linked_t *temps = lir_memory_mov_type(c->module, return_type, c->return_big_operand, return_operand);
+            linked_concat(result, temps);
+        }
 
         // 将 return big_operand 中的值存储在 rax 中
         lir_operand_t *rax_operand = operand_new(LIR_OPERAND_REG, rax);
@@ -935,7 +946,15 @@ linked_t *amd64_lower_call(closure_t *c, lir_op_t *op) {
     if (call_result_type.storage_kind == STORAGE_KIND_IND) {
         assert(call_result->assert_type == LIR_OPERAND_VAR);
 
-        linked_push(result, lir_stack_alloc(c, call_result_type, call_result));
+        if (op->result_ref) {
+            // the slot the result is copied to after the call (ssa_opt call_result_in_place): the callee writes it
+            linked_push(result, lir_op_move(call_result, op->result_ref));
+        } else if (c->return_big_operand && closure_nrvo(c, ((lir_var_t *) call_result->value)->ident)) {
+            // `return f()` (ssa_opt nrvo_mark): f writes this function's own return buffer
+            linked_push(result, lir_op_move(call_result, c->return_big_operand));
+        } else {
+            linked_push(result, lir_stack_alloc(c, call_result_type, call_result));
+        }
     }
 
     amd64_class_t lo = AMD64_CLASS_NO;
