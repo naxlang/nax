@@ -144,3 +144,78 @@ slice_t *flow_select_moves(flow_arch_t *arch, slice_t *ops) {
     table_free(refs);
     return kept;
 }
+
+/**
+ * jcc L; jmp M; L: -> jncc M; L: the branch that skips a jump jumps itself where that jump goes, the taken path of an
+ * if whose else is placed somewhere else
+ */
+slice_t *flow_invert_branches(flow_arch_t *arch, slice_t *ops) {
+    slice_t *out = slice_capacity_new(ops->count);
+    for (int i = 0; i < ops->count; ++i) {
+        void *a = ops->take[i];
+        char *target = arch->ends(a) ? NULL : arch->target(a);
+        void *j = i + 1 < ops->count ? ops->take[i + 1] : NULL;
+        void *inverse = target && j && arch->ends(j) && arch->target(j) && flow_label_at(arch, ops, i + 2, target)
+                                ? arch->invert(a, j)
+                                : NULL;
+        if (inverse) {
+            slice_push(out, inverse);
+            i += 1;
+            continue;
+        }
+        slice_push(out, a);
+    }
+    return out;
+}
+
+/**
+ * jmp L, where L is a run of FLOW_TAIL_RUN instructions at most that ends in a jump or a ret or falls through to a
+ * label, is a copy of the run, with a jump to the label it falls through to: the `cmp; jl` of a loop whose condition
+ * is at its bottom, which the continue and the entry of the loop jump to, takes one jump to where it goes, not two.
+ * The runs the copies replace stay after them, for flow_drop_unreachable
+ */
+slice_t *flow_tail_dup(flow_arch_t *arch, slice_t *ops) {
+    table_t *first_of = flow_first_insts(arch, ops);
+    slice_t *out = slice_capacity_new(ops->count);
+    for (int i = 0; i < ops->count; ++i) {
+        void *a = ops->take[i];
+        char *target = arch->ends(a) ? arch->target(a) : NULL;
+        int first = target && !flow_label_at(arch, ops, i + 1, target)
+                            ? (int) (intptr_t) table_get(first_of, target) - 1
+                            : -1;
+        int end = -1;
+        void *falls = NULL;
+        slice_t *run = slice_new();
+        for (int k = first, n = 0; first >= 0 && k < ops->count; ++k) {
+            void *b = ops->take[k];
+            if (arch->label(b, NULL)) {
+                falls = b;
+                end = k;
+                break;
+            }
+            void *copy = b == a ? NULL : arch->copy(b);
+            if (!copy) {
+                break;
+            }
+            slice_push(run, copy);
+            if (arch->ends(b)) {
+                end = k + 1;
+                break;
+            }
+            if (++n > FLOW_TAIL_RUN) {
+                break;
+            }
+        }
+        if (end < 0) {
+            slice_push(out, a);
+        } else {
+            slice_concat(out, run);
+            if (falls) {
+                slice_push(out, arch->retarget(a, falls));
+            }
+        }
+        slice_free(run);
+    }
+    table_free(first_of);
+    return out;
+}

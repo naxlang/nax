@@ -24,7 +24,14 @@ typedef struct {
     void (*refs)(void *a, table_t *refs);
     // `a L; m; L:` as one instruction, NULL when a or m is not one to select with
     void *(*select)(void *a, void *m);
+    // a copy of a with operands of its own, NULL when a is not one to copy: a call or a raw instruction
+    void *(*copy)(void *a);
+    // the conditional branch a with the opposite test, that goes where the jump j goes. NULL when a has none
+    void *(*invert)(void *a, void *j);
 } flow_arch_t;
+
+// the instructions before the jump or the ret of a run that a jump to it is replaced with, LLVM's tail-dup-size
+#define FLOW_TAIL_RUN 2
 
 // label -> 1 + the index of the first instruction after it
 table_t *flow_first_insts(flow_arch_t *arch, slice_t *ops);
@@ -37,5 +44,9 @@ void flow_thread_branches(flow_arch_t *arch, slice_t *ops);
 slice_t *flow_drop_unreachable(flow_arch_t *arch, slice_t *ops);
 
 slice_t *flow_select_moves(flow_arch_t *arch, slice_t *ops);
+
+slice_t *flow_invert_branches(flow_arch_t *arch, slice_t *ops);
+
+slice_t *flow_tail_dup(flow_arch_t *arch, slice_t *ops);
 
 #endif //NAX_SRC_NATIVE_FLOW_H_

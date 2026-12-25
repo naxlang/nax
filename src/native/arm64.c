@@ -1969,13 +1969,47 @@ static bool arm64_same_test(void *inst, void *to) {
            t->operands[0]->size == a->operands[0]->size;
 }
 
-static void *arm64_retarget(void *inst, void *to) {
-    arm64_asm_inst_t *a = inst;
+// an operand of its own each: the encoder rewrites a symbol operand into its offset
+static arm64_asm_inst_t *arm64_inst_copy(arm64_asm_inst_t *a) {
     arm64_asm_inst_t *copy = NEW(arm64_asm_inst_t);
     *copy = *a;
-    arm64_asm_operand_t *operand = NEW(arm64_asm_operand_t);
-    *operand = *arm64_branch_operand(to);
-    copy->operands[a->raw_opcode == R_CBZ || a->raw_opcode == R_CBNZ ? 1 : 0] = operand;
+    for (int k = 0; k < a->count; ++k) {
+        if (a->operands[k]) {
+            copy->operands[k] = NEW(arm64_asm_operand_t);
+            *copy->operands[k] = *a->operands[k];
+        }
+    }
+    return copy;
+}
+
+static void *arm64_retarget(void *inst, void *to) {
+    arm64_asm_inst_t *a = inst;
+    arm64_asm_inst_t *t = to;
+    arm64_asm_inst_t *copy = arm64_inst_copy(a);
+    *copy->operands[a->raw_opcode == R_CBZ || a->raw_opcode == R_CBNZ ? 1 : 0] =
+            t->raw_opcode == R_LABEL ? *t->operands[0] : *arm64_branch_operand(t);
+    return copy;
+}
+
+// a run with a call is not copied: the jump a copy saves is little next to the call
+static void *arm64_copy(void *inst) {
+    arm64_asm_inst_t *a = inst;
+    return a->raw_opcode == R_RAW || a->raw_opcode == R_BL || a->raw_opcode == R_BLR ? NULL : arm64_inst_copy(a);
+}
+
+// b.cc of the opposite cc (the conds pair up as eq and ne, hs and lo, ... gt and le), cbz of a cbnz
+static void *arm64_invert(void *inst, void *jump) {
+    arm64_asm_inst_t *a = inst;
+    arm64_asm_raw_opcode_t inverse;
+    if (a->raw_opcode >= R_BEQ && a->raw_opcode <= R_BLE) {
+        inverse = R_BEQ + ((a->raw_opcode - R_BEQ) ^ 1);
+    } else if (a->raw_opcode == R_CBZ || a->raw_opcode == R_CBNZ) {
+        inverse = a->raw_opcode == R_CBZ ? R_CBNZ : R_CBZ;
+    } else {
+        return NULL;
+    }
+    arm64_asm_inst_t *copy = arm64_retarget(a, jump);
+    copy->raw_opcode = inverse;
     return copy;
 }
 
@@ -2035,6 +2069,8 @@ static flow_arch_t arm64_flow = {
         .retarget = arm64_retarget,
         .refs = arm64_refs,
         .select = arm64_select,
+        .copy = arm64_copy,
+        .invert = arm64_invert,
 };
 
 static bool arm64_stack_operand(lir_operand_t *o) {
@@ -2138,6 +2174,10 @@ static void arm64_native_body(closure_t *c, int64_t stack_offset) {
     if (!c->fndef || !(c->fndef->is_asm || c->fndef->is_naked)) {
         arm64_pair_access(c);
         flow_thread_branches(&arm64_flow, c->asm_operations);
+        c->asm_operations = flow_drop_unreachable(&arm64_flow, c->asm_operations);
+        c->asm_operations = flow_invert_branches(&arm64_flow, c->asm_operations);
+        // the runs the copies replace go after them
+        c->asm_operations = flow_tail_dup(&arm64_flow, c->asm_operations);
         c->asm_operations = flow_drop_unreachable(&arm64_flow, c->asm_operations);
         c->asm_operations = flow_select_moves(&arm64_flow, c->asm_operations);
     }

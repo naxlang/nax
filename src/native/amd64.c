@@ -1967,6 +1967,23 @@ static void *amd64_select(void *inst, void *move) {
     return sel;
 }
 
+// a run with a call is not copied: the jump a copy saves is little next to the call
+static void *amd64_copy(void *inst) {
+    amd64_asm_inst_t *a = inst;
+    return a->raw || str_equal(a->name, "call") ? NULL : amd64_inst_copy(a);
+}
+
+static void *amd64_invert(void *inst, void *jump) {
+    amd64_asm_inst_t *a = inst;
+    char *inverse = amd64_jcc_inverse(a->name);
+    if (!inverse) {
+        return NULL;
+    }
+    amd64_asm_inst_t *copy = amd64_retarget(a, jump);
+    copy->name = inverse;
+    return copy;
+}
+
 static flow_arch_t amd64_flow = {
         .label = amd64_label,
         .target = amd64_jump_target,
@@ -1974,86 +1991,9 @@ static flow_arch_t amd64_flow = {
         .retarget = amd64_retarget,
         .refs = amd64_refs,
         .select = amd64_select,
+        .copy = amd64_copy,
+        .invert = amd64_invert,
 };
-
-// the instructions a jmp to a run may run in its place
-#define AMD64_TAIL_RUN 2
-
-/**
- * jmp L, where L is a run of AMD64_TAIL_RUN instructions at most that ends in a jmp or a ret or falls through to a
- * label, is a copy of the run, with a jmp to the label it falls through to: the `cmp; jl` of a loop whose condition
- * is at its bottom, which the continue and the entry of the loop jump to, takes one jump to where it goes, not two
- */
-static void amd64_tail_dup(closure_t *c) {
-    slice_t *ops = c->asm_operations;
-    table_t *first_of = flow_first_insts(&amd64_flow, ops);
-    slice_t *out = slice_capacity_new(ops->count);
-    for (int i = 0; i < ops->count; ++i) {
-        amd64_asm_inst_t *a = ops->take[i];
-        char *target = str_equal(a->name, "jmp") ? amd64_jump_target(a) : NULL;
-        int first = target && !flow_label_at(&amd64_flow, ops, i + 1, target)
-                            ? (int) (intptr_t) table_get(first_of, target) - 1
-                            : -1;
-        int end = -1;
-        amd64_asm_inst_t *falls = NULL;
-        for (int k = first, n = 0; first >= 0 && k < ops->count; ++k) {
-            amd64_asm_inst_t *b = ops->take[k];
-            if (amd64_label(b, NULL)) {
-                falls = b;
-                end = k;
-                break;
-            }
-            if (b == a || b->raw || str_equal(b->name, "call")) {
-                break;
-            }
-            if (str_equal(b->name, "jmp") || str_equal(b->name, "ret")) {
-                end = k + 1;
-                break;
-            }
-            if (++n > AMD64_TAIL_RUN) {
-                break;
-            }
-        }
-        if (end < 0) {
-            slice_push(out, a);
-            continue;
-        }
-        for (int k = first; k < end; ++k) {
-            slice_push(out, amd64_inst_copy(ops->take[k]));
-        }
-        if (falls) {
-            slice_push(out, amd64_retarget(a, falls));
-        }
-    }
-    table_free(first_of);
-    c->asm_operations = out;
-}
-
-/**
- * jcc L; jmp M; L: -> jncc M; L: the branch that skips a jump jumps itself where that jump goes, the taken
- * path of an if whose else is placed somewhere else
- */
-static void amd64_invert_branches(closure_t *c) {
-    slice_t *ops = c->asm_operations;
-    slice_t *out = slice_capacity_new(ops->count);
-    for (int i = 0; i < ops->count; ++i) {
-        amd64_asm_inst_t *a = ops->take[i];
-        char *inverse = amd64_jump_target(a) ? amd64_jcc_inverse(a->name) : NULL;
-        amd64_asm_inst_t *j = i + 1 < ops->count ? ops->take[i + 1] : NULL;
-        if (inverse && j && str_equal(j->name, "jmp") && amd64_jump_target(j) &&
-            flow_label_at(&amd64_flow, ops, i + 2, amd64_jump_target(a))) {
-            amd64_asm_inst_t *copy = NEW(amd64_asm_inst_t);
-            *copy = *a;
-            copy->name = inverse;
-            copy->operands[0] = j->operands[0];
-            slice_push(out, copy);
-            i += 1;
-            continue;
-        }
-        slice_push(out, a);
-    }
-    c->asm_operations = out;
-}
 
 static bool amd64_zero_imm(amd64_asm_operand_t *o) {
     return (o->type == AMD64_ASM_OPERAND_TYPE_UINT8 && ((asm_uint8_t *) o->value)->value == 0) ||
@@ -2099,9 +2039,9 @@ void amd64_native(closure_t *c) {
     if (!c->fndef->is_asm && !c->fndef->is_naked) {
         flow_thread_branches(&amd64_flow, c->asm_operations);
         c->asm_operations = flow_drop_unreachable(&amd64_flow, c->asm_operations);
-        amd64_invert_branches(c);
+        c->asm_operations = flow_invert_branches(&amd64_flow, c->asm_operations);
         // the runs the copies replace go after them
-        amd64_tail_dup(c);
+        c->asm_operations = flow_tail_dup(&amd64_flow, c->asm_operations);
         c->asm_operations = flow_drop_unreachable(&amd64_flow, c->asm_operations);
         c->asm_operations = flow_select_moves(&amd64_flow, c->asm_operations);
         amd64_shorten(c);
