@@ -84,30 +84,26 @@ bool amd64_result_by_ref(type_t t) {
     return amd64_abi_type_classify(t, &lo, &hi, 0) == 0;
 }
 
-#define AMD64_EIGHTBYTE_FIELDS 8
+// the scalars of a struct returned in registers: 16 bytes at most, a byte each at most
+#define AMD64_RETURN_SCALARS 16
 
-// the scalars of t laid out from offset, their offsets and sizes in out; false when there are more than max
-static bool amd64_scalars(type_t t, uint64_t offset, uint64_t *offsets, uint64_t *sizes, int *n, int max) {
+// the scalars of t laid out from offset, their offsets and sizes in out
+static void amd64_scalars(type_t t, uint64_t offset, uint64_t *offsets, uint64_t *sizes, int *n) {
     if (!is_abi_struct_like(t)) {
-        if (*n == max) {
-            return false;
-        }
+        assert(*n < AMD64_RETURN_SCALARS);
         offsets[*n] = offset;
         sizes[*n] = t.storage_size;
         *n += 1;
-        return true;
+        return;
     }
     list_t *elements = t.abi_struct;
     offset = align_up(offset, t.align);
     for (int i = 0; i < elements->length; i++) {
         type_t element = *(type_t *) ct_list_value(elements, i);
         offset = align_up(offset, element.align);
-        if (!amd64_scalars(element, offset, offsets, sizes, n, max)) {
-            return false;
-        }
+        amd64_scalars(element, offset, offsets, sizes, n);
         offset += element.storage_size;
     }
-    return true;
 }
 
 /**
@@ -118,19 +114,19 @@ static bool amd64_scalars(type_t t, uint64_t offset, uint64_t *offsets, uint64_t
  */
 static lir_operand_t *amd64_eightbyte(closure_t *c, linked_t *list, type_t t, lir_operand_t *p, uint64_t offset,
                                       type_kind kind) {
-    uint64_t offsets[AMD64_EIGHTBYTE_FIELDS * 2];
-    uint64_t sizes[AMD64_EIGHTBYTE_FIELDS * 2];
+    uint64_t offsets[AMD64_RETURN_SCALARS];
+    uint64_t sizes[AMD64_RETURN_SCALARS];
     int n = 0;
-    bool fit = amd64_scalars(t, 0, offsets, sizes, &n, AMD64_EIGHTBYTE_FIELDS * 2);
+    amd64_scalars(t, 0, offsets, sizes, &n);
     int from = 0;
-    while (fit && from < n && offsets[from] < offset) {
+    while (from < n && offsets[from] < offset) {
         from++;
     }
     int to = from;
-    while (fit && to < n && offsets[to] < offset + QWORD) {
+    while (to < n && offsets[to] < offset + QWORD) {
         to++;
     }
-    if (!fit || to - from < 2) {
+    if (to - from < 2) {
         return indirect_addr_operand(c->module, type_kind_new(kind), p, offset);
     }
 

@@ -836,7 +836,9 @@ static inline lir_op_t *lir_op_lea(lir_operand_t *dst, lir_operand_t *src) {
     return lir_op_new(LIR_OPCODE_LEA, src, NULL, dst);
 }
 
-// a MEMCPY up to this size is unrolled, a larger one is a loop that copies lir_memcpy_step() bytes a turn
+// a MEMCPY up to this size is unrolled, a larger one is a loop that copies lir_memcpy_step() bytes a turn, as Go
+// copies a value of a known size in a loop of its own (LoweredMove of arm64) and calls no memmove: the copy of a
+// struct argument to the stack is made while the argument registers are being set, which a call would take
 #define LIR_MEMCPY_UNROLL_MAX 256
 
 static inline int64_t lir_memcpy_step() {
