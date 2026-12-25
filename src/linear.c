@@ -435,6 +435,8 @@ static lir_operand_t *linear_default_string(module_t *m, type_t t, lir_operand_t
     lir_operand_t *hash_dst = indirect_addr_operand(m, type_kind_new(TYPE_INT64), target, offsetof(n_string_t, hash));
     lir_operand_t *allocator_dst = indirect_addr_operand(m, type_kind_new(TYPE_ANYPTR), target,
                                                          offsetof(n_string_t, allocator));
+    lir_operand_t *allocator_vtable_dst = indirect_addr_operand(m, type_kind_new(TYPE_ANYPTR), target,
+                                                                offsetof(n_string_t, allocator_vtable));
 
     OP_PUSH(lir_op_move(data_dst, int_operand(0)));
     OP_PUSH(lir_op_move(len_dst, int_operand(0)));
@@ -442,6 +444,7 @@ static lir_operand_t *linear_default_string(module_t *m, type_t t, lir_operand_t
     OP_PUSH(lir_op_move(elem_size_dst, int_operand(type_kind_sizeof(TYPE_UINT8))));
     OP_PUSH(lir_op_move(hash_dst, int_operand(type_hash(t))));
     OP_PUSH(lir_op_move(allocator_dst, int_operand(0)));
+    OP_PUSH(lir_op_move(allocator_vtable_dst, int_operand(0)));
 
     return target;
 }
@@ -461,6 +464,8 @@ static lir_operand_t *linear_string(module_t *m, type_t t, lir_operand_t *raw_st
     lir_operand_t *hash_dst = indirect_addr_operand(m, type_kind_new(TYPE_INT64), target, offsetof(n_string_t, hash));
     lir_operand_t *allocator_dst = indirect_addr_operand(m, type_kind_new(TYPE_ANYPTR), target,
                                                          offsetof(n_string_t, allocator));
+    lir_operand_t *allocator_vtable_dst = indirect_addr_operand(m, type_kind_new(TYPE_ANYPTR), target,
+                                                                offsetof(n_string_t, allocator_vtable));
 
     // string 是不可变对象，literal 可以直接引用 .data 段 raw_string
     OP_PUSH(lir_op_move(data_dst, raw_string));
@@ -470,6 +475,7 @@ static lir_operand_t *linear_string(module_t *m, type_t t, lir_operand_t *raw_st
     OP_PUSH(lir_op_move(hash_dst, int_operand(type_hash(t))));
     // a literal owns no memory, string.deinit leaves it alone
     OP_PUSH(lir_op_move(allocator_dst, int_operand(0)));
+    OP_PUSH(lir_op_move(allocator_vtable_dst, int_operand(0)));
 
     return target;
 }
@@ -534,6 +540,8 @@ linear_default_vec(module_t *m, type_t t, lir_operand_t *target) {
     lir_operand_t *hash_dst = indirect_addr_operand(m, type_kind_new(TYPE_INT64), target, offsetof(n_vec_t, hash));
     lir_operand_t *allocator_dst = indirect_addr_operand(m, type_kind_new(TYPE_ANYPTR), target,
                                                          offsetof(n_vec_t, allocator));
+    lir_operand_t *allocator_vtable_dst = indirect_addr_operand(m, type_kind_new(TYPE_ANYPTR), target,
+                                                                offsetof(n_vec_t, allocator_vtable));
 
     OP_PUSH(lir_op_move(data_dst, int_operand(0)));
     OP_PUSH(lir_op_move(len_dst, int_operand(0)));
@@ -541,6 +549,7 @@ linear_default_vec(module_t *m, type_t t, lir_operand_t *target) {
     OP_PUSH(lir_op_move(elem_size_dst, int_operand(t.vec->element_type.storage_size)));
     OP_PUSH(lir_op_move(hash_dst, int_operand(type_hash(t))));
     OP_PUSH(lir_op_move(allocator_dst, int_operand(0)));
+    OP_PUSH(lir_op_move(allocator_vtable_dst, int_operand(0)));
     return target;
 }
 
@@ -577,12 +586,15 @@ linear_unsafe_vec_new(module_t *m, type_t t, uint64_t len, lir_operand_t *target
     lir_operand_t *hash_dst = indirect_addr_operand(m, type_kind_new(TYPE_INT64), target, offsetof(n_vec_t, hash));
     lir_operand_t *allocator_dst = indirect_addr_operand(m, type_kind_new(TYPE_ANYPTR), target,
                                                          offsetof(n_vec_t, allocator));
+    lir_operand_t *allocator_vtable_dst = indirect_addr_operand(m, type_kind_new(TYPE_ANYPTR), target,
+                                                                offsetof(n_vec_t, allocator_vtable));
 
     OP_PUSH(lir_op_move(len_dst, int_operand(len)));
     OP_PUSH(lir_op_move(cap_dst, int_operand(len)));
     OP_PUSH(lir_op_move(elem_size_dst, int_operand(t.vec->element_type.storage_size)));
     OP_PUSH(lir_op_move(hash_dst, int_operand(type_hash(t))));
     OP_PUSH(lir_op_move(allocator_dst, int_operand(0)));
+    OP_PUSH(lir_op_move(allocator_vtable_dst, int_operand(0)));
 
     if (len == 0) {
         OP_PUSH(lir_op_move(data_dst, int_operand(0)));
@@ -612,12 +624,15 @@ linear_stack_vec_new(module_t *m, type_t t, uint64_t len, lir_operand_t *target)
     lir_operand_t *hash_dst = indirect_addr_operand(m, type_kind_new(TYPE_INT64), target, offsetof(n_vec_t, hash));
     lir_operand_t *allocator_dst = indirect_addr_operand(m, type_kind_new(TYPE_ANYPTR), target,
                                                          offsetof(n_vec_t, allocator));
+    lir_operand_t *allocator_vtable_dst = indirect_addr_operand(m, type_kind_new(TYPE_ANYPTR), target,
+                                                                offsetof(n_vec_t, allocator_vtable));
 
     OP_PUSH(lir_op_move(len_dst, int_operand(len)));
     OP_PUSH(lir_op_move(cap_dst, int_operand(len)));
     OP_PUSH(lir_op_move(elem_size_dst, int_operand(t.vec->element_type.storage_size)));
     OP_PUSH(lir_op_move(hash_dst, int_operand(type_hash(t))));
     OP_PUSH(lir_op_move(allocator_dst, int_operand(0)));
+    OP_PUSH(lir_op_move(allocator_vtable_dst, int_operand(0)));
 
     if (len == 0) {
         OP_PUSH(lir_op_move(data_dst, int_operand(0)));

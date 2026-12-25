@@ -366,6 +366,8 @@ type vec_t = struct{
     i64 capacity
     i64 element_size
     i64 hash
+    anyptr allocator
+    anyptr allocator_vtable
 }
 ```
 

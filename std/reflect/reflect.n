@@ -191,6 +191,7 @@ pub type vec_t = struct{
     i64 element_size
     i64 hash
     anyptr allocator
+    anyptr allocator_vtable
 }
 
 type string_t = vec_t
@@ -234,9 +235,11 @@ pub fn valueof<T>(T v):ref<value_t>! {
         throw UNSUPPORTED_TYPE
     }
 
+    // a copy of the header on the heap: v is gone once valueof returns
+    var header = new T(v)
     var result = new value_t(
         t = t,
-        v = v as anyptr, // TODO union cannot use as to anyptr
+        v = header as anyptr, // TODO union cannot use as to anyptr
     )
 
     return result

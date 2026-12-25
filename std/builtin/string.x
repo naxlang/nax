@@ -1,8 +1,7 @@
 // x mode part of string: the allocator backed constructor and the methods that only touch the
 // string header or the allocator behind it. a literal or a gc owned string from .n has
 // allocator == 0, so deinit leaves it alone.
-import allocator.types.{allocatable}
-import allocator
+import allocator.types.{allocatable, vec_header_t}
 import reflect.{vec_t}
 import libc
 
@@ -27,13 +26,13 @@ pub fn string.alloc(allocatable a, anyptr data, int len):string {
         panic('len must be greater than 0')
     }
 
-    var temp = vec_t{
+    var temp = vec_header_t{
         data: a.alloc(len + 1),
         length: len,
         capacity: len + 1,
         element_size: 1,
         hash: @reflect_hash(string),
-        allocator: allocator.box(a),
+        allocator: a,
     }
 
     if len > 0 {
@@ -53,7 +52,6 @@ pub fn string.deinit(*self) {
         return
     }
 
-    allocatable a = allocator.unbox(rs.allocator)
-    allocator.free_box(a, rs.allocator)
+    allocatable a = (self as anyptr as ptr<vec_header_t>).allocator
     a.dealloc(rs.data)
 }

@@ -87,7 +87,8 @@ static bool flatten_field(type_t t, int64_t base, void *ctx) {
         return flatten_leaf(t, base, c);
     }
 
-    // a .x string or vec is its header by value: data, length, capacity, element_size, hash, allocator
+    // a .x string or vec is its header by value: data, length, capacity, element_size, hash and the two words of
+    // its allocator
     if (sroa_pointers && (t.kind == TYPE_STRING || t.kind == TYPE_VEC) && t.storage_size == sizeof(n_vec_t)) {
         type_t ptr = type_kind_new(TYPE_ANYPTR);
         type_t i64 = type_kind_new(TYPE_INT64);
@@ -96,7 +97,8 @@ static bool flatten_field(type_t t, int64_t base, void *ctx) {
                flatten_leaf(i64, base + offsetof(n_vec_t, capacity), c) &&
                flatten_leaf(i64, base + offsetof(n_vec_t, element_size), c) &&
                flatten_leaf(i64, base + offsetof(n_vec_t, hash), c) &&
-               flatten_leaf(ptr, base + offsetof(n_vec_t, allocator), c);
+               flatten_leaf(ptr, base + offsetof(n_vec_t, allocator), c) &&
+               flatten_leaf(ptr, base + offsetof(n_vec_t, allocator_vtable), c);
     }
 
     // a .x interface value is the value and its vtable

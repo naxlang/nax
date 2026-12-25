@@ -25,7 +25,7 @@ true
 import allocator.arena
 
 type foo_t = struct{
-    string a // 48
+    string a // 56
     float c // 8
 }
 
@@ -47,7 +47,7 @@ fn main() {
 0
 hello 1.100000
 true
-57
+65
 
 === test_defer_alloc
 --- main.x
@@ -71,7 +71,7 @@ fn main() {
 
 --- output.txt
 hello 1.100000
-64
+72
 
 === test_vec_basic
 --- main.x
@@ -103,7 +103,7 @@ fn main() {
     defer ar.deinit()
 
     var list = vec<int>.alloc(ar, 0, 3)
-    // the allocator box (16) and the elements (24) both come from the arena
+    // only the elements (24) come from the arena, the header holds the allocator itself
     println(ar.current.used)
     for int i = 0; i < 3; i += 1 {
         list[i] = i * 10
@@ -113,7 +113,7 @@ fn main() {
 }
 
 --- output.txt
-40
+24
 4 0 20 99
 
 === test_vec_from_n

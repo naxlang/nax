@@ -51,38 +51,6 @@ fn heap_t.free<T>(*self, ptr<T> p) {
     self.dealloc(p as anyptr)
 }
 
-// a vec or string header has room for one pointer to its allocator: a box of the allocatable, in memory from the
-// allocator itself, or HEAP for the heap, which takes no box, so an empty vec of the heap allocates nothing, as a
-// Rust Vec::new() of the global allocator does
-pub const HEAP = 1
-
-// the allocator field of a header for a
-pub fn box(allocatable a):anyptr {
-    if a is ptr<heap_t> {
-        return HEAP as anyptr
-    }
-
-    ptr<allocatable> ap = a.alloc(@sizeof(allocatable)) as ptr<allocatable>
-    *ap = a
-    return ap as anyptr
-}
-
-// the allocatable behind the allocator field of a header
-pub fn unbox(anyptr box):allocatable {
-    if box == HEAP as anyptr {
-        return &heap
-    }
-
-    return *(box as ptr<allocatable>)
-}
-
-// frees the allocator field of a header, a box from a
-pub fn free_box(allocatable a, anyptr box) {
-    if box != HEAP as anyptr {
-        a.dealloc(box)
-    }
-}
-
 pub fn new<T>(T value):ptr<T> {
     return heap.new(value)
 }

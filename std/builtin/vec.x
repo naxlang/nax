@@ -1,8 +1,7 @@
 // x mode part of vec: the allocator backed constructor and the methods that only touch the
 // vec_t header or the allocator behind it. an allocator backed vec never takes the gc branch,
 // the allocator == 0 guard keeps that path for gc owned vecs built from .n.
-import allocator.types.{allocatable}
-import allocator
+import allocator.types.{allocatable, vec_header_t}
 import reflect.{vec_t}
 import libc
 
@@ -20,13 +19,13 @@ pub fn vec<T>.alloc(allocatable a, T default_value, int len):vec<T> {
 
     int cap = len
 
-    var temp = vec_t{
+    var temp = vec_header_t{
         data: 0,
         length: len,
         capacity: cap,
         element_size: @sizeof(T),
         hash: @reflect_hash(T),
-        allocator: allocator.box(a),
+        allocator: a,
     }
 
     if len == 0 {
@@ -71,7 +70,7 @@ pub fn vec<T>.grow(*self) {
     }
 
     anyptr old_data = rv.data
-    allocatable a = allocator.unbox(rv.allocator)
+    allocatable a = (self as anyptr as ptr<vec_header_t>).allocator
     rv.data = a.alloc(rv.capacity * @sizeof(T))
 
     if rv.length > 0 {
@@ -112,8 +111,7 @@ pub fn vec<T>.deinit(*self) {
         return
     }
 
-    allocatable a = allocator.unbox(rv.allocator)
-    allocator.free_box(a, rv.allocator)
+    allocatable a = (self as anyptr as ptr<vec_header_t>).allocator
     a.dealloc(rv.data)
 }
 
