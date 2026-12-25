@@ -1,0 +1,88 @@
+// a local whose address & takes: a write by name and a write through the address are of the one value, which a read
+// either way sees
+#inline never
+fn seti(ptr<int> p, int v) {
+    *p = v
+}
+
+// x written by name between two reads through its address
+#inline never
+fn load_twice(int v):int {
+    var x = 1
+    var p = &x
+    var a = *p
+    x = v
+    var b = *p
+    return a * 100 + b
+}
+
+// the same with the write in a call that takes the address
+#inline never
+fn load_call(int v):int {
+    var x = 1
+    var p = &x
+    var a = *p
+    seti(p, v)
+    var b = *p
+    return a * 100 + b
+}
+
+#inline never
+fn readp(ptr<int> p):int {
+    return *p
+}
+
+#inline never
+fn only_through(int v):int {
+    var x = v
+    return readp(&x)
+}
+
+#inline never
+fn write_then_read(int v):int {
+    var x = v
+    var p = &x
+    x = 7
+    return readp(p)
+}
+
+#inline never
+fn loop_write(int n):int {
+    var x = 0
+    var p = &x
+    var s = 0
+    var i = 0
+    for i < n {
+        x = i * 2
+        s += readp(p)
+        i += 1
+    }
+    return s
+}
+
+// x is shared with a closure, which writes it: &x is the address in the shared cell
+#inline never
+fn shared(int v):int {
+    var x = v
+    var p = &x
+    var bump = fn() {
+        x = x + 1
+    }
+    bump()
+    x = x * 10
+    return readp(p)
+}
+
+// a param whose address is taken
+#inline never
+fn param(int v):int {
+    var p = &v
+    v = v + 3
+    return readp(p)
+}
+
+fn main() {
+    println(load_twice(5), load_call(5))
+    println(only_through(5), write_then_read(5), loop_write(4))
+    println(shared(4), param(2))
+}
