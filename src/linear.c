@@ -1059,15 +1059,16 @@ static void linear_rt_call_at(module_t *m, char *rt_call, lir_operand_t *result)
     push_rt_call(m, rt_call, result, 4, path_operand, fn_name_operand, line_operand, column_operand);
 }
 
-// A shared .n variable needs a GC cell. An address-taken .x scalar needs a
-// single stack slot so all reads and writes use the address captured by &x.
+// A shared .n variable needs a GC cell, which &x points into too. Another
+// address-taken scalar needs a single stack slot so all reads and writes use
+// the address captured by &x.
 static void linear_bind_local_storage(module_t *m, ast_var_decl_t *var_decl, bool is_param) {
     symbol_t *s = symbol_table_get(var_decl->ident);
     assertf(s, "ident %s not declare");
     assert(s->type == SYMBOL_VAR);
     ast_var_decl_t *symbol_var = s->ast_value;
 
-    if (symbol_var->address_taken) {
+    if (symbol_var->address_taken && !symbol_var->shared_capture) {
         type_array_t *cell = NEW(type_array_t);
         cell->element_type = symbol_var->type;
         cell->length = 1;
@@ -1602,7 +1603,7 @@ static void linear_ident_assign(module_t *m, ast_assign_stmt_t *stmt) {
     symbol_t *symbol = symbol_table_get_noref(ident->literal);
     if (symbol && symbol->type == SYMBOL_VAR) {
         ast_var_decl_t *var_decl = symbol->ast_value;
-        bool heap_value = (!m->is_x && var_decl->storage_ident) ||
+        bool heap_value = (var_decl->shared_capture && var_decl->storage_ident) ||
                           (var_decl->type.storage_kind == STORAGE_KIND_IND && var_decl->type.in_heap);
         if (!symbol->is_local || heap_value) {
             linear_store(m, stmt->left.type, dst, src);
