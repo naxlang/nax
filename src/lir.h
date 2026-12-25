@@ -1441,6 +1441,78 @@ static inline lir_opcode_t lir_cmp_mirror(lir_opcode_t code) {
     }
 }
 
+// the value an integer or bool of kind holds: cut to its size, then sign or zero extended
+static inline bool lir_fold_normalize(type_kind kind, int64_t v, int64_t *out) {
+    if (kind == TYPE_BOOL) {
+        *out = v != 0;
+        return true;
+    }
+    if (!is_integer(kind)) {
+        return false;
+    }
+    int64_t size = type_kind_sizeof(kind);
+    if (size < 8) {
+        int bits = (int) size * 8;
+        uint64_t mask = (1ULL << bits) - 1;
+        uint64_t u = (uint64_t) v & mask;
+        if (is_signed(kind) && (u >> (bits - 1))) {
+            u |= ~mask;
+        }
+        v = (int64_t) u;
+    }
+    *out = v;
+    return true;
+}
+
+// a and b as the compare code compares them; false when code is not a compare
+static inline bool lir_fold_compare(lir_opcode_t code, int64_t a, int64_t b, bool *out) {
+    uint64_t ua = (uint64_t) a, ub = (uint64_t) b;
+    switch (code) {
+        case LIR_OPCODE_SEE:
+        case LIR_OPCODE_BEE:
+            *out = a == b;
+            return true;
+        case LIR_OPCODE_SNE:
+        case LIR_OPCODE_BNE:
+            *out = a != b;
+            return true;
+        case LIR_OPCODE_SLT:
+        case LIR_OPCODE_BLT:
+            *out = a < b;
+            return true;
+        case LIR_OPCODE_SLE:
+        case LIR_OPCODE_BLE:
+            *out = a <= b;
+            return true;
+        case LIR_OPCODE_SGT:
+        case LIR_OPCODE_BGT:
+            *out = a > b;
+            return true;
+        case LIR_OPCODE_SGE:
+        case LIR_OPCODE_BGE:
+            *out = a >= b;
+            return true;
+        case LIR_OPCODE_USLT:
+        case LIR_OPCODE_BULT:
+            *out = ua < ub;
+            return true;
+        case LIR_OPCODE_USLE:
+        case LIR_OPCODE_BULE:
+            *out = ua <= ub;
+            return true;
+        case LIR_OPCODE_USGT:
+        case LIR_OPCODE_BUGT:
+            *out = ua > ub;
+            return true;
+        case LIR_OPCODE_USGE:
+        case LIR_OPCODE_BUGE:
+            *out = ua >= ub;
+            return true;
+        default:
+            return false;
+    }
+}
+
 /**
  * The branch that jumps on the other outcome of the same compare: a float BLE (jbe) jumps on a NaN, BGT (ja) does
  * not. 0 for another opcode.

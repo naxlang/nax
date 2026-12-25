@@ -3289,6 +3289,125 @@ static bool thread_known_branches(closure_t *c) {
     return changed;
 }
 
+// the integer or bool constant o is
+static bool imm_int(lir_operand_t *o, int64_t *out) {
+    if (!o || o->assert_type != LIR_OPERAND_IMM) {
+        return false;
+    }
+    lir_imm_t *imm = o->value;
+    return lir_fold_normalize(imm->kind, imm->kind == TYPE_BOOL ? imm->bool_value : imm->int_value, out);
+}
+
+// the blocks a path from the entry reaches, the edge to its cut[b] left out of each block b
+static table_t *reached_blocks(closure_t *c, table_t *cut) {
+    table_t *reached = table_new();
+    slice_t *todo = slice_new();
+    table_set(reached, c->entry->name, c->entry);
+    slice_push(todo, c->entry);
+    while (todo->count > 0) {
+        basic_block_t *b = todo->take[--todo->count];
+        for (int i = 0; i < b->succs->count; ++i) {
+            basic_block_t *s = b->succs->take[i];
+            if (s != table_get(cut, b->name) && !table_exist(reached, s->name)) {
+                table_set(reached, s->name, s);
+                slice_push(todo, s);
+            }
+        }
+    }
+    slice_free(todo);
+    return reached;
+}
+
+// the block that the branch of two constants ending b never goes to, NULL when b ends otherwise
+static basic_block_t *constant_branch_gone(basic_block_t *b, bool *taken) {
+    linked_node *bal_node = linked_last(b->operations);
+    if (!bal_node->value || OP(bal_node)->code != LIR_OPCODE_BAL || !bal_node->prev || !bal_node->prev->value) {
+        return NULL;
+    }
+    lir_op_t *br = OP(bal_node->prev);
+    int64_t x, y;
+    if (!lir_op_branch_cmp(br) || !imm_int(br->first, &x) || !imm_int(br->second, &y) ||
+        !lir_fold_compare(br->code, x, y, taken)) {
+        return NULL;
+    }
+    basic_block_t *gone = succ_named(b, branch_label(*taken ? OP(bal_node) : br));
+    assert(gone);
+    return gone;
+}
+
+/**
+ * A branch of two constants, the test of a `for true` that a break leaves, goes the same way each time: it is a jump
+ * or nothing, as LLVM's ConstantFoldTerminator makes it, and the blocks no path reaches any more go with what they
+ * bring the phis of the blocks they went to (removeUnreachableBlocks). A function whose end no path would reach, a
+ * `for true` with no break or return, keeps its branches: the epilogue and the stubs of the safepoints are made in the
+ * end block
+ */
+static bool fold_constant_branches(closure_t *c) {
+    table_t *cut = table_new();
+    bool any = false;
+    for (int i = 0; i < c->blocks->count; ++i) {
+        basic_block_t *b = c->blocks->take[i];
+        bool taken;
+        basic_block_t *gone = constant_branch_gone(b, &taken);
+        if (gone) {
+            table_set(cut, b->name, gone);
+            any = true;
+        }
+    }
+    table_t *reached = any ? reached_blocks(c, cut) : NULL;
+    if (!reached || !table_exist(reached, c->end_label)) {
+        table_free(cut);
+        if (reached) {
+            table_free(reached);
+        }
+        return false;
+    }
+
+    for (int i = 0; i < c->blocks->count; ++i) {
+        basic_block_t *b = c->blocks->take[i];
+        bool taken;
+        basic_block_t *gone = table_get(cut, b->name) ? constant_branch_gone(b, &taken) : NULL;
+        if (!gone) {
+            continue;
+        }
+        linked_node *bal_node = linked_last(b->operations);
+        lir_op_t *bal = OP(bal_node);
+        if (taken) {
+            lir_operand_t *label = lir_label_operand(branch_label(OP(bal_node->prev)), true);
+            label->pos = bal->output->pos;
+            bal->output = label;
+        }
+        linked_remove(b->operations, bal_node->prev);
+        for (int k = 0; k < b->succs->count; ++k) {
+            if (b->succs->take[k] == gone) {
+                slice_remove(b->succs, k);
+                break;
+            }
+        }
+        pred_drop(gone, pred_index(gone, b));
+    }
+    table_free(cut);
+
+    slice_t *kept = slice_new();
+    for (int i = 0; i < c->blocks->count; ++i) {
+        basic_block_t *b = c->blocks->take[i];
+        if (table_exist(reached, b->name)) {
+            slice_push(kept, b);
+            continue;
+        }
+        for (int k = 0; k < b->succs->count; ++k) {
+            basic_block_t *s = b->succs->take[k];
+            pred_drop(s, pred_index(s, b));
+        }
+    }
+    table_free(reached);
+    c->blocks = kept;
+    for (int i = 0; i < c->blocks->count; ++i) {
+        ((basic_block_t *) c->blocks->take[i])->id = i;
+    }
+    return true;
+}
+
 // the domers of the blocks after a pass moved them, which the lower of arm64 reads
 static void recompute_domers(closure_t *c) {
     for (int i = 0; i < c->blocks->count; ++i) {
@@ -3312,6 +3431,7 @@ void ssa_opt(closure_t *c) {
     changed |= reduce_muls(info);
     changed |= reduce_divs(info);
     info_free(info);
+    bool moved = fold_constant_branches(c);
 
     info = info_build(c);
     changed |= fold_addresses(info);
@@ -3355,8 +3475,7 @@ void ssa_opt(closure_t *c) {
     info_free(info);
 
     // the ifs that pick a value become the conditional selects of amd64 and arm64 (riscv64 has none), then the
-    // branches a test before them decided go; the blocks these moved have other domers
-    bool moved = false;
+    // branches a test before them decided go; the blocks these and the folds moved have other domers
     if (BUILD_ARCH == ARCH_AMD64 || BUILD_ARCH == ARCH_ARM64) {
         moved |= select_branches(c);
     }

@@ -1454,29 +1454,6 @@ static bool *reached_ops(lir_op_t **ops, int n, bool *dead, table_t *at) {
     return seen;
 }
 
-// the value an integer or bool of kind holds: cut to its size, then sign or zero extended
-static bool fold_normalize(type_kind kind, int64_t v, int64_t *out) {
-    if (kind == TYPE_BOOL) {
-        *out = v != 0;
-        return true;
-    }
-    if (!is_integer(kind)) {
-        return false;
-    }
-    int64_t size = type_kind_sizeof(kind);
-    if (size < 8) {
-        int bits = (int) size * 8;
-        uint64_t mask = (1ULL << bits) - 1;
-        uint64_t u = (uint64_t) v & mask;
-        if (is_signed(kind) && (u >> (bits - 1))) {
-            u |= ~mask;
-        }
-        v = (int64_t) u;
-    }
-    *out = v;
-    return true;
-}
-
 // the value of an integer or bool operand: an immediate, or a var in consts
 static bool fold_value(table_t *consts, lir_operand_t *o, int64_t *out) {
     if (!o) {
@@ -1488,62 +1465,13 @@ static bool fold_value(table_t *consts, lir_operand_t *o, int64_t *out) {
             *out = imm->bool_value;
             return true;
         }
-        return fold_normalize(imm->kind, imm->int_value, out);
+        return lir_fold_normalize(imm->kind, imm->int_value, out);
     }
     if (o->assert_type == LIR_OPERAND_VAR && table_exist(consts, ((lir_var_t *) o->value)->ident)) {
         *out = *(int64_t *) table_get(consts, ((lir_var_t *) o->value)->ident);
         return true;
     }
     return false;
-}
-
-// a and b as the compare code compares them; false when code is not a compare
-static bool fold_compare(lir_opcode_t code, int64_t a, int64_t b, bool *out) {
-    uint64_t ua = (uint64_t) a, ub = (uint64_t) b;
-    switch (code) {
-        case LIR_OPCODE_SEE:
-        case LIR_OPCODE_BEE:
-            *out = a == b;
-            return true;
-        case LIR_OPCODE_SNE:
-        case LIR_OPCODE_BNE:
-            *out = a != b;
-            return true;
-        case LIR_OPCODE_SLT:
-        case LIR_OPCODE_BLT:
-            *out = a < b;
-            return true;
-        case LIR_OPCODE_SLE:
-        case LIR_OPCODE_BLE:
-            *out = a <= b;
-            return true;
-        case LIR_OPCODE_SGT:
-        case LIR_OPCODE_BGT:
-            *out = a > b;
-            return true;
-        case LIR_OPCODE_SGE:
-        case LIR_OPCODE_BGE:
-            *out = a >= b;
-            return true;
-        case LIR_OPCODE_USLT:
-        case LIR_OPCODE_BULT:
-            *out = ua < ub;
-            return true;
-        case LIR_OPCODE_USLE:
-        case LIR_OPCODE_BULE:
-            *out = ua <= ub;
-            return true;
-        case LIR_OPCODE_USGT:
-        case LIR_OPCODE_BUGT:
-            *out = ua > ub;
-            return true;
-        case LIR_OPCODE_USGE:
-        case LIR_OPCODE_BUGE:
-            *out = ua >= ub;
-            return true;
-        default:
-            return false;
-    }
 }
 
 // the value op makes from constant operands; integer and bool ops that cannot trap only
@@ -1570,26 +1498,26 @@ static bool fold_op(table_t *consts, lir_op_t *op, int64_t *out) {
             if (op->code == LIR_OPCODE_UEXT && is_integer(from) && type_kind_sizeof(from) < 8) {
                 a &= (int64_t) ((1ULL << (type_kind_sizeof(from) * 8)) - 1);
             }
-            return fold_normalize(kind, a, out);
+            return lir_fold_normalize(kind, a, out);
         }
         case LIR_OPCODE_NOT:
             if (!fold_value(consts, op->first, &a)) {
                 return false;
             }
-            return fold_normalize(kind, kind == TYPE_BOOL ? !a : ~a, out);
+            return lir_fold_normalize(kind, kind == TYPE_BOOL ? !a : ~a, out);
         case LIR_OPCODE_NEG:
             if (kind == TYPE_BOOL || !fold_value(consts, op->first, &a)) {
                 return false;
             }
-            return fold_normalize(kind, (int64_t) (0 - (uint64_t) a), out);
+            return lir_fold_normalize(kind, (int64_t) (0 - (uint64_t) a), out);
         default:
             break;
     }
     if (!fold_value(consts, op->first, &a) || !fold_value(consts, op->second, &b)) {
         return false;
     }
-    if (fold_compare(op->code, a, b, &cmp)) {
-        return kind == TYPE_BOOL && fold_normalize(kind, cmp, out);
+    if (lir_fold_compare(op->code, a, b, &cmp)) {
+        return kind == TYPE_BOOL && lir_fold_normalize(kind, cmp, out);
     }
     if (kind == TYPE_BOOL) {
         return false;
@@ -1597,17 +1525,17 @@ static bool fold_op(table_t *consts, lir_op_t *op, int64_t *out) {
     uint64_t ua = (uint64_t) a, ub = (uint64_t) b;
     switch (op->code) {
         case LIR_OPCODE_ADD:
-            return fold_normalize(kind, (int64_t) (ua + ub), out);
+            return lir_fold_normalize(kind, (int64_t) (ua + ub), out);
         case LIR_OPCODE_SUB:
-            return fold_normalize(kind, (int64_t) (ua - ub), out);
+            return lir_fold_normalize(kind, (int64_t) (ua - ub), out);
         case LIR_OPCODE_MUL:
-            return fold_normalize(kind, (int64_t) (ua * ub), out);
+            return lir_fold_normalize(kind, (int64_t) (ua * ub), out);
         case LIR_OPCODE_AND:
-            return fold_normalize(kind, a & b, out);
+            return lir_fold_normalize(kind, a & b, out);
         case LIR_OPCODE_OR:
-            return fold_normalize(kind, a | b, out);
+            return lir_fold_normalize(kind, a | b, out);
         case LIR_OPCODE_XOR:
-            return fold_normalize(kind, a ^ b, out);
+            return lir_fold_normalize(kind, a ^ b, out);
         default:
             return false; // shifts and divisions: their range and traps differ by target
     }
@@ -1671,7 +1599,7 @@ static bool fold_round(closure_t *c, lir_op_t **ops, int n, bool *dead, bool *re
             !fold_value(consts, op->first, &a) || !fold_value(consts, op->second, &b)) {
             continue;
         }
-        fold_compare(op->code, a, b, &taken);
+        lir_fold_compare(op->code, a, b, &taken);
         if (taken) {
             ops[i] = lir_op_bal(op->output);
         } else {
