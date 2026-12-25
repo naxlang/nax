@@ -2709,7 +2709,8 @@ static bool forward_stores(info_t *info) {
     return changed;
 }
 
-// the ops an arm of a select may run before the branch would have chosen it
+// the ops the arms of a select may run before the branch would have chosen one, LLVM's
+// two-entry-phi-node-folding-threshold
 #define SELECT_SPECULATE 4
 
 // the immediate a single MOVE put in v, NULL for another def
@@ -3068,15 +3069,21 @@ static void pred_drop(basic_block_t *block, int index) {
     slice_remove(block->preds, index);
 }
 
+// what thread_known_branch asks of v == k, with what it found out per block
+typedef struct {
+    lir_var_t *v;
+    lir_op_t *def; // the op that makes v
+    uint64_t k;
+    table_t *known; // block name -> 2 + what block_known found, 1 while it is being found
+} known_query_t;
+
+static int block_known(known_query_t *q, basic_block_t *b);
+
 /**
  * Whether v == k whenever from goes on to to: 1 it is, 0 it is not, -1 not known. A `BEE/BNE v, c` that ends from and
- * goes to `to` on one outcome only says v == c or v != c; a block knows what all its preds know, up to def, the op that
- * makes v: the block of def knows nothing of the v it makes
+ * goes to `to` on one outcome only says v == c or v != c; otherwise from knows what all its preds know
  */
-static int known_eq(lir_var_t *v, lir_op_t *def, uint64_t k, basic_block_t *from, basic_block_t *to, int depth) {
-    if (depth > 6) {
-        return -1;
-    }
+static int edge_known(known_query_t *q, basic_block_t *from, basic_block_t *to) {
     linked_node *end = linked_last(from->operations);
     lir_op_t *test = end && end->value ? OP(end) : NULL;
     lir_op_t *bal = NULL;
@@ -3086,26 +3093,42 @@ static int known_eq(lir_var_t *v, lir_op_t *def, uint64_t k, basic_block_t *from
     }
     uint64_t c;
     lir_var_t *t = eq_branch_test(test, &c);
-    if (t && str_equal(t->ident, v->ident)) {
+    if (t && str_equal(t->ident, q->v->ident)) {
         bool taken = str_equal(branch_label(test), to->name);
         bool falls = bal && str_equal(branch_label(bal), to->name);
         // BEE v, c is taken when v == c, BNE v, c when v != c
         bool eq = taken == (test->code == LIR_OPCODE_BEE);
-        if (taken != falls && (eq || c == k)) {
-            return eq && c == k;
+        if (taken != falls && (eq || c == q->k)) {
+            return eq && c == q->k;
         }
     }
-    if (block_has(from, def) || from->preds->count == 0) {
+    return block_known(q, from);
+}
+
+/**
+ * Whether v == k when b runs: what all the preds of b know of it, each found once a query, as LazyValueInfo of LLVM
+ * finds the value of a block: a block still being found, a loop back to it, knows nothing, and so does the block of
+ * def, which knows nothing of the v it makes
+ */
+static int block_known(known_query_t *q, basic_block_t *b) {
+    intptr_t found = (intptr_t) table_get(q->known, b->name);
+    if (found) {
+        return found == 1 ? -1 : (int) found - 2;
+    }
+    if (block_has(b, q->def) || b->preds->count == 0) {
         return -1;
     }
+    table_set(q->known, b->name, (void *) 1);
     int known = -1;
-    for (int i = 0; i < from->preds->count; ++i) {
-        int r = known_eq(v, def, k, from->preds->take[i], from, depth + 1);
+    for (int i = 0; i < b->preds->count; ++i) {
+        int r = edge_known(q, b->preds->take[i], b);
         if (r < 0 || (i > 0 && r != known)) {
-            return -1;
+            known = -1;
+            break;
         }
         known = r;
     }
+    table_set(q->known, b->name, (void *) (intptr_t) (known + 2));
     return known;
 }
 
@@ -3118,11 +3141,11 @@ static int known_eq(lir_var_t *v, lir_op_t *def, uint64_t k, basic_block_t *from
  * end. A block that goes nowhere then is dropped, and a pred that goes to the block after it takes its place, where
  * that edge falls through as the block's did
  */
-static bool thread_known_branch(info_t *info, basic_block_t *e) {
+static bool thread_known_branch(info_t *info, table_t *headers, basic_block_t *e) {
     closure_t *c = info->c;
     lir_op_t *ops[2];
-    if (e == c->entry || block_body(e, ops, 2) != 2 || ops[1]->code != LIR_OPCODE_BAL ||
-        strstr(e->name, MATCH_IDENT)) {
+    if (e == c->entry || table_exist(headers, e->name) || block_body(e, ops, 2) != 2 ||
+        ops[1]->code != LIR_OPCODE_BAL || strstr(e->name, MATCH_IDENT)) {
         return false;
     }
     uint64_t k;
@@ -3138,16 +3161,17 @@ static bool thread_known_branch(info_t *info, basic_block_t *e) {
     slice_t *targets = slice_new();
     bool to_x = false;
     bool to_y = false;
+    known_query_t q = {.v = v, .def = def, .k = k, .known = table_new()};
     for (int i = 0; i < e->preds->count; ++i) {
         basic_block_t *pred = e->preds->take[i];
         linked_node *end = linked_last(pred->operations);
         if (pred == e || pred->succs->count != 1 || !end->value || OP(end)->code != LIR_OPCODE_BAL) {
             continue;
         }
-        int known = known_eq(v, def, k, pred, e, 0);
+        int known = edge_known(&q, pred, e);
         // BEE v, k goes to x when v == k
         basic_block_t *target = (known == 1) == (ops[0]->code == LIR_OPCODE_BEE) ? x : y;
-        if (known < 0 || target == pred) {
+        if (known < 0 || target == pred || table_exist(headers, target->name)) {
             continue;
         }
         to_x |= target == x;
@@ -3155,6 +3179,7 @@ static bool thread_known_branch(info_t *info, basic_block_t *e) {
         slice_push(preds, pred);
         slice_push(targets, target);
     }
+    table_free(q.known);
     if (preds->count == e->preds->count && !(to_x && to_y)) {
         preds->count--;
     }
@@ -3200,19 +3225,61 @@ static bool thread_known_branch(info_t *info, basic_block_t *e) {
     return true;
 }
 
-static bool thread_known_branches(closure_t *c) {
-    info_t *info = info_build(c);
-    bool changed = false;
-    for (int round = 0; round < 4; ++round) {
-        bool more = false;
-        for (int i = 0; i < c->blocks->count; ++i) {
-            more |= thread_known_branch(info, c->blocks->take[i]);
+// the blocks a back edge of a depth first walk from the entry goes to, the headers of the loops
+static table_t *loop_headers(closure_t *c) {
+    table_t *headers = table_new();
+    table_t *seen = table_new();
+    table_t *on_path = table_new();
+    slice_t *path = slice_new(); // the blocks of the walk, each with the index of its next succ
+    slice_t *next = slice_new();
+    table_set(seen, c->entry->name, c->entry);
+    table_set(on_path, c->entry->name, c->entry);
+    slice_push(path, c->entry);
+    slice_push(next, 0);
+    while (path->count > 0) {
+        basic_block_t *b = path->take[path->count - 1];
+        intptr_t i = (intptr_t) next->take[next->count - 1];
+        if (i == b->succs->count) {
+            table_delete(on_path, b->name);
+            path->count--;
+            next->count--;
+            continue;
         }
-        changed |= more;
-        if (!more) {
-            break;
+        next->take[next->count - 1] = (void *) (i + 1);
+        basic_block_t *s = b->succs->take[i];
+        if (table_exist(on_path, s->name)) {
+            table_set(headers, s->name, s);
+        } else if (!table_exist(seen, s->name)) {
+            table_set(seen, s->name, s);
+            table_set(on_path, s->name, s);
+            slice_push(path, s);
+            slice_push(next, 0);
         }
     }
+    table_free(seen);
+    table_free(on_path);
+    slice_free(path);
+    slice_free(next);
+    return headers;
+}
+
+/**
+ * Up to a fixpoint, as LLVM's JumpThreading, which keeps the loop headers out for the same reason: a branch threaded
+ * into or over a header makes a loop of two entries, and with the headers out each thread takes an edge further
+ * along a path without a cycle, so the rounds end
+ */
+static bool thread_known_branches(closure_t *c) {
+    info_t *info = info_build(c);
+    table_t *headers = loop_headers(c);
+    bool changed = false;
+    for (bool more = true; more;) {
+        more = false;
+        for (int i = 0; i < c->blocks->count; ++i) {
+            more |= thread_known_branch(info, headers, c->blocks->take[i]);
+        }
+        changed |= more;
+    }
+    table_free(headers);
     info_free(info);
     if (changed) {
         for (int i = 0; i < c->blocks->count; ++i) {
