@@ -18,7 +18,15 @@ fn mix(int x):int {
     int a13 = a12 ^ (a12 << 2)
     int a14 = a13 * 7 + 15
     int a15 = a14 ^ (a14 << 1)
-    return a15
+    int a16 = a15 * 4 + 33
+    int a17 = a16 ^ (a16 << 3)
+    int a18 = a17 * 6 + 37
+    int a19 = a18 ^ (a18 << 2)
+    int a20 = a19 * 3 + 41
+    int a21 = a20 ^ (a20 << 1)
+    int a22 = a21 * 5 + 45
+    int a23 = a22 ^ (a22 << 3)
+    return a23
 }
 
 // over the threshold, mode decides a branch every run reaches
@@ -35,7 +43,12 @@ fn pick(int mode, int x):int {
         int a8 = a7 * 6 + 9
         int a9 = a8 ^ (a8 << 1)
         int a10 = a9 * 3 + 11
-        return a10
+        int a11 = a10 ^ (a10 << 3)
+        int a12 = a11 * 5 + 25
+        int a13 = a12 ^ (a12 << 2)
+        int a14 = a13 * 7 + 29
+        int a15 = a14 ^ (a14 << 1)
+        return a15
     }
     int b0 = x * 4 + 1
     int b1 = b0 ^ (b0 << 3)
@@ -48,7 +61,13 @@ fn pick(int mode, int x):int {
     int b8 = b7 * 7 + 9
     int b9 = b8 ^ (b8 << 2)
     int b10 = b9 * 4 + 11
-    return b10
+    int b11 = b10 ^ (b10 << 3)
+    int b12 = b11 * 5 + 25
+    int b13 = b12 ^ (b12 << 2)
+    int b14 = b13 * 7 + 29
+    int b15 = b14 ^ (b14 << 1)
+    int b16 = b15 * 4 + 33
+    return b16
 }
 
 // mode decides a branch only some runs reach
@@ -67,7 +86,13 @@ fn nest(int mode, int x):int {
             int a8 = a7 * 6 + 9
             int a9 = a8 ^ (a8 << 1)
             int a10 = a9 * 3 + 11
-            s = a10
+            int a11 = a10 ^ (a10 << 3)
+            int a12 = a11 * 5 + 25
+            int a13 = a12 ^ (a12 << 2)
+            int a14 = a13 * 7 + 29
+            int a15 = a14 ^ (a14 << 1)
+            int a16 = a15 * 4 + 33
+            s = a16
         } else {
             int b0 = x * 4 + 1
             int b1 = b0 ^ (b0 << 3)
@@ -80,7 +105,13 @@ fn nest(int mode, int x):int {
             int b8 = b7 * 7 + 9
             int b9 = b8 ^ (b8 << 2)
             int b10 = b9 * 4 + 11
-            s = b10
+            int b11 = b10 ^ (b10 << 3)
+            int b12 = b11 * 5 + 25
+            int b13 = b12 ^ (b12 << 2)
+            int b14 = b13 * 7 + 29
+            int b15 = b14 ^ (b14 << 1)
+            int b16 = b15 * 4 + 33
+            s = b16
         }
     }
     return s
@@ -106,7 +137,14 @@ fn both(int mode, int x):int {
             int a9 = a8 ^ (a8 << 1)
             int a10 = a9 * 3 + 11
             int a11 = a10 ^ (a10 << 3)
-            s = s + a11
+            int a12 = a11 * 5 + 25
+            int a13 = a12 ^ (a12 << 2)
+            int a14 = a13 * 7 + 29
+            int a15 = a14 ^ (a14 << 1)
+            int a16 = a15 * 4 + 33
+            int a17 = a16 ^ (a16 << 3)
+            int a18 = a17 * 6 + 37
+            s = s + a18
         } else {
             int b0 = x * 4 + 1
             int b1 = b0 ^ (b0 << 3)
@@ -120,7 +158,14 @@ fn both(int mode, int x):int {
             int b9 = b8 ^ (b8 << 2)
             int b10 = b9 * 4 + 11
             int b11 = b10 ^ (b10 << 1)
-            s = s - b11
+            int b12 = b11 * 5 + 25
+            int b13 = b12 ^ (b12 << 2)
+            int b14 = b13 * 7 + 29
+            int b15 = b14 ^ (b14 << 1)
+            int b16 = b15 * 4 + 33
+            int b17 = b16 ^ (b16 << 3)
+            int b18 = b17 * 6 + 37
+            s = s - b18
         }
     }
     return s
@@ -141,7 +186,12 @@ fn same(int x):bool {
         int a7 = a6 ^ (a6 << 2)
         int a8 = a7 * 6 + 9
         int a9 = a8 ^ (a8 << 1)
-        sink = a9
+        int a10 = a9 * 3 + 21
+        int a11 = a10 ^ (a10 << 3)
+        int a12 = a11 * 5 + 25
+        int a13 = a12 ^ (a12 << 2)
+        int a14 = a13 * 7 + 29
+        sink = a14
         return true
     }
     int b0 = x * 4 + 1
@@ -154,7 +204,12 @@ fn same(int x):bool {
     int b7 = b6 ^ (b6 << 3)
     int b8 = b7 * 7 + 9
     int b9 = b8 ^ (b8 << 2)
-    sink = b9
+    int b10 = b9 * 3 + 21
+    int b11 = b10 ^ (b10 << 3)
+    int b12 = b11 * 5 + 25
+    int b13 = b12 ^ (b12 << 2)
+    int b14 = b13 * 7 + 29
+    sink = b14
     return true
 }
 
@@ -181,7 +236,17 @@ fn fwd(int mode, int x):int {
     int a18 = a17 * 6 + 19
     int a19 = a18 ^ (a18 << 2)
     int a20 = a19 * 3 + 21
-    return pick(mode, a20)
+    int a21 = a20 ^ (a20 << 1)
+    int a22 = a21 * 5 + 45
+    int a23 = a22 ^ (a22 << 3)
+    int a24 = a23 * 7 + 49
+    int a25 = a24 ^ (a24 << 2)
+    int a26 = a25 * 4 + 53
+    int a27 = a26 ^ (a26 << 1)
+    int a28 = a27 * 6 + 57
+    int a29 = a28 ^ (a28 << 3)
+    int a30 = a29 * 3 + 61
+    return pick(mode, a30)
 }
 
 #inline never
@@ -323,6 +388,6 @@ fn main() {
     println(same_if(7), same_kept(-7), fwd_const(8), fwd_var(1, 8), fwd_var(3, 9), many(2))
 }
 --- output.txt
-62237520741 15767978 15767978 266550531
-15767978 15767978 -5 -343403038
-4468685 64162142 -7468199464869100950 -7468199464869100950 -5683927958567627869 5961365107911872130
+6925656854320672 57827907266 57827907266 3659085178941
+231311629097 231311629097 -5 -17145635893836
+19318899188 236597777921 -7650038068936160078 -7650038068936160078 -6129392586511298371 2741111012846311890

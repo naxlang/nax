@@ -74,6 +74,10 @@ static int op_cost(lir_op_t *op) {
         case LIR_OPCODE_SAFEPOINT:
         case LIR_OPCODE_PHI:
             return 0;
+        // a copy of a var: ssa takes it out, as LLVM's inline cost takes a cast that makes no instruction for free.
+        // sroa leaves one for each field it keeps in a var, abi_explode one for each field of a result
+        case LIR_OPCODE_MOVE:
+            return op->first->assert_type == LIR_OPERAND_VAR && op->output->assert_type == LIR_OPERAND_VAR ? 0 : 1;
         case LIR_OPCODE_CALL:
             return 8 + ((slice_t *) op->second->value)->count;
         case LIR_OPCODE_RT_CALL:
