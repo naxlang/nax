@@ -73,9 +73,6 @@ amd64_opcode_inst_t jle_rel32 = {"jle", "jle", 0, {0x0F, 0x8E}, {OPCODE_EXT_IMM_
 amd64_opcode_inst_t idiv_rm8 = {"idiv", "idiv", 0, {0xF6}, {OPCODE_EXT_SLASH7}, {
                                                                                         {OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM},
                                                                                 }};
-amd64_opcode_inst_t idiv_rex_rm8 = {"idiv", "idiv", 0, {0xF6}, {OPCODE_EXT_REX, OPCODE_EXT_SLASH7}, {
-                                                                                                            {OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM},
-                                                                                                    }};
 amd64_opcode_inst_t idiv_rm16 = {"idiv", "idiv", 0x66, {0xF7}, {OPCODE_EXT_SLASH7}, {
                                                                                             {OPERAND_TYPE_RM16, ENCODING_TYPE_MODRM_RM},
                                                                                     }};
@@ -89,9 +86,6 @@ amd64_opcode_inst_t idiv_rm64 = {"idiv", "idiv", 0, {0xF7}, {OPCODE_EXT_REX_W, O
 amd64_opcode_inst_t div_rm8 = {"div", "div", 0, {0xF6}, {OPCODE_EXT_SLASH6}, {
                                                                                      {OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM},
                                                                              }};
-amd64_opcode_inst_t div_rex_rm8 = {"div", "div", 0, {0xF6}, {OPCODE_EXT_REX, OPCODE_EXT_SLASH6}, {
-                                                                                                         {OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM},
-                                                                                                 }};
 amd64_opcode_inst_t div_rm16 = {"div", "div", 0x66, {0xF7}, {OPCODE_EXT_SLASH6}, {
                                                                                          {OPERAND_TYPE_RM16, ENCODING_TYPE_MODRM_RM},
                                                                                  }};
@@ -145,9 +139,6 @@ amd64_opcode_inst_t imul_r64_rm64_imm32 = {"imul", "imul", 0, {0x69}, {OPCODE_EX
 amd64_opcode_inst_t mul_rm8 = {"mul", "mul", 0, {0xF6}, {OPCODE_EXT_SLASH4}, {
                                                                                      {OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM},
                                                                              }};
-amd64_opcode_inst_t mul_rex_rm8 = {"mul", "mul", 0, {0xF6}, {OPCODE_EXT_REX, OPCODE_EXT_SLASH4}, {
-                                                                                                         {OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM},
-                                                                                                 }};
 amd64_opcode_inst_t mul_rm16 = {"mul", "mul", 0x66, {0xF7}, {OPCODE_EXT_SLASH4}, {
                                                                                          {OPERAND_TYPE_RM16, ENCODING_TYPE_MODRM_RM},
                                                                                  }};
@@ -160,7 +151,6 @@ amd64_opcode_inst_t mul_rm64 = {"mul", "mul", 0, {0xF7}, {OPCODE_EXT_REX_W, OPCO
 
 // add------------------------------------------------------------------------------------------------------
 amd64_opcode_inst_t add_rm8_imm8 = {"add", "add", 0, {0x80}, {OPCODE_EXT_SLASH0, OPCODE_EXT_IMM_BYTE}, {{OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_IMM8, ENCODING_TYPE_IMM}}};
-amd64_opcode_inst_t add_rex_rm8_imm8 = {"add", "add", 0, {0x80}, {OPCODE_EXT_REX, OPCODE_EXT_SLASH0, OPCODE_EXT_IMM_BYTE}, {{OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_IMM8, ENCODING_TYPE_IMM}}};
 amd64_opcode_inst_t add_rm16_imm16 = {"add", "add", 0x66, {0x81}, {OPCODE_EXT_SLASH0, OPCODE_EXT_IMM_WORD}, {{OPERAND_TYPE_RM16, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_IMM16, ENCODING_TYPE_IMM}}};
 amd64_opcode_inst_t add_rm32_imm32 = {"add", "add", 0, {0x81}, {OPCODE_EXT_SLASH0, OPCODE_EXT_IMM_DWORD}, {{OPERAND_TYPE_RM32, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_IMM32, ENCODING_TYPE_IMM}}};
 amd64_opcode_inst_t add_rm64_imm32 = {"add", "add", 0, {0x81}, {OPCODE_EXT_REX_W, OPCODE_EXT_SLASH0, OPCODE_EXT_IMM_DWORD}, {{OPERAND_TYPE_RM64, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_IMM32, ENCODING_TYPE_IMM}}};
@@ -169,31 +159,26 @@ amd64_opcode_inst_t add_rm64_imm32 = {"add", "add", 0, {0x81}, {OPCODE_EXT_REX_W
 amd64_opcode_inst_t add_rm32_imm8 = {"add", "add", 0, {0x83}, {OPCODE_EXT_SLASH0, OPCODE_EXT_IMM_BYTE}, {{OPERAND_TYPE_RM32, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_IMM8, ENCODING_TYPE_IMM}}};
 amd64_opcode_inst_t add_rm64_imm8 = {"add", "add", 0, {0x83}, {OPCODE_EXT_REX_W, OPCODE_EXT_SLASH0, OPCODE_EXT_IMM_BYTE}, {{OPERAND_TYPE_RM64, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_IMM8, ENCODING_TYPE_IMM}}};
 amd64_opcode_inst_t add_rm8_r8 = {"add", "add", 0, {0x00}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_R8, ENCODING_TYPE_MODRM_REG}}};
-amd64_opcode_inst_t add_rex_rm8_r8 = {"add", "add", 0, {0x00}, {OPCODE_EXT_REX, OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_R8, ENCODING_TYPE_MODRM_REG}}};
 amd64_opcode_inst_t add_rm16_r16 = {"add", "add", 0x66, {0x01}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_RM16, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_R16, ENCODING_TYPE_MODRM_REG}}};
 amd64_opcode_inst_t add_rm32_r32 = {"add", "add", 0, {0x01}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_RM32, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_R32, ENCODING_TYPE_MODRM_REG}}};
 amd64_opcode_inst_t add_rm64_r64 = {"add", "add", 0, {0x01}, {OPCODE_EXT_REX_W, OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_RM64, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_R64, ENCODING_TYPE_MODRM_REG}}};
 amd64_opcode_inst_t add_r8_rm8 = {"add", "add", 0, {0x02}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_R8, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}}};
-amd64_opcode_inst_t add_rex_r8_rm8 = {"add", "add", 0, {0x02}, {OPCODE_EXT_REX, OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_R8, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}}};
 amd64_opcode_inst_t add_r16_rm16 = {"add", "add", 0x66, {0x03}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_R16, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_RM16, ENCODING_TYPE_MODRM_RM}}};
 amd64_opcode_inst_t add_r32_rm32 = {"add", "add", 0, {0x03}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_R32, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_RM32, ENCODING_TYPE_MODRM_RM}}};
 amd64_opcode_inst_t add_r64_rm64 = {"add", "add", 0, {0x03}, {OPCODE_EXT_REX_W, OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_R64, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_RM64, ENCODING_TYPE_MODRM_RM}}};
 
 // sub ------------------------------------------------------------------------------------------------------
 amd64_opcode_inst_t sub_rm8_imm8 = {"sub", "sub", 0, {0x80}, {OPCODE_EXT_SLASH5, OPCODE_EXT_IMM_BYTE}, {{OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_IMM8, ENCODING_TYPE_IMM}}};
-amd64_opcode_inst_t sub_rex_rm8_imm8 = {"sub", "sub", 0, {0x80}, {OPCODE_EXT_REX, OPCODE_EXT_SLASH5, OPCODE_EXT_IMM_BYTE}, {{OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_IMM8, ENCODING_TYPE_IMM}}};
 amd64_opcode_inst_t sub_rm16_imm16 = {"sub", "sub", 0x66, {0x81}, {OPCODE_EXT_SLASH5, OPCODE_EXT_IMM_WORD}, {{OPERAND_TYPE_RM16, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_IMM16, ENCODING_TYPE_IMM}}};
 amd64_opcode_inst_t sub_rm32_imm32 = {"sub", "sub", 0, {0x81}, {OPCODE_EXT_SLASH5, OPCODE_EXT_IMM_DWORD}, {{OPERAND_TYPE_RM32, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_IMM32, ENCODING_TYPE_IMM}}};
 amd64_opcode_inst_t sub_rm64_imm32 = {"sub", "sub", 0, {0x81}, {OPCODE_EXT_REX_W, OPCODE_EXT_SLASH5, OPCODE_EXT_IMM_DWORD}, {{OPERAND_TYPE_RM64, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_IMM32, ENCODING_TYPE_IMM}}};
 amd64_opcode_inst_t sub_rm32_imm8 = {"sub", "sub", 0, {0x83}, {OPCODE_EXT_SLASH5, OPCODE_EXT_IMM_BYTE}, {{OPERAND_TYPE_RM32, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_IMM8, ENCODING_TYPE_IMM}}};
 amd64_opcode_inst_t sub_rm64_imm8 = {"sub", "sub", 0, {0x83}, {OPCODE_EXT_REX_W, OPCODE_EXT_SLASH5, OPCODE_EXT_IMM_BYTE}, {{OPERAND_TYPE_RM64, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_IMM8, ENCODING_TYPE_IMM}}};
 amd64_opcode_inst_t sub_rm8_r8 = {"sub", "sub", 0, {0x28}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_R8, ENCODING_TYPE_MODRM_REG}}};
-amd64_opcode_inst_t sub_rex_rm8_r8 = {"sub", "sub", 0, {0x28}, {OPCODE_EXT_REX, OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_R8, ENCODING_TYPE_MODRM_REG}}};
 amd64_opcode_inst_t sub_rm16_r16 = {"sub", "sub", 0x66, {0x29}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_RM16, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_R16, ENCODING_TYPE_MODRM_REG}}};
 amd64_opcode_inst_t sub_rm32_r32 = {"sub", "sub", 0, {0x29}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_RM32, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_R32, ENCODING_TYPE_MODRM_REG}}};
 amd64_opcode_inst_t sub_rm64_r64 = {"sub", "sub", 0, {0x29}, {OPCODE_EXT_REX_W, OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_RM64, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_R64, ENCODING_TYPE_MODRM_REG}}};
 amd64_opcode_inst_t sub_r8_rm8 = {"sub", "sub", 0, {0x2A}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_R8, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}}};
-amd64_opcode_inst_t sub_rex_r8_rm8 = {"sub", "sub", 0, {0x2A}, {OPCODE_EXT_REX, OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_R8, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}}};
 amd64_opcode_inst_t sub_r16_rm16 = {"sub", "sub", 0x66, {0x2B}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_R16, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_RM16, ENCODING_TYPE_MODRM_RM}}};
 amd64_opcode_inst_t sub_r32_rm32 = {"sub", "sub", 0, {0x2B}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_R32, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_RM32, ENCODING_TYPE_MODRM_RM}}};
 amd64_opcode_inst_t sub_r64_rm64 = {"sub", "sub", 0, {0x2B}, {OPCODE_EXT_REX_W, OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_R64, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_RM64, ENCODING_TYPE_MODRM_RM}}};
@@ -204,10 +189,6 @@ amd64_opcode_inst_t mov_rm8_r8 = {"mov", "mov", 0, {0x88}, {OPCODE_EXT_SLASHR}, 
                                                                                         {OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM},
                                                                                         {OPERAND_TYPE_R8, ENCODING_TYPE_MODRM_REG},
                                                                                 }};
-amd64_opcode_inst_t mov_rex_rm8_r8 = {"mov", "mov", 0, {0x88}, {OPCODE_EXT_REX, OPCODE_EXT_SLASHR}, {
-                                                                                                            {OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM},
-                                                                                                            {OPERAND_TYPE_R8, ENCODING_TYPE_MODRM_REG},
-                                                                                                    }};
 amd64_opcode_inst_t mov_rm16_r16 = {"mov", "mov", 0x66, {0x89}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_RM16, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_R16, ENCODING_TYPE_MODRM_REG}}};
 amd64_opcode_inst_t mov_rm32_r32 = {"mov", "mov", 0, {0x89}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_RM32, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_R32, ENCODING_TYPE_MODRM_REG}}};
 amd64_opcode_inst_t mov_rm64_r64 = {"mov", "mov", 0, {0x89}, {OPCODE_EXT_REX_W, OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_RM64, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_R64, ENCODING_TYPE_MODRM_REG}}};
@@ -215,7 +196,6 @@ amd64_opcode_inst_t mov_rm64_r64 = {"mov", "mov", 0, {0x89}, {OPCODE_EXT_REX_W, 
 // mov rm -> reg ------------------------------------------------------------------------------------------------------
 amd64_opcode_inst_t mov_r8_rm8 = {"mov", "mov", 0, {0x8A}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_R8, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}}};
 
-amd64_opcode_inst_t mov_rex_r8_rm8 = {"mov", "mov", 0, {0x8A}, {OPCODE_EXT_REX, OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_R8, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}}};
 
 amd64_opcode_inst_t mov_r16_rm16 = {"mov", "mov", 0x66, {0x8B}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_R16, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_RM16, ENCODING_TYPE_MODRM_RM}}};
 
@@ -260,7 +240,6 @@ amd64_opcode_inst_t mov_r64_seg = {"mov", "mov", 0, {0x8B}, {OPCODE_EXT_REX_W, O
 
 // mov imm -> reg ------------------------------------------------------------------------------------------------------
 amd64_opcode_inst_t mov_r8_imm8 = {"mov", "mov", 0, {0xB0}, {OPCODE_EXT_IMM_BYTE}, {{OPERAND_TYPE_R8, ENCODING_TYPE_OPCODE_PLUS}, {OPERAND_TYPE_IMM8, ENCODING_TYPE_IMM}}};
-amd64_opcode_inst_t mov_rex_r8_imm8 = {"mov", "mov", 0, {0xB0}, {OPCODE_EXT_REX, OPCODE_EXT_IMM_BYTE}, {{OPERAND_TYPE_R8, ENCODING_TYPE_OPCODE_PLUS}, {OPERAND_TYPE_IMM8, ENCODING_TYPE_IMM}}};
 amd64_opcode_inst_t mov_r16_imm16 = {"mov", "mov", 0x66, {0xB8}, {OPCODE_EXT_IMM_WORD}, {{OPERAND_TYPE_R16, ENCODING_TYPE_OPCODE_PLUS}, {OPERAND_TYPE_IMM16, ENCODING_TYPE_IMM}}};
 amd64_opcode_inst_t mov_r32_imm32 = {"mov", "mov", 0, {0xB8}, {OPCODE_EXT_IMM_DWORD}, {{OPERAND_TYPE_R32, ENCODING_TYPE_OPCODE_PLUS}, {OPERAND_TYPE_IMM32, ENCODING_TYPE_IMM}}};
 
@@ -269,7 +248,6 @@ amd64_opcode_inst_t mov_r64_imm64 = {"mov", "mov", 0, {0xB8}, {OPCODE_EXT_REX_W,
 
 // mov imm -> rm ------------------------------------------------------------------------------------------------------
 amd64_opcode_inst_t mov_rm8_imm8 = {"mov", "mov", 0, {0xC6}, {OPCODE_EXT_SLASH0, OPCODE_EXT_IMM_BYTE}, {{OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_IMM8, ENCODING_TYPE_IMM}}};
-amd64_opcode_inst_t mov_rex_rm8_imm8 = {"mov", "mov", 0, {0xC6}, {OPCODE_EXT_REX, OPCODE_EXT_SLASH0, OPCODE_EXT_IMM_BYTE}, {{OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_IMM8, ENCODING_TYPE_IMM}}};
 
 amd64_opcode_inst_t mov_rm16_imm16 = {"mov", "mov", 0x66, {0xC7}, {OPCODE_EXT_SLASH0, OPCODE_EXT_IMM_WORD}, {{OPERAND_TYPE_RM16, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_IMM16, ENCODING_TYPE_IMM}}};
 
@@ -304,27 +282,23 @@ amd64_opcode_inst_t pop_rm64 = {"pop", "pop", 0, {0x8F}, {OPCODE_EXT_SLASH0}, {{
 
 // cmp ------------------------------------------------------------------------------------------------------
 amd64_opcode_inst_t cmp_rm8_imm8 = {"cmp", "cmp", 0, {0x80}, {OPCODE_EXT_SLASH7, OPCODE_EXT_IMM_BYTE}, {{OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_IMM8, ENCODING_TYPE_IMM}}};
-amd64_opcode_inst_t cmp_rex_rm8_imm8 = {"cmp", "cmp", 0, {0x80}, {OPCODE_EXT_REX, OPCODE_EXT_SLASH7, OPCODE_EXT_IMM_BYTE}, {{OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_IMM8, ENCODING_TYPE_IMM}}};
 amd64_opcode_inst_t cmp_rm16_imm16 = {"cmp", "cmp", 0x66, {0x81}, {OPCODE_EXT_SLASH7, OPCODE_EXT_IMM_WORD}, {{OPERAND_TYPE_RM16, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_IMM16, ENCODING_TYPE_IMM}}};
 amd64_opcode_inst_t cmp_rm32_imm32 = {"cmp", "cmp", 0, {0x81}, {OPCODE_EXT_SLASH7, OPCODE_EXT_IMM_DWORD}, {{OPERAND_TYPE_RM32, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_IMM32, ENCODING_TYPE_IMM}}};
 amd64_opcode_inst_t cmp_rm64_imm32 = {"cmp", "cmp", 0, {0x81}, {OPCODE_EXT_REX_W, OPCODE_EXT_SLASH7, OPCODE_EXT_IMM_DWORD}, {{OPERAND_TYPE_RM64, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_IMM32, ENCODING_TYPE_IMM}}};
 amd64_opcode_inst_t cmp_rm32_imm8 = {"cmp", "cmp", 0, {0x83}, {OPCODE_EXT_SLASH7, OPCODE_EXT_IMM_BYTE}, {{OPERAND_TYPE_RM32, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_IMM8, ENCODING_TYPE_IMM}}};
 amd64_opcode_inst_t cmp_rm64_imm8 = {"cmp", "cmp", 0, {0x83}, {OPCODE_EXT_REX_W, OPCODE_EXT_SLASH7, OPCODE_EXT_IMM_BYTE}, {{OPERAND_TYPE_RM64, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_IMM8, ENCODING_TYPE_IMM}}};
 amd64_opcode_inst_t cmp_rm8_r8 = {"cmp", "cmp", 0, {0x38}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_R8, ENCODING_TYPE_MODRM_REG}}};
-amd64_opcode_inst_t cmp_rex_rm8_r8 = {"cmp", "cmp", 0, {0x38}, {OPCODE_EXT_REX, OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_R8, ENCODING_TYPE_MODRM_REG}}};
 amd64_opcode_inst_t cmp_rm16_r16 = {"cmp", "cmp", 0x66, {0x39}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_RM16, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_R16, ENCODING_TYPE_MODRM_REG}}};
 amd64_opcode_inst_t cmp_rm32_r32 = {"cmp", "cmp", 0, {0x39}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_RM32, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_R32, ENCODING_TYPE_MODRM_REG}}};
 amd64_opcode_inst_t cmp_rm64_r64 = {"cmp", "cmp", 0, {0x39}, {OPCODE_EXT_REX_W, OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_RM64, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_R64, ENCODING_TYPE_MODRM_REG}}};
 
 amd64_opcode_inst_t cmp_r8_rm8 = {"cmp", "cmp", 0, {0x3A}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_R8, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}}};
-amd64_opcode_inst_t cmp_rex_r8_rm8 = {"cmp", "cmp", 0, {0x3A}, {OPCODE_EXT_REX, OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_R8, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}}};
 amd64_opcode_inst_t cmp_r16_rm16 = {"cmp", "cmp", 0x66, {0x3B}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_R16, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_RM16, ENCODING_TYPE_MODRM_RM}}};
 amd64_opcode_inst_t cmp_r32_rm32 = {"cmp", "cmp", 0, {0x3B}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_R32, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_RM32, ENCODING_TYPE_MODRM_RM}}};
 amd64_opcode_inst_t cmp_r64_rm64 = {"cmp", "cmp", 0, {0x3B}, {OPCODE_EXT_REX_W, OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_R64, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_RM64, ENCODING_TYPE_MODRM_RM}}};
 
 // test ------------------------------------------------------------------------------------------------------
 amd64_opcode_inst_t test_rm8_r8 = {"test", "test", 0, {0x84}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_R8, ENCODING_TYPE_MODRM_REG}}};
-amd64_opcode_inst_t test_rex_rm8_r8 = {"test", "test", 0, {0x84}, {OPCODE_EXT_REX, OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_R8, ENCODING_TYPE_MODRM_REG}}};
 amd64_opcode_inst_t test_rm16_r16 = {"test", "test", 0x66, {0x85}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_RM16, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_R16, ENCODING_TYPE_MODRM_REG}}};
 amd64_opcode_inst_t test_rm32_r32 = {"test", "test", 0, {0x85}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_RM32, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_R32, ENCODING_TYPE_MODRM_REG}}};
 amd64_opcode_inst_t test_rm64_r64 = {"test", "test", 0, {0x85}, {OPCODE_EXT_REX_W, OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_RM64, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_R64, ENCODING_TYPE_MODRM_REG}}};
@@ -360,107 +334,81 @@ amd64_opcode_inst_t setl_rm8 = {"setl", "setl", 0, {0x0F, 0x9C}, {}, {OPERAND_TY
 amd64_opcode_inst_t setle_rm8 = {"setle", "setle", 0, {0x0F, 0x9E}, {}, {OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}};
 amd64_opcode_inst_t sete_rm8 = {"sete", "sete", 0, {0x0F, 0x94}, {}, {OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}};
 amd64_opcode_inst_t setne_rm8 = {"setne", "setne", 0, {0x0F, 0x95}, {}, {OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}};
-// set rex ------------------------------------------------------------------------------------------------------
-amd64_opcode_inst_t seta_rex_rm8 = {"seta", "seta", 0, {0x0F, 0x97}, {OPCODE_EXT_REX}, {OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}};
-amd64_opcode_inst_t setae_rex_rm8 = {"setae", "setae", 0, {0x0F, 0x93}, {OPCODE_EXT_REX}, {OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}};
-amd64_opcode_inst_t setb_rex_rm8 = {"setb", "setb", 0, {0x0F, 0x92}, {OPCODE_EXT_REX}, {OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}};
-amd64_opcode_inst_t setbe_rex_rm8 = {"setbe", "setbe", 0, {0x0F, 0x96}, {OPCODE_EXT_REX}, {OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}};
-amd64_opcode_inst_t setg_rex_rm8 = {"setg", "setg", 0, {0x0F, 0x9F}, {OPCODE_EXT_REX}, {OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}};
-amd64_opcode_inst_t setge_rex_rm8 = {"setge", "setge", 0, {0x0F, 0x9D}, {OPCODE_EXT_REX}, {OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}};
-amd64_opcode_inst_t setl_rex_rm8 = {"setl", "setl", 0, {0x0F, 0x9C}, {OPCODE_EXT_REX}, {OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}};
-amd64_opcode_inst_t setle_rex_rm8 = {"setle", "setle", 0, {0x0F, 0x9E}, {OPCODE_EXT_REX}, {OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}};
-amd64_opcode_inst_t sete_rex_rm8 = {"sete", "sete", 0, {0x0F, 0x94}, {OPCODE_EXT_REX}, {OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}};
-amd64_opcode_inst_t setne_rex_rm8 = {"setne", "setne", 0, {0x0F, 0x95}, {OPCODE_EXT_REX}, {OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}};
-
 
 // neg ------------------------------------------------------------------------------------------------------
 amd64_opcode_inst_t neg_rm8 = {"neg", "neg", 0, {0xF6}, {OPCODE_EXT_SLASH3}, {OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}};
-amd64_opcode_inst_t neg_rex_rm8 = {"neg", "neg", 0, {0xF6}, {OPCODE_EXT_REX, OPCODE_EXT_SLASH3}, {OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}};
 amd64_opcode_inst_t neg_rm16 = {"neg", "neg", 0x66, {0xF7}, {OPCODE_EXT_SLASH3}, {OPERAND_TYPE_RM16, ENCODING_TYPE_MODRM_RM}};
 amd64_opcode_inst_t neg_rm32 = {"neg", "neg", 0, {0xF7}, {OPCODE_EXT_SLASH3}, {OPERAND_TYPE_RM32, ENCODING_TYPE_MODRM_RM}};
 amd64_opcode_inst_t neg_rm64 = {"neg", "neg", 0, {0xF7}, {OPCODE_EXT_REX_W, OPCODE_EXT_SLASH3}, {OPERAND_TYPE_RM64, ENCODING_TYPE_MODRM_RM}};
 
 // not ------------------------------------------------------------------------------------------------------
 amd64_opcode_inst_t not_rm8 = {"not", "not", 0, {0xF6}, {OPCODE_EXT_SLASH2}, {OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}};
-amd64_opcode_inst_t not_rex_rm8 = {"not", "not", 0, {0xF6}, {OPCODE_EXT_REX, OPCODE_EXT_SLASH2}, {OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}};
 amd64_opcode_inst_t not_rm16 = {"not", "not", 0x66, {0xF7}, {OPCODE_EXT_SLASH2}, {OPERAND_TYPE_RM16, ENCODING_TYPE_MODRM_RM}};
 amd64_opcode_inst_t not_rm32 = {"not", "not", 0, {0xF7}, {OPCODE_EXT_SLASH2}, {OPERAND_TYPE_RM32, ENCODING_TYPE_MODRM_RM}};
 amd64_opcode_inst_t not_rm64 = {"not", "not", 0, {0xF7}, {OPCODE_EXT_REX_W, OPCODE_EXT_SLASH2}, {{OPERAND_TYPE_RM64, ENCODING_TYPE_MODRM_RM}}};
 
 // inc ------------------------------------------------------------------------------------------------------
 amd64_opcode_inst_t inc_rm8 = {"inc", "inc", 0, {0xFE}, {OPCODE_EXT_SLASH0}, {OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}};
-amd64_opcode_inst_t inc_rex_rm8 = {"inc", "inc", 0, {0xFE}, {OPCODE_EXT_REX, OPCODE_EXT_SLASH0}, {OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}};
 amd64_opcode_inst_t inc_rm16 = {"inc", "inc", 0x66, {0xFF}, {OPCODE_EXT_SLASH0}, {OPERAND_TYPE_RM16, ENCODING_TYPE_MODRM_RM}};
 amd64_opcode_inst_t inc_rm32 = {"inc", "inc", 0, {0xFF}, {OPCODE_EXT_SLASH0}, {OPERAND_TYPE_RM32, ENCODING_TYPE_MODRM_RM}};
 amd64_opcode_inst_t inc_rm64 = {"inc", "inc", 0, {0xFF}, {OPCODE_EXT_REX_W, OPCODE_EXT_SLASH0}, {OPERAND_TYPE_RM64, ENCODING_TYPE_MODRM_RM}};
 
 // dec ------------------------------------------------------------------------------------------------------
 amd64_opcode_inst_t dec_rm8 = {"dec", "dec", 0, {0xFE}, {OPCODE_EXT_SLASH1}, {OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}};
-amd64_opcode_inst_t dec_rex_rm8 = {"dec", "dec", 0, {0xFE}, {OPCODE_EXT_REX, OPCODE_EXT_SLASH1}, {OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}};
 amd64_opcode_inst_t dec_rm16 = {"dec", "dec", 0x66, {0xFF}, {OPCODE_EXT_SLASH1}, {OPERAND_TYPE_RM16, ENCODING_TYPE_MODRM_RM}};
 amd64_opcode_inst_t dec_rm32 = {"dec", "dec", 0, {0xFF}, {OPCODE_EXT_SLASH1}, {OPERAND_TYPE_RM32, ENCODING_TYPE_MODRM_RM}};
 amd64_opcode_inst_t dec_rm64 = {"dec", "dec", 0, {0xFF}, {OPCODE_EXT_REX_W, OPCODE_EXT_SLASH1}, {OPERAND_TYPE_RM64, ENCODING_TYPE_MODRM_RM}};
 
 // xor ------------------------------------------------------------------------------------------------------
 amd64_opcode_inst_t xor_rm8_imm8 = {"xor", "xor", 0, {0x80}, {OPCODE_EXT_SLASH6, OPCODE_EXT_IMM_BYTE}, {{OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_IMM8, ENCODING_TYPE_IMM}}};
-amd64_opcode_inst_t xor_rex_rm8_imm8 = {"xor", "xor", 0, {0x80}, {OPCODE_EXT_REX, OPCODE_EXT_SLASH6, OPCODE_EXT_IMM_BYTE}, {{OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_IMM8, ENCODING_TYPE_IMM}}};
 amd64_opcode_inst_t xor_rm16_imm16 = {"xor", "xor", 0x66, {0x81}, {OPCODE_EXT_SLASH6, OPCODE_EXT_IMM_WORD}, {{OPERAND_TYPE_RM16, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_IMM16, ENCODING_TYPE_IMM}}};
 amd64_opcode_inst_t xor_rm32_imm32 = {"xor", "xor", 0, {0x81}, {OPCODE_EXT_SLASH6, OPCODE_EXT_IMM_DWORD}, {{OPERAND_TYPE_RM32, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_IMM32, ENCODING_TYPE_IMM}}};
 amd64_opcode_inst_t xor_rm64_imm32 = {"xor", "xor", 0, {0x81}, {OPCODE_EXT_REX_W, OPCODE_EXT_SLASH6, OPCODE_EXT_IMM_DWORD}, {{OPERAND_TYPE_RM64, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_IMM32, ENCODING_TYPE_IMM}}};
 amd64_opcode_inst_t xor_rm32_imm8 = {"xor", "xor", 0, {0x83}, {OPCODE_EXT_SLASH6, OPCODE_EXT_IMM_BYTE}, {{OPERAND_TYPE_RM32, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_IMM8, ENCODING_TYPE_IMM}}};
 amd64_opcode_inst_t xor_rm64_imm8 = {"xor", "xor", 0, {0x83}, {OPCODE_EXT_REX_W, OPCODE_EXT_SLASH6, OPCODE_EXT_IMM_BYTE}, {{OPERAND_TYPE_RM64, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_IMM8, ENCODING_TYPE_IMM}}};
 amd64_opcode_inst_t xor_rm8_r8 = {"xor", "xor", 0, {0x30}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_R8, ENCODING_TYPE_MODRM_REG}}};
-amd64_opcode_inst_t xor_rex_rm8_r8 = {"xor", "xor", 0, {0x30}, {OPCODE_EXT_REX, OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_R8, ENCODING_TYPE_MODRM_REG}}};
 amd64_opcode_inst_t xor_rm16_r16 = {"xor", "xor", 0x66, {0x31}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_RM16, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_R16, ENCODING_TYPE_MODRM_REG}}};
 amd64_opcode_inst_t xor_rm32_r32 = {"xor", "xor", 0, {0x31}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_RM32, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_R32, ENCODING_TYPE_MODRM_REG}}};
 amd64_opcode_inst_t xor_rm64_r64 = {"xor", "xor", 0, {0x31}, {OPCODE_EXT_REX_W, OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_RM64, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_R64, ENCODING_TYPE_MODRM_REG}}};
 amd64_opcode_inst_t xor_r8_rm8 = {"xor", "xor", 0, {0x32}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_R8, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}}};
-amd64_opcode_inst_t xor_rex_r8_rm8 = {"xor", "xor", 0, {0x32}, {OPCODE_EXT_REX, OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_R8, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}}};
 amd64_opcode_inst_t xor_r16_rm16 = {"xor", "xor", 0x66, {0x33}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_R16, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_RM16, ENCODING_TYPE_MODRM_RM}}};
 amd64_opcode_inst_t xor_r32_rm32 = {"xor", "xor", 0, {0x33}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_R32, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_RM32, ENCODING_TYPE_MODRM_RM}}};
 amd64_opcode_inst_t xor_r64_rm64 = {"xor", "xor", 0, {0x33}, {OPCODE_EXT_REX_W, OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_R64, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_RM64, ENCODING_TYPE_MODRM_RM}}};
 
 // or ------------------------------------------------------------------------------------------------------
 amd64_opcode_inst_t or_rm8_imm8 = {"or", "or", 0, {0x80}, {OPCODE_EXT_SLASH1, OPCODE_EXT_IMM_BYTE}, {{OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_IMM8, ENCODING_TYPE_IMM}}};
-amd64_opcode_inst_t or_rex_rm8_imm8 = {"or", "or", 0, {0x80}, {OPCODE_EXT_REX, OPCODE_EXT_SLASH1, OPCODE_EXT_IMM_BYTE}, {{OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_IMM8, ENCODING_TYPE_IMM}}};
 amd64_opcode_inst_t or_rm16_imm16 = {"or", "or", 0x66, {0x81}, {OPCODE_EXT_SLASH1, OPCODE_EXT_IMM_WORD}, {{OPERAND_TYPE_RM16, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_IMM16, ENCODING_TYPE_IMM}}};
 amd64_opcode_inst_t or_rm32_imm32 = {"or", "or", 0, {0x81}, {OPCODE_EXT_SLASH1, OPCODE_EXT_IMM_DWORD}, {{OPERAND_TYPE_RM32, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_IMM32, ENCODING_TYPE_IMM}}};
 amd64_opcode_inst_t or_rm64_imm32 = {"or", "or", 0, {0x81}, {OPCODE_EXT_REX_W, OPCODE_EXT_SLASH1, OPCODE_EXT_IMM_DWORD}, {{OPERAND_TYPE_RM64, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_IMM32, ENCODING_TYPE_IMM}}};
 amd64_opcode_inst_t or_rm32_imm8 = {"or", "or", 0, {0x83}, {OPCODE_EXT_SLASH1, OPCODE_EXT_IMM_BYTE}, {{OPERAND_TYPE_RM32, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_IMM8, ENCODING_TYPE_IMM}}};
 amd64_opcode_inst_t or_rm64_imm8 = {"or", "or", 0, {0x83}, {OPCODE_EXT_REX_W, OPCODE_EXT_SLASH1, OPCODE_EXT_IMM_BYTE}, {{OPERAND_TYPE_RM64, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_IMM8, ENCODING_TYPE_IMM}}};
 amd64_opcode_inst_t or_rm8_r8 = {"or", "or", 0, {0x08}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_R8, ENCODING_TYPE_MODRM_REG}}};
-amd64_opcode_inst_t or_rex_rm8_r8 = {"or", "or", 0, {0x08}, {OPCODE_EXT_REX, OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_R8, ENCODING_TYPE_MODRM_REG}}};
 amd64_opcode_inst_t or_rm16_r16 = {"or", "or", 0x66, {0x09}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_RM16, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_R16, ENCODING_TYPE_MODRM_REG}}};
 amd64_opcode_inst_t or_rm32_r32 = {"or", "or", 0, {0x09}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_RM32, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_R32, ENCODING_TYPE_MODRM_REG}}};
 amd64_opcode_inst_t or_rm64_r64 = {"or", "or", 0, {0x09}, {OPCODE_EXT_REX_W, OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_RM64, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_R64, ENCODING_TYPE_MODRM_REG}}};
 amd64_opcode_inst_t or_r8_rm8 = {"or", "or", 0, {0x0A}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_R8, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}}};
-amd64_opcode_inst_t or_rex_r8_rm8 = {"or", "or", 0, {0x0A}, {OPCODE_EXT_REX, OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_R8, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}}};
 amd64_opcode_inst_t or_r16_rm16 = {"or", "or", 0x66, {0x0B}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_R16, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_RM16, ENCODING_TYPE_MODRM_RM}}};
 amd64_opcode_inst_t or_r32_rm32 = {"or", "or", 0, {0x0B}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_R32, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_RM32, ENCODING_TYPE_MODRM_RM}}};
 amd64_opcode_inst_t or_r64_rm64 = {"or", "or", 0, {0x0B}, {OPCODE_EXT_REX_W, OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_R64, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_RM64, ENCODING_TYPE_MODRM_RM}}};
 
 // and ------------------------------------------------------------------------------------------------------
 amd64_opcode_inst_t and_rm8_imm8 = {"and", "and", 0, {0x80}, {OPCODE_EXT_SLASH4, OPCODE_EXT_IMM_BYTE}, {{OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_IMM8, ENCODING_TYPE_IMM}}};
-amd64_opcode_inst_t and_rex_rm8_imm8 = {"and", "and", 0, {0x80}, {OPCODE_EXT_REX, OPCODE_EXT_SLASH4, OPCODE_EXT_IMM_BYTE}, {{OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_IMM8, ENCODING_TYPE_IMM}}};
 amd64_opcode_inst_t and_rm16_imm16 = {"and", "and", 0x66, {0x81}, {OPCODE_EXT_SLASH4, OPCODE_EXT_IMM_WORD}, {{OPERAND_TYPE_RM16, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_IMM16, ENCODING_TYPE_IMM}}};
 amd64_opcode_inst_t and_rm32_imm32 = {"and", "and", 0, {0x81}, {OPCODE_EXT_SLASH4, OPCODE_EXT_IMM_DWORD}, {{OPERAND_TYPE_RM32, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_IMM32, ENCODING_TYPE_IMM}}};
 amd64_opcode_inst_t and_rm64_imm32 = {"and", "and", 0, {0x81}, {OPCODE_EXT_REX_W, OPCODE_EXT_SLASH4, OPCODE_EXT_IMM_DWORD}, {{OPERAND_TYPE_RM64, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_IMM32, ENCODING_TYPE_IMM}}};
 amd64_opcode_inst_t and_rm32_imm8 = {"and", "and", 0, {0x83}, {OPCODE_EXT_SLASH4, OPCODE_EXT_IMM_BYTE}, {{OPERAND_TYPE_RM32, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_IMM8, ENCODING_TYPE_IMM}}};
 amd64_opcode_inst_t and_rm64_imm8 = {"and", "and", 0, {0x83}, {OPCODE_EXT_REX_W, OPCODE_EXT_SLASH4, OPCODE_EXT_IMM_BYTE}, {{OPERAND_TYPE_RM64, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_IMM8, ENCODING_TYPE_IMM}}};
 amd64_opcode_inst_t and_rm8_r8 = {"and", "and", 0, {0x20}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_R8, ENCODING_TYPE_MODRM_REG}}};
-amd64_opcode_inst_t and_rex_rm8_r8 = {"and", "and", 0, {0x20}, {OPCODE_EXT_REX, OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_R8, ENCODING_TYPE_MODRM_REG}}};
 amd64_opcode_inst_t and_rm16_r16 = {"and", "and", 0x66, {0x21}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_RM16, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_R16, ENCODING_TYPE_MODRM_REG}}};
 amd64_opcode_inst_t and_rm32_r32 = {"and", "and", 0, {0x21}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_RM32, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_R32, ENCODING_TYPE_MODRM_REG}}};
 amd64_opcode_inst_t and_rm64_r64 = {"and", "and", 0, {0x21}, {OPCODE_EXT_REX_W, OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_RM64, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_R64, ENCODING_TYPE_MODRM_REG}}};
 amd64_opcode_inst_t and_r8_rm8 = {"and", "and", 0, {0x22}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_R8, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}}};
-amd64_opcode_inst_t and_rex_r8_rm8 = {"and", "and", 0, {0x22}, {OPCODE_EXT_REX, OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_R8, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}}};
 amd64_opcode_inst_t and_r16_rm16 = {"and", "and", 0x66, {0x23}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_R16, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_RM16, ENCODING_TYPE_MODRM_RM}}};
 amd64_opcode_inst_t and_r32_rm32 = {"and", "and", 0, {0x23}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_R32, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_RM32, ENCODING_TYPE_MODRM_RM}}};
 amd64_opcode_inst_t and_r64_rm64 = {"and", "and", 0, {0x23}, {OPCODE_EXT_REX_W, OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_R64, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_RM64, ENCODING_TYPE_MODRM_RM}}};
 
 // shift ------------------------------------------------------------------------------------------------------
 amd64_opcode_inst_t sal_rm8_cl = {"sal", "sal", 0, {0xD2}, {OPCODE_EXT_SLASH4}, {{OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_R8, ENCODING_TYPE_MODRM_REG}}};
-amd64_opcode_inst_t sal_rex_rm8_cl = {"sal", "sal", 0, {0xD2}, {OPCODE_EXT_REX, OPCODE_EXT_SLASH4}, {{OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_R8, ENCODING_TYPE_MODRM_REG}}};
 amd64_opcode_inst_t sal_rm16_cl = {"sal", "sal", 0x66, {0xD3}, {OPCODE_EXT_SLASH4}, {{OPERAND_TYPE_RM16, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_R8, ENCODING_TYPE_MODRM_REG}}};
 amd64_opcode_inst_t sal_rm32_cl = {"sal", "sal", 0, {0xD3}, {OPCODE_EXT_SLASH4}, {{OPERAND_TYPE_RM32, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_R8, ENCODING_TYPE_MODRM_REG}}};
 amd64_opcode_inst_t sal_rm64_cl = {"sal", "sal", 0, {0xD3}, {OPCODE_EXT_REX_W, OPCODE_EXT_SLASH4}, {{OPERAND_TYPE_RM64, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_R8, ENCODING_TYPE_MODRM_REG}}};
@@ -476,20 +424,17 @@ amd64_opcode_inst_t sar_rm32_imm8 = {"sar", "sar", 0, {0xC1}, {OPCODE_EXT_SLASH7
 amd64_opcode_inst_t sar_rm64_imm8 = {"sar", "sar", 0, {0xC1}, {OPCODE_EXT_REX_W, OPCODE_EXT_SLASH7, OPCODE_EXT_IMM_BYTE}, {{OPERAND_TYPE_RM64, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_IMM8, ENCODING_TYPE_IMM}}};
 
 amd64_opcode_inst_t sar_rm8_cl = {"sar", "sar", 0, {0xD2}, {OPCODE_EXT_SLASH7}, {{OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_R8, ENCODING_TYPE_MODRM_REG}}};
-amd64_opcode_inst_t sar_rex_rm8_cl = {"sar", "sar", 0, {0xD2}, {OPCODE_EXT_REX, OPCODE_EXT_SLASH7}, {{OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_R8, ENCODING_TYPE_MODRM_REG}}};
 amd64_opcode_inst_t sar_rm16_cl = {"sar", "sar", 0x66, {0xD3}, {OPCODE_EXT_SLASH7}, {{OPERAND_TYPE_RM16, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_R8, ENCODING_TYPE_MODRM_REG}}};
 amd64_opcode_inst_t sar_rm32_cl = {"sar", "sar", 0, {0xD3}, {OPCODE_EXT_SLASH7}, {{OPERAND_TYPE_RM32, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_R8, ENCODING_TYPE_MODRM_REG}}};
 amd64_opcode_inst_t sar_rm64_cl = {"sar", "sar", 0, {0xD3}, {OPCODE_EXT_REX_W, OPCODE_EXT_SLASH7}, {{OPERAND_TYPE_RM64, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_R8, ENCODING_TYPE_MODRM_REG}}};
 
 
 amd64_opcode_inst_t shr_rm8_cl = {"shr", "shr", 0, {0xD2}, {OPCODE_EXT_SLASH5}, {{OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_R8, ENCODING_TYPE_MODRM_REG}}};
-amd64_opcode_inst_t shr_rex_rm8_cl = {"shr", "shr", 0, {0xD2}, {OPCODE_EXT_REX, OPCODE_EXT_SLASH5}, {{OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_R8, ENCODING_TYPE_MODRM_REG}}};
 amd64_opcode_inst_t shr_rm16_cl = {"shr", "shr", 0x66, {0xD3}, {OPCODE_EXT_SLASH5}, {{OPERAND_TYPE_RM16, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_R8, ENCODING_TYPE_MODRM_REG}}};
 amd64_opcode_inst_t shr_rm32_cl = {"shr", "shr", 0, {0xD3}, {OPCODE_EXT_SLASH5}, {{OPERAND_TYPE_RM32, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_R8, ENCODING_TYPE_MODRM_REG}}};
 amd64_opcode_inst_t shr_rm64_cl = {"shr", "shr", 0, {0xD3}, {OPCODE_EXT_REX_W, OPCODE_EXT_SLASH5}, {{OPERAND_TYPE_RM64, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_R8, ENCODING_TYPE_MODRM_REG}}};
 
 amd64_opcode_inst_t shr_rm8_imm8 = {"shr", "shr", 0, {0xC0}, {OPCODE_EXT_SLASH5, OPCODE_EXT_IMM_BYTE}, {{OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_IMM8, ENCODING_TYPE_IMM}}};
-amd64_opcode_inst_t shr_rex_rm8_imm8 = {"shr", "shr", 0, {0xC0}, {OPCODE_EXT_REX, OPCODE_EXT_SLASH5, OPCODE_EXT_IMM_BYTE}, {{OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_IMM8, ENCODING_TYPE_IMM}}};
 amd64_opcode_inst_t shr_rm16_imm8 = {"shr", "shr", 0x66, {0xC1}, {OPCODE_EXT_SLASH5, OPCODE_EXT_IMM_BYTE}, {{OPERAND_TYPE_RM16, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_IMM8, ENCODING_TYPE_IMM}}};
 amd64_opcode_inst_t shr_rm32_imm8 = {"shr", "shr", 0, {0xC1}, {OPCODE_EXT_SLASH5, OPCODE_EXT_IMM_BYTE}, {{OPERAND_TYPE_RM32, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_IMM8, ENCODING_TYPE_IMM}}};
 amd64_opcode_inst_t shr_rm64_imm8 = {"shr", "shr", 0, {0xC1}, {OPCODE_EXT_REX_W, OPCODE_EXT_SLASH5, OPCODE_EXT_IMM_BYTE}, {{OPERAND_TYPE_RM64, ENCODING_TYPE_MODRM_RM}, {OPERAND_TYPE_IMM8, ENCODING_TYPE_IMM}}};
@@ -692,50 +637,42 @@ void amd64_opcode_init() {
     opcode_tree_build(&pop_rm64);
 
     // 整形算数运算
-    opcode_tree_build(&add_rex_rm8_imm8);
     opcode_tree_build(&add_rm8_imm8);
     opcode_tree_build(&add_rm16_imm16);
     opcode_tree_build(&add_rm32_imm32);
     opcode_tree_build(&add_rm64_imm32);
     opcode_tree_build(&add_rm32_imm8);
     opcode_tree_build(&add_rm64_imm8);
-    opcode_tree_build(&add_rex_rm8_r8);
     opcode_tree_build(&add_rm8_r8);
     opcode_tree_build(&add_rm16_r16);
     opcode_tree_build(&add_rm32_r32);
     opcode_tree_build(&add_rm64_r64);
-    opcode_tree_build(&add_rex_r8_rm8);
     opcode_tree_build(&add_r8_rm8);
     opcode_tree_build(&add_r16_rm16);
     opcode_tree_build(&add_r32_rm32);
     opcode_tree_build(&add_r64_rm64);
 
-    opcode_tree_build(&sub_rex_rm8_imm8);
     opcode_tree_build(&sub_rm8_imm8);
     opcode_tree_build(&sub_rm16_imm16);
     opcode_tree_build(&sub_rm32_imm32);
     opcode_tree_build(&sub_rm64_imm32);
     opcode_tree_build(&sub_rm32_imm8);
     opcode_tree_build(&sub_rm64_imm8);
-    opcode_tree_build(&sub_rex_rm8_r8);
     opcode_tree_build(&sub_rm8_r8);
     opcode_tree_build(&sub_rm16_r16);
     opcode_tree_build(&sub_rm32_r32);
     opcode_tree_build(&sub_rm64_r64);
-    opcode_tree_build(&sub_rex_r8_rm8);
     opcode_tree_build(&sub_r8_rm8);
     opcode_tree_build(&sub_r16_rm16);
     opcode_tree_build(&sub_r32_rm32);
     opcode_tree_build(&sub_r64_rm64);
 
-    opcode_tree_build(&idiv_rex_rm8);
     opcode_tree_build(&idiv_rm8);
     opcode_tree_build(&idiv_rm16);
     opcode_tree_build(&idiv_rm32);
     opcode_tree_build(&idiv_rm64);
 
     // 注册无符号除法指令
-    opcode_tree_build(&div_rex_rm8);
     opcode_tree_build(&div_rm8);
     opcode_tree_build(&div_rm16);
     opcode_tree_build(&div_rm32);
@@ -760,21 +697,18 @@ void amd64_opcode_init() {
     opcode_tree_build(&imul_r64_rm64_imm32);
 
     // 注册无符号乘法指令
-    opcode_tree_build(&mul_rex_rm8);
     opcode_tree_build(&mul_rm8);
     opcode_tree_build(&mul_rm16);
     opcode_tree_build(&mul_rm32);
     opcode_tree_build(&mul_rm64);
 
     // mov reg -> rm
-    opcode_tree_build(&mov_rex_rm8_r8);
     opcode_tree_build(&mov_rm8_r8);
     opcode_tree_build(&mov_rm16_r16);
     opcode_tree_build(&mov_rm32_r32);
     opcode_tree_build(&mov_rm64_r64);
 
     // mov rm -> reg
-    opcode_tree_build(&mov_rex_r8_rm8);
     opcode_tree_build(&mov_r8_rm8);
     opcode_tree_build(&mov_r16_rm16);
     opcode_tree_build(&mov_r64_rm64);
@@ -783,53 +717,37 @@ void amd64_opcode_init() {
     opcode_tree_build(&mov_r64_seg);
 
     // mov imm ->reg
-    opcode_tree_build(&mov_rex_r8_imm8);
     opcode_tree_build(&mov_r8_imm8);
     opcode_tree_build(&mov_r16_imm16);
     opcode_tree_build(&mov_r32_imm32);
     opcode_tree_build(&mov_r64_imm64);
 
     // mov imm -> rm
-    opcode_tree_build(&mov_rex_rm8_imm8);
     opcode_tree_build(&mov_rm8_imm8);
     opcode_tree_build(&mov_rm16_imm16);
     opcode_tree_build(&mov_rm32_imm32);
     opcode_tree_build(&mov_rm64_imm32);
 
-    opcode_tree_build(&cmp_rex_rm8_imm8);
     opcode_tree_build(&cmp_rm8_imm8);
     opcode_tree_build(&cmp_rm16_imm16);
     opcode_tree_build(&cmp_rm32_imm32);
     opcode_tree_build(&cmp_rm64_imm32);
     opcode_tree_build(&cmp_rm32_imm8);
     opcode_tree_build(&cmp_rm64_imm8);
-    opcode_tree_build(&cmp_rex_rm8_r8);
     opcode_tree_build(&cmp_rm8_r8);
     opcode_tree_build(&cmp_rm16_r16);
     opcode_tree_build(&cmp_rm32_r32);
     opcode_tree_build(&cmp_rm64_r64);
-    opcode_tree_build(&cmp_rex_r8_rm8);
     opcode_tree_build(&cmp_r8_rm8);
     opcode_tree_build(&cmp_r16_rm16);
     opcode_tree_build(&cmp_r32_rm32);
     opcode_tree_build(&cmp_r64_rm64);
 
-    opcode_tree_build(&test_rex_rm8_r8);
     opcode_tree_build(&test_rm8_r8);
     opcode_tree_build(&test_rm16_r16);
     opcode_tree_build(&test_rm32_r32);
     opcode_tree_build(&test_rm64_r64);
 
-    opcode_tree_build(&seta_rex_rm8);
-    opcode_tree_build(&setae_rex_rm8);
-    opcode_tree_build(&setb_rex_rm8);
-    opcode_tree_build(&setbe_rex_rm8);
-    opcode_tree_build(&setg_rex_rm8);
-    opcode_tree_build(&setge_rex_rm8);
-    opcode_tree_build(&setl_rex_rm8);
-    opcode_tree_build(&setle_rex_rm8);
-    opcode_tree_build(&sete_rex_rm8);
-    opcode_tree_build(&setne_rex_rm8);
     opcode_tree_build(&seta_rm8);
     opcode_tree_build(&setae_rm8);
 
@@ -852,103 +770,86 @@ void amd64_opcode_init() {
     opcode_tree_build(&sete_rm8);
     opcode_tree_build(&setne_rm8);
 
-    opcode_tree_build(&neg_rex_rm8);
     opcode_tree_build(&neg_rm8);
     opcode_tree_build(&neg_rm16);
     opcode_tree_build(&neg_rm32);
     opcode_tree_build(&neg_rm64);
 
-    opcode_tree_build(&not_rex_rm8);
     opcode_tree_build(&not_rm8);
     opcode_tree_build(&not_rm16);
     opcode_tree_build(&not_rm32);
     opcode_tree_build(&not_rm64);
 
-    opcode_tree_build(&inc_rex_rm8);
     opcode_tree_build(&inc_rm8);
     opcode_tree_build(&inc_rm16);
     opcode_tree_build(&inc_rm32);
     opcode_tree_build(&inc_rm64);
 
-    opcode_tree_build(&dec_rex_rm8);
     opcode_tree_build(&dec_rm8);
     opcode_tree_build(&dec_rm16);
     opcode_tree_build(&dec_rm32);
     opcode_tree_build(&dec_rm64);
 
 
-    opcode_tree_build(&xor_rex_rm8_imm8);
     opcode_tree_build(&xor_rm8_imm8);
     opcode_tree_build(&xor_rm16_imm16);
     opcode_tree_build(&xor_rm32_imm32);
     opcode_tree_build(&xor_rm64_imm32);
     opcode_tree_build(&xor_rm32_imm8);
     opcode_tree_build(&xor_rm64_imm8);
-    opcode_tree_build(&xor_rex_rm8_r8);
     opcode_tree_build(&xor_rm8_r8);
     opcode_tree_build(&xor_rm16_r16);
     opcode_tree_build(&xor_rm32_r32);
     opcode_tree_build(&xor_rm64_r64);
-    opcode_tree_build(&xor_rex_r8_rm8);
     opcode_tree_build(&xor_r8_rm8);
     opcode_tree_build(&xor_r16_rm16);
     opcode_tree_build(&xor_r32_rm32);
     opcode_tree_build(&xor_r64_rm64);
 
-    opcode_tree_build(&or_rex_rm8_imm8);
     opcode_tree_build(&or_rm8_imm8);
     opcode_tree_build(&or_rm16_imm16);
     opcode_tree_build(&or_rm32_imm32);
     opcode_tree_build(&or_rm64_imm32);
     opcode_tree_build(&or_rm32_imm8);
     opcode_tree_build(&or_rm64_imm8);
-    opcode_tree_build(&or_rex_rm8_r8);
     opcode_tree_build(&or_rm8_r8);
     opcode_tree_build(&or_rm16_r16);
     opcode_tree_build(&or_rm32_r32);
     opcode_tree_build(&or_rm64_r64);
     opcode_tree_build(&or_r8_rm8);
-    opcode_tree_build(&or_rex_r8_rm8);
     opcode_tree_build(&or_r16_rm16);
     opcode_tree_build(&or_r32_rm32);
     opcode_tree_build(&or_r64_rm64);
 
-    opcode_tree_build(&and_rex_rm8_imm8);
     opcode_tree_build(&and_rm8_imm8);
     opcode_tree_build(&and_rm16_imm16);
     opcode_tree_build(&and_rm32_imm32);
     opcode_tree_build(&and_rm64_imm32);
     opcode_tree_build(&and_rm32_imm8);
     opcode_tree_build(&and_rm64_imm8);
-    opcode_tree_build(&and_rex_rm8_r8);
     opcode_tree_build(&and_rm8_r8);
     opcode_tree_build(&and_rm16_r16);
     opcode_tree_build(&and_rm32_r32);
     opcode_tree_build(&and_rm64_r64);
-    opcode_tree_build(&and_rex_r8_rm8);
     opcode_tree_build(&and_r8_rm8);
     opcode_tree_build(&and_r16_rm16);
     opcode_tree_build(&and_r32_rm32);
     opcode_tree_build(&and_r64_rm64);
 
-    opcode_tree_build(&sal_rex_rm8_cl);
     opcode_tree_build(&sal_rm8_cl);
     opcode_tree_build(&sal_rm16_cl);
     opcode_tree_build(&sal_rm32_cl);
     opcode_tree_build(&sal_rm64_cl);
-    opcode_tree_build(&sar_rex_rm8_cl);
     opcode_tree_build(&sar_rm8_cl);
     opcode_tree_build(&sar_rm16_cl);
     opcode_tree_build(&sar_rm32_cl);
     opcode_tree_build(&sar_rm64_cl);
 
-    opcode_tree_build(&shr_rex_rm8_cl);
     opcode_tree_build(&shr_rm8_cl);
     opcode_tree_build(&shr_rm16_cl);
     opcode_tree_build(&shr_rm32_cl);
     opcode_tree_build(&shr_rm64_cl);
 
-    opcode_tree_build(&shr_rex_rm8_imm8);
     opcode_tree_build(&shr_rm8_imm8);
     opcode_tree_build(&shr_rm16_imm8);
     opcode_tree_build(&shr_rm32_imm8);
@@ -1469,15 +1370,6 @@ static bool has_rex_extension(opcode_ext *list) {
     return false;
 }
 
-static bool has_plain_rex_extension(opcode_ext *list) {
-    for (int i = 0; i < 4; ++i) {
-        if (list[i] == OPCODE_EXT_REX) {
-            return true;
-        }
-    }
-    return false;
-}
-
 amd64_opcode_inst_t *opcode_select(amd64_asm_inst_t *asm_inst) {
     amd64_opcode_tree_node_t *current = table_get(opcode_tree_root->succs, asm_inst->name);
     assert(current != NULL && dsprintf("cannot identify asm operation %s ", asm_inst->name));
@@ -1562,20 +1454,6 @@ amd64_opcode_inst_t *opcode_select(amd64_asm_inst_t *asm_inst) {
 
 
         insts.list[insts.count++] = inst;
-    }
-
-    // a plain rex form is the form beside it with a 0x40 prefix, only spl, bpl, sil, dil and r8b..r15b need it, and
-    // need_rex_ext gives it to them: the others take the shorter form
-    if (!has64_reg) {
-        int kept = 0;
-        for (int i = 0; i < insts.count; ++i) {
-            if (!has_plain_rex_extension(insts.list[i]->extensions)) {
-                insts.list[kept++] = insts.list[i];
-            }
-        }
-        if (kept > 0) {
-            insts.count = kept;
-        }
     }
 
     if (insts.count == 0) {

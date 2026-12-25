@@ -458,7 +458,7 @@ static void amd64_lower_fmath(closure_t *c, lir_op_t *op) {
     }
     char *ident = ((lir_symbol_label_t *) op->first->value)->ident;
     if (str_equal(ident, kind == TYPE_FLOAT32 ? "sqrtf" : "sqrt")) {
-        op->code = ARM64_OPCODE_FSQRT;
+        op->code = LIR_OPCODE_FSQRT;
         op->first = lir_reset_operand(args->take[0], LIR_FLAG_FIRST);
         op->second = NULL;
     }

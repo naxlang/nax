@@ -896,14 +896,14 @@ static bool reduce_divs(info_t *info) {
                 continue;
             }
             int64_t v = 0;
-            // the masks are 32 bit immediates, a signed 32 bit divisor is at most 1 << 30
+            // the masks are 32 bit immediates
             if (!div_var(op->output) || !div_var(op->first) || !known_int(info, op->second, &v) || v < 2 ||
                 (v & (v - 1)) != 0) {
                 continue;
             }
             type_kind k = lir_operand_type(op->output).map_imm_kind;
             int bits = type_kind_sizeof(k) * 8;
-            if (v > ((int64_t) 1 << (bits == 64 || !is_signed(k) ? 31 : 30))) {
+            if (v > ((int64_t) 1 << 31)) {
                 continue;
             }
             int shift = __builtin_ctzll((uint64_t) v);
@@ -2772,7 +2772,7 @@ static lir_op_t *select_phi(info_t *info, lir_op_t *br, lir_operand_t *out, lir_
         }
         return NULL;
     }
-    if (!is_integer_or_anyptr(kind) && kind != TYPE_BOOL) {
+    if (!is_integer_or_anyptr(kind)) {
         return NULL;
     }
 
@@ -2788,7 +2788,7 @@ static lir_op_t *select_phi(info_t *info, lir_op_t *br, lir_operand_t *out, lir_
     // br tests the bool a: the arm whose edge knows a brings a, out is a when a is that value, the other's w when not
     bool k;
     lir_var_t *a = bool_branch_test(br, &k);
-    if (a && kind == TYPE_BOOL) {
+    if (a && ((lir_var_t *) out->value)->type.kind == TYPE_BOOL) {
         bool jumps = br->code == LIR_OPCODE_BEE ? k : !k; // a where br jumps
         lir_var_t *w = NULL;
         bool known = jumps;
@@ -2881,7 +2881,8 @@ static bool select_branch(info_t *info, basic_block_t *a) {
         linked_node *end = linked_last(arms[i]->operations);
         for (linked_node *node = linked_first(arms[i]->operations)->succ; node != end; node = node->succ) {
             lir_op_t *op = OP(node);
-            if (op->code == LIR_OPCODE_PHI || !pure_op(info, op) || moved->count == SELECT_SPECULATE) {
+            // an arm has one pred, no phi
+            if (!pure_op(info, op) || moved->count == SELECT_SPECULATE) {
                 slice_free(moved);
                 return false;
             }
@@ -2896,9 +2897,7 @@ static bool select_branch(info_t *info, basic_block_t *a) {
          node = node->succ) {
         lir_op_t *phi = OP(node);
         slice_t *body = phi->first->value;
-        lir_op_t *sel = phi->output->assert_type == LIR_OPERAND_VAR && body->count == 2
-                                ? select_phi(info, br, phi->output, body->take[ix], body->take[1 - ix])
-                                : NULL;
+        lir_op_t *sel = select_phi(info, br, phi->output, body->take[ix], body->take[1 - ix]);
         if (!sel) {
             phis->count = 0;
             break;
@@ -2990,12 +2989,12 @@ static lir_var_t *eq_branch_test(lir_op_t *op, uint64_t *k) {
     if (var->assert_type != LIR_OPERAND_VAR) {
         return NULL;
     }
-    // a bool param is a u8 var
+    // a bool is a u8 var
     lir_var_t *v = var->value;
     type_kind kind = v->type.map_imm_kind;
     int64_t value;
     bool b;
-    if (kind != TYPE_BOOL && !is_integer(kind)) {
+    if (!is_integer(kind)) {
         return NULL;
     }
     if (bool_imm(imm, &b)) {

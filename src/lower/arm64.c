@@ -376,7 +376,7 @@ static void arm64_lower_fmath(closure_t *c, lir_op_t *op) {
     char *ident = ((lir_symbol_label_t *) op->first->value)->ident;
     char *names[] = {"floor", "ceil", "trunc", "round", "sqrt"};
     lir_opcode_t codes[] = {ARM64_OPCODE_FRINTM, ARM64_OPCODE_FRINTP, ARM64_OPCODE_FRINTZ, ARM64_OPCODE_FRINTA,
-                            ARM64_OPCODE_FSQRT};
+                            LIR_OPCODE_FSQRT};
     for (int i = 0; i < 5; ++i) {
         size_t n = strlen(names[i]);
         if (strncmp(ident, names[i], n) != 0) {

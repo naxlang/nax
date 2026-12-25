@@ -1525,7 +1525,7 @@ static inline bool lir_op_fmath(lir_op_t *op) {
            op->code == ARM64_OPCODE_FRINTP ||
            op->code == ARM64_OPCODE_FRINTZ ||
            op->code == ARM64_OPCODE_FRINTA ||
-           op->code == ARM64_OPCODE_FSQRT;
+           op->code == LIR_OPCODE_FSQRT;
 }
 
 static inline bool lir_op_fma(lir_op_t *op) {

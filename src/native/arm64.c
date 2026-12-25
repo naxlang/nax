@@ -1760,7 +1760,7 @@ arm64_native_fn arm64_native_table[] = {
     [ARM64_OPCODE_FRINTP] = arm64_native_fmath,
     [ARM64_OPCODE_FRINTZ] = arm64_native_fmath,
     [ARM64_OPCODE_FRINTA] = arm64_native_fmath,
-    [ARM64_OPCODE_FSQRT] = arm64_native_fmath,
+    [LIR_OPCODE_FSQRT] = arm64_native_fmath,
 
     // 逻辑相关运算符
     [LIR_OPCODE_SGT] = arm64_native_scc,

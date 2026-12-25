@@ -562,7 +562,7 @@ typedef enum {
     ARM64_OPCODE_FRINTP, // ceil
     ARM64_OPCODE_FRINTZ, // trunc
     ARM64_OPCODE_FRINTA, // round, ties away from zero
-    ARM64_OPCODE_FSQRT,
+    LIR_OPCODE_FSQRT, // arm64 and amd64
 
     // amd64 selects (ssa_opt select_branches). SELECT: first holds the args (a, b, t, f), output = t when the compare
     // branch op->cond of a and b would jump, f when not. FMIN and FMAX: output = first < second (first > second) ?

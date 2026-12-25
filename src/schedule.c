@@ -155,7 +155,7 @@ static int schedule_compute_latency(lir_op_t *op) {
         case ARM64_OPCODE_FRINTZ:
         case ARM64_OPCODE_FRINTA:
             return 3;
-        case ARM64_OPCODE_FSQRT:
+        case LIR_OPCODE_FSQRT:
             return 12;
 
         // 取负

@@ -1141,13 +1141,12 @@ static slice_t *amd64_native_fmath(closure_t *c, lir_op_t *op) {
 }
 
 // minss or maxss, minsd or maxsd by the size of the registers, out = first < second (>) ? first : second
+// first is the output, amd64_lower_ternary made it so
 static slice_t *amd64_native_fminmax(closure_t *c, lir_op_t *op) {
     slice_t *operations = slice_new();
-    amd64_asm_operand_t *first = lir_operand_trans_amd64(c, op, op->first);
     amd64_asm_operand_t *second = lir_operand_trans_amd64(c, op, op->second);
     amd64_asm_operand_t *result = lir_operand_trans_amd64(c, op, op->output);
     assert(!asm_operand_equal(second, result));
-    asm_mov(operations, op, result, first);
     slice_push(operations, AMD64_INST(op->code == LIR_OPCODE_FMIN ? "fmin" : "fmax", result, second));
     return operations;
 }
@@ -1810,7 +1809,7 @@ amd64_native_fn amd64_native_table[] = {
     [LIR_OPCODE_SITOF] = amd64_native_sitof,
     [LIR_OPCODE_UITOF] = amd64_native_uitof,
     [LIR_OPCODE_BITCAST] = amd64_native_bitcast,
-    [ARM64_OPCODE_FSQRT] = amd64_native_fmath,
+    [LIR_OPCODE_FSQRT] = amd64_native_fmath,
     [LIR_OPCODE_FMIN] = amd64_native_fminmax,
     [LIR_OPCODE_FMAX] = amd64_native_fminmax,
     [LIR_OPCODE_SELECT] = amd64_native_select,
@@ -2264,7 +2263,7 @@ void amd64_native(closure_t *c) {
         slice_concat(c->asm_operations, amd64_native_block(c, block));
     }
 
-    if (!c->fndef || !(c->fndef->is_asm || c->fndef->is_naked)) {
+    if (!c->fndef->is_asm && !c->fndef->is_naked) {
         amd64_thread_branches(c);
         amd64_drop_unreachable(c);
         amd64_invert_branches(c);
