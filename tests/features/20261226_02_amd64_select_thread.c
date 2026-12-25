@@ -41,8 +41,9 @@ static int count_arm64(char *name, int opcode) {
     return count;
 }
 
-// The ifs amd64 turns into minss, maxss and cmov (floats on NaN, +0 and -0, ints, bools of a compare, a && b and
-// a || b), the branches a test before them decided, and the loops a jmp enters and continues at their condition
+// The ifs amd64 and arm64 turn into a min, a max and a conditional select (floats on NaN, +0 and -0, ints, bools of a
+// compare, a && b and a || b), the branches a test before them decided, and the loops a jmp enters and continues at
+// their condition
 static void test_basic() {
     char *raw = exec_output();
     char *str = "nan,nan,nan,nan,nan,11 nan,nan,-0,nan,nan,11 nan,nan,+0,nan,nan,11 nan,nan,15,nan,nan,11 nan,nan,-20,nan,nan,11 \n"
@@ -60,13 +61,10 @@ static void test_basic() {
 
 int main(void) {
     TEST_BASIC
-    if (BUILD_ARCH == ARCH_ARM64) {
-        assert_int_equal(count_arm64("main.larger", R_CSEL), 1);
-    }
-    if (BUILD_ARCH != ARCH_AMD64) {
+    if (BUILD_ARCH == ARCH_RISCV64) {
         return 0;
     }
-    // the phis of the ifs: maxss and minss of the compared floats, cmov of ints, and and or for a && b and a || b
+    // the phis of the ifs: the max and min of the compared floats, a select of ints, and and or for a && b and a || b
     assert_int_equal(count_ops("main.clamp_hi", LIR_OPCODE_FMIN), 1);
     assert_int_equal(count_ops("main.clamp_lo", LIR_OPCODE_FMAX), 1);
     assert_int_equal(count_ops("main.track_max", LIR_OPCODE_FMAX), 1);
@@ -79,5 +77,11 @@ int main(void) {
     assert_int_equal(count_ops("main.neg_k", LIR_OPCODE_SELECT), 2);
     assert_int_equal(count_ops("main.and_or", LIR_OPCODE_AND), 1);
     assert_int_equal(count_ops("main.and_or", LIR_OPCODE_OR), 1);
+    if (BUILD_ARCH == ARCH_ARM64) {
+        assert_int_equal(count_arm64("main.larger", R_CSEL), 1);
+        assert_int_equal(count_arm64("main.and_or", R_CSEL), 2);
+        assert_int_equal(count_arm64("main.clamp_hi", R_FCSEL), 1);
+        return 0;
+    }
     assert_int_equal(count_insts("main.and_or", "cmov"), 2);
 }

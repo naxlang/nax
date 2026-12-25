@@ -1576,6 +1576,36 @@ static slice_t *arm64_native_fma(closure_t *c, lir_op_t *op) {
 }
 
 
+// the b.cc of a branch op, the cc after a cmp or an fcmp: a float BLT or BLE, the inverse of BGE or BGT, is true on a
+// NaN as lt and le are
+static arm64_asm_raw_opcode_t arm64_bcc_opcode(lir_opcode_t code) {
+    switch (code) {
+        case LIR_OPCODE_BGE:
+            return R_BGE;
+        case LIR_OPCODE_BGT:
+            return R_BGT;
+        case LIR_OPCODE_BLE:
+            return R_BLE;
+        case LIR_OPCODE_BLT:
+            return R_BLT;
+        case LIR_OPCODE_BNE:
+            return R_BNE;
+        case LIR_OPCODE_BEE:
+            return R_BEQ;
+        case LIR_OPCODE_BUGE:
+            return R_BHS; // unsigned >=
+        case LIR_OPCODE_BUGT:
+            return R_BHI; // unsigned >
+        case LIR_OPCODE_BULE:
+            return R_BLS; // unsigned <=
+        case LIR_OPCODE_BULT:
+            return R_BLO; // unsigned <
+        default:
+            assert(false && "not a branch");
+            return 0;
+    }
+}
+
 static slice_t *arm64_native_bcc(closure_t *c, lir_op_t *op) {
     assert(op->output->assert_type == LIR_OPERAND_SYMBOL_LABEL);
     // arm64 lower 阶段必须确保所有的指令的第一个操作数是寄存器
@@ -1603,27 +1633,45 @@ static slice_t *arm64_native_bcc(closure_t *c, lir_op_t *op) {
     }
 
     arm64_gen_cmp(c, op, operations, second, first, arm64_is_integer_operand(op->first));
+    slice_push(operations, ARM64_INST(arm64_bcc_opcode(op->code), result));
 
-    // 如果相等则跳转(beq)到标签
-    int32_t lir_to_asm_code[] = {
-        [LIR_OPCODE_BGE] = R_BGE,
-        [LIR_OPCODE_BGT] = R_BGT,
-        [LIR_OPCODE_BLE] = R_BLE,
-        [LIR_OPCODE_BLT] = R_BLT,
-        [LIR_OPCODE_BNE] = R_BNE,
-        [LIR_OPCODE_BEE] = R_BEQ,
-        // unsigned branch
-        [LIR_OPCODE_BUGE] = R_BHS, // branch if higher or same (unsigned >=)
-        [LIR_OPCODE_BUGT] = R_BHI, // branch if higher (unsigned >)
-        [LIR_OPCODE_BULE] = R_BLS, // branch if lower or same (unsigned <=)
-        [LIR_OPCODE_BULT] = R_BLO, // branch if lower (unsigned <)
-    };
+    return operations;
+}
 
-    int32_t asm_code = lir_to_asm_code[op->code];
-    assert(asm_code);
+// the register of o in the width of the select's output: csel takes registers of one width
+static arm64_asm_operand_t *arm64_select_reg(lir_operand_t *o, uint8_t size) {
+    return ARM64_REG(reg_select2(((reg_t *) o->value)->index, LIR_FLAG_ALLOC_INT, size));
+}
 
-    slice_push(operations, ARM64_INST(asm_code, result));
+/**
+ * SELECT a, b, t, f -> out: cmp a, b; csel out, t, f, cc of the branch it replaced, which went where t comes from
+ */
+static slice_t *arm64_native_select(closure_t *c, lir_op_t *op) {
+    slice_t *operations = slice_new();
+    slice_t *args = op->first->value;
+    arm64_asm_operand_t *a = lir_operand_trans_arm64(c, op, args->take[0], operations);
+    arm64_asm_operand_t *b = lir_operand_trans_arm64(c, op, args->take[1], operations);
+    arm64_gen_cmp(c, op, operations, b, a, arm64_is_integer_operand(args->take[0]));
 
+    reg_t *out = op->output->value;
+    slice_push(operations, ARM64_INST(R_CSEL, ARM64_REG(out), arm64_select_reg(args->take[2], out->size),
+                                      arm64_select_reg(args->take[3], out->size),
+                                      ARM64_COND(arm64_bcc_opcode(op->cond) - R_BEQ)));
+    return operations;
+}
+
+/**
+ * FMAX a, b -> out = a > b ? a : b and FMIN a, b -> out = a < b ? a : b, b on a NaN and on equal values as maxss and
+ * minss: fcmp a, b; fcsel out, a, b, gt or mi (mi is a < b, which a NaN does not set and lt does)
+ */
+static slice_t *arm64_native_fminmax(closure_t *c, lir_op_t *op) {
+    slice_t *operations = slice_new();
+    arm64_asm_operand_t *first = lir_operand_trans_arm64(c, op, op->first, operations);
+    arm64_asm_operand_t *second = lir_operand_trans_arm64(c, op, op->second, operations);
+    arm64_asm_operand_t *result = lir_operand_trans_arm64(c, op, op->output, operations);
+    arm64_asm_cond_type cond = op->code == LIR_OPCODE_FMAX ? ARM64_COND_GT : ARM64_COND_MI;
+    slice_push(operations, ARM64_INST(R_FCMP, first, second));
+    slice_push(operations, ARM64_INST(R_FCSEL, result, first, second, ARM64_COND(cond)));
     return operations;
 }
 
@@ -1713,6 +1761,9 @@ arm64_native_fn arm64_native_table[] = {
     [LIR_OPCODE_BAL] = arm64_native_bal,
 
     [LIR_OPCODE_BEE] = arm64_native_bcc,
+    [LIR_OPCODE_SELECT] = arm64_native_select,
+    [LIR_OPCODE_FMIN] = arm64_native_fminmax,
+    [LIR_OPCODE_FMAX] = arm64_native_fminmax,
     [LIR_OPCODE_BNE] = arm64_native_bcc,
     [LIR_OPCODE_BGE] = arm64_native_bcc,
     [LIR_OPCODE_BGT] = arm64_native_bcc,

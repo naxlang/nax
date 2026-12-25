@@ -3222,6 +3222,14 @@ static bool thread_known_branches(closure_t *c) {
     return changed;
 }
 
+// the domers of the blocks after a pass moved them, which the lower of arm64 reads
+static void recompute_domers(closure_t *c) {
+    for (int i = 0; i < c->blocks->count; ++i) {
+        ((basic_block_t *) c->blocks->take[i])->domers = slice_new();
+    }
+    ssa_domers(c);
+}
+
 void ssa_opt(closure_t *c) {
     if (c->fndef->is_asm || c->fndef->is_naked) {
         return;
@@ -3267,11 +3275,8 @@ void ssa_opt(closure_t *c) {
     }
     if (threaded) {
         changed = true;
-        // a target reached around a join is no longer dominated by it (lower reads the domers)
-        for (int i = 0; i < c->blocks->count; ++i) {
-            ((basic_block_t *) c->blocks->take[i])->domers = slice_new();
-        }
-        ssa_domers(c);
+        // a target reached around a join is no longer dominated by it
+        recompute_domers(c);
         info = info_build(c);
         copy_propagate(info);
         info_free(info);
@@ -3282,11 +3287,16 @@ void ssa_opt(closure_t *c) {
     changed |= fuse_branches(info);
     info_free(info);
 
-    // the cmov, minss and maxss of amd64, then the branches a test before them decided (only the lower of arm64
-    // reads the domers these leave as they were)
-    if (BUILD_ARCH == ARCH_AMD64) {
-        changed |= select_branches(c);
-        changed |= thread_known_branches(c);
+    // the ifs that pick a value become the conditional selects of amd64 and arm64 (riscv64 has none), then the
+    // branches a test before them decided go; the blocks these moved have other domers
+    bool moved = false;
+    if (BUILD_ARCH == ARCH_AMD64 || BUILD_ARCH == ARCH_ARM64) {
+        moved |= select_branches(c);
+    }
+    moved |= thread_known_branches(c);
+    if (moved) {
+        changed = true;
+        recompute_domers(c);
     }
 
     changed |= remove_dead_ops(c, false);

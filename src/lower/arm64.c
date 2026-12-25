@@ -234,7 +234,9 @@ static linked_t *arm64_lower_ternary(closure_t *c, lir_op_t *op) {
          op->code == LIR_OPCODE_SREM ||
          op->code == LIR_OPCODE_XOR ||
          op->code == LIR_OPCODE_OR ||
-         op->code == LIR_OPCODE_AND) &&
+         op->code == LIR_OPCODE_AND ||
+         op->code == LIR_OPCODE_FMIN ||
+         op->code == LIR_OPCODE_FMAX) &&
         !lir_operand_in_reg(op->second)) {
         op->second = arm64_convert_use_var(c, list, op->second);
     }
@@ -252,6 +254,30 @@ static linked_t *arm64_lower_ternary(closure_t *c, lir_op_t *op) {
         linked_push(list, lir_op_move(dst, op->output));
     }
 
+    return list;
+}
+
+/**
+ * SELECT a, b, t, f compares a register a with b, as a compare does (an integer immediate a is swapped to b), and
+ * csel takes t or f from registers
+ */
+static linked_t *arm64_lower_select(closure_t *c, lir_op_t *op) {
+    linked_t *list = linked_new();
+    slice_t *args = op->first->value;
+    bool int_cmp = !is_float(lir_operand_type(args->take[0]).map_imm_kind);
+    if (int_cmp && ((lir_operand_t *) args->take[0])->assert_type == LIR_OPERAND_IMM) {
+        lir_operand_t *imm = args->take[0];
+        args->take[0] = args->take[1];
+        args->take[1] = imm;
+        op->cond = lir_cmp_mirror(op->cond);
+    }
+    for (int i = 0; i < args->count; ++i) {
+        lir_operand_t *o = args->take[i];
+        if (!lir_operand_in_reg(o) && !(i == 1 && int_cmp && o->assert_type == LIR_OPERAND_IMM)) {
+            args->take[i] = arm64_convert_use_var(c, list, o);
+        }
+    }
+    linked_push(list, op);
     return list;
 }
 
@@ -501,7 +527,13 @@ static void arm64_lower_block(closure_t *c, basic_block_t *block) {
             continue;
         }
 
-        if (lir_op_ternary(op) || lir_op_fmath(op) || op->code == LIR_OPCODE_NOT || op->code == LIR_OPCODE_NEG || lir_op_convert(op)) {
+        if (op->code == LIR_OPCODE_SELECT) {
+            linked_concat(operations, arm64_lower_select(c, op));
+            continue;
+        }
+
+        if (lir_op_ternary(op) || lir_op_fmath(op) || op->code == LIR_OPCODE_NOT || op->code == LIR_OPCODE_NEG ||
+            lir_op_convert(op) || op->code == LIR_OPCODE_FMIN || op->code == LIR_OPCODE_FMAX) {
             linked_concat(operations, arm64_lower_ternary(c, op));
             continue;
         }
