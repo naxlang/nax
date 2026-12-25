@@ -58,9 +58,12 @@ static void test_basic() {
 
 int main(void) {
     TEST_BASIC
+    // each returns 16 bytes: in registers on System V, arm64 and riscv64, through a pointer the caller gives on Windows x64
+#ifndef __WINDOWS
     assert_int_equal(fn_aggs("main.make_mix"), 0);
     assert_int_equal(fn_aggs("main.make_rect"), 0);
     assert_int_equal(fn_aggs("main.make_fi"), 0);
     assert_int_equal(fn_aggs("main.make_nest"), 0);
     assert_int_equal(fn_aggs("main.forward"), 0);
+#endif
 }
