@@ -1,4 +1,5 @@
 #include "src/binary/encoding/amd64/asm.h"
+#include "src/binary/encoding/arm64/asm.h"
 #include "src/lir.h"
 #include "tests/test.h"
 
@@ -29,6 +30,17 @@ static int count_insts(char *name, char *prefix) {
     return count;
 }
 
+// the arm64 instructions of the fn named name with the opcode
+static int count_arm64(char *name, int opcode) {
+    symbol_t *symbol = symbol_table_get_noref(name);
+    closure_t *c = ((ast_fndef_t *) symbol->ast_value)->closure;
+    int count = 0;
+    for (int i = 0; i < c->asm_operations->count; ++i) {
+        count += ((arm64_asm_inst_t *) c->asm_operations->take[i])->raw_opcode == opcode;
+    }
+    return count;
+}
+
 // The ifs amd64 turns into minss, maxss and cmov (floats on NaN, +0 and -0, ints, bools of a compare, a && b and
 // a || b), the branches a test before them decided, and the loops a jmp enters and continues at their condition
 static void test_basic() {
@@ -42,12 +54,15 @@ static void test_basic() {
                 "302 300 303 502 500 503 301 300 303 501 500 503 | 1 2 0 8 \n"
                 "302 300 303 4302 4300 4303 301 300 303 4301 4300 4303 | -1 2 2 9 \n"
                 "2302 2300 2303 2302 2300 2303 1301 1300 1303 1301 1300 1303 | -1 2 0 9 \n"
-                "9280 8480 17120\n";
+                "9280 8480 17120 14 18\n";
     assert_string_equal(raw, str);
 }
 
 int main(void) {
     TEST_BASIC
+    if (BUILD_ARCH == ARCH_ARM64) {
+        assert_int_equal(count_arm64("main.larger", R_CSEL), 1);
+    }
     if (BUILD_ARCH != ARCH_AMD64) {
         return 0;
     }

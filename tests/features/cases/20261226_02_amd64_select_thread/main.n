@@ -75,6 +75,20 @@ fn pick_u32(u32 a, u32 b, u32 x, u32 y):u32 {
     return r
 }
 
+#inline always
+fn imax(int a, int b):int {
+    if a > b {
+        return a
+    }
+    return b
+}
+
+// imax inlined: the b of a > b goes to the join right after the move of b, and arm64 drops it for a csel
+#inline never
+fn larger(int a, int b):int {
+    return imax(a, b) * 2
+}
+
 type box_t = struct {
     f32 w
     f32 h
@@ -164,5 +178,5 @@ fn main() {
         line = ""
     }
     var big = bs.len() > 10
-    println(show(sizes(bs, big)), show(sizes(bs, !big)), show(sizes(bs, big)))
+    println(show(sizes(bs, big)), show(sizes(bs, !big)), show(sizes(bs, big)), larger(3, 7), larger(9, 2))
 }
