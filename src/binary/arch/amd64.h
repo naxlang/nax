@@ -216,10 +216,10 @@ static inline uint8_t amd64_inst_size(amd64_asm_inst_t *operation) {
 /**
  * The first pass meets a forward jump before its label, and gives it a rel32. The lengths of c are added up here
  * first: a jump to a label of c is short to begin with, and made long while it does not reach, until none changes;
- * near marks the short ones. A jump out of c is taken long, the first pass may make it short: no length here is less
- * than the one the first pass makes, so a near jump reaches its label.
+ * rel8 marks the short ones. A jump out of c is taken long, the first pass may make it short: no length here is less
+ * than the one the first pass makes, so a short jump reaches its label.
  */
-static inline void amd64_near_jumps(closure_t *c) {
+static inline void amd64_short_jumps(closure_t *c) {
     slice_t *ops = c->asm_operations;
     int n = ops->count;
     uint8_t *size = mallocz(n + 1);
@@ -243,7 +243,7 @@ static inline void amd64_near_jumps(closure_t *c) {
     }
     for (int j = 0; j < n; ++j) {
         amd64_asm_inst_t *op = ops->take[j];
-        op->near = false;
+        op->rel8 = false;
         if (op->raw) {
             uint64_t count = 0;
             macro_encode(op->raw, 0, &count);
@@ -260,9 +260,9 @@ static inline void amd64_near_jumps(closure_t *c) {
         }
         if (symbol && amd64_is_jmp_op(op->name)) {
             intptr_t label = (intptr_t) table_get(labels, ((asm_symbol_t *) symbol->value)->name);
-            op->near = label > 0;
+            op->rel8 = label > 0;
             target[j] = (int) label - 1;
-            size[j] = op->near ? 2 : jmp_operation_count(op, DWORD);
+            size[j] = op->rel8 ? 2 : jmp_operation_count(op, DWORD);
             continue;
         }
         size[j] = amd64_inst_size(op);
@@ -275,8 +275,8 @@ static inline void amd64_near_jumps(closure_t *c) {
         for (int j = 0; j < n; ++j) {
             amd64_asm_inst_t *op = ops->take[j];
             int64_t diff = (int64_t) at[target[j]] - (int64_t) at[j];
-            if (op->near && (diff == 0 || diff > 129 || diff < -126)) {
-                op->near = false;
+            if (op->rel8 && (diff == 0 || diff > 129 || diff < -126)) {
+                op->rel8 = false;
                 size[j] = jmp_operation_count(op, DWORD);
                 changed = true;
             }
@@ -586,7 +586,7 @@ static inline void elf_amd64_operation_encodings(elf_context_t *ctx, module_t *m
         closure_t *c = m->closures->take[i];
 
         uint64_t fn_offset = 0;
-        amd64_near_jumps(c);
+        amd64_short_jumps(c);
 
         for (int j = 0; j < c->asm_operations->count; ++j) {
             amd64_asm_inst_t *operation = c->asm_operations->take[j];
@@ -642,8 +642,8 @@ static inline void elf_amd64_operation_encodings(elf_context_t *ctx, module_t *m
                         amd64_rewrite_rel_symbol(operation, rel_operand, rel_diff);
                     } else {
                         // 引用了 label 符号，但是符号目前不在符号表中(可能在后续 text 中，也可以能不在，所以需要二次扫描才能确定,这里仅仅占位)
-                        // 此时使用 rel32 占位，a near jump a rel8
-                        if (operation->near) {
+                        // 此时使用 rel32 占位，a short jump a rel8
+                        if (operation->rel8) {
                             rel_operand->type = AMD64_ASM_OPERAND_TYPE_UINT8;
                             rel_operand->size = BYTE;
                             rel_operand->value = NEW(asm_uint8_t);
@@ -827,7 +827,7 @@ static void mach_amd64_operation_encodings(mach_context_t *ctx, slice_t *closure
     for (int i = 0; i < closures->count; ++i) {
         closure_t *c = closures->take[i];
         uint64_t fn_offset = 0;
-        amd64_near_jumps(c);
+        amd64_short_jumps(c);
 
         for (int j = 0; j < c->asm_operations->count; ++j) {
             amd64_asm_inst_t *operation = c->asm_operations->take[j];
@@ -891,8 +891,8 @@ static void mach_amd64_operation_encodings(mach_context_t *ctx, slice_t *closure
                         amd64_rewrite_rel_symbol(operation, rel_operand, rel_diff);
                     } else {
                         // 引用了 label 符号，但是符号目前不在符号表中(可能在后续 text 中，也可以能不在，所以需要二次扫描才能确定,这里仅仅占位)
-                        // 此时使用 rel32 占位，a near jump a rel8
-                        if (operation->near) {
+                        // 此时使用 rel32 占位，a short jump a rel8
+                        if (operation->rel8) {
                             rel_operand->type = AMD64_ASM_OPERAND_TYPE_UINT8;
                             rel_operand->size = BYTE;
                             rel_operand->value = NEW(asm_uint8_t);
