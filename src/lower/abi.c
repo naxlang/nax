@@ -1,7 +1,5 @@
 #include "abi.h"
 
-#include <string.h>
-
 #include "amd64_abi.h"
 #include "arm64_abi.h"
 #include "riscv64_abi.h"
@@ -78,11 +76,7 @@ static type_t *abi_type_new(type_t t) {
 static void abi_explode_return(closure_t *c, linked_t *list, linked_node *node, type_t t) {
     lir_op_t *op = node->value;
     lir_operand_t *p = op->first;
-    if (p->assert_type != LIR_OPERAND_VAR) {
-        lir_operand_t *ref = temp_var_operand(c->module, type_kind_new(TYPE_ANYPTR));
-        linked_insert_before(list, node, lir_op_lea(ref, p));
-        p = ref;
-    }
+    assert(p->assert_type == LIR_OPERAND_VAR);
     abi_field_t fields[ABI_FIELDS_MAX];
     int n = abi_fields(t, fields);
     slice_t *values = slice_new();
@@ -129,9 +123,6 @@ static void abi_explode_op(closure_t *c, linked_t *list, linked_node *node) {
 }
 
 void abi_explode(closure_t *c) {
-    if (c->fndef->is_naked) {
-        return;
-    }
     for (linked_node *node = c->operations->front; node != c->operations->rear; node = node->succ) {
         abi_explode_op(c, c->operations, node);
     }
@@ -142,56 +133,6 @@ static lir_operand_t *abi_op(closure_t *c, linked_t *list, lir_opcode_t code, li
     lir_operand_t *r = temp_var_operand(c->module, t);
     linked_push(list, lir_op_new(code, first, second, r));
     return r;
-}
-
-// the bits of a constant v of type t, false when v is no constant of a number
-static bool abi_imm_bits(lir_operand_t *v, type_t t, uint64_t *bits) {
-    if (v->assert_type != LIR_OPERAND_IMM) {
-        return false;
-    }
-    lir_imm_t *imm = v->value;
-    uint64_t b;
-    if (is_float(t.map_imm_kind)) {
-        if (!is_float(imm->kind)) {
-            return false;
-        }
-        double d = imm->kind == TYPE_FLOAT32 ? imm->f32_value : imm->f64_value;
-        if (t.storage_size == 4) {
-            float f = (float) d;
-            uint32_t u;
-            memcpy(&u, &f, sizeof(u));
-            b = u;
-        } else {
-            memcpy(&b, &d, sizeof(b));
-        }
-    } else if (imm->kind == TYPE_BOOL) {
-        b = imm->bool_value;
-    } else if (is_integer_or_anyptr(imm->kind) || imm->kind == TYPE_NULL) {
-        b = imm->uint_value;
-    } else {
-        return false;
-    }
-    if (t.storage_size < 8) {
-        b &= (UINT64_C(1) << (t.storage_size * 8)) - 1;
-    }
-    *bits = b;
-    return true;
-}
-
-// a constant of type t, an unsigned integer or a float, with these bits
-static lir_operand_t *abi_const(uint64_t bits, type_t t) {
-    if (t.map_imm_kind == TYPE_FLOAT32) {
-        uint32_t u = (uint32_t) bits;
-        float f;
-        memcpy(&f, &u, sizeof(f));
-        return float32_operand(f);
-    }
-    if (is_float(t.map_imm_kind)) {
-        double d;
-        memcpy(&d, &bits, sizeof(d));
-        return float_operand(d);
-    }
-    return integer_operand((int64_t) bits, t.map_imm_kind);
 }
 
 // the field fills the part alone
@@ -241,7 +182,7 @@ static type_t abi_part_memory_type(type_t t, abi_part_t *p) {
     if (p->is_float) {
         return abi_part_type(p, NULL);
     }
-    // a part of 3, 5, 6 or 7 bytes is read with the padding after it, as the 8 bytes slots and heap blocks have
+    // a part of 3, 5, 6 or 7 bytes as wide as the next power of two: abi_lower_arg reads a copy when that passes the end
     int64_t size = 1;
     while (size < p->size) {
         size *= 2;
@@ -253,7 +194,7 @@ static type_t abi_part_memory_type(type_t t, abi_part_t *p) {
  * The value of part p made of the fields in it, values[i] the value of fields[i]: a field that fills the part is the
  * value, moved to the other register file when it is in the other one; else each field is put in place in an
  * integer with shifts and ors, through the integer file for a float field, and the integer then moved to the float
- * file when p is a float part. Constant fields are put in place here.
+ * file when p is a float part. A float part no field fills alone is 8 bytes, as no float is under 4 bytes
  */
 static lir_operand_t *abi_pack(closure_t *c, linked_t *list, abi_part_t *p, abi_field_t *fields,
                                lir_operand_t **values, int n) {
@@ -263,20 +204,13 @@ static lir_operand_t *abi_pack(closure_t *c, linked_t *list, abi_part_t *p, abi_
         type_t pt = abi_part_type(p, &t);
         bool same = is_float(t.map_imm_kind) == p->is_float;
         lir_operand_t *v = values[alone];
-        uint64_t bits;
-        if (abi_imm_bits(v, t, &bits)) {
-            type_t kt = p->is_float ? pt : abi_uint(p->size);
-            return abi_op(c, list, LIR_OPCODE_MOVE, abi_const(bits, kt), NULL, kt);
-        }
-        if (v->assert_type != LIR_OPERAND_VAR) {
-            v = abi_op(c, list, LIR_OPCODE_MOVE, v, NULL, t);
-        }
+        assert(v->assert_type == LIR_OPERAND_VAR);
         return same ? v : abi_op(c, list, LIR_OPCODE_BITCAST, v, NULL, pt);
     }
 
+    assert(!p->is_float || p->size == 8);
     type_t word = type_kind_new(TYPE_UINT64);
     lir_operand_t *acc = NULL;
-    uint64_t konst = 0;
     for (int i = 0; i < n; ++i) {
         abi_field_t *f = &fields[i];
         int64_t size = (int64_t) f->type.storage_size;
@@ -285,15 +219,8 @@ static lir_operand_t *abi_pack(closure_t *c, linked_t *list, abi_part_t *p, abi_
         }
         assert(f->offset + size <= p->offset + p->size);
         int64_t shift = (f->offset - p->offset) * 8;
-        uint64_t bits;
-        if (abi_imm_bits(values[i], f->type, &bits)) {
-            konst |= bits << shift;
-            continue;
-        }
         lir_operand_t *v = values[i];
-        if (v->assert_type != LIR_OPERAND_VAR) {
-            v = abi_op(c, list, LIR_OPCODE_MOVE, v, NULL, f->type);
-        }
+        assert(v->assert_type == LIR_OPERAND_VAR);
         if (is_float(f->type.map_imm_kind)) {
             v = abi_op(c, list, LIR_OPCODE_BITCAST, v, NULL, abi_uint(size));
         }
@@ -305,18 +232,9 @@ static lir_operand_t *abi_pack(closure_t *c, linked_t *list, abi_part_t *p, abi_
         }
         acc = acc ? abi_op(c, list, LIR_OPCODE_OR, acc, v, word) : v;
     }
-    if (!acc) {
-        type_t pt = abi_part_type(p, NULL);
-        return abi_op(c, list, LIR_OPCODE_MOVE, abi_const(konst, pt), NULL, pt);
-    }
-    if (konst) {
-        acc = abi_op(c, list, LIR_OPCODE_OR, acc, integer_operand((int64_t) konst, TYPE_UINT64), word);
-    }
+    assert(acc);
     if (!p->is_float) {
         return acc;
-    }
-    if (p->size == 4) {
-        acc = abi_op(c, list, LIR_OPCODE_TRUNC, acc, NULL, abi_uint(4));
     }
     return abi_op(c, list, LIR_OPCODE_BITCAST, acc, NULL, abi_part_type(p, NULL));
 }
@@ -338,10 +256,11 @@ static lir_operand_t *abi_unpack(closure_t *c, linked_t *list, abi_part_t *p, ab
         return v;
     }
 
+    assert(!p->is_float || p->size == 8);
     lir_operand_t *v = temp_var_operand(c->module, abi_part_type(p, NULL));
     lir_operand_t *w = v;
     if (p->is_float) {
-        w = abi_op(c, list, LIR_OPCODE_BITCAST, v, NULL, abi_uint(p->size == 4 ? 4 : 8));
+        w = abi_op(c, list, LIR_OPCODE_BITCAST, v, NULL, abi_uint(8));
     }
     int64_t width = (int64_t) lir_operand_type(w).storage_size;
     for (int i = 0; i < n; ++i) {
@@ -417,9 +336,6 @@ static void abi_coerce_call(closure_t *c, linked_t *list, linked_node *node) {
 }
 
 void abi_coerce(closure_t *c) {
-    if (c->fndef->is_naked) {
-        return;
-    }
     for (int i = 0; i < c->blocks->count; ++i) {
         basic_block_t *block = c->blocks->take[i];
         linked_t *list = block->operations;
@@ -448,9 +364,22 @@ void abi_lower_arg(closure_t *c, linked_t *list, type_t t, lir_operand_t *ptr, a
     abi_parts_t parts;
     bool in_regs = abi_parts(t, &parts);
     assert(in_regs);
+    type_t types[ABI_PARTS_MAX];
+    bool past_end = false;
+    for (int i = 0; i < parts.count; ++i) {
+        types[i] = abi_part_memory_type(t, &parts.parts[i]);
+        past_end |= parts.parts[i].offset + (int64_t) types[i].storage_size > (int64_t) t.storage_size;
+    }
+    // a load that passes the end of the aggregate reads a copy of it in a slot of whole 8 bytes, as clang's coerced
+    // load copies to a temporary as large as the type it loads
+    if (past_end) {
+        lir_operand_t *copy = lower_temp_var_operand(c, list, t);
+        linked_concat(list, lir_memory_mov_type(c->module, t, copy, ptr));
+        ptr = copy;
+    }
     for (int i = 0; i < parts.count; ++i) {
         abi_part_t *p = &parts.parts[i];
-        type_t pt = abi_part_memory_type(t, p);
+        type_t pt = types[i];
         lir_operand_t *temp = lower_temp_var_with_hint(c, list, pt, abi_part_reg(p, pt.map_imm_kind, regs));
         linked_push(list, lir_op_call_arg_move(temp, abi_memory(ptr, p->offset, pt)));
         slice_push(use_vars, temp->value);
