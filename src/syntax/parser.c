@@ -39,6 +39,10 @@ static ast_stmt_t *parser_global_stmt(module_t *m);
 
 static ast_stmt_t *parser_label_macro(module_t *m, token_t *label);
 
+static ast_stmt_t *parser_top_macro_call(module_t *m);
+
+static void parser_const_fn(module_t *m, bool keep);
+
 static ast_expr_t parser_struct_new_expr(module_t *m);
 
 static ast_expr_t parser_go_expr(module_t *m);
@@ -3810,7 +3814,7 @@ static ast_stmt_t *parser_asm_fndef_stmt(module_t *m, ast_fndef_t *fndef) {
 }
 
 /**
- * #target linux, darwin_arm64, !windows: the alternatives are joined by or, true when the build
+ * #target / #!target linux, darwin_arm64: positive alternatives joined by OR, true when the build
  * target matches one. *arch is the arch that every alternative names, 0 when they do not.
  */
 static bool parser_target(module_t *m, uint8_t *arch) {
@@ -3819,31 +3823,17 @@ static bool parser_target(module_t *m, uint8_t *arch) {
     uint8_t lock = 0;
 
     do {
-        bool negate = parser_consume(m, TOKEN_NOT);
         token_t *name = parser_peek(m);
 
-        uint8_t os = 0;
         uint8_t target_arch = 0;
-        bool known = false;
-        if (name->type == TOKEN_IDENT) {
-            char *underscore = strchr(name->literal, '_');
-            if (underscore) {
-                os = os_to_uint8(strndup(name->literal, underscore - name->literal));
-                target_arch = arch_to_uint8(underscore + 1);
-                known = os && target_arch;
-            } else {
-                os = os_to_uint8(name->literal);
-                target_arch = arch_to_uint8(name->literal);
-                known = os || target_arch;
-            }
-        }
+        bool item_match = false;
+        bool known = name->type == TOKEN_IDENT && target_item_eval(name->literal, &target_arch, &item_match);
         PARSER_ASSERTF(known, "unknown target '%s'", name->literal);
         parser_advance(m);
 
-        bool hit = (!os || os == BUILD_OS) && (!target_arch || target_arch == BUILD_ARCH);
-        match = match || (negate ? !hit : hit);
+        match = match || item_match;
 
-        if (negate || !target_arch || (lock && lock != target_arch)) {
+        if (!target_arch || (lock && lock != target_arch)) {
             lockable = false;
         }
         lock = target_arch;
@@ -3885,10 +3875,10 @@ static ast_stmt_t *parser_label(module_t *m) {
         } else if (str_equal(token->literal, MACRO_RUNTIME_USE)) {
             parser_must(m, TOKEN_IDENT);
         } else if (str_equal(token->literal, MACRO_TARGET)) {
-            // stacked #target lines are joined by and
+            PARSER_ASSERTF(!has_target, "#target redeclared");
             has_target = true;
             uint8_t arch = 0;
-            keep = parser_target(m, &arch) && keep;
+            keep = parser_target(m, &arch);
             if (arch) {
                 target_arch = arch;
             }
@@ -3929,16 +3919,29 @@ static ast_stmt_t *parser_label(module_t *m) {
                        parser_peek(m)->literal);
     }
 
-    fndef->is_pub = parser_consume(m, TOKEN_PUB);
-
-    if (fndef->pending_where_params) {
-        PARSER_ASSERTF(parser_is(m, TOKEN_FN), "#where can only be applied to fn");
+    if (parser_is(m, TOKEN_FILE_LABEL)) {
+        token_t *label = parser_peek(m);
+        if (str_equal(label->literal, MACRO_TARGET)) {
+            PARSER_ASSERTF(false, "'#!target' must be the first statement of the file");
+        }
+        PARSER_ASSERTF(false, "unknown file label '%s'", label->literal);
     }
 
-    if (has_target) {
-        PARSER_ASSERTF(parser_is(m, TOKEN_ASM) || parser_is(m, TOKEN_MACRO) || parser_is(m, TOKEN_INST) ||
-                       parser_is(m, TOKEN_FN) || parser_is(m, TOKEN_TYPE) || parser_is(m, TOKEN_CONST),
-                       "#target can only be applied to asm, macro, inst, fn, type or const");
+    if (parser_is_mod_decl(m)) {
+        PARSER_ASSERTF(false, "'mod' declaration must be the first statement of the file");
+    }
+
+    fndef->is_pub = parser_consume(m, TOKEN_PUB);
+
+    bool is_type_var = is_type_begin_stmt(m);
+    bool is_const_fn = parser_is(m, TOKEN_CONST) && parser_next_is(m, 1, TOKEN_FN);
+    bool is_fn = !is_type_var && parser_is(m, TOKEN_FN);
+    bool is_top_macro_call = !fndef->is_pub && (parser_is(m, TOKEN_MACRO_IDENT) ||
+                                                (parser_is(m, TOKEN_IDENT) && parser_next_is(m, 1, TOKEN_DOT) &&
+                                                 parser_next_is(m, 2, TOKEN_MACRO_IDENT)));
+
+    if (fndef->pending_where_params) {
+        PARSER_ASSERTF(is_fn, "#where can only be applied to fn");
     }
 
     if (fndef->is_naked) {
@@ -3946,27 +3949,46 @@ static ast_stmt_t *parser_label(module_t *m) {
     }
 
     if (fndef->inline_kind != AST_INLINE_AUTO) {
-        PARSER_ASSERTF(parser_is(m, TOKEN_FN), "#inline can only be applied to fn");
+        PARSER_ASSERTF(is_fn, "#inline can only be applied to fn");
     }
+
+    bool target_only = has_target && !declaration_label;
+    uint8_t effective_arch = target_arch ? target_arch : m->parser_file_target_arch;
 
     // a declaration for another target is parsed and dropped, together with the macro calls in it
     int call_count = m->macro_calls->count;
     ast_stmt_t *stmt = NULL;
     if (parser_is(m, TOKEN_TYPE)) {
         stmt = parser_typedef_stmt(m, fndef->is_pub);
-    } else if (parser_is(m, TOKEN_FN)) {
+    } else if (is_fn) {
         stmt = parser_fndef_stmt(m, fndef);
     } else if (parser_is(m, TOKEN_ASM)) {
-        fndef->target_arch = target_arch;
+        fndef->target_arch = effective_arch;
         stmt = parser_asm_fndef_stmt(m, fndef);
+    } else if (is_const_fn) {
+        PARSER_ASSERTF(target_only, "the label can only be applied to type alias or fn.");
+        parser_const_fn(m, keep);
     } else if (parser_is(m, TOKEN_CONST)) {
         stmt = parser_constdef_stmt(m, fndef->is_pub);
     } else if (parser_is(m, TOKEN_MACRO) || parser_is(m, TOKEN_INST)) {
         ast_macrodef_t *def = parser_macro_def(m, fndef->is_pub);
-        def->target_arch = target_arch;
+        def->target_arch = effective_arch;
         if (keep) {
             parser_macro_register(m, def);
         }
+    } else if (target_only && parser_is(m, TOKEN_VAR)) {
+        stmt = parser_var_begin_stmt(m, fndef->is_pub);
+    } else if (target_only && is_type_var) {
+        stmt = parser_type_begin_stmt(m, fndef->is_pub);
+    } else if (target_only && parser_is(m, TOKEN_ERRDEF)) {
+        stmt = parser_errset_stmt(m);
+    } else if (target_only && !fndef->is_pub && parser_is(m, TOKEN_TEST)) {
+        stmt = parser_test_stmt(m);
+    } else if (target_only && is_top_macro_call) {
+        stmt = parser_top_macro_call(m);
+    } else if (target_only) {
+        PARSER_ASSERTF(false,
+                       "#target can only be applied to fn, type, const, var, errdef, test, asm, macro or inst");
     } else {
         PARSER_ASSERTF(false, "the label can only be applied to type alias or fn.");
     }
@@ -4205,7 +4227,7 @@ static ast_stmt_t *parser_local_stmt(module_t *m) {
 /**
  * const fn name(params): type { ... } runs at compile time only, macro code calls it
  */
-static void parser_const_fn(module_t *m) {
+static void parser_const_fn(module_t *m, bool keep) {
     parser_must(m, TOKEN_CONST);
     ast_fndef_t *fndef = ast_fndef_new(m, parser_peek(m)->line, parser_peek(m)->column);
 
@@ -4213,12 +4235,22 @@ static void parser_const_fn(module_t *m) {
     parser_fndef_stmt(m, fndef);
     m->parser_in_macro = false;
 
-    PARSER_ASSERTF(!table_exist(m->const_fn_table, fndef->fn_name), "const fn '%s' redeclared", fndef->fn_name);
-    table_set(m->const_fn_table, fndef->fn_name, fndef);
+    if (keep) {
+        PARSER_ASSERTF(!table_exist(m->const_fn_table, fndef->fn_name), "const fn '%s' redeclared", fndef->fn_name);
+        table_set(m->const_fn_table, fndef->fn_name, fndef);
+    }
 }
 
 static ast_stmt_t *parser_global_stmt(module_t *m) {
-    // mod may only lead the file (already handled at the parser entry), reaching here means an illegal position
+    // file-level #!target and mod may only lead the file (handled at parser entry)
+    if (parser_is(m, TOKEN_FILE_LABEL)) {
+        token_t *label = parser_peek(m);
+        if (str_equal(label->literal, MACRO_TARGET)) {
+            PARSER_ASSERTF(false, "'#!target' must be the first statement of the file");
+        }
+        PARSER_ASSERTF(false, "unknown file label '%s'", label->literal);
+    }
+
     if (parser_is_mod_decl(m)) {
         PARSER_ASSERTF(false, "'mod' declaration must be the first statement of the file");
     }
@@ -4229,7 +4261,7 @@ static ast_stmt_t *parser_global_stmt(module_t *m) {
     if (parser_is(m, TOKEN_VAR)) {
         return parser_var_begin_stmt(m, is_pub);
     } else if (parser_is(m, TOKEN_CONST) && parser_next_is(m, 1, TOKEN_FN)) {
-        parser_const_fn(m);
+        parser_const_fn(m, true);
         return NULL;
     } else if (parser_is(m, TOKEN_CONST)) {
         return parser_constdef_stmt(m, is_pub);
@@ -4247,6 +4279,7 @@ static ast_stmt_t *parser_global_stmt(module_t *m) {
     } else if (parser_is(m, TOKEN_ASM)) {
         ast_fndef_t *fndef = ast_fndef_new(m, parser_peek(m)->line, parser_peek(m)->column);
         fndef->is_pub = is_pub;
+        fndef->target_arch = m->parser_file_target_arch;
         return parser_asm_fndef_stmt(m, fndef);
     } else if (!is_pub && parser_is(m, TOKEN_TEST)) {
         return parser_test_stmt(m);
@@ -4255,7 +4288,9 @@ static ast_stmt_t *parser_global_stmt(module_t *m) {
     } else if (parser_is(m, TOKEN_TYPE)) {
         return parser_typedef_stmt(m, is_pub);
     } else if (parser_is(m, TOKEN_MACRO) || parser_is(m, TOKEN_INST)) {
-        parser_macro_register(m, parser_macro_def(m, is_pub));
+        ast_macrodef_t *def = parser_macro_def(m, is_pub);
+        def->target_arch = m->parser_file_target_arch;
+        parser_macro_register(m, def);
         return NULL;
     } else if (!is_pub && (parser_is(m, TOKEN_MACRO_IDENT) || (parser_is(m, TOKEN_IDENT) &&
                                                               parser_next_is(m, 1, TOKEN_DOT) &&
@@ -5246,15 +5281,38 @@ static ast_expr_t parser_expr(module_t *m) {
 
 slice_t *parser(module_t *m, linked_t *token_list) {
     parser_cursor_init(m, token_list);
+    m->parser_file_target_arch = 0;
 
     slice_t *block_stmt = slice_new();
 
     ast_type_t stmt_type = -1;
 
-    // a mod declaration must be the first statement of the file
+    // an optional file-level #!target must be the very first statement of the file
+    bool file_keep = true;
+    if (parser_is(m, TOKEN_FILE_LABEL)) {
+        token_t *label = parser_must(m, TOKEN_FILE_LABEL);
+        PARSER_ASSERTF(str_equal(label->literal, MACRO_TARGET), "unknown file label '%s'", label->literal);
+
+        uint8_t file_arch = 0;
+        file_keep = parser_target(m, &file_arch);
+        m->parser_file_target_arch = file_arch;
+        parser_must_stmt_end(m);
+
+        if (parser_is(m, TOKEN_FILE_LABEL)) {
+            token_t *next = parser_peek(m);
+            PARSER_ASSERTF(!str_equal(next->literal, MACRO_TARGET), "#!target redeclared");
+            PARSER_ASSERTF(false, "unknown file label '%s'", next->literal);
+        }
+    }
+
+    // a mod declaration must be the first statement of the file (after optional #!target)
     if (parser_is_mod_decl(m)) {
         slice_push(block_stmt, parser_mod_stmt(m));
         parser_must_stmt_end(m);
+    }
+
+    if (!file_keep) {
+        return block_stmt;
     }
 
     while (!parser_is(m, TOKEN_EOF)) {

@@ -1,12 +1,9 @@
+#!target windows
 mod os
 
 import path
-import syscall
-import libc
 import runtime
 import io
-
-type signal = u8
 
 #linkid rt_windows_find_first_utf8
 fn windows_find_first(anyptr pattern, anyptr name, u64 capacity): anyptr
@@ -19,27 +16,6 @@ fn windows_find_close(anyptr handle): i32
 
 #linkid GetLastError
 fn windows_last_error(): u32
-
-pub fn args():[string] {
-    return libc.std_args()
-}
-
-fn exe():string! {
-    var buf = vec<u8>.new(0, 32768)
-    var len = syscall.readlink('/proc/self/exe', buf)
-    return buf.slice(0, len) as string
-}
-
-fn dirs_sort([string] dirs) {
-    var n = dirs.len()
-    for int i = 0; i < n - 1; i += 1 {
-        for int j = 0; j < n - i - 1; j += 1 {
-            if dirs[j] > dirs[j + 1] {
-                (dirs[j], dirs[j + 1]) = (dirs[j + 1], dirs[j])
-            }
-        }
-    }
-}
 
 pub fn listdir(string dir_path):[string]! {
     [string] result = []
@@ -77,43 +53,4 @@ pub fn listdir(string dir_path):[string]! {
     }
     dirs_sort(result)
     return result
-}
-
-pub fn mkdirs(string dir, u32 mode):void! {
-    if dir == '' {
-        throw io.NOT_FOUND
-    }
-    if path.exists(dir) {
-        return
-    }
-
-    var parent_dir = path.dir(dir)
-    if parent_dir != dir && parent_dir != '.' {
-        mkdirs(parent_dir, mode)
-    }
-    syscall.mkdir(dir, mode)
-}
-
-pub fn remove(string full_path):void! {
-    if !path.exists(full_path) {
-        return
-    }
-    syscall.unlink(full_path)
-}
-
-pub fn rmdir(string dir, bool recursive):void! {
-    if !recursive {
-        return syscall.rmdir(dir)
-    }
-
-    var entries = listdir(dir)
-    for item in entries {
-        var fullpath = path.join(dir, item)
-        if path.isdir(fullpath) {
-            rmdir(fullpath, true)
-        } else {
-            remove(fullpath) catch err {}
-        }
-    }
-    syscall.rmdir(dir)
 }

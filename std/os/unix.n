@@ -1,0 +1,38 @@
+#!target linux, darwin
+mod os
+
+import libc
+import libc.dirent
+import runtime
+import io
+
+// unsafe ptr
+// The order of return is uncertain
+pub fn listdir(string path):[string]! {
+    [string] result = []
+
+    var dir = dirent.opendir(path.ref())
+    if dir == 0 {
+        throw io.sys_errset(libc.errno())
+    }
+
+    for true {
+        // ptr 可以接收 null 或者具体的指针值，可以通过 *语法解构原始值
+        ptr<dirent.dirent_t> entry = dirent.readdir(dir)
+        if entry == null {
+            break
+        }
+
+        var name = runtime.string_new(entry.name as anyptr)
+        if name == '.' || name == '..' || name == '' {
+            continue
+        }
+
+        result.push(name)
+    }
+
+    dirent.closedir(dir)
+    dirs_sort(result)
+
+    return result
+}

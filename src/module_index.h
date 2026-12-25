@@ -32,9 +32,8 @@ typedef struct {
     char *package_name; // package.toml name
     toml_table_t *package_conf;
     table_t *module_index; // module_path -> module_unit_t*
-    table_t *slot_index; // slot key (absolute path with the target suffix stripped) -> module_unit_t*
-    table_t *slot_active; // slot key -> char*, absolute path of the source active for the current target
-    table_t *slot_all; // slot key -> (void*) 1, includes slots inactive for the current target
+    table_t *source_index; // active source path -> module_unit_t*
+    table_t *source_all; // source path -> (void*) 1, includes sources inactive for the current target
     slice_t *units; // module_unit_t*
 } package_unit_t;
 
@@ -48,26 +47,20 @@ void package_unit_reset();
 module_unit_t *package_unit_find_module(package_unit_t *pu, char *module_path);
 
 /**
- * Map any source path to the module owning its logical source slot
- * source_path may be a plain path or carry a target suffix
- * returns NULL when the path belongs to no slot of the current package
+ * Map an active source path to its owning module.
+ * Returns NULL when the path is not part of the current package or is inactive for the current target.
  */
 module_unit_t *package_unit_find_source(package_unit_t *pu, char *source_path);
 
 /**
- * Return the source path active for the current target, or NULL when the slot is missing or inactive
+ * Whether source_path belongs to the current package (including sources inactive for the current target)
  */
-char *package_unit_slot_active(package_unit_t *pu, char *source_path);
+bool package_unit_source_exists(package_unit_t *pu, char *source_path);
 
 /**
- * Whether source_path belongs to any logical source slot of the current package (including slots inactive for the current target)
+ * Check a source file's leading #!target header (used for single-file builds without package.toml)
  */
-bool package_unit_slot_exists(package_unit_t *pu, char *source_path);
-
-/**
- * Compute the slot key: the canonical path with the target suffix stripped
- */
-char *module_source_slot_key(char *source_path);
+bool module_source_is_active(char *source_path, char *diag_path);
 
 /**
  * The path of source_path relative to package_dir, always using /

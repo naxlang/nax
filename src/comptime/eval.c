@@ -372,6 +372,9 @@ static int ct_token_source_len(token_t *t) {
     if (t->type == TOKEN_LITERAL_STRING) {
         return t->length + 2;
     }
+    if (t->type == TOKEN_FILE_LABEL) {
+        return t->length + 2;
+    }
     if (t->type == TOKEN_MACRO_IDENT || t->type == TOKEN_LABEL) {
         return t->length + 1;
     }

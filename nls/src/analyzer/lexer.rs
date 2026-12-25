@@ -176,6 +176,8 @@ pub enum TokenType {
     MacroIdent,
     #[strum(serialize = "label")]
     Label,
+    #[strum(serialize = "file_label")]
+    FileLabel,
     #[strum(serialize = "string_literal")]
     StringLiteral,
     #[strum(serialize = "float_literal")]
@@ -363,6 +365,10 @@ impl Token {
             length += 1;
         }
 
+        if token_type == TokenType::FileLabel {
+            length += 2;
+        }
+
         let semantic_token_type = Self::get_semantic_token_type(&token_type);
         let semantic_token_type = semantic_token_type_index(semantic_token_type);
 
@@ -384,7 +390,7 @@ impl Token {
             TokenType::LineComment => SemanticTokenType::COMMENT,
             TokenType::BlockComment => SemanticTokenType::COMMENT,
             TokenType::MacroIdent => SemanticTokenType::MACRO,
-            TokenType::Label => SemanticTokenType::PROPERTY,
+            TokenType::Label | TokenType::FileLabel => SemanticTokenType::PROPERTY,
             // 所有类型相关的token
             TokenType::String
             | TokenType::Bool
@@ -812,11 +818,18 @@ impl Lexer {
             return Token::new(TokenType::MacroIdent, word, self.offset, self.guard, self.line);
         }
 
-        // 检查函数标签
+        // 检查函数标签 (#name) 或文件级标签 (#!name)
         if self.match_char('#') {
+            let is_file_label = self.match_char('!');
             let word = self.ident_advance();
-            let word = word[1..].to_string(); // 跳过 # 字符
-            return Token::new(TokenType::Label, word, self.offset, self.guard, self.line);
+            let skip = if is_file_label { 2 } else { 1 };
+            let word = word[skip..].to_string();
+            let ty = if is_file_label {
+                TokenType::FileLabel
+            } else {
+                TokenType::Label
+            };
+            return Token::new(ty, word, self.offset, self.guard, self.line);
         }
 
         // 检查数字
@@ -1220,6 +1233,7 @@ impl Lexer {
                 | TokenType::Not
                 | TokenType::Question
                 | TokenType::Label
+                | TokenType::FileLabel
         )
     }
 

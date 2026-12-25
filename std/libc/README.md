@@ -2611,7 +2611,7 @@ fn isspace(u8 c):bool
 
 Test for whitespace character
 
-# import [libc.dirent](https://github.com/naxlang/nax/tree/master/std/libc/dirent.linux.n)
+# import [libc.dirent](https://github.com/naxlang/nax/tree/master/std/libc/dirent.x)
 
 Get information about the specified directory and traverse it recursively.
 

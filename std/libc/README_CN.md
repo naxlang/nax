@@ -2307,7 +2307,7 @@ fn isspace(u8 c):bool
 
 测试是否为空白字符
 
-# import [libc.dirent](https://github.com/naxlang/nax/tree/master/std/libc/dirent.linux.n)
+# import [libc.dirent](https://github.com/naxlang/nax/tree/master/std/libc/dirent.x)
 
 获取指定目录的相关信息，以及进行目录的递归遍历
 

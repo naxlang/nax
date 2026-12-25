@@ -1,3 +1,0 @@
-pub type pthread_mutex_t = struct{
-    [u8;40] __align = []
-}
