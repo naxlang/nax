@@ -1,0 +1,412 @@
+import libc
+
+type mix_t = struct {
+    u8 a
+    u8 b
+    i32 c
+    f64 d
+}
+
+type rect_t = struct {
+    f32 x
+    f32 y
+    f32 w
+    f32 h
+}
+
+type pair_t = struct {
+    f32 x
+    f32 y
+}
+
+type vec3_t = struct {
+    f32 x
+    f32 y
+    f32 z
+}
+
+type fi_t = struct {
+    f64 f
+    i64 i
+}
+
+type if_t = struct {
+    i64 i
+    f64 f
+}
+
+type fx_t = struct {
+    f32 f
+    i32 i
+}
+
+type one_t = struct {
+    u8 a
+}
+
+type small_t = struct {
+    u16 a
+    u8 b
+}
+
+type three_t = struct {
+    u8 a
+    u8 b
+    u8 c
+}
+
+type ints_t = struct {
+    i32 a
+    i32 b
+    i32 c
+}
+
+type signed_t = struct {
+    i8 a
+    i16 b
+    i32 c
+}
+
+type flag_t = struct {
+    bool ok
+    i64 n
+}
+
+type arr_t = struct {
+    [u8;3] a
+    u8 b
+}
+
+type nest_t = struct {
+    pair_t p
+    f64 c
+}
+
+type shape = union {
+    int circle
+    f64 radius
+}
+
+type sized_i = interface {
+    fn size():int
+}
+
+type list_t:sized_i = [int]
+
+fn list_t.size(&self):int {
+    return self.len()
+}
+
+#inline never
+fn make_mix(u8 a, i32 c):mix_t {
+    return mix_t{a: a, b: a + 1, c: c, d: 2.5}
+}
+
+#inline never
+fn make_rect(f32 x, f32 y):rect_t {
+    return rect_t{x: x, y: y, w: x + 1, h: y + 2}
+}
+
+#inline never
+fn area(rect_t r):f32 {
+    return r.w * r.h
+}
+
+#inline never
+fn make_pair(f32 x, f32 y):pair_t {
+    return pair_t{x: x, y: y}
+}
+
+#inline never
+fn make_vec3(f32 x):vec3_t {
+    return vec3_t{x: x, y: x * 2, z: -0.5}
+}
+
+#inline never
+fn make_fi(f64 f, i64 i):fi_t {
+    return fi_t{f: f, i: i}
+}
+
+#inline never
+fn make_if(i64 i):if_t {
+    return if_t{i: i, f: 0.25}
+}
+
+#inline never
+fn make_fx(f32 f, i32 i):fx_t {
+    return fx_t{f: f, i: i}
+}
+
+#inline never
+fn make_one(u8 a):one_t {
+    return one_t{a: a}
+}
+
+#inline never
+fn make_small(u16 a, u8 b):small_t {
+    return small_t{a: a, b: b}
+}
+
+#inline never
+fn make_three(u8 a):three_t {
+    return three_t{a: a, b: 200, c: a + 2}
+}
+
+#inline never
+fn make_ints(i32 a):ints_t {
+    return ints_t{a: a, b: -a, c: 7}
+}
+
+#inline never
+fn make_signed(i8 a):signed_t {
+    return signed_t{a: a, b: -2, c: a as i32 * 1000}
+}
+
+#inline never
+fn make_flag(i64 n):flag_t {
+    return flag_t{ok: n > 0, n: n}
+}
+
+#inline never
+fn make_arr(u8 x):arr_t {
+    return arr_t{a: [x, x + 1, x + 2], b: 9}
+}
+
+#inline never
+fn make_nest(f32 x):nest_t {
+    return nest_t{p: pair_t{x: x, y: x + 1}, c: 8.75}
+}
+
+#inline never
+fn make_shape(bool circle):shape {
+    if circle {
+        return shape.circle(3)
+    }
+    return shape.radius(1.5)
+}
+
+#inline never
+fn make_any(i64 x):any {
+    return x
+}
+
+#inline never
+fn make_nullable(bool some):i64? {
+    if some {
+        return 42
+    }
+    return null
+}
+
+#inline never
+fn make_sized():sized_i {
+    list_t l = [1, 2, 3]
+    return l
+}
+
+// a param returned as it is, a field changed first, one of two
+#inline never
+fn same(fi_t v):fi_t {
+    return v
+}
+
+#inline never
+fn bump(ints_t v):ints_t {
+    var r = v
+    r.b += 10
+    return r
+}
+
+#inline never
+fn pick(bool c, fi_t a, fi_t b):fi_t {
+    if c {
+        return a
+    }
+    return b
+}
+
+// the result of a call returned as it is
+#inline never
+fn forward(f64 f):fi_t {
+    return make_fi(f, 7)
+}
+
+// each shape as a param, its fields read from where the registers were stored
+#inline never
+fn show_mix(mix_t v) {
+    println(v.a, v.b, v.c, v.d)
+}
+
+#inline never
+fn show_one(one_t v) {
+    println(v.a)
+}
+
+#inline never
+fn show_small(small_t v) {
+    println(v.a, v.b)
+}
+
+#inline never
+fn show_three(three_t v) {
+    println(v.a, v.b, v.c)
+}
+
+#inline never
+fn show_signed(signed_t v) {
+    println(v.a, v.b, v.c)
+}
+
+#inline never
+fn show_flag(flag_t v) {
+    println(v.ok, v.n)
+}
+
+#inline never
+fn show_arr(arr_t v) {
+    println(v.a[0], v.a[1], v.a[2], v.b)
+}
+
+#inline never
+fn show_vec3(vec3_t v) {
+    println(v.x, v.y, v.z)
+}
+
+#inline never
+fn show_fx(fx_t v) {
+    println(v.f, v.i)
+}
+
+#inline never
+fn show_if(if_t v) {
+    println(v.i, v.f)
+}
+
+#inline never
+fn show_nest(nest_t v) {
+    println(v.p.x, v.p.y, v.c)
+}
+
+// more than the integer registers: d goes on the stack where there are 6 of them
+#inline never
+fn many(ints_t a, ints_t b, ints_t c, ints_t d):i32 {
+    return a.a + b.b * 10 + c.c * 100 + d.a * 1000 + d.b * 10000
+}
+
+// inlined into its callers
+fn add_pair(pair_t a, pair_t b):pair_t {
+    return pair_t{x: a.x + b.x, y: a.y + b.y}
+}
+
+fn half(fx_t v):fx_t {
+    if v.i > 100 {
+        return fx_t{f: v.f / 2, i: v.i / 2}
+    }
+    return v
+}
+
+fn main() {
+    var m = make_mix(3, 4)
+    println(m.a, m.b, m.c, m.d)
+
+    var r = make_rect(1, 2)
+    println(r.x, r.y, r.w, r.h, area(r), area(make_rect(2, 3)))
+
+    var p = make_pair(1.5, -2.5)
+    println(p.x, p.y)
+
+    var v3 = make_vec3(3)
+    println(v3.x, v3.y, v3.z)
+
+    var fi = make_fi(6.5, -9)
+    println(fi.f, fi.i)
+
+    var iff = make_if(-11)
+    println(iff.i, iff.f)
+
+    var fx = make_fx(0.75, -3)
+    println(fx.f, fx.i)
+
+    var one = make_one(250)
+    println(one.a)
+
+    var small = make_small(65000, 17)
+    println(small.a, small.b)
+
+    var three = make_three(10)
+    println(three.a, three.b, three.c)
+
+    var ints = make_ints(5)
+    println(ints.a, ints.b, ints.c)
+
+    var sg = make_signed(-1)
+    println(sg.a, sg.b, sg.c)
+
+    var fl = make_flag(5)
+    var fl2 = make_flag(-5)
+    println(fl.ok, fl.n, fl2.ok, fl2.n)
+
+    var ar = make_arr(4)
+    println(ar.a[0], ar.a[1], ar.a[2], ar.b)
+
+    var ne = make_nest(1.25)
+    println(ne.p.x, ne.p.y, ne.c)
+
+    var s1 = make_shape(true)
+    var s2 = make_shape(false)
+    if s1 is shape.circle v {
+        println('circle', v)
+    }
+    if s2 is shape.radius v {
+        println('radius', v)
+    }
+
+    any a = make_any(77)
+    println(a)
+
+    var n1 = make_nullable(true)
+    var n2 = make_nullable(false)
+    println(n1, n2)
+
+    println(make_sized().size())
+
+    var d = libc.div(17, 5)
+    println(d.quot, d.rem)
+    var ld = libc.ldiv(-17, 5)
+    println(ld.quot, ld.rem)
+
+    var x = make_fi(1.5, 2)
+    var y = make_fi(-3.5, 4)
+    var z = same(x)
+    var w = pick(false, x, y)
+    println(z.f, z.i, w.f, w.i)
+
+    var bumped = bump(make_ints(2))
+    println(bumped.a, bumped.b, bumped.c)
+
+    var fw = forward(0.5)
+    println(fw.f, fw.i)
+
+    var sum = make_pair(0, 0)
+    for int i = 0; i < 10; i += 1 {
+        sum = add_pair(sum, make_pair(i as f32, 1))
+    }
+    println(sum.x, sum.y)
+
+    var h1 = half(make_fx(9, 300))
+    var h2 = half(make_fx(9, 30))
+    println(h1.f, h1.i, h2.f, h2.i)
+
+    show_mix(m)
+    show_one(one)
+    show_small(small)
+    show_three(make_three(10))
+    show_signed(sg)
+    show_flag(fl2)
+    show_arr(ar)
+    show_vec3(v3)
+    show_fx(fx)
+    show_if(iff)
+    show_nest(ne)
+    println(many(make_ints(1), make_ints(2), make_ints(3), make_ints(4)))
+}

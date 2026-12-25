@@ -435,6 +435,8 @@ static lir_operand_t *linear_default_string(module_t *m, type_t t, lir_operand_t
     lir_operand_t *hash_dst = indirect_addr_operand(m, type_kind_new(TYPE_INT64), target, offsetof(n_string_t, hash));
     lir_operand_t *allocator_dst = indirect_addr_operand(m, type_kind_new(TYPE_ANYPTR), target,
                                                          offsetof(n_string_t, allocator));
+    lir_operand_t *allocator_vtable_dst = indirect_addr_operand(m, type_kind_new(TYPE_ANYPTR), target,
+                                                                offsetof(n_string_t, allocator_vtable));
 
     OP_PUSH(lir_op_move(data_dst, int_operand(0)));
     OP_PUSH(lir_op_move(len_dst, int_operand(0)));
@@ -442,6 +444,7 @@ static lir_operand_t *linear_default_string(module_t *m, type_t t, lir_operand_t
     OP_PUSH(lir_op_move(elem_size_dst, int_operand(type_kind_sizeof(TYPE_UINT8))));
     OP_PUSH(lir_op_move(hash_dst, int_operand(type_hash(t))));
     OP_PUSH(lir_op_move(allocator_dst, int_operand(0)));
+    OP_PUSH(lir_op_move(allocator_vtable_dst, int_operand(0)));
 
     return target;
 }
@@ -461,6 +464,8 @@ static lir_operand_t *linear_string(module_t *m, type_t t, lir_operand_t *raw_st
     lir_operand_t *hash_dst = indirect_addr_operand(m, type_kind_new(TYPE_INT64), target, offsetof(n_string_t, hash));
     lir_operand_t *allocator_dst = indirect_addr_operand(m, type_kind_new(TYPE_ANYPTR), target,
                                                          offsetof(n_string_t, allocator));
+    lir_operand_t *allocator_vtable_dst = indirect_addr_operand(m, type_kind_new(TYPE_ANYPTR), target,
+                                                                offsetof(n_string_t, allocator_vtable));
 
     // string 是不可变对象，literal 可以直接引用 .data 段 raw_string
     OP_PUSH(lir_op_move(data_dst, raw_string));
@@ -470,6 +475,7 @@ static lir_operand_t *linear_string(module_t *m, type_t t, lir_operand_t *raw_st
     OP_PUSH(lir_op_move(hash_dst, int_operand(type_hash(t))));
     // a literal owns no memory, string.deinit leaves it alone
     OP_PUSH(lir_op_move(allocator_dst, int_operand(0)));
+    OP_PUSH(lir_op_move(allocator_vtable_dst, int_operand(0)));
 
     return target;
 }
@@ -534,6 +540,8 @@ linear_default_vec(module_t *m, type_t t, lir_operand_t *target) {
     lir_operand_t *hash_dst = indirect_addr_operand(m, type_kind_new(TYPE_INT64), target, offsetof(n_vec_t, hash));
     lir_operand_t *allocator_dst = indirect_addr_operand(m, type_kind_new(TYPE_ANYPTR), target,
                                                          offsetof(n_vec_t, allocator));
+    lir_operand_t *allocator_vtable_dst = indirect_addr_operand(m, type_kind_new(TYPE_ANYPTR), target,
+                                                                offsetof(n_vec_t, allocator_vtable));
 
     OP_PUSH(lir_op_move(data_dst, int_operand(0)));
     OP_PUSH(lir_op_move(len_dst, int_operand(0)));
@@ -541,6 +549,7 @@ linear_default_vec(module_t *m, type_t t, lir_operand_t *target) {
     OP_PUSH(lir_op_move(elem_size_dst, int_operand(t.vec->element_type.storage_size)));
     OP_PUSH(lir_op_move(hash_dst, int_operand(type_hash(t))));
     OP_PUSH(lir_op_move(allocator_dst, int_operand(0)));
+    OP_PUSH(lir_op_move(allocator_vtable_dst, int_operand(0)));
     return target;
 }
 
@@ -577,12 +586,15 @@ linear_unsafe_vec_new(module_t *m, type_t t, uint64_t len, lir_operand_t *target
     lir_operand_t *hash_dst = indirect_addr_operand(m, type_kind_new(TYPE_INT64), target, offsetof(n_vec_t, hash));
     lir_operand_t *allocator_dst = indirect_addr_operand(m, type_kind_new(TYPE_ANYPTR), target,
                                                          offsetof(n_vec_t, allocator));
+    lir_operand_t *allocator_vtable_dst = indirect_addr_operand(m, type_kind_new(TYPE_ANYPTR), target,
+                                                                offsetof(n_vec_t, allocator_vtable));
 
     OP_PUSH(lir_op_move(len_dst, int_operand(len)));
     OP_PUSH(lir_op_move(cap_dst, int_operand(len)));
     OP_PUSH(lir_op_move(elem_size_dst, int_operand(t.vec->element_type.storage_size)));
     OP_PUSH(lir_op_move(hash_dst, int_operand(type_hash(t))));
     OP_PUSH(lir_op_move(allocator_dst, int_operand(0)));
+    OP_PUSH(lir_op_move(allocator_vtable_dst, int_operand(0)));
 
     if (len == 0) {
         OP_PUSH(lir_op_move(data_dst, int_operand(0)));
@@ -612,12 +624,15 @@ linear_stack_vec_new(module_t *m, type_t t, uint64_t len, lir_operand_t *target)
     lir_operand_t *hash_dst = indirect_addr_operand(m, type_kind_new(TYPE_INT64), target, offsetof(n_vec_t, hash));
     lir_operand_t *allocator_dst = indirect_addr_operand(m, type_kind_new(TYPE_ANYPTR), target,
                                                          offsetof(n_vec_t, allocator));
+    lir_operand_t *allocator_vtable_dst = indirect_addr_operand(m, type_kind_new(TYPE_ANYPTR), target,
+                                                                offsetof(n_vec_t, allocator_vtable));
 
     OP_PUSH(lir_op_move(len_dst, int_operand(len)));
     OP_PUSH(lir_op_move(cap_dst, int_operand(len)));
     OP_PUSH(lir_op_move(elem_size_dst, int_operand(t.vec->element_type.storage_size)));
     OP_PUSH(lir_op_move(hash_dst, int_operand(type_hash(t))));
     OP_PUSH(lir_op_move(allocator_dst, int_operand(0)));
+    OP_PUSH(lir_op_move(allocator_vtable_dst, int_operand(0)));
 
     if (len == 0) {
         OP_PUSH(lir_op_move(data_dst, int_operand(0)));
@@ -3562,9 +3577,18 @@ static lir_operand_t *linear_is_expr(module_t *m, ast_expr_t expr, lir_operand_t
 
     uint64_t target_rtype_hash = type_hash(is_expr->target_type);
     if (is_expr->src->type.kind == TYPE_INTERFACE) {
+        // the hash of the rtype behind the vtable, as interface_is reads it, in place of the call
         lir_operand_t *interface_ptr = temp_var_operand(m, type_kind_new(TYPE_ANYPTR));
         OP_PUSH(lir_op_move(interface_ptr, src_operand));
-        push_rt_call(m, RT_CALL_INTERFACE_IS, target, 2, interface_ptr, int_operand(target_rtype_hash));
+        lir_operand_t *vtable = temp_var_operand(m, type_kind_new(TYPE_ANYPTR));
+        OP_PUSH(lir_op_move(vtable, indirect_addr_operand(m, type_kind_new(TYPE_ANYPTR), interface_ptr,
+                                                          offsetof(n_interface_t, vtable))));
+        lir_operand_t *rtype = temp_var_operand(m, type_kind_new(TYPE_ANYPTR));
+        OP_PUSH(lir_op_move(rtype, indirect_addr_operand(m, type_kind_new(TYPE_ANYPTR), vtable,
+                                                         offsetof(n_vtable_t, rtype))));
+        lir_operand_t *actual_hash =
+                indirect_addr_operand(m, type_kind_new(TYPE_INT64), rtype, offsetof(rtype_t, hash));
+        OP_PUSH(lir_op_new(LIR_OPCODE_SEE, int_operand(target_rtype_hash), actual_hash, target));
     } else if (is_expr->src->type.kind == TYPE_ANY) {
         lir_operand_t *any_ptr = temp_var_operand(m, type_kind_new(TYPE_ANYPTR));
         OP_PUSH(lir_op_move(any_ptr, src_operand));
@@ -3921,15 +3945,6 @@ static lir_operand_t *linear_as_expr(module_t *m, ast_expr_t expr, lir_operand_t
     }
 
     if (as_expr->target_type.kind == TYPE_INTERFACE) {
-        // infer lets .x convert only a pointer, so the value is boxed in .n only
-        lir_operand_t *interface_value;
-        if (as_expr->src.type.storage_kind == STORAGE_KIND_IND) {
-            interface_value = temp_var_operand(m, type_kind_new(TYPE_ANYPTR));
-            OP_PUSH(lir_op_move(interface_value, src_operand));
-        } else {
-            interface_value = lea_operand_pointer(m, src_operand);
-        }
-
         type_interface_t *interface_type = as_expr->target_type.interface;
         lir_operand_t *out_ptr = temp_var_operand(m, type_kind_new(TYPE_ANYPTR));
         lir_operand_t *out_src = target;
@@ -3958,6 +3973,27 @@ static lir_operand_t *linear_as_expr(module_t *m, ast_expr_t expr, lir_operand_t
         vtable_symbol->t = type_kind_new(TYPE_ANYPTR);
         lir_operand_t *vtable_ref = temp_var_operand(m, type_kind_new(TYPE_ANYPTR));
         OP_PUSH(lir_op_lea(vtable_ref, operand_new(LIR_OPERAND_SYMBOL_VAR, vtable_symbol)));
+
+        if (m->is_x) {
+            // the pointer .x converts is the value of the interface as it is: two stores, where the runtime call
+            // would copy it from memory
+            OP_PUSH(lir_op_move(indirect_addr_operand(m, type_kind_new(TYPE_ANYPTR), out_ptr,
+                                                      offsetof(n_interface_t, value)),
+                                src_operand));
+            OP_PUSH(lir_op_move(indirect_addr_operand(m, type_kind_new(TYPE_ANYPTR), out_ptr,
+                                                      offsetof(n_interface_t, vtable)),
+                                vtable_ref));
+            return target;
+        }
+
+        // infer lets .x convert only a pointer, so the value is boxed in .n only
+        lir_operand_t *interface_value;
+        if (as_expr->src.type.storage_kind == STORAGE_KIND_IND) {
+            interface_value = temp_var_operand(m, type_kind_new(TYPE_ANYPTR));
+            OP_PUSH(lir_op_move(interface_value, src_operand));
+        } else {
+            interface_value = lea_operand_pointer(m, src_operand);
+        }
 
         push_rt_call(m, RT_CALL_INTERFACE_CASTING, NULL, 3, out_ptr, vtable_ref, interface_value);
         return target;

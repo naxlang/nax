@@ -6,6 +6,7 @@
 
 #include "src/build/config.h"
 #include "src/lir.h"
+#include "src/lower/abi.h"
 #include "src/module.h"
 #include "src/register/register.h"
 #include "src/symbol/symbol.h"
@@ -87,7 +88,8 @@ static bool flatten_field(type_t t, int64_t base, void *ctx) {
         return flatten_leaf(t, base, c);
     }
 
-    // a .x string or vec is its header by value: data, length, capacity, element_size, hash, allocator
+    // a .x string or vec is its header by value: data, length, capacity, element_size, hash and the two words of
+    // its allocator
     if (sroa_pointers && (t.kind == TYPE_STRING || t.kind == TYPE_VEC) && t.storage_size == sizeof(n_vec_t)) {
         type_t ptr = type_kind_new(TYPE_ANYPTR);
         type_t i64 = type_kind_new(TYPE_INT64);
@@ -96,7 +98,8 @@ static bool flatten_field(type_t t, int64_t base, void *ctx) {
                flatten_leaf(i64, base + offsetof(n_vec_t, capacity), c) &&
                flatten_leaf(i64, base + offsetof(n_vec_t, element_size), c) &&
                flatten_leaf(i64, base + offsetof(n_vec_t, hash), c) &&
-               flatten_leaf(ptr, base + offsetof(n_vec_t, allocator), c);
+               flatten_leaf(ptr, base + offsetof(n_vec_t, allocator), c) &&
+               flatten_leaf(ptr, base + offsetof(n_vec_t, allocator_vtable), c);
     }
 
     // a .x interface value is the value and its vtable
@@ -470,6 +473,8 @@ static void classify_operand(sroa_t *s, lir_op_t *op, lir_operand_t *o, bool nes
             } else if (op->code == LIR_OPCODE_NOP && o == op->output &&
                        !table_exist(s->interior, ((lir_var_t *) o->value)->ident)) {
                 ok = true;
+            } else if (op->code == LIR_OPCODE_RETURN && op->exploded && o == op->first) {
+                ok = true; // the fields it returns are read before it
             }
         }
         if (!ok) {
@@ -1814,8 +1819,8 @@ static bool region_hidden(ops_t *o, table_t *defs, lir_op_t *lea) {
             continue;
         }
         int64_t at;
-        if (op->code == LIR_OPCODE_RETURN && agg_derived_offset(derived, op->first, &at) && at == 0 && !op->second &&
-            !op->output) {
+        if (op->code == LIR_OPCODE_RETURN && agg_derived_offset(derived, op->first, &at) && at == 0 &&
+            (!op->second || op->exploded) && !op->output) {
             continue;
         }
         return false;
@@ -2329,6 +2334,15 @@ static void sroa(closure_t *c) {
             continue;
         }
 
+        // a RETURN that gives the fields of an aggregate that became scalars
+        if (op->code == LIR_OPCODE_RETURN && op->exploded && live(alias_of(&s, op->first))) {
+            lir_op_t *n = NEW(lir_op_t);
+            *n = *op;
+            n->first = NULL;
+            linked_push(out, n);
+            continue;
+        }
+
         int64_t copy_size;
         if (memcpy_copy(&s, op, &copy_size)) {
             lir_indirect_addr_t from = {.base = memcpy_src(op)};
@@ -2386,6 +2400,9 @@ void agg_opt(closure_t *c) {
     if (c->fndef->is_asm || c->fndef->is_naked) {
         return;
     }
+
+    // an aggregate returned in registers goes in and out of the calls as its fields, which sroa may keep in registers
+    abi_explode(c);
 
     const_index_fold(c);
     cleanup_clone_branches(c);

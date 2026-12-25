@@ -196,6 +196,12 @@ static int64_t arm64_pcs_aux(int64_t n, type_t *args_types, int64_t *args_pos) {
 /**
  * 根据 arm64 abi 将寄存器中的参数传递到 param 中。
  */
+// the registers of an aggregate from x or v index on: its parts take the next ones of one file (arm64_pcs_aux)
+static abi_regs_t arm64_part_regs(int64_t index) {
+    static const uint8_t indices[] = {0, 1, 2, 3, 4, 5, 6, 7};
+    return (abi_regs_t) {.ints = indices + index, .floats = indices + index};
+}
+
 static linked_t *arm64_lower_params(closure_t *c, slice_t *param_vars) {
     assert(c != NULL);
     assert(param_vars != NULL);
@@ -231,19 +237,8 @@ static linked_t *arm64_lower_params(closure_t *c, slice_t *param_vars) {
             if (is_abi_struct_like(param_type) && !(arg_pos & 1)) {
                 // 为 param 申请足够的栈空间来接收寄存器中传递的结构体参数
                 linked_push(result, lir_stack_alloc(c, param_type, dst_param)); // dst_param def
-
-                // 结构体可能占用两个寄存器
-                // 结构体存储在寄存器中
-                lir_operand_t *lo_reg_operand = operand_new(LIR_OPERAND_REG, reg_select(arg_pos >> 1, TYPE_UINT64));
-                lir_operand_t *dst = indirect_addr_operand(c->module, type_kind_new(TYPE_UINT64), dst_param, 0);
-                linked_push(result, lir_op_move(dst, lo_reg_operand));
-
-                if (param_type.storage_size > 8) {
-                    lir_operand_t *hi_reg_operand = operand_new(LIR_OPERAND_REG,
-                                                                reg_select((arg_pos >> 1) + 1, TYPE_UINT64));
-                    dst = indirect_addr_operand(c->module, type_kind_new(TYPE_UINT64), dst_param, 8);
-                    linked_push(result, lir_op_move(dst, hi_reg_operand));
-                }
+                abi_regs_t regs = arm64_part_regs(arg_pos >> 1);
+                abi_lower_param(c, result, param_type, dst_param, &regs);
             } else {
                 uint8_t reg_index = arg_pos >> 1;
                 lir_operand_t *src = operand_new(LIR_OPERAND_REG, reg_select(reg_index, param_type.map_imm_kind));
@@ -256,19 +251,8 @@ static linked_t *arm64_lower_params(closure_t *c, slice_t *param_vars) {
             if (is_abi_struct_like(param_type)) {
                 // 为 dst_param 分配栈空间
                 linked_push(result, lir_stack_alloc(c, param_type, dst_param));
-
-                int32_t fsize = 0;
-                int32_t n = arm64_hfa(param_type, &fsize);
-                assert(n <= 4);
-                type_kind ftype_kind = (fsize == 4) ? TYPE_FLOAT32 : TYPE_FLOAT64;
-
-                for (int j = 0; j < n; ++j) {
-                    lir_operand_t *src = operand_new(LIR_OPERAND_REG, reg_select(reg_index + j, ftype_kind));
-                    lir_operand_t *dst = indirect_addr_operand(c->module, type_kind_new(ftype_kind),
-                                                               dst_param, // not def
-                                                               j * fsize);
-                    linked_push(result, lir_op_move(dst, src));
-                }
+                abi_regs_t regs = arm64_part_regs(reg_index);
+                abi_lower_param(c, result, param_type, dst_param, &regs);
             } else {
                 lir_operand_t *src = operand_new(LIR_OPERAND_REG, reg_select(reg_index, param_type.map_imm_kind));
                 linked_push(result, lir_op_move(dst_param, src)); // def
@@ -345,6 +329,30 @@ bool arm64_result_by_ref(type_t t) {
     return pos == 1;
 }
 
+bool arm64_abi_parts(type_t t, abi_parts_t *out) {
+    if (arm64_result_by_ref(t)) {
+        return false;
+    }
+    out->count = 0;
+    int32_t fsize = 0;
+    int n = arm64_hfa(t, &fsize);
+    if (n > 0) {
+        for (int i = 0; i < n; ++i) {
+            out->parts[out->count++] = (abi_part_t) {.offset = i * fsize, .size = fsize, .is_float = true};
+        }
+        return true;
+    }
+    int64_t size = (int64_t) t.storage_size;
+    for (int64_t offset = 0; offset < size; offset += QWORD) {
+        int64_t rest = size - offset;
+        out->parts[out->count++] = (abi_part_t) {.offset = offset, .size = rest < QWORD ? rest : QWORD};
+    }
+    return true;
+}
+
+// the return registers in the order of the parts that take them: x0, x1 and v0 .. v3
+static const abi_regs_t arm64_result_regs = {.ints = (const uint8_t[]) {0, 1}, .floats = (const uint8_t[]) {0, 1, 2, 3}};
+
 linked_t *arm64_lower_call(closure_t *c, lir_op_t *op) {
     assert(c != NULL);
     assert(op != NULL);
@@ -360,7 +368,7 @@ linked_t *arm64_lower_call(closure_t *c, lir_op_t *op) {
 
     lir_operand_t *call_result = op->output;
     type_t call_result_type = type_kind_new(TYPE_VOID);
-    if (call_result) {
+    if (call_result && !op->exploded) {
         call_result_type = lir_operand_type(call_result);
     }
 
@@ -456,7 +464,6 @@ linked_t *arm64_lower_call(closure_t *c, lir_op_t *op) {
     for (int i = 0; i < args->count; ++i) {
         lir_operand_t *arg_operand = args->take[i];
         type_t arg_type = lir_operand_type(arg_operand);
-        uint64_t size = arg_type.storage_size;
 
         int64_t arg_pos = args_pos[i + 1];
         int64_t reg_index = arg_pos >> 1;
@@ -465,24 +472,8 @@ linked_t *arm64_lower_call(closure_t *c, lir_op_t *op) {
             // 直接存储在通用寄存器中
             if (is_abi_struct_like(arg_type) && !(arg_pos & 1)) {
                 // 结构体存储在寄存器中
-                // each word in the width of its field when it holds one, as arm64_lower_return loads them
-                type_t lo_type = lir_word_type(arg_type, 0);
-                reg_t *lo_hint_reg = reg_select(reg_index, lo_type.map_imm_kind);
-                // 创建带hint的临时变量
-                lir_operand_t *lo_temp_var = lower_temp_var_with_hint(c, result, lo_type, lo_hint_reg);
-                lir_operand_t *src_operand = indirect_addr_operand(c->module, lo_type, arg_operand, 0);
-                linked_push(result, lir_op_call_arg_move(lo_temp_var, src_operand));
-                slice_push(use_vars, lo_temp_var->value);
-
-                if (size > 8) {
-                    assert(size <= 16);
-                    type_t hi_type = lir_word_type(arg_type, QWORD);
-                    reg_t *hi_hint_reg = reg_select(reg_index + 1, hi_type.map_imm_kind);
-                    lir_operand_t *hi_temp_var = lower_temp_var_with_hint(c, result, hi_type, hi_hint_reg);
-                    src_operand = indirect_addr_operand(c->module, hi_type, arg_operand, QWORD);
-                    linked_push(result, lir_op_call_arg_move(hi_temp_var, src_operand));
-                    slice_push(use_vars, hi_temp_var->value);
-                }
+                abi_regs_t regs = arm64_part_regs(reg_index);
+                abi_lower_arg(c, result, arg_type, arg_operand, &regs, use_vars);
             } else {
                 // 创建带hint的临时变量
                 reg_t *hint_reg = reg_select(reg_index, arg_type.map_imm_kind);
@@ -496,27 +487,8 @@ linked_t *arm64_lower_call(closure_t *c, lir_op_t *op) {
 
             // arg 通过浮点形寄存器传递
             if (is_abi_struct_like(arg_type)) {
-                int32_t fsize = 0;
-                int32_t n = arm64_hfa(arg_type, &fsize); // 返回 hfa 数量
-                assert(n <= 4);
-                assert(fsize == 4 || fsize == 8);
-                type_kind ftype_kind = TYPE_FLOAT32;
-                if (fsize == 8) {
-                    ftype_kind = TYPE_FLOAT64;
-                }
-
-                int64_t struct_offset = 0;
-                for (int j = 0; j < n; ++j) {
-                    reg_t *hint_reg = reg_select(reg_index + j, ftype_kind);
-                    lir_operand_t *temp_var = lower_temp_var_with_hint(c, result, type_kind_new(ftype_kind), hint_reg);
-                    lir_operand_t *src_operand = indirect_addr_operand(c->module, type_kind_new(ftype_kind),
-                                                                       arg_operand, struct_offset);
-
-                    linked_push(result, lir_op_call_arg_move(temp_var, src_operand));
-                    slice_push(use_vars, temp_var->value);
-
-                    struct_offset += fsize;
-                }
+                abi_regs_t regs = arm64_part_regs(reg_index);
+                abi_lower_arg(c, result, arg_type, arg_operand, &regs, use_vars);
             } else {
                 reg_t *hint_reg = reg_select(reg_index, arg_type.map_imm_kind);
                 lir_operand_t *temp_var = lower_temp_var_with_hint(c, result, arg_type, hint_reg);
@@ -540,6 +512,10 @@ linked_t *arm64_lower_call(closure_t *c, lir_op_t *op) {
     }
 
     // 基于 return type 的不同类型生成不同的 call
+    if (op->exploded) {
+        abi_lower_call_result(c, op, result, arm64_result_regs);
+        return result;
+    }
     if (!call_result) {
         linked_push(result, op); // call_op
         return result;
@@ -574,102 +550,21 @@ linked_t *arm64_lower_call(closure_t *c, lir_op_t *op) {
         return result; // 大返回值处理已经返回
     }
 
-    // 返回值时结构体但可以通过寄存器返回，此时依旧需要在 call 之后进行空间分配
-
-    // struct 通过指针传递时不需要考虑 hfa 优化。下面才需要考虑 hfa 优化。
-    uint64_t call_result_size = call_result_type.storage_size;
-    if (is_abi_struct_like(call_result_type)) {
-        // 返回值通过 1 到两个寄存器进行返回, 需要记录在 output_regs 中保证 use def 链完整，方便后续的寄存器分配
-        slice_t *output_regs = slice_new();
-        // 从新计算 output_res
-        if (args_pos[0] < 16) {
-            // 通过通用寄存器传递, x0, x1
-            slice_push(output_regs, x0);
-            if (call_result_size > QWORD) {
-                slice_push(output_regs, x1);
-            }
-        } else {
-            assert(args_pos[0] < 32);
-            int64_t reg_index = (args_pos[0] >> 1) - 8;
-
-            // 结构体通过 float 指针传递，说明进行了 hfa 优化
-            int32_t fsize = 0;
-            int32_t n = arm64_hfa(call_result_type, &fsize); // 返回 hfa 数量
-            assert(n > 0 && n <= 4);
-            assert(fsize == 4 || fsize == 8);
-            type_kind ftype_kind = TYPE_FLOAT32;
-            if (fsize == 8) {
-                ftype_kind = TYPE_FLOAT64;
-            }
-            int64_t struct_offset = 0;
-            for (int j = 0; j < n; ++j) {
-                struct_offset += fsize;
-                slice_push(output_regs, reg_select(reg_index + j, ftype_kind));
-            }
-        }
-
-        lir_operand_t *new_output = lir_reset_operand(operand_new(LIR_OPERAND_REGS, output_regs), LIR_FLAG_OUTPUT);
-        linked_push(result, lir_op_with_pos(LIR_OPCODE_CALL, op->first, op->second, new_output, op->line, op->column));
-
-        // 由于结构体小于等于 16byte, 所以可以通过寄存器传递，此时栈中没有返回值的空间，所以需要进行空间申请
-        // 放在 CALL 之后生成 LEA 指令，避免与 CALL 参数寄存器冲突
-        if (call_result_type.storage_kind == STORAGE_KIND_IND) {
-            assert(call_result->assert_type == LIR_OPERAND_VAR);
-            linked_push(result, lir_stack_alloc(c, call_result_type, call_result));
-        }
-
-        // 将返回值 mov 到 call_result 中
-        if (args_pos[0] < 16) {
-            // 通过通用寄存器传递, x0, x1
-            lir_operand_t *lo_src_reg = operand_new(LIR_OPERAND_REG, x0);
-            lir_operand_t *dst = indirect_addr_operand(c->module, type_kind_new(TYPE_UINT64), call_result, 0);
-
-            linked_push(result, lir_op_move(dst, lo_src_reg));
-
-            if (call_result_size > QWORD) {
-                lir_operand_t *hi_src_reg = operand_new(LIR_OPERAND_REG, x1);
-                dst = indirect_addr_operand(c->module, type_kind_new(TYPE_UINT64), call_result, QWORD);
-                linked_push(result, lir_op_move(dst, hi_src_reg));
-            }
-        } else {
-            assert(args_pos[0] < 32);
-            int64_t reg_index = (args_pos[0] >> 1) - 8;
-
-            // 结构体通过 float 指针传递，说明进行了 hfa 优化
-            int32_t fsize = 0;
-            int32_t n = arm64_hfa(call_result_type, &fsize); // 返回 hfa 数量
-            assert(n > 0 && n <= 4);
-            assert(fsize == 4 || fsize == 8);
-            type_kind ftype_kind = TYPE_FLOAT32;
-            if (fsize == 8) {
-                ftype_kind = TYPE_FLOAT64;
-            }
-
-            int64_t struct_offset = 0;
-            for (int j = 0; j < n; ++j) {
-                lir_operand_t *src_operand = operand_new(LIR_OPERAND_REG, reg_select(reg_index + j, ftype_kind));
-                lir_operand_t *dst_operand = indirect_addr_operand(c->module, type_kind_new(ftype_kind),
-                                                                   call_result, struct_offset);
-
-                linked_push(result, lir_op_move(dst_operand, src_operand));
-                struct_offset += fsize;
-            }
-        }
+    // an aggregate returned in registers is exploded (abi_coerce)
+    assert(!is_abi_struct_like(call_result_type));
+    lir_operand_t *src;
+    // int or float
+    if (args_pos[0] < 16) {
+        // int
+        src = operand_new(LIR_OPERAND_REG, reg_select(x0->index, call_result_type.map_imm_kind));
     } else {
-        lir_operand_t *src;
-        // int or float
-        if (args_pos[0] < 16) {
-            // int
-            src = operand_new(LIR_OPERAND_REG, reg_select(x0->index, call_result_type.map_imm_kind));
-        } else {
-            assert(args_pos[0] < 32);
-            src = operand_new(LIR_OPERAND_REG, reg_select(v0->index, call_result_type.map_imm_kind));
-        }
-
-        linked_push(result, lir_op_with_pos(LIR_OPCODE_CALL, op->first, op->second, src, op->line, op->column));
-
-        linked_push(result, lir_op_move(call_result, src));
+        assert(args_pos[0] < 32);
+        src = operand_new(LIR_OPERAND_REG, reg_select(v0->index, call_result_type.map_imm_kind));
     }
+
+    linked_push(result, lir_op_with_pos(LIR_OPCODE_CALL, op->first, op->second, src, op->line, op->column));
+
+    linked_push(result, lir_op_move(call_result, src));
 
     return result;
 }
@@ -682,6 +577,11 @@ linked_t *arm64_lower_return(closure_t *c, lir_op_t *op) {
     assert(op != NULL);
 
     linked_t *result = linked_new();
+    if (op->exploded) {
+        abi_lower_return(c, op, result, arm64_result_regs);
+        return result;
+    }
+
     lir_operand_t *return_operand = op->first;
     if (!return_operand) {
         linked_push(result, op);
@@ -690,65 +590,21 @@ linked_t *arm64_lower_return(closure_t *c, lir_op_t *op) {
 
     // return_operand 的相关空间由 caller 提供
     type_t return_type = c->fndef->return_type;
-    uint64_t return_size = return_type.storage_size;
 
-    // the var already lives in the caller's buffer (arm64_lower_block, LEA)
-    if (c->return_big_operand && return_operand->assert_type == LIR_OPERAND_VAR &&
-        closure_nrvo(c, ((lir_var_t *) return_operand->value)->ident)) {
-        op->first = NULL;
-        linked_push(result, op);
-        return result;
-    }
-
-    if (is_abi_struct_like(return_type)) {
-        int32_t fsize = 0;
-        int32_t hfa_count = arm64_hfa(return_type, &fsize);
-
-        if (hfa_count > 0 && hfa_count <= 4) {
-            // 使用 HFA 优化
-            type_kind ftype_kind = (fsize == 4) ? TYPE_FLOAT32 : TYPE_FLOAT64;
-            for (int i = 0; i < hfa_count; i++) {
-                lir_operand_t *src = indirect_addr_operand(c->module, type_kind_new(ftype_kind), return_operand,
-                                                           i * fsize);
-
-                lir_operand_t *dst = operand_new(LIR_OPERAND_REG, reg_select(v0->index + i, ftype_kind));
-                linked_push(result, lir_op_move(dst, src));
-            }
-        } else if (return_size <= 16) {
-            // 小于等于 16 字节的结构体，使用 x0 和 x1 返回
-            // each word in the width of its field when it holds one (lir_word_type): the load then takes the value
-            // from the store that wrote it. ldrb/ldrh/ldr w clear the rest of the register
-            type_t lo_type = lir_word_type(return_type, 0);
-            lir_operand_t *src_lo = indirect_addr_operand(c->module, lo_type, return_operand, 0);
-            lir_operand_t *dst_lo = operand_new(LIR_OPERAND_REG, reg_select(x0->index, lo_type.map_imm_kind));
-            linked_push(result, lir_op_move(dst_lo, src_lo));
-
-            if (return_size > 8) {
-                type_t hi_type = lir_word_type(return_type, 8);
-                lir_operand_t *src_hi = indirect_addr_operand(c->module, hi_type, return_operand, 8);
-                lir_operand_t *dst_hi = operand_new(LIR_OPERAND_REG, reg_select(x1->index, hi_type.map_imm_kind));
-                linked_push(result, lir_op_move(dst_hi, src_hi));
-            }
-        } else {
-            assert(c->return_big_operand);
-            // fn begin 时 x8 寄存器中存储的指针被传递给了 c->return_operand
-            // 大于 16 字节的结构体，通过内存返回，linear_return 时已经将相关数据存储在了 return_operand 中,
-            // 这里也许需要进行 super move? 将数据移动到 c->return_operand 中的指向。
+    if (arm64_result_by_ref(return_type)) {
+        // fn begin 时 x8 寄存器中存储的指针被传递给了 c->return_operand; the var nrvo_mark picked already lives in the
+        // caller's buffer (arm64_lower_block, LEA)
+        assert(c->return_big_operand);
+        if (return_operand->assert_type != LIR_OPERAND_VAR ||
+            !closure_nrvo(c, ((lir_var_t *) return_operand->value)->ident)) {
             linked_concat(result, lir_memory_mov_type(c->module, return_type, c->return_big_operand, return_operand));
         }
     } else {
-        if (return_size > 16) {
-            linked_concat(result, lir_memory_mov_type(c->module, return_type, c->return_big_operand, return_operand));
-        } else {
-            // 非结构体类型
-            lir_operand_t *dst;
-            if (is_float(return_type.map_imm_kind)) {
-                dst = operand_new(LIR_OPERAND_REG, reg_select(v0->index, return_type.map_imm_kind));
-            } else {
-                dst = operand_new(LIR_OPERAND_REG, reg_select(x0->index, return_type.map_imm_kind));
-            }
-            linked_push(result, lir_op_move(dst, return_operand));
-        }
+        // an aggregate returned in registers is exploded (abi_coerce)
+        assert(!is_abi_struct_like(return_type));
+        type_kind kind = return_type.map_imm_kind;
+        reg_t *reg = reg_select(is_float(kind) ? v0->index : x0->index, kind);
+        linked_push(result, lir_op_move(operand_new(LIR_OPERAND_REG, reg), return_operand));
     }
 
     op->first = NULL;

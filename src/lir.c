@@ -199,21 +199,6 @@ static type_t mov_word(mov_fields_t *f, uint64_t w) {
 }
 
 /**
- * The type to load the word at offset w of a value of type t (at most 16 bytes, handed over in registers) in: an
- * integer as wide as the field of the word when it is the only one and starts the word (the rest is padding), else
- * u64. Each load is then as wide as the store that wrote its field.
- */
-type_t lir_word_type(type_t t, uint64_t w) {
-    assert(t.storage_size <= 16 && w <= QWORD);
-    mov_fields_t f;
-    if (!mov_fields(t, &f)) {
-        return type_kind_new(TYPE_UINT64);
-    }
-    // an integer of the width: the word goes to a general register, a float field too
-    return type_kind_new(uint_kind_of((int64_t) mov_word(&f, w).storage_size));
-}
-
-/**
  * lir_memory_mov of a value of type t. A word that holds one field narrower than it, at its start, and padding (the
  * bool of `{bool, u64}`) moves in the width of that field: a load as wide as the store that wrote it is forwarded the
  * value, a wider one waits for the store to reach the cache, and agg_opt splits the copy into the field it is.

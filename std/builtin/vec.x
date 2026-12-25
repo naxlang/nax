@@ -1,7 +1,7 @@
 // x mode part of vec: the allocator backed constructor and the methods that only touch the
 // vec_t header or the allocator behind it. an allocator backed vec never takes the gc branch,
 // the allocator == 0 guard keeps that path for gc owned vecs built from .n.
-import allocator.types.{allocatable}
+import allocator.types.{allocatable, vec_header_t}
 import reflect.{vec_t}
 import libc
 
@@ -19,18 +19,13 @@ pub fn vec<T>.alloc(allocatable a, T default_value, int len):vec<T> {
 
     int cap = len
 
-    // the header has room for a pointer only, so the allocator is boxed, in memory from the allocator
-    // itself: deinit frees the box through it, and an arena releases it together with the elements
-    ptr<allocatable> ap = a.alloc(@sizeof(allocatable)) as ptr<allocatable>
-    *ap = a
-
-    var temp = vec_t{
+    var temp = vec_header_t{
         data: 0,
         length: len,
         capacity: cap,
         element_size: @sizeof(T),
         hash: @reflect_hash(T),
-        allocator: ap as anyptr,
+        allocator: a,
     }
 
     if len == 0 {
@@ -75,7 +70,7 @@ pub fn vec<T>.grow(*self) {
     }
 
     anyptr old_data = rv.data
-    allocatable a = *(rv.allocator as ptr<allocatable>)
+    allocatable a = (self as anyptr as ptr<vec_header_t>).allocator
     rv.data = a.alloc(rv.capacity * @sizeof(T))
 
     if rv.length > 0 {
@@ -116,8 +111,7 @@ pub fn vec<T>.deinit(*self) {
         return
     }
 
-    allocatable a = *(rv.allocator as ptr<allocatable>)
-    a.dealloc(rv.allocator)
+    allocatable a = (self as anyptr as ptr<vec_header_t>).allocator
     a.dealloc(rv.data)
 }
 

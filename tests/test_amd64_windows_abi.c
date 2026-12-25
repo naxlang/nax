@@ -84,6 +84,12 @@ static bool test_small_aggregate_return_registers(void) {
         lir_var_t *return_var = test_var("return_value", return_type);
         lir_op_t *return_op = lir_op_new(
                 LIR_OPCODE_RETURN, operand_new(LIR_OPERAND_VAR, return_var), NULL, NULL);
+        // abi_coerce reads the aggregate into the value rax returns, before the RETURN
+        basic_block_t *block = lir_new_block("entry", 0);
+        linked_push(block->operations, return_op);
+        slice_push(closure->blocks, block);
+        abi_coerce(closure);
+        WINDOWS_ABI_CHECK(return_op->exploded != NULL);
         linked_t *lowered = amd64_lower_return(closure, return_op);
 
         WINDOWS_ABI_CHECK(linked_count(lowered) == 2U);

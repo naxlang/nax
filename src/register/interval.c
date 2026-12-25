@@ -143,9 +143,10 @@ static alloc_kind_e alloc_kind_of_use(closure_t *c, lir_op_t *op, lir_var_t *var
         return ALLOC_KIND_MUST;
     }
 
-    // an inst and a vector op are given registers only
+    // an inst, a vector op and a select are given registers only
     if (op->code == LIR_OPCODE_RAW_ASM || lir_op_vector(op) || op->code == LIR_OPCODE_BITCAST ||
-        op->code == LIR_OPCODE_VLOAD || op->code == LIR_OPCODE_VSTORE || op->code == LIR_OPCODE_MEMCPY) {
+        op->code == LIR_OPCODE_VLOAD || op->code == LIR_OPCODE_VSTORE || op->code == LIR_OPCODE_MEMCPY ||
+        op->code == LIR_OPCODE_SELECT) {
         return ALLOC_KIND_MUST;
     }
 
@@ -177,7 +178,8 @@ static alloc_kind_e alloc_kind_of_use(closure_t *c, lir_op_t *op, lir_var_t *var
     }
 
     if ((BUILD_ARCH == ARCH_ARM64 || BUILD_ARCH == ARCH_RISCV64) &&
-                (lir_op_ternary(op) || op->code == LIR_OPCODE_NOT || op->code == LIR_OPCODE_NEG) ||
+                (lir_op_ternary(op) || op->code == LIR_OPCODE_NOT || op->code == LIR_OPCODE_NEG ||
+                 op->code == LIR_OPCODE_FMIN || op->code == LIR_OPCODE_FMAX) ||
         lir_op_call(op) || lir_op_fma(op) || lir_op_fmath(op) || lir_op_convert(op)) {
         return ALLOC_KIND_MUST;
     }

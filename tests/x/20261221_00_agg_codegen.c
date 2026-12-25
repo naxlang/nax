@@ -29,8 +29,8 @@ int main(void) {
 
     // the last case: style_default builds its struct in place once style_init(&s) is inlined, the copies of
     // `var s = style_t{}` goes, and the constant index of pad_last needs no check.
-    // the one copy left is the return, to the storage of the caller (2 before the merge); on arm64 s is that
-    // storage itself (nrvo), so no copy is left
-    assert_int_equal(count_ops("main.style_default", LIR_OPCODE_MEMCPY, NULL), BUILD_ARCH == ARCH_ARM64 ? 0 : 1);
+    // the one copy left is the return, to the storage of the caller (2 before the merge); on arm64 and amd64 s is
+    // that storage itself (nrvo), so no copy is left
+    assert_int_equal(count_ops("main.style_default", LIR_OPCODE_MEMCPY, NULL), BUILD_ARCH == ARCH_RISCV64 ? 1 : 0);
     assert_int_equal(count_ops("main.pad_last", LIR_OPCODE_RT_CALL, RT_CALL_THROW_INDEX_OUT_ERROR), 0);
 }

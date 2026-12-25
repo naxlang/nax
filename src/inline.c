@@ -8,6 +8,7 @@
 #include "src/build/config.h"
 #include "src/error.h"
 #include "src/lir.h"
+#include "src/lower/abi.h"
 #include "src/module.h"
 #include "src/symbol/symbol.h"
 #include "utils/custom_links.h"
@@ -73,6 +74,10 @@ static int op_cost(lir_op_t *op) {
         case LIR_OPCODE_SAFEPOINT:
         case LIR_OPCODE_PHI:
             return 0;
+        // a copy of a var: ssa takes it out, as LLVM's inline cost takes a cast that makes no instruction for free.
+        // sroa leaves one for each field it keeps in a var, abi_explode one for each field of a result
+        case LIR_OPCODE_MOVE:
+            return op->first->assert_type == LIR_OPERAND_VAR && op->output->assert_type == LIR_OPERAND_VAR ? 0 : 1;
         case LIR_OPCODE_CALL:
             return 8 + ((slice_t *) op->second->value)->count;
         case LIR_OPCODE_RT_CALL:
@@ -311,7 +316,7 @@ static callee_info_t *callee_analyze(closure_t *c) {
             }
         }
 
-        if (op->code == LIR_OPCODE_RETURN && op->first) {
+        if (op->code == LIR_OPCODE_RETURN && (op->first || op->exploded)) {
             slice_push(info->rets, op);
         }
     }
@@ -517,6 +522,20 @@ static lir_operand_t *clone_operand(splice_t *s, lir_operand_t *o) {
             r->pos = o->pos;
             return r;
         }
+        case LIR_OPERAND_VARS: {
+            // the fields a call gives (abi_explode)
+            slice_t *vars = o->value;
+            slice_t *n = slice_new();
+            for (int i = 0; i < vars->count; ++i) {
+                lir_var_t *v = lir_operand_copy(operand_new(LIR_OPERAND_VAR, vars->take[i]))->value;
+                v->ident = map_var_ident(s, vars->take[i]);
+                v->old = v->ident;
+                slice_push(n, v);
+            }
+            lir_operand_t *r = operand_new(LIR_OPERAND_VARS, n);
+            r->pos = o->pos;
+            return r;
+        }
         case LIR_OPERAND_SYMBOL_LABEL: {
             lir_symbol_label_t *label = o->value;
             char *mapped = table_get(s->label_map, label->ident);
@@ -538,6 +557,7 @@ static lir_op_t *new_op_like(splice_t *s, lir_op_t *op) {
     n->resolve_char = op->resolve_char;
     n->raw_call = op->raw_call;
     n->raw = op->raw;
+    n->exploded = op->exploded;
     if (op->line > 0) {
         // the callee keeps its own source position (file:line:column of a panic); the number of its file goes into
         // the column when it is not the caller's
@@ -844,7 +864,8 @@ static linked_t *splice_call(closure_t *caller, closure_t *callee, callee_info_t
             bool same = true;
             for (int i = 0; i < info->rets->count && same; ++i) {
                 lir_op_t *ret = info->rets->take[i];
-                if (ret->first->assert_type != LIR_OPERAND_VAR) {
+                // a RETURN of the fields of an aggregate that became scalars (abi_explode) returns no var
+                if (!ret->first || ret->first->assert_type != LIR_OPERAND_VAR) {
                     same = false;
                     break;
                 }
@@ -920,8 +941,9 @@ static linked_t *splice_call(closure_t *caller, closure_t *callee, callee_info_t
             lir_op_t *prev = n->prev ? n->prev->value : NULL;
             bool jumps_end = op->code == LIR_OPCODE_BAL && op->output->assert_type == LIR_OPERAND_SYMBOL_LABEL &&
                              str_equal(((lir_symbol_label_t *) op->output->value)->ident, callee->end_label);
-            bool valueless_return = op->code == LIR_OPCODE_RETURN && !op->first;
-            if (valueless_return || (jumps_end && !(prev && prev->code == LIR_OPCODE_RETURN && prev->first))) {
+            bool valueless_return = op->code == LIR_OPCODE_RETURN && !op->first && !op->exploded;
+            bool after_return = prev && prev->code == LIR_OPCODE_RETURN && (prev->first || prev->exploded);
+            if (valueless_return || (jumps_end && !after_return)) {
                 push_op(&sp, out, lir_op_nop_def(result));
             }
         }
@@ -939,14 +961,25 @@ static linked_t *splice_call(closure_t *caller, closure_t *callee, callee_info_t
                 break;
             }
             case LIR_OPCODE_RETURN: {
-                if (!op->first || ret_mode == RET_NONE || ret_mode == RET_RENAME) {
+                if ((!op->first && !op->exploded) || ret_mode == RET_NONE || ret_mode == RET_RENAME) {
                     continue;
                 }
                 if (ret_mode == RET_SCALAR) {
                     push_op(&sp, out, lir_op_move(result, clone_operand(&sp, op->first)));
                     continue;
                 }
-                // RET_COPY
+                // RET_COPY, of the fields the RETURN gives when it gives them
+                if (op->exploded) {
+                    abi_field_t fields[ABI_FIELDS_MAX];
+                    int nfields = abi_fields(return_type, fields);
+                    slice_t *values = op->second->value;
+                    assert(values->count == nfields);
+                    for (int i = 0; i < nfields; ++i) {
+                        lir_operand_t *dst = indirect_addr_operand(sp.m, fields[i].type, copy_dst, fields[i].offset);
+                        push_op(&sp, out, lir_op_move(dst, clone_operand(&sp, values->take[i])));
+                    }
+                    continue;
+                }
                 lir_operand_t *src = clone_operand(&sp, op->first);
                 if (src->assert_type == LIR_OPERAND_SYMBOL_VAR) {
                     lir_operand_t *ref = temp_var_operand(sp.m, type_kind_new(TYPE_ANYPTR));
@@ -1230,7 +1263,7 @@ static void heur_callee(graph_t *g, closure_t *c, callee_info_t *info) {
         for (int i = 0; i < info->rets->count; ++i) {
             lir_op_t *ret = info->rets->take[i];
             int64_t v;
-            if (!heur_const(ret->first, info->defs, def_op, &v) || (i > 0 && v != first)) {
+            if (!ret->first || !heur_const(ret->first, info->defs, def_op, &v) || (i > 0 && v != first)) {
                 same = false;
                 break;
             }
@@ -1454,29 +1487,6 @@ static bool *reached_ops(lir_op_t **ops, int n, bool *dead, table_t *at) {
     return seen;
 }
 
-// the value an integer or bool of kind holds: cut to its size, then sign or zero extended
-static bool fold_normalize(type_kind kind, int64_t v, int64_t *out) {
-    if (kind == TYPE_BOOL) {
-        *out = v != 0;
-        return true;
-    }
-    if (!is_integer(kind)) {
-        return false;
-    }
-    int64_t size = type_kind_sizeof(kind);
-    if (size < 8) {
-        int bits = (int) size * 8;
-        uint64_t mask = (1ULL << bits) - 1;
-        uint64_t u = (uint64_t) v & mask;
-        if (is_signed(kind) && (u >> (bits - 1))) {
-            u |= ~mask;
-        }
-        v = (int64_t) u;
-    }
-    *out = v;
-    return true;
-}
-
 // the value of an integer or bool operand: an immediate, or a var in consts
 static bool fold_value(table_t *consts, lir_operand_t *o, int64_t *out) {
     if (!o) {
@@ -1488,62 +1498,13 @@ static bool fold_value(table_t *consts, lir_operand_t *o, int64_t *out) {
             *out = imm->bool_value;
             return true;
         }
-        return fold_normalize(imm->kind, imm->int_value, out);
+        return lir_fold_normalize(imm->kind, imm->int_value, out);
     }
     if (o->assert_type == LIR_OPERAND_VAR && table_exist(consts, ((lir_var_t *) o->value)->ident)) {
         *out = *(int64_t *) table_get(consts, ((lir_var_t *) o->value)->ident);
         return true;
     }
     return false;
-}
-
-// a and b as the compare code compares them; false when code is not a compare
-static bool fold_compare(lir_opcode_t code, int64_t a, int64_t b, bool *out) {
-    uint64_t ua = (uint64_t) a, ub = (uint64_t) b;
-    switch (code) {
-        case LIR_OPCODE_SEE:
-        case LIR_OPCODE_BEE:
-            *out = a == b;
-            return true;
-        case LIR_OPCODE_SNE:
-        case LIR_OPCODE_BNE:
-            *out = a != b;
-            return true;
-        case LIR_OPCODE_SLT:
-        case LIR_OPCODE_BLT:
-            *out = a < b;
-            return true;
-        case LIR_OPCODE_SLE:
-        case LIR_OPCODE_BLE:
-            *out = a <= b;
-            return true;
-        case LIR_OPCODE_SGT:
-        case LIR_OPCODE_BGT:
-            *out = a > b;
-            return true;
-        case LIR_OPCODE_SGE:
-        case LIR_OPCODE_BGE:
-            *out = a >= b;
-            return true;
-        case LIR_OPCODE_USLT:
-        case LIR_OPCODE_BULT:
-            *out = ua < ub;
-            return true;
-        case LIR_OPCODE_USLE:
-        case LIR_OPCODE_BULE:
-            *out = ua <= ub;
-            return true;
-        case LIR_OPCODE_USGT:
-        case LIR_OPCODE_BUGT:
-            *out = ua > ub;
-            return true;
-        case LIR_OPCODE_USGE:
-        case LIR_OPCODE_BUGE:
-            *out = ua >= ub;
-            return true;
-        default:
-            return false;
-    }
 }
 
 // the value op makes from constant operands; integer and bool ops that cannot trap only
@@ -1570,26 +1531,26 @@ static bool fold_op(table_t *consts, lir_op_t *op, int64_t *out) {
             if (op->code == LIR_OPCODE_UEXT && is_integer(from) && type_kind_sizeof(from) < 8) {
                 a &= (int64_t) ((1ULL << (type_kind_sizeof(from) * 8)) - 1);
             }
-            return fold_normalize(kind, a, out);
+            return lir_fold_normalize(kind, a, out);
         }
         case LIR_OPCODE_NOT:
             if (!fold_value(consts, op->first, &a)) {
                 return false;
             }
-            return fold_normalize(kind, kind == TYPE_BOOL ? !a : ~a, out);
+            return lir_fold_normalize(kind, kind == TYPE_BOOL ? !a : ~a, out);
         case LIR_OPCODE_NEG:
             if (kind == TYPE_BOOL || !fold_value(consts, op->first, &a)) {
                 return false;
             }
-            return fold_normalize(kind, (int64_t) (0 - (uint64_t) a), out);
+            return lir_fold_normalize(kind, (int64_t) (0 - (uint64_t) a), out);
         default:
             break;
     }
     if (!fold_value(consts, op->first, &a) || !fold_value(consts, op->second, &b)) {
         return false;
     }
-    if (fold_compare(op->code, a, b, &cmp)) {
-        return kind == TYPE_BOOL && fold_normalize(kind, cmp, out);
+    if (lir_fold_compare(op->code, a, b, &cmp)) {
+        return kind == TYPE_BOOL && lir_fold_normalize(kind, cmp, out);
     }
     if (kind == TYPE_BOOL) {
         return false;
@@ -1597,17 +1558,17 @@ static bool fold_op(table_t *consts, lir_op_t *op, int64_t *out) {
     uint64_t ua = (uint64_t) a, ub = (uint64_t) b;
     switch (op->code) {
         case LIR_OPCODE_ADD:
-            return fold_normalize(kind, (int64_t) (ua + ub), out);
+            return lir_fold_normalize(kind, (int64_t) (ua + ub), out);
         case LIR_OPCODE_SUB:
-            return fold_normalize(kind, (int64_t) (ua - ub), out);
+            return lir_fold_normalize(kind, (int64_t) (ua - ub), out);
         case LIR_OPCODE_MUL:
-            return fold_normalize(kind, (int64_t) (ua * ub), out);
+            return lir_fold_normalize(kind, (int64_t) (ua * ub), out);
         case LIR_OPCODE_AND:
-            return fold_normalize(kind, a & b, out);
+            return lir_fold_normalize(kind, a & b, out);
         case LIR_OPCODE_OR:
-            return fold_normalize(kind, a | b, out);
+            return lir_fold_normalize(kind, a | b, out);
         case LIR_OPCODE_XOR:
-            return fold_normalize(kind, a ^ b, out);
+            return lir_fold_normalize(kind, a ^ b, out);
         default:
             return false; // shifts and divisions: their range and traps differ by target
     }
@@ -1671,7 +1632,7 @@ static bool fold_round(closure_t *c, lir_op_t **ops, int n, bool *dead, bool *re
             !fold_value(consts, op->first, &a) || !fold_value(consts, op->second, &b)) {
             continue;
         }
-        fold_compare(op->code, a, b, &taken);
+        lir_fold_compare(op->code, a, b, &taken);
         if (taken) {
             ops[i] = lir_op_bal(op->output);
         } else {

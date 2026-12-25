@@ -1,4 +1,5 @@
 #include "arm64.h"
+#include "flow.h"
 #include "src/debug/debug.h"
 #include "src/register/arch/arm64.h"
 #include "src/register/interval.h"
@@ -1575,6 +1576,36 @@ static slice_t *arm64_native_fma(closure_t *c, lir_op_t *op) {
 }
 
 
+// the b.cc of a branch op, the cc after a cmp or an fcmp: a float BLT or BLE, the inverse of BGE or BGT, is true on a
+// NaN as lt and le are
+static arm64_asm_raw_opcode_t arm64_bcc_opcode(lir_opcode_t code) {
+    switch (code) {
+        case LIR_OPCODE_BGE:
+            return R_BGE;
+        case LIR_OPCODE_BGT:
+            return R_BGT;
+        case LIR_OPCODE_BLE:
+            return R_BLE;
+        case LIR_OPCODE_BLT:
+            return R_BLT;
+        case LIR_OPCODE_BNE:
+            return R_BNE;
+        case LIR_OPCODE_BEE:
+            return R_BEQ;
+        case LIR_OPCODE_BUGE:
+            return R_BHS; // unsigned >=
+        case LIR_OPCODE_BUGT:
+            return R_BHI; // unsigned >
+        case LIR_OPCODE_BULE:
+            return R_BLS; // unsigned <=
+        case LIR_OPCODE_BULT:
+            return R_BLO; // unsigned <
+        default:
+            assert(false && "not a branch");
+            return 0;
+    }
+}
+
 static slice_t *arm64_native_bcc(closure_t *c, lir_op_t *op) {
     assert(op->output->assert_type == LIR_OPERAND_SYMBOL_LABEL);
     // arm64 lower 阶段必须确保所有的指令的第一个操作数是寄存器
@@ -1602,27 +1633,45 @@ static slice_t *arm64_native_bcc(closure_t *c, lir_op_t *op) {
     }
 
     arm64_gen_cmp(c, op, operations, second, first, arm64_is_integer_operand(op->first));
+    slice_push(operations, ARM64_INST(arm64_bcc_opcode(op->code), result));
 
-    // 如果相等则跳转(beq)到标签
-    int32_t lir_to_asm_code[] = {
-        [LIR_OPCODE_BGE] = R_BGE,
-        [LIR_OPCODE_BGT] = R_BGT,
-        [LIR_OPCODE_BLE] = R_BLE,
-        [LIR_OPCODE_BLT] = R_BLT,
-        [LIR_OPCODE_BNE] = R_BNE,
-        [LIR_OPCODE_BEE] = R_BEQ,
-        // unsigned branch
-        [LIR_OPCODE_BUGE] = R_BHS, // branch if higher or same (unsigned >=)
-        [LIR_OPCODE_BUGT] = R_BHI, // branch if higher (unsigned >)
-        [LIR_OPCODE_BULE] = R_BLS, // branch if lower or same (unsigned <=)
-        [LIR_OPCODE_BULT] = R_BLO, // branch if lower (unsigned <)
-    };
+    return operations;
+}
 
-    int32_t asm_code = lir_to_asm_code[op->code];
-    assert(asm_code);
+// the register of o in the width of the select's output: csel takes registers of one width
+static arm64_asm_operand_t *arm64_select_reg(lir_operand_t *o, uint8_t size) {
+    return ARM64_REG(reg_select2(((reg_t *) o->value)->index, LIR_FLAG_ALLOC_INT, size));
+}
 
-    slice_push(operations, ARM64_INST(asm_code, result));
+/**
+ * SELECT a, b, t, f -> out: cmp a, b; csel out, t, f, cc of the branch it replaced, which went where t comes from
+ */
+static slice_t *arm64_native_select(closure_t *c, lir_op_t *op) {
+    slice_t *operations = slice_new();
+    slice_t *args = op->first->value;
+    arm64_asm_operand_t *a = lir_operand_trans_arm64(c, op, args->take[0], operations);
+    arm64_asm_operand_t *b = lir_operand_trans_arm64(c, op, args->take[1], operations);
+    arm64_gen_cmp(c, op, operations, b, a, arm64_is_integer_operand(args->take[0]));
 
+    reg_t *out = op->output->value;
+    slice_push(operations, ARM64_INST(R_CSEL, ARM64_REG(out), arm64_select_reg(args->take[2], out->size),
+                                      arm64_select_reg(args->take[3], out->size),
+                                      ARM64_COND(arm64_bcc_opcode(op->cond) - R_BEQ)));
+    return operations;
+}
+
+/**
+ * FMAX a, b -> out = a > b ? a : b and FMIN a, b -> out = a < b ? a : b, b on a NaN and on equal values as maxss and
+ * minss: fcmp a, b; fcsel out, a, b, gt or mi (mi is a < b, which a NaN does not set and lt does)
+ */
+static slice_t *arm64_native_fminmax(closure_t *c, lir_op_t *op) {
+    slice_t *operations = slice_new();
+    arm64_asm_operand_t *first = lir_operand_trans_arm64(c, op, op->first, operations);
+    arm64_asm_operand_t *second = lir_operand_trans_arm64(c, op, op->second, operations);
+    arm64_asm_operand_t *result = lir_operand_trans_arm64(c, op, op->output, operations);
+    arm64_asm_cond_type cond = op->code == LIR_OPCODE_FMAX ? ARM64_COND_GT : ARM64_COND_MI;
+    slice_push(operations, ARM64_INST(R_FCMP, first, second));
+    slice_push(operations, ARM64_INST(R_FCSEL, result, first, second, ARM64_COND(cond)));
     return operations;
 }
 
@@ -1712,6 +1761,9 @@ arm64_native_fn arm64_native_table[] = {
     [LIR_OPCODE_BAL] = arm64_native_bal,
 
     [LIR_OPCODE_BEE] = arm64_native_bcc,
+    [LIR_OPCODE_SELECT] = arm64_native_select,
+    [LIR_OPCODE_FMIN] = arm64_native_fminmax,
+    [LIR_OPCODE_FMAX] = arm64_native_fminmax,
     [LIR_OPCODE_BNE] = arm64_native_bcc,
     [LIR_OPCODE_BGE] = arm64_native_bcc,
     [LIR_OPCODE_BGT] = arm64_native_bcc,
@@ -1760,7 +1812,7 @@ arm64_native_fn arm64_native_table[] = {
     [ARM64_OPCODE_FRINTP] = arm64_native_fmath,
     [ARM64_OPCODE_FRINTZ] = arm64_native_fmath,
     [ARM64_OPCODE_FRINTA] = arm64_native_fmath,
-    [ARM64_OPCODE_FSQRT] = arm64_native_fmath,
+    [LIR_OPCODE_FSQRT] = arm64_native_fmath,
 
     // 逻辑相关运算符
     [LIR_OPCODE_SGT] = arm64_native_scc,
@@ -1937,102 +1989,97 @@ static arm64_asm_operand_t *arm64_branch_operand(arm64_asm_inst_t *a) {
     return target;
 }
 
-static char *arm64_branch_target(arm64_asm_inst_t *a) {
+// the label a b, a b.cc, a cbz or a cbnz goes to, NULL for any other instruction
+static char *arm64_branch_target(void *a) {
     arm64_asm_operand_t *target = arm64_branch_operand(a);
     return target ? target->symbol.name : NULL;
 }
 
-/**
- * A b.cc, cbz or cbnz whose target starts with a b, or a cbz (cbnz) whose target starts with a cbz (cbnz) of the same
- * register, goes where that goes: the
- * register is the same on the way, so the second test has the outcome of the first. The chain of a bool that `&&` or
- * `||` makes, tested once per operand, becomes one jump when an operand decides it.
- */
-static void arm64_thread_branches(closure_t *c) {
-    slice_t *ops = c->asm_operations;
-    table_t *first_of = table_new(); // label -> 1 + the index of the first instruction after it
-    for (int i = 0; i < ops->count; ++i) {
-        arm64_asm_inst_t *a = ops->take[i];
-        if (a->raw_opcode != R_LABEL || a->count < 1 || a->operands[0]->type != ARM64_ASM_OPERAND_SYMBOL) {
-            continue;
-        }
-        int j = i + 1;
-        while (j < ops->count && ((arm64_asm_inst_t *) ops->take[j])->raw_opcode == R_LABEL) {
-            j++;
-        }
-        if (j < ops->count) {
-            table_set(first_of, a->operands[0]->symbol.name, (void *) (intptr_t) (j + 1));
-        }
+static char *arm64_label(void *inst, bool *local) {
+    arm64_asm_inst_t *a = inst;
+    if (a->raw_opcode != R_LABEL) {
+        return NULL;
     }
-    for (int i = 0; i < ops->count; ++i) {
-        arm64_asm_inst_t *a = ops->take[i];
-        char *name = arm64_branch_target(a);
-        if (!name) {
-            continue;
-        }
-        bool cond = a->raw_opcode != R_B;
-        char *to = name;
-        arm64_asm_operand_t *to_operand = NULL;
-        for (int k = 0; k < 16; ++k) {
-            intptr_t at = (intptr_t) table_get(first_of, to);
-            if (!at) {
-                break;
-            }
-            arm64_asm_inst_t *t = ops->take[at - 1];
-            char *next = arm64_branch_target(t);
-            if (!next || t == a) {
-                break;
-            }
-            if (t->raw_opcode != R_B) {
-                // the same test of the same register
-                if (!cond || t->raw_opcode != a->raw_opcode || t->operands[0]->type != ARM64_ASM_OPERAND_REG ||
-                    a->operands[0]->type != ARM64_ASM_OPERAND_REG ||
-                    t->operands[0]->reg.index != a->operands[0]->reg.index ||
-                    t->operands[0]->size != a->operands[0]->size) {
-                    break;
-                }
-            }
-            if (str_equal(next, name)) {
-                break;
-            }
-            to = next;
-            to_operand = arm64_branch_operand(t);
-        }
-        if (to != name) {
-            arm64_asm_inst_t *copy = NEW(arm64_asm_inst_t);
-            *copy = *a;
-            arm64_asm_operand_t *operand = NEW(arm64_asm_operand_t);
-            *operand = *to_operand;
-            copy->operands[a->raw_opcode == R_CBZ || a->raw_opcode == R_CBNZ ? 1 : 0] = operand;
-            ops->take[i] = copy;
-        }
+    if (local) {
+        *local = a->operands[0]->symbol.is_local;
     }
-    table_free(first_of);
+    return a->operands[0]->symbol.name;
 }
 
-// how many instructions name each label, a raw inst that takes one included
-static table_t *arm64_label_refs(slice_t *ops) {
-    table_t *refs = table_new();
-    for (int i = 0; i < ops->count; ++i) {
-        arm64_asm_inst_t *a = ops->take[i];
-        if (a->raw_opcode == R_LABEL) {
-            continue;
-        }
-        if (a->raw_opcode == R_RAW) {
-            char *label = a->raw ? lir_op_raw_label(a->raw) : NULL;
-            if (label) {
-                table_incr(refs, label);
-            }
-            continue;
-        }
-        for (int k = 0; k < a->count; ++k) {
-            arm64_asm_operand_t *o = a->operands[k];
-            if (o && o->type == ARM64_ASM_OPERAND_SYMBOL && o->symbol.name) {
-                table_incr(refs, o->symbol.name);
-            }
+static bool arm64_ends(void *inst) {
+    arm64_asm_inst_t *a = inst;
+    return a->raw_opcode == R_B || a->raw_opcode == R_RET || a->raw_opcode == R_BR;
+}
+
+// a cbz (cbnz) and a cbz (cbnz) of the same register: the register is the same on the way between them
+static bool arm64_same_test(void *inst, void *to) {
+    arm64_asm_inst_t *a = inst;
+    arm64_asm_inst_t *t = to;
+    return t->raw_opcode == a->raw_opcode && a->operands[0]->type == ARM64_ASM_OPERAND_REG &&
+           t->operands[0]->type == ARM64_ASM_OPERAND_REG && t->operands[0]->reg.index == a->operands[0]->reg.index &&
+           t->operands[0]->size == a->operands[0]->size;
+}
+
+// an operand of its own each: the encoder rewrites a symbol operand into its offset
+static arm64_asm_inst_t *arm64_inst_copy(arm64_asm_inst_t *a) {
+    arm64_asm_inst_t *copy = NEW(arm64_asm_inst_t);
+    *copy = *a;
+    for (int k = 0; k < a->count; ++k) {
+        if (a->operands[k]) {
+            copy->operands[k] = NEW(arm64_asm_operand_t);
+            *copy->operands[k] = *a->operands[k];
         }
     }
-    return refs;
+    return copy;
+}
+
+static void *arm64_retarget(void *inst, void *to) {
+    arm64_asm_inst_t *a = inst;
+    arm64_asm_inst_t *t = to;
+    arm64_asm_inst_t *copy = arm64_inst_copy(a);
+    *copy->operands[a->raw_opcode == R_CBZ || a->raw_opcode == R_CBNZ ? 1 : 0] =
+            t->raw_opcode == R_LABEL ? *t->operands[0] : *arm64_branch_operand(t);
+    return copy;
+}
+
+// a run with a call is not copied: the jump a copy saves is little next to the call
+static void *arm64_copy(void *inst) {
+    arm64_asm_inst_t *a = inst;
+    return a->raw_opcode == R_RAW || a->raw_opcode == R_BL || a->raw_opcode == R_BLR ? NULL : arm64_inst_copy(a);
+}
+
+// b.cc of the opposite cc (the conds pair up as eq and ne, hs and lo, ... gt and le), cbz of a cbnz
+static void *arm64_invert(void *inst, void *jump) {
+    arm64_asm_inst_t *a = inst;
+    arm64_asm_raw_opcode_t inverse;
+    if (a->raw_opcode >= R_BEQ && a->raw_opcode <= R_BLE) {
+        inverse = R_BEQ + ((a->raw_opcode - R_BEQ) ^ 1);
+    } else if (a->raw_opcode == R_CBZ || a->raw_opcode == R_CBNZ) {
+        inverse = a->raw_opcode == R_CBZ ? R_CBNZ : R_CBZ;
+    } else {
+        return NULL;
+    }
+    arm64_asm_inst_t *copy = arm64_retarget(a, jump);
+    copy->raw_opcode = inverse;
+    return copy;
+}
+
+// a raw inst that takes a label names it
+static void arm64_refs(void *inst, table_t *refs) {
+    arm64_asm_inst_t *a = inst;
+    if (a->raw_opcode == R_RAW) {
+        char *label = a->raw ? lir_op_raw_label(a->raw) : NULL;
+        if (label) {
+            table_incr(refs, label);
+        }
+        return;
+    }
+    for (int k = 0; k < a->count; ++k) {
+        arm64_asm_operand_t *o = a->operands[k];
+        if (o && o->type == ARM64_ASM_OPERAND_SYMBOL && o->symbol.name) {
+            table_incr(refs, o->symbol.name);
+        }
+    }
 }
 
 static bool arm64_plain_reg(arm64_asm_operand_t *o, int type) {
@@ -2041,93 +2088,41 @@ static bool arm64_plain_reg(arm64_asm_operand_t *o, int type) {
 }
 
 /**
- * b.cc L; mov rd, rm; L: -> csel rd, rd, rm, cc (an fmov fcsel): the flags keep the value or take the other one, no
- * branch to predict. The min, max and clamp of an `if a < x { x = a }`
+ * b.cc L; mov rd, rm; L: -> csel rd, rd, rm, cc (an fmov fcsel)
  */
-static void arm64_select_moves(closure_t *c) {
-    slice_t *ops = c->asm_operations;
-    table_t *refs = arm64_label_refs(ops);
-    slice_t *kept = slice_capacity_new(ops->count);
-    for (int i = 0; i < ops->count; ++i) {
-        arm64_asm_inst_t *a = ops->take[i];
-        char *target = a->raw_opcode >= R_BEQ && a->raw_opcode <= R_BLE ? arm64_branch_target(a) : NULL;
-        // the move after the labels of its block that nothing jumps to
-        int at = i + 1;
-        while (target && at < ops->count && ((arm64_asm_inst_t *) ops->take[at])->raw_opcode == R_LABEL) {
-            arm64_asm_inst_t *l = ops->take[at];
-            if (l->count < 1 || l->operands[0]->type != ARM64_ASM_OPERAND_SYMBOL ||
-                table_get(refs, l->operands[0]->symbol.name)) {
-                target = NULL;
-                break;
-            }
-            at++;
-        }
-        if (target && at + 1 < ops->count) {
-            arm64_asm_inst_t *m = ops->take[at];
-            int type = m->raw_opcode == R_MOV ? ARM64_ASM_OPERAND_REG : ARM64_ASM_OPERAND_FREG;
-            // the branch goes to one of the labels right after the move, other branches there do not pass the move
-            bool to_next = false;
-            for (int j = at + 1; j < ops->count && ((arm64_asm_inst_t *) ops->take[j])->raw_opcode == R_LABEL; ++j) {
-                arm64_asm_inst_t *l = ops->take[j];
-                if (l->count > 0 && l->operands[0]->type == ARM64_ASM_OPERAND_SYMBOL &&
-                    str_equal(l->operands[0]->symbol.name, target)) {
-                    to_next = true;
-                }
-            }
-            if (to_next && (m->raw_opcode == R_MOV || m->raw_opcode == R_FMOV) && m->count == 2 &&
-                arm64_plain_reg(m->operands[0], type) && arm64_plain_reg(m->operands[1], type) &&
-                m->operands[0]->reg.size == m->operands[1]->reg.size) {
-                arm64_asm_operand_t *keep = NEW(arm64_asm_operand_t);
-                *keep = *m->operands[0];
-                arm64_asm_inst_t *sel = NEW(arm64_asm_inst_t);
-                *sel = *a;
-                sel->raw_opcode = type == ARM64_ASM_OPERAND_REG ? R_CSEL : R_FCSEL;
-                sel->count = 4;
-                sel->operands[0] = m->operands[0];
-                sel->operands[1] = keep;
-                sel->operands[2] = m->operands[1];
-                sel->operands[3] = ARM64_COND(a->raw_opcode - R_BEQ);
-                slice_push(kept, sel);
-                i = at;
-                continue;
-            }
-        }
-        slice_push(kept, a);
+static void *arm64_select(void *inst, void *move) {
+    arm64_asm_inst_t *a = inst;
+    arm64_asm_inst_t *m = move;
+    int type = m->raw_opcode == R_MOV ? ARM64_ASM_OPERAND_REG : ARM64_ASM_OPERAND_FREG;
+    if (a->raw_opcode < R_BEQ || a->raw_opcode > R_BLE || (m->raw_opcode != R_MOV && m->raw_opcode != R_FMOV) ||
+        m->count != 2 || !arm64_plain_reg(m->operands[0], type) || !arm64_plain_reg(m->operands[1], type) ||
+        m->operands[0]->reg.size != m->operands[1]->reg.size) {
+        return NULL;
     }
-    table_free(refs);
-    c->asm_operations = kept;
+    arm64_asm_operand_t *keep = NEW(arm64_asm_operand_t);
+    *keep = *m->operands[0];
+    arm64_asm_inst_t *sel = NEW(arm64_asm_inst_t);
+    *sel = *a;
+    sel->raw_opcode = type == ARM64_ASM_OPERAND_REG ? R_CSEL : R_FCSEL;
+    sel->count = 4;
+    sel->operands[0] = m->operands[0];
+    sel->operands[1] = keep;
+    sel->operands[2] = m->operands[1];
+    sel->operands[3] = ARM64_COND(a->raw_opcode - R_BEQ);
+    return sel;
 }
 
-/**
- * Code after a b or a ret that no branch reaches is dropped: the `LABEL L; b M` blocks of the edges that jump
- * threading went around, and what else nothing jumps to. A label stays, it takes no space
- */
-static void arm64_drop_unreachable(closure_t *c) {
-    slice_t *ops = c->asm_operations;
-    table_t *used = arm64_label_refs(ops);
-    slice_t *kept = slice_capacity_new(ops->count);
-    bool dead = false;
-    for (int i = 0; i < ops->count; ++i) {
-        arm64_asm_inst_t *a = ops->take[i];
-        if (a->raw_opcode == R_LABEL) {
-            if (i == 0 || (a->count > 0 && a->operands[0]->type == ARM64_ASM_OPERAND_SYMBOL &&
-                           (!a->operands[0]->symbol.is_local || table_get(used, a->operands[0]->symbol.name)))) {
-                dead = false;
-            }
-            slice_push(kept, a);
-            continue;
-        }
-        if (dead) {
-            continue;
-        }
-        slice_push(kept, a);
-        if (a->raw_opcode == R_B || a->raw_opcode == R_RET || a->raw_opcode == R_BR) {
-            dead = true;
-        }
-    }
-    table_free(used);
-    c->asm_operations = kept;
-}
+static flow_arch_t arm64_flow = {
+        .label = arm64_label,
+        .target = arm64_branch_target,
+        .ends = arm64_ends,
+        .same_test = arm64_same_test,
+        .retarget = arm64_retarget,
+        .refs = arm64_refs,
+        .select = arm64_select,
+        .copy = arm64_copy,
+        .invert = arm64_invert,
+};
 
 static bool arm64_stack_operand(lir_operand_t *o) {
     if (!o) {
@@ -2229,9 +2224,13 @@ static void arm64_native_body(closure_t *c, int64_t stack_offset) {
     }
     if (!c->fndef || !(c->fndef->is_asm || c->fndef->is_naked)) {
         arm64_pair_access(c);
-        arm64_thread_branches(c);
-        arm64_drop_unreachable(c);
-        arm64_select_moves(c);
+        flow_thread_branches(&arm64_flow, c->asm_operations);
+        c->asm_operations = flow_drop_unreachable(&arm64_flow, c->asm_operations);
+        c->asm_operations = flow_invert_branches(&arm64_flow, c->asm_operations);
+        // the runs the copies replace go after them
+        c->asm_operations = flow_tail_dup(&arm64_flow, c->asm_operations);
+        c->asm_operations = flow_drop_unreachable(&arm64_flow, c->asm_operations);
+        c->asm_operations = flow_select_moves(&arm64_flow, c->asm_operations);
     }
 }
 

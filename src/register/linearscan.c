@@ -54,6 +54,37 @@ static void asm_thread_jumps(closure_t *c) {
     c->blocks = blocks;
 }
 
+// the block calls the throw of a failed index check, as the cold panic_bounds_check of Rust, and jumps away
+static bool block_cold(basic_block_t *block) {
+    if (OP(block->last_op)->code != LIR_OPCODE_BAL) {
+        return false;
+    }
+    LINKED_FOR(block->operations) {
+        lir_op_t *op = LINKED_VALUE();
+        if ((op->code == LIR_OPCODE_CALL || op->code == LIR_OPCODE_RT_CALL) &&
+            op->first->assert_type == LIR_OPERAND_SYMBOL_LABEL &&
+            str_equal(((lir_symbol_label_t *) op->first->value)->ident, RT_CALL_THROW_INDEX_OUT_ERROR)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * The cold blocks go after all the others, as LLVM's block placement puts the successor of a cold call out of the
+ * way: the check falls through to the code after it, which the error path does not spread
+ */
+static void cold_blocks_last(closure_t *c) {
+    slice_t *hot = slice_capacity_new(c->blocks->count);
+    slice_t *cold = slice_new();
+    for (int i = 0; i < c->blocks->count; ++i) {
+        basic_block_t *block = c->blocks->take[i];
+        slice_push(i > 0 && block_cold(block) ? cold : hot, block);
+    }
+    slice_concat(hot, cold);
+    c->blocks = hot;
+}
+
 /**
  * @param c
  */
@@ -61,6 +92,8 @@ static void linear_posthandle(closure_t *c, slice_t *origin_blocks) {
     c->blocks = origin_blocks;
     if (c->fndef->is_asm) {
         asm_thread_jumps(c);
+    } else if (!c->fndef->is_naked) {
+        cold_blocks_last(c);
     }
 
     for (int i = 0; i < c->blocks->count; ++i) {

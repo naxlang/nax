@@ -1,0 +1,138 @@
+=== test_x_mem_functions
+--- main.x
+import allocator as ac
+import libc
+
+const BASE = 16384
+
+fn at(vec<u8> v, int i):anyptr {
+    return (&v[0] as anyptr as int + i) as anyptr
+}
+
+fn fill(vec<u8> v, int seed):void {
+    var i = 0
+    for i < v.len() {
+        v[i] = ((i * 7 + seed) % 251) as u8
+        i += 1
+    }
+}
+
+// n bytes from BASE to BASE + dist, checked against the move done a byte at a time from a copy
+fn moved(int n, int dist):bool {
+    var a = vec<u8>.alloc(&ac.heap, 0 as u8, 3 * BASE)
+    var b = vec<u8>.alloc(&ac.heap, 0 as u8, 3 * BASE)
+    fill(a, n + dist)
+    fill(b, n + dist)
+    libc.memmove(at(a, BASE + dist), at(a, BASE), n as u64)
+    var i = 0
+    for i < n {
+        b[BASE + dist + i] = (((BASE + i) * 7 + n + dist) % 251) as u8
+        i += 1
+    }
+    var same = true
+    i = 0
+    for i < a.len() {
+        if a[i] != b[i] {
+            same = false
+        }
+        i += 1
+    }
+    a.deinit()
+    b.deinit()
+    return same
+}
+
+// the sign of memcmp of n bytes that differ only at k, against the bytes at k
+fn compared(int n, int k):bool {
+    var a = vec<u8>.alloc(&ac.heap, 0 as u8, n + 16)
+    var b = vec<u8>.alloc(&ac.heap, 0 as u8, n + 16)
+    fill(a, n)
+    fill(b, n)
+    var same = libc.memcmp(at(a, 3), at(b, 3), n as u64) == 0
+    b[3 + k] = ((b[3 + k] as int + 1 + k % 200) % 256) as u8
+    var r = libc.memcmp(at(a, 3), at(b, 3), n as u64)
+    var want = -1
+    if a[3 + k] > b[3 + k] {
+        want = 1
+    }
+    a.deinit()
+    b.deinit()
+    return same && ((r < 0 && want < 0) || (r > 0 && want > 0))
+}
+
+// n bytes from BASE + off set to one value, checked with the bytes around them
+fn filled(int n, int off):bool {
+    var a = vec<u8>.alloc(&ac.heap, 0 as u8, 3 * BASE)
+    fill(a, n + off)
+    libc.memset(at(a, BASE + off), 165, n as u64)
+    var same = true
+    var i = 0
+    for i < a.len() {
+        var want = ((i * 7 + n + off) % 251) as u8
+        if i >= BASE + off && i < BASE + off + n {
+            want = 165 as u8
+        }
+        if a[i] != want {
+            same = false
+        }
+        i += 1
+    }
+    a.deinit()
+    return same
+}
+
+fn main() {
+    [int; 32] sizes = [0, 1, 2, 3, 4, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 100, 127, 128, 129, 200, 256, 257, 300, 1000, 2047, 2048, 2049, 3000, 8000, 9000]
+    // 4100 and -4100 are 4 bytes apart in a page, 10000 and -10000 apart for every size
+    [int; 18] dists = [-10000, -4100, -4000, -129, -64, -17, -16, -1, 0, 1, 15, 16, 17, 64, 129, 4000, 4100, 10000]
+    var moves = 0
+    var bad_moves = 0
+    var compares = 0
+    var bad_compares = 0
+    var sets = 0
+    var bad_sets = 0
+    var s = 0
+    for s < 32 {
+        var n = sizes[s]
+        var d = 0
+        for d < 18 {
+            moves += 1
+            if !moved(n, dists[d]) {
+                bad_moves += 1
+                println('move', n, dists[d])
+            }
+            d += 1
+        }
+        [int; 4] offs = [0, 1, 7, 15]
+        var o = 0
+        for o < 4 {
+            sets += 1
+            if !filled(n, offs[o]) {
+                bad_sets += 1
+                println('set', n, offs[o])
+            }
+            o += 1
+        }
+        if n > 0 {
+            [int; 3] ks = [0, n / 2, n - 1]
+            var j = 0
+            for j < 3 {
+                compares += 1
+                if !compared(n, ks[j]) {
+                    bad_compares += 1
+                    println('compare', n, ks[j])
+                }
+                j += 1
+            }
+        }
+        s += 1
+    }
+    println('moves', moves, 'bad', bad_moves)
+    println('compares', compares, 'bad', bad_compares)
+    println('sets', sets, 'bad', bad_sets)
+}
+
+--- output.txt
+moves 576 bad 0
+compares 93 bad 0
+sets 128 bad 0

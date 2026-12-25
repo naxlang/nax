@@ -562,7 +562,14 @@ typedef enum {
     ARM64_OPCODE_FRINTP, // ceil
     ARM64_OPCODE_FRINTZ, // trunc
     ARM64_OPCODE_FRINTA, // round, ties away from zero
-    ARM64_OPCODE_FSQRT,
+    LIR_OPCODE_FSQRT, // arm64 and amd64
+
+    // amd64 selects (ssa_opt select_branches). SELECT: first holds the args (a, b, t, f), output = t when the compare
+    // branch op->cond of a and b would jump, f when not. FMIN and FMAX: output = first < second (first > second) ?
+    // first : second, as minss and maxss: second on a NaN or on equal operands
+    LIR_OPCODE_SELECT,
+    LIR_OPCODE_FMIN,
+    LIR_OPCODE_FMAX,
 } lir_opcode_t;
 
 typedef struct lir_operand_t lir_operand_t;
@@ -588,9 +595,12 @@ typedef struct lir_op_t {
     int id; // 编号, 也就是寄存器分配期间的 position, 一般都是顺序编码的
     char resolve_char;
     bool raw_call; // `CALL f(R5, R8)` in an asm body: the call instruction alone, no abi, no register clobber
-    // a CALL whose result goes through the result register (x8) straight into the aggregate this var points to:
+    // a CALL whose result goes through the result pointer (x8, rdi) straight into the aggregate this var points to:
     // lowering passes it instead of a slot of its own (ssa_opt call_result_in_place)
     lir_operand_t *result_ref;
+    // a RETURN or CALL of an aggregate of this type the native convention passes in registers: the RETURN gives its
+    // scalars in second, the CALL in its output (src/lower/abi.h)
+    type_t *exploded;
     // a move the register allocator inserted: the parent intervals of the var it reads and of the var it writes
     struct interval_t *move_from;
     struct interval_t *move_to;
@@ -599,6 +609,7 @@ typedef struct lir_op_t {
     // the ARM64_OPCODE_*_SH ops: second shifted by shift_amount, shift_kind 0 lsl, 1 lsr, 2 asr
     uint8_t shift_kind;
     uint8_t shift_amount;
+    lir_opcode_t cond; // SELECT: the compare branch code
 
     int line;
     int column;

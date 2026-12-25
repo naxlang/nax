@@ -836,10 +836,15 @@ static inline lir_op_t *lir_op_lea(lir_operand_t *dst, lir_operand_t *src) {
     return lir_op_new(LIR_OPCODE_LEA, src, NULL, dst);
 }
 
-// a MEMCPY up to this size is unrolled, a larger one is a loop that copies lir_memcpy_step() bytes a turn
+// a MEMCPY up to this size is unrolled, a larger one is a loop that copies lir_memcpy_step() bytes a turn, as Go
+// copies a value of a known size in a loop of its own (LoweredMove of arm64) and calls no memmove: the copy of a
+// struct argument to the stack is made while the argument registers are being set, which a call would take
 #define LIR_MEMCPY_UNROLL_MAX 256
 
 static inline int64_t lir_memcpy_step() {
+    if (BUILD_ARCH == ARCH_AMD64) {
+        return 64;
+    }
     return BUILD_ARCH == ARCH_RISCV64 ? 32 : 16;
 }
 
@@ -1389,6 +1394,186 @@ static inline bool lir_op_contain_cmp(lir_op_t *op) {
     return (lir_op_branch_cmp(op) || lir_op_scc(op));
 }
 
+/**
+ * The opcode that compares the operands in the other order: `a < b` is `b > a`. 0 when the opcode has none.
+ */
+static inline lir_opcode_t lir_cmp_mirror(lir_opcode_t code) {
+    switch (code) {
+        case LIR_OPCODE_BEE:
+        case LIR_OPCODE_BNE:
+        case LIR_OPCODE_SEE:
+        case LIR_OPCODE_SNE:
+            return code;
+        case LIR_OPCODE_BLT:
+            return LIR_OPCODE_BGT;
+        case LIR_OPCODE_BGT:
+            return LIR_OPCODE_BLT;
+        case LIR_OPCODE_BLE:
+            return LIR_OPCODE_BGE;
+        case LIR_OPCODE_BGE:
+            return LIR_OPCODE_BLE;
+        case LIR_OPCODE_BULT:
+            return LIR_OPCODE_BUGT;
+        case LIR_OPCODE_BUGT:
+            return LIR_OPCODE_BULT;
+        case LIR_OPCODE_BULE:
+            return LIR_OPCODE_BUGE;
+        case LIR_OPCODE_BUGE:
+            return LIR_OPCODE_BULE;
+        case LIR_OPCODE_SLT:
+            return LIR_OPCODE_SGT;
+        case LIR_OPCODE_SGT:
+            return LIR_OPCODE_SLT;
+        case LIR_OPCODE_SLE:
+            return LIR_OPCODE_SGE;
+        case LIR_OPCODE_SGE:
+            return LIR_OPCODE_SLE;
+        case LIR_OPCODE_USLT:
+            return LIR_OPCODE_USGT;
+        case LIR_OPCODE_USGT:
+            return LIR_OPCODE_USLT;
+        case LIR_OPCODE_USLE:
+            return LIR_OPCODE_USGE;
+        case LIR_OPCODE_USGE:
+            return LIR_OPCODE_USLE;
+        default:
+            return 0;
+    }
+}
+
+// the value an integer or bool of kind holds: cut to its size, then sign or zero extended
+static inline bool lir_fold_normalize(type_kind kind, int64_t v, int64_t *out) {
+    if (kind == TYPE_BOOL) {
+        *out = v != 0;
+        return true;
+    }
+    if (!is_integer(kind)) {
+        return false;
+    }
+    int64_t size = type_kind_sizeof(kind);
+    if (size < 8) {
+        int bits = (int) size * 8;
+        uint64_t mask = (1ULL << bits) - 1;
+        uint64_t u = (uint64_t) v & mask;
+        if (is_signed(kind) && (u >> (bits - 1))) {
+            u |= ~mask;
+        }
+        v = (int64_t) u;
+    }
+    *out = v;
+    return true;
+}
+
+// a and b as the compare code compares them; false when code is not a compare
+static inline bool lir_fold_compare(lir_opcode_t code, int64_t a, int64_t b, bool *out) {
+    uint64_t ua = (uint64_t) a, ub = (uint64_t) b;
+    switch (code) {
+        case LIR_OPCODE_SEE:
+        case LIR_OPCODE_BEE:
+            *out = a == b;
+            return true;
+        case LIR_OPCODE_SNE:
+        case LIR_OPCODE_BNE:
+            *out = a != b;
+            return true;
+        case LIR_OPCODE_SLT:
+        case LIR_OPCODE_BLT:
+            *out = a < b;
+            return true;
+        case LIR_OPCODE_SLE:
+        case LIR_OPCODE_BLE:
+            *out = a <= b;
+            return true;
+        case LIR_OPCODE_SGT:
+        case LIR_OPCODE_BGT:
+            *out = a > b;
+            return true;
+        case LIR_OPCODE_SGE:
+        case LIR_OPCODE_BGE:
+            *out = a >= b;
+            return true;
+        case LIR_OPCODE_USLT:
+        case LIR_OPCODE_BULT:
+            *out = ua < ub;
+            return true;
+        case LIR_OPCODE_USLE:
+        case LIR_OPCODE_BULE:
+            *out = ua <= ub;
+            return true;
+        case LIR_OPCODE_USGT:
+        case LIR_OPCODE_BUGT:
+            *out = ua > ub;
+            return true;
+        case LIR_OPCODE_USGE:
+        case LIR_OPCODE_BUGE:
+            *out = ua >= ub;
+            return true;
+        default:
+            return false;
+    }
+}
+
+/**
+ * The branch that jumps on the other outcome of the same compare: a float BLE (jbe) jumps on a NaN, BGT (ja) does
+ * not. 0 for another opcode.
+ */
+static inline lir_opcode_t lir_branch_inverse(lir_opcode_t code) {
+    switch (code) {
+        case LIR_OPCODE_BEE:
+            return LIR_OPCODE_BNE;
+        case LIR_OPCODE_BNE:
+            return LIR_OPCODE_BEE;
+        case LIR_OPCODE_BLT:
+            return LIR_OPCODE_BGE;
+        case LIR_OPCODE_BGE:
+            return LIR_OPCODE_BLT;
+        case LIR_OPCODE_BLE:
+            return LIR_OPCODE_BGT;
+        case LIR_OPCODE_BGT:
+            return LIR_OPCODE_BLE;
+        case LIR_OPCODE_BULT:
+            return LIR_OPCODE_BUGE;
+        case LIR_OPCODE_BUGE:
+            return LIR_OPCODE_BULT;
+        case LIR_OPCODE_BULE:
+            return LIR_OPCODE_BUGT;
+        case LIR_OPCODE_BUGT:
+            return LIR_OPCODE_BULE;
+        default:
+            return 0;
+    }
+}
+
+/**
+ * The compare that is true where the branch jumps. 0 for another opcode.
+ */
+static inline lir_opcode_t lir_branch_scc(lir_opcode_t code) {
+    switch (code) {
+        case LIR_OPCODE_BEE:
+            return LIR_OPCODE_SEE;
+        case LIR_OPCODE_BNE:
+            return LIR_OPCODE_SNE;
+        case LIR_OPCODE_BLT:
+            return LIR_OPCODE_SLT;
+        case LIR_OPCODE_BGE:
+            return LIR_OPCODE_SGE;
+        case LIR_OPCODE_BLE:
+            return LIR_OPCODE_SLE;
+        case LIR_OPCODE_BGT:
+            return LIR_OPCODE_SGT;
+        case LIR_OPCODE_BULT:
+            return LIR_OPCODE_USLT;
+        case LIR_OPCODE_BUGE:
+            return LIR_OPCODE_USGE;
+        case LIR_OPCODE_BULE:
+            return LIR_OPCODE_USLE;
+        case LIR_OPCODE_BUGT:
+            return LIR_OPCODE_USGT;
+        default:
+            return 0;
+    }
+}
+
 // a 128 bit vector register, xmm or v seen as a whole
 static inline bool lir_operand_vector_reg(lir_operand_t *operand) {
     if (operand->assert_type != LIR_OPERAND_REG) {
@@ -1414,7 +1599,7 @@ static inline bool lir_op_fmath(lir_op_t *op) {
            op->code == ARM64_OPCODE_FRINTP ||
            op->code == ARM64_OPCODE_FRINTZ ||
            op->code == ARM64_OPCODE_FRINTA ||
-           op->code == ARM64_OPCODE_FSQRT;
+           op->code == LIR_OPCODE_FSQRT;
 }
 
 static inline bool lir_op_fma(lir_op_t *op) {
@@ -1665,8 +1850,6 @@ static inline char *safepoint_sym_with_fn(closure_t *c, char *sym, int index) {
 linked_t *lir_memory_mov(module_t *m, uint64_t size, lir_operand_t *dst, lir_operand_t *src);
 
 linked_t *lir_memory_mov_type(module_t *m, type_t t, lir_operand_t *dst, lir_operand_t *src);
-
-type_t lir_word_type(type_t t, uint64_t w);
 
 // the ops of a list as an array of *n
 lir_op_t **lir_op_array(linked_t *operations, int *n);

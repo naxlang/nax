@@ -176,36 +176,6 @@ static linked_t *arm64_lower_symbol_var(closure_t *c, lir_op_t *op) {
  * 按照 arm64 规定
  * first 必须是寄存器, second 必须是寄存器或者立即数
  */
-/**
- * The opcode that compares the operands in the other order: `a < b` is `b > a`. 0 when the opcode has none.
- */
-static lir_opcode_t arm64_cmp_mirror(lir_opcode_t code) {
-    switch (code) {
-        case LIR_OPCODE_BEE:
-        case LIR_OPCODE_BNE:
-        case LIR_OPCODE_SEE:
-        case LIR_OPCODE_SNE:
-            return code;
-        case LIR_OPCODE_BLT: return LIR_OPCODE_BGT;
-        case LIR_OPCODE_BGT: return LIR_OPCODE_BLT;
-        case LIR_OPCODE_BLE: return LIR_OPCODE_BGE;
-        case LIR_OPCODE_BGE: return LIR_OPCODE_BLE;
-        case LIR_OPCODE_BULT: return LIR_OPCODE_BUGT;
-        case LIR_OPCODE_BUGT: return LIR_OPCODE_BULT;
-        case LIR_OPCODE_BULE: return LIR_OPCODE_BUGE;
-        case LIR_OPCODE_BUGE: return LIR_OPCODE_BULE;
-        case LIR_OPCODE_SLT: return LIR_OPCODE_SGT;
-        case LIR_OPCODE_SGT: return LIR_OPCODE_SLT;
-        case LIR_OPCODE_SLE: return LIR_OPCODE_SGE;
-        case LIR_OPCODE_SGE: return LIR_OPCODE_SLE;
-        case LIR_OPCODE_USLT: return LIR_OPCODE_USGT;
-        case LIR_OPCODE_USGT: return LIR_OPCODE_USLT;
-        case LIR_OPCODE_USLE: return LIR_OPCODE_USGE;
-        case LIR_OPCODE_USGE: return LIR_OPCODE_USLE;
-        default: return 0;
-    }
-}
-
 static linked_t *arm64_lower_cmp(closure_t *c, lir_op_t *op) {
     linked_t *list = linked_new();
 
@@ -213,7 +183,7 @@ static linked_t *arm64_lower_cmp(closure_t *c, lir_op_t *op) {
     // right, instead of being loaded into a register first
     if (op->first->assert_type == LIR_OPERAND_IMM && op->second->assert_type != LIR_OPERAND_IMM &&
         !is_float(lir_operand_type(op->first).map_imm_kind)) {
-        lir_opcode_t mirror = arm64_cmp_mirror(op->code);
+        lir_opcode_t mirror = lir_cmp_mirror(op->code);
         if (mirror) {
             // the operand flags say which side of the op a var is on, the allocator reads them
             lir_operand_t *imm = op->first;
@@ -264,7 +234,9 @@ static linked_t *arm64_lower_ternary(closure_t *c, lir_op_t *op) {
          op->code == LIR_OPCODE_SREM ||
          op->code == LIR_OPCODE_XOR ||
          op->code == LIR_OPCODE_OR ||
-         op->code == LIR_OPCODE_AND) &&
+         op->code == LIR_OPCODE_AND ||
+         op->code == LIR_OPCODE_FMIN ||
+         op->code == LIR_OPCODE_FMAX) &&
         !lir_operand_in_reg(op->second)) {
         op->second = arm64_convert_use_var(c, list, op->second);
     }
@@ -282,6 +254,30 @@ static linked_t *arm64_lower_ternary(closure_t *c, lir_op_t *op) {
         linked_push(list, lir_op_move(dst, op->output));
     }
 
+    return list;
+}
+
+/**
+ * SELECT a, b, t, f compares a register a with b, as a compare does (an integer immediate a is swapped to b), and
+ * csel takes t or f from registers
+ */
+static linked_t *arm64_lower_select(closure_t *c, lir_op_t *op) {
+    linked_t *list = linked_new();
+    slice_t *args = op->first->value;
+    bool int_cmp = !is_float(lir_operand_type(args->take[0]).map_imm_kind);
+    if (int_cmp && ((lir_operand_t *) args->take[0])->assert_type == LIR_OPERAND_IMM) {
+        lir_operand_t *imm = args->take[0];
+        args->take[0] = args->take[1];
+        args->take[1] = imm;
+        op->cond = lir_cmp_mirror(op->cond);
+    }
+    for (int i = 0; i < args->count; ++i) {
+        lir_operand_t *o = args->take[i];
+        if (!lir_operand_in_reg(o) && !(i == 1 && int_cmp && o->assert_type == LIR_OPERAND_IMM)) {
+            args->take[i] = arm64_convert_use_var(c, list, o);
+        }
+    }
+    linked_push(list, op);
     return list;
 }
 
@@ -392,7 +388,7 @@ static bool arm64_zero_imm(lir_imm_t *imm) {
  */
 static void arm64_lower_fmath(closure_t *c, lir_op_t *op) {
     if (c->fndef->is_asm || op->code != LIR_OPCODE_CALL || op->raw_call || !op->output ||
-        op->first->assert_type != LIR_OPERAND_SYMBOL_LABEL) {
+        op->output->assert_type != LIR_OPERAND_VAR || op->first->assert_type != LIR_OPERAND_SYMBOL_LABEL) {
         return;
     }
     slice_t *args = op->second->value;
@@ -406,7 +402,7 @@ static void arm64_lower_fmath(closure_t *c, lir_op_t *op) {
     char *ident = ((lir_symbol_label_t *) op->first->value)->ident;
     char *names[] = {"floor", "ceil", "trunc", "round", "sqrt"};
     lir_opcode_t codes[] = {ARM64_OPCODE_FRINTM, ARM64_OPCODE_FRINTP, ARM64_OPCODE_FRINTZ, ARM64_OPCODE_FRINTA,
-                            ARM64_OPCODE_FSQRT};
+                            LIR_OPCODE_FSQRT};
     for (int i = 0; i < 5; ++i) {
         size_t n = strlen(names[i]);
         if (strncmp(ident, names[i], n) != 0) {
@@ -531,7 +527,13 @@ static void arm64_lower_block(closure_t *c, basic_block_t *block) {
             continue;
         }
 
-        if (lir_op_ternary(op) || lir_op_fmath(op) || op->code == LIR_OPCODE_NOT || op->code == LIR_OPCODE_NEG || lir_op_convert(op)) {
+        if (op->code == LIR_OPCODE_SELECT) {
+            linked_concat(operations, arm64_lower_select(c, op));
+            continue;
+        }
+
+        if (lir_op_ternary(op) || lir_op_fmath(op) || op->code == LIR_OPCODE_NOT || op->code == LIR_OPCODE_NEG ||
+            lir_op_convert(op) || op->code == LIR_OPCODE_FMIN || op->code == LIR_OPCODE_FMAX) {
             linked_concat(operations, arm64_lower_ternary(c, op));
             continue;
         }

@@ -1,4 +1,5 @@
 #include "amd64.h"
+#include "flow.h"
 #include "src/binary/encoding/amd64/opcode.h"
 #include "src/debug/debug.h"
 #include "src/register/arch/amd64.h"
@@ -141,13 +142,16 @@ static amd64_asm_operand_t *lir_operand_trans_amd64(closure_t *c, lir_op_t *op, 
         return AMD64_REG(reg);
     }
 
+    // a slot is stack->slot from rbp, and rbp is rsp + stack_offset in the body of a fn with a frame: [rbp + d] needs
+    // no sib byte, so it is taken unless only the rsp offset fits a byte
     if (operand->assert_type == LIR_OPERAND_STACK) {
         lir_stack_t *stack = operand->value;
 
         int64_t sp_offset = c->stack_offset - (-stack->slot);
-        return SIB_REG(rsp, NULL, 0, sp_offset, stack->size);
-
-        //        return DISP_REG(rbp, stack->slot, stack->size);
+        if (c->fndef->is_naked || (stack->slot < INT8_MIN && sp_offset <= INT8_MAX)) {
+            return SIB_REG(rsp, NULL, 0, sp_offset, stack->size);
+        }
+        return DISP_REG(rbp, stack->slot, stack->size);
     }
 
     if (operand->assert_type == LIR_OPERAND_IMM) {
@@ -1102,7 +1106,8 @@ static slice_t *amd64_native_zext(closure_t *c, lir_op_t *op) {
 // lir GT foo,bar => result // foo GT bar // foo > bar // foo - bar > 0
 //  foo(dst) - bar(src)
 static slice_t *amd64_native_scc(closure_t *c, lir_op_t *op) {
-    assert(op->first->assert_type == LIR_OPERAND_REG || op->second->assert_type == LIR_OPERAND_REG);
+    assert(op->first->assert_type == LIR_OPERAND_REG || op->second->assert_type == LIR_OPERAND_REG ||
+           op->second->assert_type == LIR_OPERAND_IMM);
     slice_t *operations = slice_new();
 
     amd64_asm_operand_t *first = lir_operand_trans_amd64(c, op, op->first);
@@ -1127,6 +1132,60 @@ static slice_t *amd64_native_scc(closure_t *c, lir_op_t *op) {
 }
 
 
+// sqrtss or sqrtsd, by the size of the registers
+static slice_t *amd64_native_fmath(closure_t *c, lir_op_t *op) {
+    slice_t *operations = slice_new();
+    amd64_asm_operand_t *first = lir_operand_trans_amd64(c, op, op->first);
+    amd64_asm_operand_t *result = lir_operand_trans_amd64(c, op, op->output);
+    slice_push(operations, AMD64_INST("fsqrt", result, first));
+    return operations;
+}
+
+// minss or maxss, minsd or maxsd by the size of the registers, out = first < second (>) ? first : second
+// first is the output, amd64_lower_ternary made it so
+static slice_t *amd64_native_fminmax(closure_t *c, lir_op_t *op) {
+    slice_t *operations = slice_new();
+    amd64_asm_operand_t *second = lir_operand_trans_amd64(c, op, op->second);
+    amd64_asm_operand_t *result = lir_operand_trans_amd64(c, op, op->output);
+    assert(!asm_operand_equal(second, result));
+    slice_push(operations, AMD64_INST(op->code == LIR_OPCODE_FMIN ? "fmin" : "fmax", result, second));
+    return operations;
+}
+
+static char *amd64_jcc_inverse(char *name);
+
+// the register of the same index that cmov takes: cmov has no byte form, a narrower value moves in 4 bytes
+static amd64_asm_operand_t *amd64_cmov_reg(lir_operand_t *o, uint8_t size) {
+    return AMD64_REG(reg_select(((reg_t *) o->value)->index, size == QWORD ? TYPE_UINT64 : TYPE_UINT32));
+}
+
+/**
+ * SELECT a, b, t, f -> out: cmp a, b; mov out, f; cmovcc out, t, cc the jump of the branch it replaced. The compare
+ * comes first, out may have the register of a or b; out in the register of t takes f where the jump would not go
+ */
+static slice_t *amd64_native_select(closure_t *c, lir_op_t *op) {
+    slice_t *operations = slice_new();
+    slice_t *args = op->first->value;
+    amd64_asm_operand_t *a = lir_operand_trans_amd64(c, op, args->take[0]);
+    amd64_asm_operand_t *b = lir_operand_trans_amd64(c, op, args->take[1]);
+    char *jump = amd64_is_integer_operand(args->take[0]) ? asm_bcc_integer_trans[op->cond]
+                                                         : asm_bcc_float_trans[op->cond];
+    assert(jump);
+    slice_push(operations, AMD64_INST("cmp", a, amd64_alu_imm(a, b)));
+
+    reg_t *out = op->output->value;
+    amd64_asm_operand_t *dst = amd64_cmov_reg(op->output, out->size);
+    amd64_asm_operand_t *t = amd64_cmov_reg(args->take[2], out->size);
+    amd64_asm_operand_t *f = amd64_cmov_reg(args->take[3], out->size);
+    if (asm_operand_equal(dst, t)) {
+        slice_push(operations, AMD64_INST(str_connect("cmov", amd64_jcc_inverse(jump) + 1), dst, f));
+        return operations;
+    }
+    asm_mov(operations, op, dst, f);
+    slice_push(operations, AMD64_INST(str_connect("cmov", jump + 1), dst, t));
+    return operations;
+}
+
 static slice_t *amd64_native_label(closure_t *c, lir_op_t *op) {
     slice_t *operations = slice_new();
     lir_symbol_label_t *label_operand = op->output->value;
@@ -1144,8 +1203,9 @@ static bool amd64_reg_is_float(reg_t *reg) {
     return (reg->flag & FLAG(LIR_FLAG_ALLOC_FLOAT)) != 0;
 }
 
+// the Microsoft x64 nonvolatile registers the allocator hands out: rbx, rsi, rdi, r12-r15 and xmm6-xmm15
 static bool amd64_windows_gp_is_nonvolatile(uint8_t index) {
-    return index == rsi->index || index == rdi->index ||
+    return index == rbx->index || index == rsi->index || index == rdi->index ||
            (index >= r12->index && index <= r15->index);
 }
 
@@ -1179,7 +1239,7 @@ static void amd64_windows_collect_callee_saved(closure_t *c) {
                 }
 
                 if (amd64_reg_is_float(reg)) {
-                    if (reg->index >= xmm6->index && reg->index <= xmm14->index &&
+                    if (reg->index >= xmm6->index && reg->index <= xmm15->index &&
                         !xmm_seen[reg->index]) {
                         xmm_seen[reg->index] = true;
                         slice_push(saved, reg_select(reg->index, TYPE_FLOAT64));
@@ -1572,7 +1632,8 @@ static slice_t *amd64_native_lea(closure_t *c, lir_op_t *op) {
  */
 static slice_t *amd64_native_bcc(closure_t *c, lir_op_t *op) {
     assert(op->output->assert_type == LIR_OPERAND_SYMBOL_LABEL);
-    assert(op->first->assert_type == LIR_OPERAND_REG || op->second->assert_type == LIR_OPERAND_REG);
+    assert(op->first->assert_type == LIR_OPERAND_REG || op->second->assert_type == LIR_OPERAND_REG ||
+           op->second->assert_type == LIR_OPERAND_IMM);
 
     slice_t *operations = slice_new();
 
@@ -1635,8 +1696,10 @@ static amd64_asm_operand_t *amd64_memcpy_mem(reg_t *base, int64_t disp) {
  * MEMCPY (dst, src[, count]) -> data, #n, the same shape as arm64_native_memcpy:
  *
  *   n <= 256:  movups data, [src + o]; movups [dst + o], data     for each whole 16 bytes
- *   n > 256:   count = n / 16, set before the op
- *           L: movups data, [src]; movups [dst], data; add src, 16; add dst, 16; sub count, 1; jne L
+ *   n > 256:   count = n / 64, set before the op
+ *           L: movups data, [src + o]; movups [dst + o], data     o = 0, 16, 32, 48
+ *              add src, 64; add dst, 64; sub count, 1; jne L      a taken jump each 64 bytes, as glibc's memcpy
+ *              the 0..63 bytes left as n <= 256 copies them
  *              sub src, done; sub dst, done                         src and dst are inputs, give them back
  *
  * The 1..15 bytes left are one more 16 byte copy that ends at n, overlapping bytes already copied. The flags are
@@ -1675,19 +1738,28 @@ static slice_t *amd64_native_memcpy(closure_t *c, lir_op_t *op) {
     amd64_asm_operand_t *src_operand = AMD64_REG(src);
     amd64_asm_operand_t *dst_operand = AMD64_REG(dst);
 
-    done = size & ~15;
+    int64_t step = lir_memcpy_step();
+    done = size / step * step;
     slice_push(operations, AMD64_INST("label", AMD64_SYMBOL(loop_ident, true)));
-    slice_push(operations, AMD64_INST(mov, data, amd64_memcpy_mem(src, 0)));
-    slice_push(operations, AMD64_INST(mov, amd64_memcpy_mem(dst, 0), data));
-    slice_push(operations, AMD64_INST("add", src_operand, amd64_alu_imm(src_operand, AMD64_UINT32(16))));
-    slice_push(operations, AMD64_INST("add", dst_operand, amd64_alu_imm(dst_operand, AMD64_UINT32(16))));
+    for (int64_t o = 0; o < step; o += 16) {
+        slice_push(operations, AMD64_INST(mov, data, amd64_memcpy_mem(src, o)));
+        slice_push(operations, AMD64_INST(mov, amd64_memcpy_mem(dst, o), data));
+    }
+    slice_push(operations, AMD64_INST("add", src_operand, amd64_alu_imm(src_operand, AMD64_UINT32(step))));
+    slice_push(operations, AMD64_INST("add", dst_operand, amd64_alu_imm(dst_operand, AMD64_UINT32(step))));
     slice_push(operations, AMD64_INST("sub", count, amd64_alu_imm(count, AMD64_UINT32(1))));
     slice_push(operations, AMD64_INST("jne", AMD64_SYMBOL(loop_ident, true)));
 
-    if (done < size) {
-        int64_t offset = size - done - 16; // -15..-1
-        slice_push(operations, AMD64_INST(mov, data, amd64_memcpy_mem(src, offset)));
-        slice_push(operations, AMD64_INST(mov, amd64_memcpy_mem(dst, offset), data));
+    // the bytes left, counted from where src and dst point now
+    int64_t left = size - done;
+    int64_t o = 0;
+    for (; o + 16 <= left; o += 16) {
+        slice_push(operations, AMD64_INST(mov, data, amd64_memcpy_mem(src, o)));
+        slice_push(operations, AMD64_INST(mov, amd64_memcpy_mem(dst, o), data));
+    }
+    if (o < left) {
+        slice_push(operations, AMD64_INST(mov, data, amd64_memcpy_mem(src, left - 16)));
+        slice_push(operations, AMD64_INST(mov, amd64_memcpy_mem(dst, left - 16), data));
     }
 
     slice_push(operations, AMD64_INST("sub", src_operand, amd64_alu_imm(src_operand, AMD64_UINT32(done))));
@@ -1739,6 +1811,10 @@ amd64_native_fn amd64_native_table[] = {
     [LIR_OPCODE_SITOF] = amd64_native_sitof,
     [LIR_OPCODE_UITOF] = amd64_native_uitof,
     [LIR_OPCODE_BITCAST] = amd64_native_bitcast,
+    [LIR_OPCODE_FSQRT] = amd64_native_fmath,
+    [LIR_OPCODE_FMIN] = amd64_native_fminmax,
+    [LIR_OPCODE_FMAX] = amd64_native_fminmax,
+    [LIR_OPCODE_SELECT] = amd64_native_select,
 
     [LIR_OPCODE_SAFEPOINT] = amd64_native_safepoint,
 
@@ -1796,6 +1872,158 @@ static slice_t *amd64_native_block(closure_t *c, basic_block_t *block) {
     return operations;
 }
 
+// the label a jmp or a jcc goes to, NULL for any other instruction
+static char *amd64_jump_target(void *inst) {
+    amd64_asm_inst_t *a = inst;
+    if (a->name[0] != 'j' || a->count != 1 || a->operands[0]->type != AMD64_ASM_OPERAND_TYPE_SYMBOL) {
+        return NULL;
+    }
+    return ((asm_symbol_t *) a->operands[0]->value)->name;
+}
+
+static char *amd64_label(void *inst, bool *local) {
+    amd64_asm_inst_t *a = inst;
+    if (!str_equal(a->name, "label")) {
+        return NULL;
+    }
+    asm_symbol_t *s = a->operands[0]->value;
+    if (local) {
+        *local = s->is_local;
+    }
+    return s->name;
+}
+
+static bool amd64_ends(void *inst) {
+    amd64_asm_inst_t *a = inst;
+    return str_equal(a->name, "jmp") || str_equal(a->name, "ret");
+}
+
+// an operand of its own each: the encoder rewrites a symbol operand into its offset
+static amd64_asm_inst_t *amd64_inst_copy(amd64_asm_inst_t *a) {
+    amd64_asm_inst_t *copy = NEW(amd64_asm_inst_t);
+    *copy = *a;
+    for (int k = 0; k < a->count; ++k) {
+        if (a->operands[k]) {
+            copy->operands[k] = NEW(amd64_asm_operand_t);
+            *copy->operands[k] = *a->operands[k];
+        }
+    }
+    return copy;
+}
+
+static void *amd64_retarget(void *a, void *to) {
+    amd64_asm_inst_t *copy = amd64_inst_copy(a);
+    *copy->operands[0] = *((amd64_asm_inst_t *) to)->operands[0];
+    return copy;
+}
+
+// a raw inst that takes a label names it too
+static void amd64_refs(void *inst, table_t *refs) {
+    amd64_asm_inst_t *a = inst;
+    char *label = a->raw ? lir_op_raw_label(a->raw) : NULL;
+    if (label) {
+        table_incr(refs, label);
+    }
+    for (int k = 0; k < a->count; ++k) {
+        amd64_asm_operand_t *o = a->operands[k];
+        if (o && o->type == AMD64_ASM_OPERAND_TYPE_SYMBOL && ((asm_symbol_t *) o->value)->name) {
+            table_incr(refs, ((asm_symbol_t *) o->value)->name);
+        }
+    }
+}
+
+// the jcc of the opposite condition, NULL for any other instruction
+static char *amd64_jcc_inverse(char *name) {
+    static char *pairs[][2] = {{"je", "jne"}, {"jl", "jge"}, {"jle", "jg"}, {"jb", "jae"}, {"jbe", "ja"}, {"js", "jns"}, {"jp", "jnp"}, {"jo", "jno"}};
+    for (int i = 0; i < sizeof(pairs) / sizeof(pairs[0]); ++i) {
+        if (str_equal(name, pairs[i][0])) {
+            return pairs[i][1];
+        }
+        if (str_equal(name, pairs[i][1])) {
+            return pairs[i][0];
+        }
+    }
+    return NULL;
+}
+
+static bool amd64_plain_reg(amd64_asm_operand_t *o) {
+    return o && o->type == AMD64_ASM_OPERAND_TYPE_REG && (o->size == DWORD || o->size == QWORD);
+}
+
+/**
+ * jcc L; mov r, s; L: -> cmov(not cc) r, s. Registers of 4 or 8 bytes: cmov has no byte form, and a 4 byte one clears
+ * the high half of r as the 4 byte mov does
+ */
+static void *amd64_select(void *inst, void *move) {
+    amd64_asm_inst_t *a = inst;
+    amd64_asm_inst_t *m = move;
+    char *inverse = amd64_jcc_inverse(a->name);
+    if (!inverse || !str_equal(m->name, "mov") || m->count != 2 || !amd64_plain_reg(m->operands[0]) ||
+        !amd64_plain_reg(m->operands[1]) || m->operands[0]->size != m->operands[1]->size) {
+        return NULL;
+    }
+    amd64_asm_inst_t *sel = NEW(amd64_asm_inst_t);
+    *sel = *m;
+    sel->name = str_connect("cmov", inverse + 1);
+    return sel;
+}
+
+// a run with a call is not copied: the jump a copy saves is little next to the call
+static void *amd64_copy(void *inst) {
+    amd64_asm_inst_t *a = inst;
+    return a->raw || str_equal(a->name, "call") ? NULL : amd64_inst_copy(a);
+}
+
+static void *amd64_invert(void *inst, void *jump) {
+    amd64_asm_inst_t *a = inst;
+    char *inverse = amd64_jcc_inverse(a->name);
+    if (!inverse) {
+        return NULL;
+    }
+    amd64_asm_inst_t *copy = amd64_retarget(a, jump);
+    copy->name = inverse;
+    return copy;
+}
+
+static flow_arch_t amd64_flow = {
+        .label = amd64_label,
+        .target = amd64_jump_target,
+        .ends = amd64_ends,
+        .retarget = amd64_retarget,
+        .refs = amd64_refs,
+        .select = amd64_select,
+        .copy = amd64_copy,
+        .invert = amd64_invert,
+};
+
+static bool amd64_zero_imm(amd64_asm_operand_t *o) {
+    return (o->type == AMD64_ASM_OPERAND_TYPE_UINT8 && ((asm_uint8_t *) o->value)->value == 0) ||
+           (o->type == AMD64_ASM_OPERAND_TYPE_UINT16 && ((asm_uint16_t *) o->value)->value == 0) ||
+           (o->type == AMD64_ASM_OPERAND_TYPE_UINT32 && ((asm_uint32_t *) o->value)->value == 0);
+}
+
+/**
+ * Shorter encodings of the same: mov r64, imm32 of a positive imm is mov r32, imm32, which clears the high half
+ * (5 bytes instead of 7), and cmp r, 0 is test r, r, the same flags (CF and OF clear, ZF, SF and PF of r)
+ */
+static void amd64_shorten(closure_t *c) {
+    for (int i = 0; i < c->asm_operations->count; ++i) {
+        amd64_asm_inst_t *a = c->asm_operations->take[i];
+        if (a->count != 2 || a->operands[0]->type != AMD64_ASM_OPERAND_TYPE_REG) {
+            continue;
+        }
+        amd64_asm_operand_t *reg = a->operands[0];
+        amd64_asm_operand_t *imm = a->operands[1];
+        if (str_equal(a->name, "mov") && reg->size == QWORD && imm->type == AMD64_ASM_OPERAND_TYPE_UINT32 &&
+            (int32_t) ((asm_uint32_t *) imm->value)->value >= 0) {
+            a->operands[0] = AMD64_REG(reg_select(((reg_t *) reg->value)->index, TYPE_UINT32));
+        } else if (str_equal(a->name, "cmp") && amd64_zero_imm(imm)) {
+            a->name = "test";
+            a->operands[1] = reg;
+        }
+    }
+}
+
 void amd64_native(closure_t *c) {
     assert(c->module);
 
@@ -1807,5 +2035,16 @@ void amd64_native(closure_t *c) {
     for (int i = 0; i < c->blocks->count; ++i) {
         basic_block_t *block = c->blocks->take[i];
         slice_concat(c->asm_operations, amd64_native_block(c, block));
+    }
+
+    if (!c->fndef->is_asm && !c->fndef->is_naked) {
+        flow_thread_branches(&amd64_flow, c->asm_operations);
+        c->asm_operations = flow_drop_unreachable(&amd64_flow, c->asm_operations);
+        c->asm_operations = flow_invert_branches(&amd64_flow, c->asm_operations);
+        // the runs the copies replace go after them
+        c->asm_operations = flow_tail_dup(&amd64_flow, c->asm_operations);
+        c->asm_operations = flow_drop_unreachable(&amd64_flow, c->asm_operations);
+        c->asm_operations = flow_select_moves(&amd64_flow, c->asm_operations);
+        amd64_shorten(c);
     }
 }
