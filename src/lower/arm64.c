@@ -388,7 +388,7 @@ static bool arm64_zero_imm(lir_imm_t *imm) {
  */
 static void arm64_lower_fmath(closure_t *c, lir_op_t *op) {
     if (c->fndef->is_asm || op->code != LIR_OPCODE_CALL || op->raw_call || !op->output ||
-        op->first->assert_type != LIR_OPERAND_SYMBOL_LABEL) {
+        op->output->assert_type != LIR_OPERAND_VAR || op->first->assert_type != LIR_OPERAND_SYMBOL_LABEL) {
         return;
     }
     slice_t *args = op->second->value;

@@ -94,6 +94,26 @@ static void reg_pass(type_t *type, int *prc, int *field_offset, int *areg) {
 }
 
 
+bool riscv64_abi_parts(type_t t, abi_parts_t *out) {
+    if (t.storage_size > 16 || t.kind == TYPE_ARR) {
+        return false;
+    }
+    int prc[3] = {0};
+    int field_offset[3] = {0};
+    int areg[2] = {0, 0};
+    reg_pass(&t, prc, field_offset, areg);
+    out->count = 0;
+    for (int i = 1; t.storage_size > 0 && i <= prc[0]; ++i) {
+        out->parts[out->count++] = (abi_part_t) {.offset = field_offset[i] >> 8,
+                                                 .size = type_kind_sizeof(field_offset[i] & 0xFF),
+                                                 .is_float = prc[i] == TYPE_FLOAT};
+    }
+    return true;
+}
+
+// the return registers in the order of the parts that take them: a0, a1 and fa0, fa1
+static const abi_regs_t riscv64_result_regs = {.ints = (const uint8_t[]) {10, 11}, .floats = (const uint8_t[]) {10, 11}};
+
 typedef struct {
     int64_t main; // 原始 pos
     int64_t main_filed_offset; // 扁平化处理 offset
@@ -365,7 +385,7 @@ linked_t *riscv64_lower_call(closure_t *c, lir_op_t *op) {
 
     lir_operand_t *call_result = op->output;
     type_t call_result_type = type_kind_new(TYPE_VOID);
-    if (call_result) {
+    if (call_result && !op->exploded) {
         call_result_type = lir_operand_type(call_result);
     }
 
@@ -569,6 +589,10 @@ linked_t *riscv64_lower_call(closure_t *c, lir_op_t *op) {
     }
 
     // 处理返回值
+    if (op->exploded) {
+        abi_lower_call_result(c, op, result, riscv64_result_regs);
+        return result;
+    }
     if (!call_result) {
         linked_push(result, op); // 无返回值直接调用
         return result;
@@ -585,78 +609,22 @@ linked_t *riscv64_lower_call(closure_t *c, lir_op_t *op) {
     }
 
 
-    int64_t call_result_size = call_result_type.storage_size;
-    if (is_abi_struct_like(call_result_type) && call_result_size <= 16) {
-        slice_t *output_regs = slice_new();
+    // an aggregate returned in registers is exploded (abi_coerce)
+    assert(!is_abi_struct_like(call_result_type));
+    // 基本类型寄存器返回
+    lir_operand_t *src;
 
-        // 特殊结构体处理, 由于存在扁平化处理，所以需要根据 args_pos 进行寄存器处理，寄存器选择直接通过 pos 即可
-        // extract filed kind and offset
-        int64_t main_pos = args_pos[0].main;
-        type_kind main_kind = args_pos[0].main_filed_offset & 0xFF;
-        int64_t main_offset = args_pos[0].main_filed_offset >> 8;
-        assert(main_offset == 0);
-
-        int64_t attach_pos = args_pos[0].attach;
-        type_kind attach_kind = args_pos[0].attach_filed_offset & 0xFF;
-        int64_t attach_offset = args_pos[0].attach_filed_offset >> 8;
-
-        lir_operand_t *lo_src = NULL;
-        lir_operand_t *hi_src = NULL;
-        if (main_pos < 16) {
-            int64_t reg_index = A0->index + (main_pos >> 1);
-            lo_src = operand_new(LIR_OPERAND_REG, reg_select(reg_index, main_kind));
-        } else {
-            assert(main_pos < 32);
-            int64_t reg_index = FA0->index + ((main_pos - 16) >> 1);
-            lo_src = operand_new(LIR_OPERAND_REG, reg_select(reg_index, main_kind));
-        }
-        slice_push(output_regs, lo_src->value);
-
-        if (attach_pos >= 0) { // 存在 hi 寄存器
-            if (attach_pos < 16) {
-                int64_t reg_index = A0->index + (attach_pos >> 1);
-                hi_src = operand_new(LIR_OPERAND_REG, reg_select(reg_index, attach_kind));
-            } else {
-                assert(attach_pos < 32);
-                int64_t reg_index = FA0->index + ((attach_pos - 16) >> 1);
-                hi_src = operand_new(LIR_OPERAND_REG, reg_select(reg_index, attach_kind));
-            }
-            slice_push(output_regs, hi_src->value);
-        }
-
-        lir_operand_t *new_output = lir_reset_operand(operand_new(LIR_OPERAND_REGS, output_regs), LIR_FLAG_OUTPUT);
-        linked_push(result, lir_op_with_pos(LIR_OPCODE_CALL, op->first, op->second, new_output, op->line, op->column));
-
-        // 结构体分配栈空间，放在 CALL 之后生成 LEA 指令，避免与 CALL 参数寄存器冲突
-        if (call_result_type.storage_kind == STORAGE_KIND_IND) {
-            assert(call_result->assert_type == LIR_OPERAND_VAR);
-            linked_push(result, lir_stack_alloc(c, call_result_type, call_result));
-        }
-
-        // 进行 mov
-        lir_operand_t *lo_dst = indirect_addr_operand(c->module, type_kind_new(main_kind), call_result, 0);
-        linked_push(result, lir_op_move(lo_dst, lo_src));
-
-        if (hi_src) {
-            lir_operand_t *hi_dst = indirect_addr_operand(c->module, type_kind_new(attach_kind), call_result, attach_offset);
-            linked_push(result, lir_op_move(hi_dst, hi_src));
-        }
+    // int or float
+    if (args_pos[0].main < 16) {
+        // int
+        src = operand_new(LIR_OPERAND_REG, reg_select(A0->index, call_result_type.map_imm_kind));
     } else {
-        // 基本类型寄存器返回
-        lir_operand_t *src;
-
-        // int or float
-        if (args_pos[0].main < 16) {
-            // int
-            src = operand_new(LIR_OPERAND_REG, reg_select(A0->index, call_result_type.map_imm_kind));
-        } else {
-            assert(args_pos[0].main < 32);
-            src = operand_new(LIR_OPERAND_REG, reg_select(FA0->index, call_result_type.map_imm_kind));
-        }
-
-        linked_push(result, lir_op_with_pos(LIR_OPCODE_CALL, op->first, op->second, src, op->line, op->column));
-        linked_push(result, lir_op_move(call_result, src));
+        assert(args_pos[0].main < 32);
+        src = operand_new(LIR_OPERAND_REG, reg_select(FA0->index, call_result_type.map_imm_kind));
     }
+
+    linked_push(result, lir_op_with_pos(LIR_OPCODE_CALL, op->first, op->second, src, op->line, op->column));
+    linked_push(result, lir_op_move(call_result, src));
 
     return result;
 }
@@ -666,6 +634,11 @@ linked_t *riscv64_lower_return(closure_t *c, lir_op_t *op) {
     assert(op != NULL);
 
     linked_t *result = linked_new();
+    if (op->exploded) {
+        abi_lower_return(c, op, result, riscv64_result_regs);
+        return result;
+    }
+
     lir_operand_t *return_operand = op->first;
     if (!return_operand) {
         linked_push(result, op);
@@ -673,69 +646,15 @@ linked_t *riscv64_lower_return(closure_t *c, lir_op_t *op) {
     }
 
     type_t return_type = c->fndef->return_type;
-
-    pos_item_t args_pos[1] = {0};
-    type_t args_type[1] = {0};
-    args_type[0] = return_type;
-    riscv64_pcs_aux(1, args_type, args_pos);
-
-    pos_item_t result_pos = args_pos[0];
-    int64_t main_pos = result_pos.main;
-    type_kind main_kind = result_pos.main_filed_offset & 0xFF;
-    int64_t main_offset = result_pos.main_filed_offset >> 8;
-    assert(main_offset == 0);
-
-    int64_t attach_pos = result_pos.attach;
-    type_kind attach_kind = result_pos.attach_filed_offset & 0xFF;
-    int64_t attach_offset = result_pos.attach_filed_offset >> 8;
-
-    int64_t return_size = return_type.storage_size;
-    if (is_abi_struct_like(return_type) && return_size <= 16) { // 触发扁平化处理
-        lir_operand_t *lo_dst = NULL;
-        lir_operand_t *hi_dst = NULL;
-
-        if (main_pos < 16) {
-            int64_t reg_index = A0->index + (main_pos >> 1);
-            lo_dst = operand_new(LIR_OPERAND_REG, reg_select(reg_index, main_kind));
-        } else {
-            assert(main_pos < 32);
-            int64_t reg_index = FA0->index + ((main_pos - 16) >> 1);
-            lo_dst = operand_new(LIR_OPERAND_REG, reg_select(reg_index, main_kind));
-        }
-
-        if (attach_pos > 0) {
-            if (attach_pos < 16) {
-                int64_t reg_index = A0->index + (attach_pos >> 1);
-                hi_dst = operand_new(LIR_OPERAND_REG, reg_select(reg_index, attach_kind));
-            } else {
-                assert(attach_pos < 32);
-                int64_t reg_index = FA0->index + ((attach_pos - 16) >> 1);
-                hi_dst = operand_new(LIR_OPERAND_REG, reg_select(reg_index, attach_kind));
-            }
-        }
-        // 进行 mov
-        lir_operand_t *lo_src = indirect_addr_operand(c->module, type_kind_new(main_kind), return_operand, 0);
-        linked_push(result, lir_op_move(lo_dst, lo_src));
-
-        if (hi_dst) {
-            lir_operand_t *hi_src = indirect_addr_operand(c->module, type_kind_new(attach_kind), return_operand, attach_offset);
-            linked_push(result, lir_op_move(hi_dst, hi_src));
-        }
-
+    if (return_type.storage_size > 16 || return_type.kind == TYPE_ARR) {
+        assert(c->return_big_operand);
+        linked_concat(result, lir_memory_mov_type(c->module, return_type, c->return_big_operand, return_operand));
     } else {
-        if (return_size > 16) {
-            assert(c->return_big_operand);
-            linked_concat(result, lir_memory_mov_type(c->module, return_type, c->return_big_operand, return_operand));
-        } else {
-            // 非结构体基础类型，直接通过 a0/f0 寄存器即可
-            lir_operand_t *dst;
-            if (is_float(return_type.map_imm_kind)) {
-                dst = operand_new(LIR_OPERAND_REG, reg_select(FA0->index, return_type.map_imm_kind));
-            } else {
-                dst = operand_new(LIR_OPERAND_REG, reg_select(A0->index, return_type.map_imm_kind));
-            }
-            linked_push(result, lir_op_move(dst, return_operand));
-        }
+        // an aggregate returned in registers is exploded (abi_coerce); 非结构体基础类型，直接通过 a0/f0 寄存器即可
+        assert(!is_abi_struct_like(return_type));
+        type_kind kind = return_type.map_imm_kind;
+        reg_t *reg = reg_select(is_float(kind) ? FA0->index : A0->index, kind);
+        linked_push(result, lir_op_move(operand_new(LIR_OPERAND_REG, reg), return_operand));
     }
 
     op->first = NULL;

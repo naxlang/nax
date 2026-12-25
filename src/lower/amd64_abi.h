@@ -2,6 +2,7 @@
 #define NAX_AMD64_ABI_H
 
 #include "src/lir.h"
+#include "src/lower/abi.h"
 
 typedef enum {
     AMD64_CLASS_NO = 0,
@@ -16,6 +17,9 @@ int64_t amd64_type_classify(type_t t, amd64_class_t *lo, amd64_class_t *hi, uint
 int64_t amd64_abi_type_classify(type_t t, amd64_class_t *lo, amd64_class_t *hi, uint64_t offset);
 
 bool amd64_result_by_ref(type_t t);
+
+// the registers the convention returns an aggregate of type t in, false when it returns it through memory
+bool amd64_abi_parts(type_t t, abi_parts_t *out);
 
 linked_t *amd64_lower_call(closure_t *c, lir_op_t *op);
 

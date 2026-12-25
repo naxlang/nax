@@ -25,6 +25,7 @@
 #include "src/inline.h"
 #include "src/ld/ld.h"
 #include "src/linear.h"
+#include "src/lower/abi.h"
 #include "src/lower/amd64.h"
 #include "src/lower/arm64.h"
 #include "src/lower/riscv64.h"
@@ -1596,6 +1597,8 @@ static slice_t *build_modules(toml_table_t *package_conf) {
 }
 
 static void cross_lower(closure_t *c) {
+    // the aggregates returned in registers, made into the values of the registers: the same for every arch
+    abi_coerce(c);
     if (BUILD_ARCH == ARCH_AMD64) {
         amd64_lower(c);
         return;

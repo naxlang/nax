@@ -598,6 +598,9 @@ typedef struct lir_op_t {
     // a CALL whose result goes through the result pointer (x8, rdi) straight into the aggregate this var points to:
     // lowering passes it instead of a slot of its own (ssa_opt call_result_in_place)
     lir_operand_t *result_ref;
+    // a RETURN or CALL of an aggregate of this type the native convention passes in registers: the RETURN gives its
+    // scalars in second, the CALL in its output (src/lower/abi.h)
+    type_t *exploded;
     // a move the register allocator inserted: the parent intervals of the var it reads and of the var it writes
     struct interval_t *move_from;
     struct interval_t *move_to;

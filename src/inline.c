@@ -8,6 +8,7 @@
 #include "src/build/config.h"
 #include "src/error.h"
 #include "src/lir.h"
+#include "src/lower/abi.h"
 #include "src/module.h"
 #include "src/symbol/symbol.h"
 #include "utils/custom_links.h"
@@ -311,7 +312,7 @@ static callee_info_t *callee_analyze(closure_t *c) {
             }
         }
 
-        if (op->code == LIR_OPCODE_RETURN && op->first) {
+        if (op->code == LIR_OPCODE_RETURN && (op->first || op->exploded)) {
             slice_push(info->rets, op);
         }
     }
@@ -517,6 +518,20 @@ static lir_operand_t *clone_operand(splice_t *s, lir_operand_t *o) {
             r->pos = o->pos;
             return r;
         }
+        case LIR_OPERAND_VARS: {
+            // the fields a call gives (abi_explode)
+            slice_t *vars = o->value;
+            slice_t *n = slice_new();
+            for (int i = 0; i < vars->count; ++i) {
+                lir_var_t *v = lir_operand_copy(operand_new(LIR_OPERAND_VAR, vars->take[i]))->value;
+                v->ident = map_var_ident(s, vars->take[i]);
+                v->old = v->ident;
+                slice_push(n, v);
+            }
+            lir_operand_t *r = operand_new(LIR_OPERAND_VARS, n);
+            r->pos = o->pos;
+            return r;
+        }
         case LIR_OPERAND_SYMBOL_LABEL: {
             lir_symbol_label_t *label = o->value;
             char *mapped = table_get(s->label_map, label->ident);
@@ -538,6 +553,7 @@ static lir_op_t *new_op_like(splice_t *s, lir_op_t *op) {
     n->resolve_char = op->resolve_char;
     n->raw_call = op->raw_call;
     n->raw = op->raw;
+    n->exploded = op->exploded;
     if (op->line > 0) {
         // the callee keeps its own source position (file:line:column of a panic); the number of its file goes into
         // the column when it is not the caller's
@@ -844,7 +860,8 @@ static linked_t *splice_call(closure_t *caller, closure_t *callee, callee_info_t
             bool same = true;
             for (int i = 0; i < info->rets->count && same; ++i) {
                 lir_op_t *ret = info->rets->take[i];
-                if (ret->first->assert_type != LIR_OPERAND_VAR) {
+                // a RETURN of the fields of an aggregate that became scalars (abi_explode) returns no var
+                if (!ret->first || ret->first->assert_type != LIR_OPERAND_VAR) {
                     same = false;
                     break;
                 }
@@ -920,8 +937,9 @@ static linked_t *splice_call(closure_t *caller, closure_t *callee, callee_info_t
             lir_op_t *prev = n->prev ? n->prev->value : NULL;
             bool jumps_end = op->code == LIR_OPCODE_BAL && op->output->assert_type == LIR_OPERAND_SYMBOL_LABEL &&
                              str_equal(((lir_symbol_label_t *) op->output->value)->ident, callee->end_label);
-            bool valueless_return = op->code == LIR_OPCODE_RETURN && !op->first;
-            if (valueless_return || (jumps_end && !(prev && prev->code == LIR_OPCODE_RETURN && prev->first))) {
+            bool valueless_return = op->code == LIR_OPCODE_RETURN && !op->first && !op->exploded;
+            bool after_return = prev && prev->code == LIR_OPCODE_RETURN && (prev->first || prev->exploded);
+            if (valueless_return || (jumps_end && !after_return)) {
                 push_op(&sp, out, lir_op_nop_def(result));
             }
         }
@@ -939,14 +957,25 @@ static linked_t *splice_call(closure_t *caller, closure_t *callee, callee_info_t
                 break;
             }
             case LIR_OPCODE_RETURN: {
-                if (!op->first || ret_mode == RET_NONE || ret_mode == RET_RENAME) {
+                if ((!op->first && !op->exploded) || ret_mode == RET_NONE || ret_mode == RET_RENAME) {
                     continue;
                 }
                 if (ret_mode == RET_SCALAR) {
                     push_op(&sp, out, lir_op_move(result, clone_operand(&sp, op->first)));
                     continue;
                 }
-                // RET_COPY
+                // RET_COPY, of the fields the RETURN gives when it gives them
+                if (op->exploded) {
+                    abi_field_t fields[ABI_FIELDS_MAX];
+                    int nfields = abi_fields(return_type, fields);
+                    slice_t *values = op->second->value;
+                    assert(values->count == nfields);
+                    for (int i = 0; i < nfields; ++i) {
+                        lir_operand_t *dst = indirect_addr_operand(sp.m, fields[i].type, copy_dst, fields[i].offset);
+                        push_op(&sp, out, lir_op_move(dst, clone_operand(&sp, values->take[i])));
+                    }
+                    continue;
+                }
                 lir_operand_t *src = clone_operand(&sp, op->first);
                 if (src->assert_type == LIR_OPERAND_SYMBOL_VAR) {
                     lir_operand_t *ref = temp_var_operand(sp.m, type_kind_new(TYPE_ANYPTR));
@@ -1230,7 +1259,7 @@ static void heur_callee(graph_t *g, closure_t *c, callee_info_t *info) {
         for (int i = 0; i < info->rets->count; ++i) {
             lir_op_t *ret = info->rets->take[i];
             int64_t v;
-            if (!heur_const(ret->first, info->defs, def_op, &v) || (i > 0 && v != first)) {
+            if (!ret->first || !heur_const(ret->first, info->defs, def_op, &v) || (i > 0 && v != first)) {
                 same = false;
                 break;
             }

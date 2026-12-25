@@ -445,7 +445,7 @@ static linked_t *amd64_lower_select(closure_t *c, lir_op_t *op) {
  */
 static void amd64_lower_fmath(closure_t *c, lir_op_t *op) {
     if (c->fndef->is_asm || op->code != LIR_OPCODE_CALL || op->raw_call || !op->output ||
-        op->first->assert_type != LIR_OPERAND_SYMBOL_LABEL) {
+        op->output->assert_type != LIR_OPERAND_VAR || op->first->assert_type != LIR_OPERAND_SYMBOL_LABEL) {
         return;
     }
     slice_t *args = op->second->value;

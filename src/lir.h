@@ -1851,8 +1851,6 @@ linked_t *lir_memory_mov(module_t *m, uint64_t size, lir_operand_t *dst, lir_ope
 
 linked_t *lir_memory_mov_type(module_t *m, type_t t, lir_operand_t *dst, lir_operand_t *src);
 
-type_t lir_word_type(type_t t, uint64_t w);
-
 // the ops of a list as an array of *n
 lir_op_t **lir_op_array(linked_t *operations, int *n);
 
