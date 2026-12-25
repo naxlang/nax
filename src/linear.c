@@ -412,7 +412,7 @@ static lir_operand_t *linear_super_move(module_t *m, type_t t, lir_operand_t *ds
         if (src->assert_type == LIR_OPERAND_INDIRECT_ADDR) {
         }
 
-        linked_t *temps = lir_memory_mov(m, t.storage_size, dst, src);
+        linked_t *temps = lir_memory_mov_type(m, t, dst, src);
         linked_concat(m->current_closure->operations, temps);
         return dst;
     }
@@ -749,6 +749,91 @@ static lir_operand_t *linear_default_set(module_t *m, type_t t, lir_operand_t *t
     return target;
 }
 
+// a struct larger than this fills the zero defaults in runs of words, a smaller one field by field, which keeps the
+// fields whole for the scalar replacement of src/agg_opt.c (it takes at most 16 fields of at most 8 bytes)
+#define STRUCT_ZERO_FILL_MIN 128
+
+typedef enum {
+    ZERO_BYTE_FREE = 0, // padding: may be written or not
+    ZERO_BYTE_ZERO, // the default is zero
+    ZERO_BYTE_KEEP, // a value the literal gives, or a default that sets fields of its own (string, vec, ...)
+} zero_byte_t;
+
+/**
+ * The default of t at [target + base], as linear_default_operand writes it: the bytes that are zero are marked for
+ * linear_zero_runs, the other defaults (string, vec, ...) are written here and their bytes kept.
+ */
+static void linear_default_bytes(module_t *m, type_t t, lir_operand_t *target, int64_t base, uint8_t *bytes) {
+    if (is_clv_default_type(t) || (t.kind == TYPE_ARR && t.array->element_type.storage_kind == STORAGE_KIND_DIR)) {
+        memset(bytes + base, ZERO_BYTE_ZERO, t.storage_size);
+        return;
+    }
+    if (t.kind == TYPE_STRUCT) {
+        for (int i = 0; i < t.struct_->properties->length; ++i) {
+            struct_property_t *p = ct_list_value(t.struct_->properties, i);
+            linear_default_bytes(m, p->type, target, base + (int64_t) type_struct_offset(t.struct_, p->name), bytes);
+        }
+        return;
+    }
+    if (t.kind == TYPE_ARR) {
+        type_t element = t.array->element_type;
+        for (int i = 0; i < t.array->length; ++i) {
+            linear_default_bytes(m, element, target, base + i * element.storage_size, bytes);
+        }
+        return;
+    }
+    if (t.kind == TYPE_TUPLE) {
+        for (int i = 0; i < t.tuple->elements->length; ++i) {
+            type_t *element = ct_list_value(t.tuple->elements, i);
+            linear_default_bytes(m, *element, target, base + type_tuple_offset(t.tuple, i), bytes);
+        }
+        return;
+    }
+
+    memset(bytes + base, ZERO_BYTE_KEEP, t.storage_size);
+    lir_operand_t *dst = indirect_addr_operand(m, t, target, base);
+    if (t.storage_kind == STORAGE_KIND_IND) {
+        dst = lea_operand_pointer(m, dst);
+    }
+    linear_default_operand(m, t, dst);
+}
+
+/**
+ * Clears the runs of zero bytes, a word at a time where the run allows: [target + offset] the struct (aligned to
+ * align) takes. A run takes the padding around it too, never a byte that is kept: the struct is then written
+ * whole, which src/agg_opt.c needs to merge a copy of it. riscv64 only writes a word that is aligned to it.
+ */
+static void linear_zero_runs(module_t *m, lir_operand_t *target, uint8_t *bytes, int64_t size, int64_t align) {
+    int64_t widest = BUILD_ARCH == ARCH_RISCV64 ? (align < QWORD ? align : QWORD) : QWORD;
+    int64_t i = 0;
+    while (i < size) {
+        if (bytes[i] == ZERO_BYTE_KEEP) {
+            i++;
+            continue;
+        }
+        // [i, end): the bytes up to the next kept one, cleared when a zero one is among them
+        int64_t end = i;
+        bool zero = false;
+        while (end < size && bytes[end] != ZERO_BYTE_KEEP) {
+            zero = zero || bytes[end] == ZERO_BYTE_ZERO;
+            end++;
+        }
+        if (!zero) {
+            i = end;
+            continue;
+        }
+        while (i < end) {
+            int64_t width = widest;
+            while (width > 1 && (i % width != 0 || i + width > end)) {
+                width /= 2;
+            }
+            OP_PUSH(lir_op_new(LIR_OPCODE_CLV, NULL, NULL,
+                               indirect_addr_operand(m, type_kind_new(uint_kind_of(width)), target, i)));
+            i += width;
+        }
+    }
+}
+
 /**
  * @param m
  * @param t
@@ -762,6 +847,22 @@ static lir_operand_t *linear_struct_fill_default(module_t *m, type_t t, lir_oper
     assert(target);
     //    assert(target->assert_type == LIR_OPERAND_VAR);
     assert(t.kind == TYPE_STRUCT);
+
+    if (target->assert_type == LIR_OPERAND_VAR && t.storage_size > STRUCT_ZERO_FILL_MIN) {
+        uint8_t *bytes = calloc(t.storage_size, 1);
+        for (int i = 0; i < t.struct_->properties->length; ++i) {
+            struct_property_t *p = ct_list_value(t.struct_->properties, i);
+            int64_t offset = (int64_t) type_struct_offset(t.struct_, p->name);
+            if (exists && table_exist(exists, p->name)) {
+                memset(bytes + offset, ZERO_BYTE_KEEP, p->type.storage_size);
+            } else {
+                linear_default_bytes(m, p->type, target, offset, bytes);
+            }
+        }
+        linear_zero_runs(m, target, bytes, t.storage_size, t.align);
+        free(bytes);
+        return target;
+    }
 
     for (int i = 0; i < t.struct_->properties->length; ++i) {
         struct_property_t *p = ct_list_value(t.struct_->properties, i);
@@ -958,15 +1059,16 @@ static void linear_rt_call_at(module_t *m, char *rt_call, lir_operand_t *result)
     push_rt_call(m, rt_call, result, 4, path_operand, fn_name_operand, line_operand, column_operand);
 }
 
-// A shared .n variable needs a GC cell. An address-taken .x scalar needs a
-// single stack slot so all reads and writes use the address captured by &x.
+// A shared .n variable needs a GC cell, which &x points into too. Another
+// address-taken scalar needs a single stack slot so all reads and writes use
+// the address captured by &x.
 static void linear_bind_local_storage(module_t *m, ast_var_decl_t *var_decl, bool is_param) {
     symbol_t *s = symbol_table_get(var_decl->ident);
     assertf(s, "ident %s not declare");
     assert(s->type == SYMBOL_VAR);
     ast_var_decl_t *symbol_var = s->ast_value;
 
-    if (symbol_var->address_taken) {
+    if (symbol_var->address_taken && !symbol_var->shared_capture) {
         type_array_t *cell = NEW(type_array_t);
         cell->element_type = symbol_var->type;
         cell->length = 1;
@@ -1435,6 +1537,25 @@ static void linear_ia_ptr_assign(module_t *m, ast_assign_stmt_t *stmt) {
     ast_unary_expr_t *unary_expr = stmt->left.value;
     assert(unary_expr->op == AST_OP_IA);
 
+    // *p = T{..} with p read without side effects: the literal is built where p points, as a field's is, and reads
+    // what it reads before it stores (linear_in_place), not into a temp copied after
+    int right_kind = stmt->right.assert_type;
+    bool literal = right_kind == AST_EXPR_STRUCT_NEW || right_kind == AST_EXPR_TUPLE_NEW ||
+                   right_kind == AST_EXPR_ARRAY_NEW;
+    if (literal && stmt->left.type.storage_kind == STORAGE_KIND_IND &&
+        !linear_need_barrier_ptr(m, stmt->left.type) && !linear_need_barrier_rtype(m, stmt->left.type) &&
+        !linear_expr_reads_memory(&unary_expr->operand)) {
+        lir_operand_t *ptr = linear_expr(m, unary_expr->operand, NULL);
+        // a var of the pointer, as a literal's builder takes its place
+        if (ptr->assert_type != LIR_OPERAND_VAR) {
+            lir_operand_t *ref = temp_var_operand(m, unary_expr->operand.type);
+            OP_PUSH(lir_op_move(ref, ptr));
+            ptr = ref;
+        }
+        linear_in_place(m, stmt->right, ptr);
+        return;
+    }
+
     // 右值可能是一个 struct_new, 但是这又有什么影响呢，你必须创造新的空间？
     lir_operand_t *src = linear_expr(m, stmt->right, NULL);
 
@@ -1482,7 +1603,7 @@ static void linear_ident_assign(module_t *m, ast_assign_stmt_t *stmt) {
     symbol_t *symbol = symbol_table_get_noref(ident->literal);
     if (symbol && symbol->type == SYMBOL_VAR) {
         ast_var_decl_t *var_decl = symbol->ast_value;
-        bool heap_value = (!m->is_x && var_decl->storage_ident) ||
+        bool heap_value = (var_decl->shared_capture && var_decl->storage_ident) ||
                           (var_decl->type.storage_kind == STORAGE_KIND_IND && var_decl->type.in_heap);
         if (!symbol->is_local || heap_value) {
             linear_store(m, stmt->left.type, dst, src);
@@ -2268,7 +2389,6 @@ static lir_operand_t *linear_call_impl(module_t *m, ast_expr_t expr, lir_operand
 
     assert(type_fn);
     assert(fn_target);
-
 
     // call 所有的参数都丢到 params 变量中
     for (int i = 0; i < type_fn->param_types->length; ++i) {

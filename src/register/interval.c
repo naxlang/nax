@@ -438,51 +438,49 @@ static bool resolve_blocked(int8_t *block_regs, interval_t *from, interval_t *to
 }
 
 /**
- * 为 is_const_float 的 interval 插入重物化指令
+ * 为 is_const_float 的 interval 插入重物化指令，插在 at 之后
  * @param block 目标基本块
- * @param insert_id 插入位置的 id
+ * @param at 重物化指令插在其后的节点
+ * @param insert_id 重物化指令的 id
  * @param interval 带有 remat_ops 的 interval
- * @param output 目标操作数 (REG 类型)
- * @return true 如果成功插入重物化指令，false 如果 output 是 stack 类型不需要插入
+ * @param output 目标操作数 (REG 类型)，为 stack 时不需要写入
  */
-static bool insert_remat_ops(basic_block_t *block, int insert_id, interval_t *interval, lir_operand_t *output) {
+static void insert_remat_ops_after(basic_block_t *block, linked_node *at, int insert_id, interval_t *interval,
+                                   lir_operand_t *output) {
     interval_t *parent = interval;
     if (parent->parent) {
         parent = parent->parent;
     }
     assert(parent->is_const_float && parent->remat_ops && parent->remat_ops->count > 0);
 
-    // 如果 output 是 stack 则不需要进行写入
     if (output->assert_type == LIR_OPERAND_STACK) {
-        return false; // 调用者需要删除原始指令
+        return;
     }
 
     assert(output->assert_type == LIR_OPERAND_REG);
 
-    // 找到插入点
+    linked_node *last_remat = linked_last(interval->remat_ops);
+    LINKED_FOR(interval->remat_ops) {
+        lir_op_t *template_op = LINKED_VALUE();
+        lir_op_t *new_op = lir_op_new(template_op->code, template_op->first, template_op->second,
+                                      (LINKED_NODE() == last_remat) ? output : template_op->output);
+        new_op->id = insert_id;
+        at = linked_insert_after(block->operations, at, new_op);
+    }
+}
+
+/**
+ * 为 is_const_float 的 interval 插入重物化指令，插在 id 为 insert_id 的指令的最后方
+ */
+static void insert_remat_ops(basic_block_t *block, int insert_id, interval_t *interval, lir_operand_t *output) {
     LINKED_FOR(block->operations) {
         lir_op_t *op = LINKED_VALUE();
-        if (op->id <= insert_id) {
-            continue;
+        if (op->id > insert_id) {
+            insert_remat_ops_after(block, LINKED_NODE()->prev, insert_id, interval, output);
+            return;
         }
-
-        // 此时 op->id 大于目标 id, 只要 insert 到 op->id 的前面就行
-        linked_node *insert_point = LINKED_NODE()->prev;
-        linked_node *last_remat = linked_last(interval->remat_ops);
-        LINKED_FOR(interval->remat_ops) {
-            lir_op_t *template_op = LINKED_VALUE();
-            lir_op_t *new_op = lir_op_new(
-                    template_op->code,
-                    template_op->first,
-                    template_op->second,
-                    (LINKED_NODE() == last_remat) ? output : template_op->output);
-            new_op->id = insert_id;
-            insert_point = linked_insert_after(block->operations, insert_point, new_op);
-        }
-        return true;
     }
     assertf(false, "id=%d notfound in block=%s", insert_id, block->name);
-    return false;
 }
 
 /**
@@ -2489,11 +2487,15 @@ void replace_virtual_register(closure_t *c) {
                     assert(op->code == LIR_OPCODE_MOVE); // 应该是 MOVE 指令
                     assert(op->output->assert_type != LIR_OPERAND_VAR);
 
-                    // 调用封装的重物化函数
-                    bool inserted = insert_remat_ops(block, op->id, interval, op->output);
-                    // 无论是否插入都需要删除原始 MOVE 指令
-                    // inserted=false 表示 output 是 stack，不需要写入
-                    // inserted=true 表示已用 remat 替代
+                    // a split move is one of the parallel moves of its id, which handle_parallel_moves orders as a
+                    // whole: the remat goes behind them, and before the moves resolve_mappings puts at the same id,
+                    // which may write its register
+                    linked_node *at = current;
+                    while (op->resolve_char == '~' && at->succ->value && OP(at->succ)->id == op->id &&
+                           OP(at->succ)->resolve_char == '~') {
+                        at = at->succ;
+                    }
+                    insert_remat_ops_after(block, at, op->id, interval, op->output);
                     linked_remove(block->operations, current);
                 } else {
                     var_replace(operand, interval);

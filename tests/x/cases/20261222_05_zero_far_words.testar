@@ -1,0 +1,92 @@
+=== test_x_zero_far_words
+--- main.x
+type far_t = struct {
+    i64 a0
+    [i64;70] arr
+    u8 b1
+    u16 b2
+    i32 b4
+    f32 f
+    bool h
+    [i64;30] more
+    i64 tail
+}
+
+#inline never
+fn make(int x):far_t {
+    var b = far_t{}
+    b.a0 = x
+    b.tail = x + 1
+    return b
+}
+
+#inline never
+fn dirty(ptr<far_t> b):void {
+    var j = 0
+    for j < 70 {
+        b.arr[j] = 99
+        j += 1
+    }
+    j = 0
+    for j < 30 {
+        b.more[j] = 77
+        j += 1
+    }
+    b.b1 = 1
+    b.b2 = 2
+    b.b4 = 4
+    b.f = 1.5
+    b.h = true
+}
+
+#inline never
+fn nonzero(ptr<far_t> b):int {
+    var n = 0
+    var j = 0
+    for j < 70 {
+        if b.arr[j] != 0 { n += 1 }
+        j += 1
+    }
+    j = 0
+    for j < 30 {
+        if b.more[j] != 0 { n += 1 }
+        j += 1
+    }
+    if b.b1 != 0 { n += 1 }
+    if b.b2 != 0 { n += 1 }
+    if b.b4 != 0 { n += 1 }
+    if b.f != 0.0 { n += 1 }
+    if b.h { n += 1 }
+    return n
+}
+
+#inline never
+fn sum_far(far_t b):int {
+    return b.a0 + b.tail + nonzero(&b)
+}
+
+// the literal is a temp only for the call: passed by its address (ssa_opt call_args_by_ref), no copy of it
+#inline never
+fn pass(int x):int {
+    return sum_far(far_t{a0: x, tail: x * 2})
+}
+
+fn main() {
+    var i = 0
+    var bad = 0
+    var sum = 0
+    for i < 3 {
+        var b = make(i)
+        bad += nonzero(&b)
+        sum += b.a0 + b.tail
+        dirty(&b)
+        bad += nonzero(&b) - 105
+        b = make(i + 10)
+        bad += nonzero(&b)
+        sum += b.a0 + b.tail
+        i += 1
+    }
+    println(bad, sum, pass(5))
+}
+--- output.txt
+0 78 15

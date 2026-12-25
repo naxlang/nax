@@ -740,7 +740,8 @@ void ssa_rename_block(closure_t *c, basic_block_t *block, struct sc_map_s64 *var
             lir_var_t *var = ssa_phi_body_of(phi_body, succ_block->preds, block);
             var_number_stack *stack = sc_map_get_sv(stack_table, var->ident);
             assert(stack);
-            assert(stack->count > 0);
+            assertf(stack->count > 0, "var %s has no definition on the way from block %s to %s", var->ident,
+                    block->name, succ_block->name);
 
             uint32_t number = stack->numbers[stack->count - 1];
             ssa_rename_var(var, number);
@@ -765,10 +766,9 @@ void ssa_rename_block(closure_t *c, basic_block_t *block, struct sc_map_s64 *var
         slice_t *vars = extract_var_operands(op, FLAG(LIR_FLAG_DEF));
         for (int i = 0; i < vars->count; ++i) {
             lir_var_t *var = vars->take[i];
-            if (!table_exist(c->ssa_globals_table, var->old)) {
-                continue;
-            }
-
+            // every def pushes (whether the var has a phi or not), so every def pops too: else a var with no phi
+            // sees, in a sibling block of the dominator tree, the number a sibling gave it (a branch that returns
+            // writes it)
             // pop stack
             var_number_stack *stack = sc_map_get_sv(stack_table, var->old);
             assertf(stack, "var %s not found in stack table", var->old);

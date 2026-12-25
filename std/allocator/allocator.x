@@ -8,14 +8,21 @@ type heap_t:allocatable = int
 pub heap_t heap = 0
 
 // allocatable interface impl: allocate `size` bytes from the heap
+// calloc, as Rust's alloc_zeroed: a large block comes as untouched pages that read as zero. malloc then memset
+// touches every page first, and later stores to a buffer touched that way ran about 30% slower (a 7.7 MB pixel fill
+// took 97 µs instead of 75 µs on an M4).
 fn heap_t.alloc(*self, int size):anyptr {
-    var p = libc.malloc(size as u64)
+    var p = libc.calloc(1, size as u64)
     if p == null {
        panic('allocator.alloc failed')
     }
 
-    libc.memset(p as anyptr, 0, size as u64)
     return p
+}
+
+// allocatable interface impl: calloc already gives zeroed memory
+fn heap_t.alloc_zeroed(*self, int size):anyptr {
+    return self.alloc(size)
 }
 
 // allocatable interface impl: deallocate memory at `p`

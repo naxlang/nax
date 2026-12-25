@@ -1,0 +1,322 @@
+=== test_x_agg_copy_dst_derived
+--- main.x
+type big_t = struct {
+    int a
+    int b
+    [i64; 10] pad
+}
+
+ptr<int> g = null
+
+// g carries &d.b from one round into the next, where s.a reads it before d = s
+#inline never
+fn run() {
+    int init = 100
+    g = &init
+    for int i = 0; i < 3; i += 1 {
+        var s = big_t{}
+        s.b = i
+        s.a = *g
+        var d = s
+        g = &d.b
+        println(d.a, d.b)
+    }
+}
+
+fn main() {
+    run()
+}
+--- output.txt
+100 0
+0 1
+1 2
+
+=== test_x_agg_copy_dst_derived_param
+--- main.x
+type big_t = struct {
+    int a
+    int b
+    [i64; 10] pad
+}
+
+// p carries &d.b from one round into the next; d's address goes nowhere else, so it is not pinned
+#inline never
+fn run(ptr<int> start) {
+    ptr<int> p = start
+    for int i = 0; i < 3; i += 1 {
+        var s = big_t{}
+        s.b = i
+        s.a = *p
+        var d = s
+        p = &d.b
+        int da = d.a
+        int db = d.b
+        println(da, db)
+    }
+}
+
+fn main() {
+    int init = 100
+    run(&init)
+}
+--- output.txt
+100 0
+0 1
+1 2
+
+=== test_x_agg_sroa_param_redefined
+--- main.x
+type pt = struct {
+    int a
+    int b
+}
+
+// the param p is read, then made to point at a local: sroa takes p for an alias of s from the start
+#inline never
+fn g(ptr<pt> p):int {
+    int x = p.a
+    var s = pt{a: 5, b: 6}
+    p = &s
+    return x + p.b
+}
+
+fn main() {
+    var v = pt{a: 100, b: 0}
+    println(g(&v))
+}
+--- output.txt
+106
+
+=== test_x_agg_sroa_param_redefined_after
+--- main.x
+type pt = struct {
+    int a
+    int b
+}
+
+// the param p is read, then made to point at a local: sroa takes p for an alias of s from the start
+#inline never
+fn g(ptr<pt> p):int {
+    var s = pt{a: 5, b: 6}
+    int x = p.a
+    p = &s
+    return x + p.b
+}
+
+fn main() {
+    var v = pt{a: 100, b: 0}
+    println(g(&v))
+}
+--- output.txt
+106
+
+=== test_x_agg_copy_src_param_redefined
+--- main.x
+type big_t = struct {
+    int a
+    int b
+    [i64; 20] pad
+}
+
+// t copies *src; w (a param) writes src.a before t.a is read; later w points into a local
+#inline never
+fn f(ptr<big_t> src, ptr<int> w):int {
+    var t = *src
+    *w = 99
+    int r = t.a
+    var local = big_t{}
+    w = &local.b
+    *w = 1
+    return r * 10 + local.b
+}
+
+fn main() {
+    var x = big_t{a: 1}
+    println(f(&x, &x.a), x.a)
+}
+--- output.txt
+11 99
+
+=== test_x_agg_param_default_local
+--- main.x
+type cfg_t = struct {
+    int w
+    int h
+}
+
+// a param that falls back to a local default
+#inline never
+fn width(ptr<cfg_t> c, bool use_default):int {
+    var def = cfg_t{w: 1, h: 2}
+    if use_default {
+        c = &def
+    }
+    return c.w * 10 + c.h
+}
+
+fn main() {
+    var mine = cfg_t{w: 7, h: 8}
+    println(width(&mine, false), width(&mine, true))
+}
+--- output.txt
+78 12
+
+=== test_x_agg_copy_indexed_lea
+--- main.x
+type big_t = struct {
+    int a
+    int b
+    [i64; 20] pad
+}
+
+// x points into the copy t by a variable index; src changes after the last direct use of t
+#inline never
+fn f(ptr<big_t> src, int i):i64 {
+    var t = *src
+    ptr<i64> x = &t.pad[i]
+    src.pad[i] = 77
+    return *x
+}
+
+fn main() {
+    var b = big_t{}
+    b.pad[3] = 5
+    println(f(&b, 3))
+}
+--- output.txt
+5
+
+=== test_x_agg_copy_into_indexed_pin
+--- main.x
+type spec_t = struct {
+    int a
+    [i64; 12] pad
+}
+
+type outer_t = struct {
+    u64 id
+    spec_t spec
+}
+
+ptr<i64> g = null
+
+#inline never
+fn keep(ptr<i64> p) {
+    g = p
+}
+
+// g gets the address of r.spec.pad[i] by a variable index; a write through g sits between s's first write and r.spec = s
+#inline never
+fn h(int i, int v):i64 {
+    var r = outer_t{}
+    keep(&r.spec.pad[i])
+    var s = spec_t{}
+    s.a = v
+    *g = 99
+    r.spec = s
+    return r.spec.pad[i]
+}
+
+fn main() {
+    println(h(2, 5))
+}
+--- output.txt
+0
+
+=== test_x_agg_copy_into_round_trip
+--- main.x
+type spec_t = struct {
+    int a
+    int b
+    [i64; 12] pad
+}
+
+type outer_t = struct {
+    u64 id
+    spec_t spec
+}
+
+fn spec_t.with_a(self, int v):spec_t {
+    var s = self
+    s.a = v
+    return s
+}
+
+ptr<outer_t> keep = null
+
+// x.f = x.f.with(v) on a local: the round trip copy_into_one takes
+#inline never
+fn bump(int v):int {
+    var o = outer_t{id: 1}
+    o.spec.b = 10
+    o.spec.pad[11] = 4
+    o.spec = o.spec.with_a(v + o.spec.b)
+    return o.spec.a * 100 + o.spec.b * 10 + o.spec.pad[11]
+}
+
+fn main() {
+    println(bump(5))
+}
+--- output.txt
+1604
+
+=== test_x_agg_copy_byvalue_arg
+--- main.x
+type big_t = struct {
+    int a
+    int b
+    [i64; 10] pad
+}
+
+#inline never
+fn show(big_t x) {
+    println(x.a, x.b)
+}
+
+// d is s with one field changed, passed by value
+#inline never
+fn run() {
+    for int i = 0; i < 3; i += 1 {
+        var s = big_t{}
+        s.a = i
+        var d = s
+        d.b = i * 2
+        show(d)
+    }
+}
+
+fn main() {
+    run()
+}
+--- output.txt
+0 0
+1 2
+2 4
+
+=== test_x_byref_arg_indexed_lea
+--- main.x
+type big_t = struct {
+    [i64; 8] a
+}
+
+#inline never
+fn mutate(big_t b):i64 {
+    b.a[2] = 99
+    return b.a[2]
+}
+
+// x points into s by a variable index; s goes to the call by value, whose copy the callee writes
+#inline never
+fn f(int i):i64 {
+    var s = big_t{}
+    s.a[2] = 5
+    ptr<i64> x = &s.a[i]
+    var r = mutate(s)
+    return *x + r
+}
+
+fn main() {
+    println(f(2))
+}
+--- output.txt
+104

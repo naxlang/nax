@@ -1783,7 +1783,7 @@ static type_t infer_unary(module_t *m, ast_unary_expr_t *expr, type_t target_typ
         INFER_ASSERTF(expr->operand.assert_type != AST_EXPR_LITERAL && expr->operand.assert_type != AST_CALL,
                       "cannot load address of an literal or call");
 
-        if (m->is_x && expr->operand.assert_type == AST_EXPR_IDENT && operand_type.storage_kind == STORAGE_KIND_DIR) {
+        if (expr->operand.assert_type == AST_EXPR_IDENT && operand_type.storage_kind == STORAGE_KIND_DIR) {
             ast_ident *id = expr->operand.value;
             symbol_t *s = symbol_table_get(id->literal);
             if (s->is_local && s->type == SYMBOL_VAR) {

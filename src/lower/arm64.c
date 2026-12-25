@@ -518,6 +518,14 @@ static void arm64_lower_block(closure_t *c, basic_block_t *block) {
             continue;
         }
 
+        // a var a RETURN returns lives in the caller's return buffer (x8), so its value needs no copy there
+        if (op->code == LIR_OPCODE_LEA && c->return_big_operand &&
+            op->first->assert_type == LIR_OPERAND_STACK && op->output->assert_type == LIR_OPERAND_VAR &&
+            closure_nrvo(c, ((lir_var_t *) op->output->value)->ident)) {
+            linked_push(operations, lir_op_move(op->output, c->return_big_operand));
+            continue;
+        }
+
         if (op->code == LIR_OPCODE_LEA) {
             linked_concat(operations, arm64_lower_lea(c, op));
             continue;

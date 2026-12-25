@@ -37,6 +37,12 @@ pub fn vec<T>.alloc(allocatable a, T default_value, int len):vec<T> {
         return temp as anyptr as vec<T>
     }
 
+    // a default of zero bytes takes zeroed memory and writes nothing, as Rust's vec![0; n] does (alloc_zeroed)
+    if vec_bytes_zero(&default_value as anyptr, @sizeof(T)) {
+        temp.data = a.alloc_zeroed(len * @sizeof(T))
+        return temp as anyptr as vec<T>
+    }
+
     temp.data = a.alloc(len * @sizeof(T))
     var result = temp as anyptr as vec<T>
     for i in 0..len {
@@ -44,6 +50,18 @@ pub fn vec<T>.alloc(allocatable a, T default_value, int len):vec<T> {
     }
 
     return result
+}
+
+fn vec_bytes_zero(anyptr p, int n):bool {
+    var at = p as int
+    var end = at + n
+    for at < end {
+        if *(at as anyptr as ptr<u8>) != 0 {
+            return false
+        }
+        at += 1
+    }
+    return true
 }
 
 pub fn vec<T>.grow(*self) {

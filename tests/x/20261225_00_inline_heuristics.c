@@ -23,6 +23,22 @@ static bool calls(char *name, char *callee) {
     return call_count(name, callee) > 0;
 }
 
+// the compare branches left in the fn
+static int branch_count(char *name) {
+    symbol_t *symbol = symbol_table_get_noref(name);
+    assert_true(symbol && symbol->type == SYMBOL_FN);
+    closure_t *c = ((ast_fndef_t *) symbol->ast_value)->closure;
+    int count = 0;
+    for (int i = 0; i < c->blocks->count; ++i) {
+        basic_block_t *block = c->blocks->take[i];
+        LINKED_FOR(block->operations) {
+            if (lir_op_branch_cmp(node->value))
+                count++;
+        }
+    }
+    return count;
+}
+
 int main(void) {
     feature_testar_test(NULL);
 
@@ -37,6 +53,9 @@ int main(void) {
     // a constant for a param that decides a branch every run reaches (-15), or only some runs reach (-11)
     assert_true(!calls("main.pick_const", "main.pick"));
     assert_true(calls("main.pick_var", "main.pick"));
+    // the constant folds the branch on mode of the inlined pick away (src/inline.c, fold_inlined)
+    assert_true(branch_count("main.pick_const") == 0);
+    assert_true(branch_count("main.pick") == 1);
     assert_true(!calls("main.nest_const", "main.nest"));
     assert_true(calls("main.nest_var", "main.nest"));
     // a param that decides both: the -15 replaces the -11, both (net 80) scores 65, not 54

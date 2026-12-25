@@ -9,15 +9,15 @@
  * no live vtable holds, is taken out of m->closures: it skips cfg, ssa, register allocation and code generation,
  * and gets no fndef, caller or symbol entry.
  *
- * Runs on the LIR of every module after inline_modules(), where every reference to a fn is a SYMBOL_LABEL operand and
- * every reference to a vtable a SYMBOL_VAR operand: a callee inlined at every call site is dead then. The roots are
- * main.main and every fn with #linkid (the runtime, the C code of [links] and the asm of the runtime call those by
- * name). A vtable is live when live code takes its address, then every method in it is live. The asm symbols of
- * removed closures that live code references (a vtable a removed closure made first in its module) go into the
- * module's asm_global_symbols.
+ * Runs on the LIR of every module after linear(), where every reference to a fn is a SYMBOL_LABEL operand and every
+ * reference to a vtable a SYMBOL_VAR operand. The roots are main.main and every fn with #linkid (the runtime, the C
+ * code of [links] and the asm of the runtime call those by name). A vtable is live when live code takes its address,
+ * then every method in it is live.
  *
  * Archive builds keep everything: their callers are not known.
+ * final: the last pass, the asm symbols of removed closures that live code references go into the module's
+ * asm_global_symbols.
  */
-void dce_modules(slice_t *modules);
+void dce_modules(slice_t *modules, bool final);
 
 #endif // NAX_SRC_DCE_H_

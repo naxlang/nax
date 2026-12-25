@@ -1,0 +1,86 @@
+=== test_x_nrvo_return_buffer
+--- main.x
+import allocator as ac
+
+type image_t = struct {
+    u32 width
+    u32 height
+    vec<u8> data
+}
+
+type result_t = struct {
+    bool ok
+    image_t image
+}
+
+fn image_empty():image_t {
+    return image_t{data: vec<u8>.alloc(&ac.heap, 0, 0)}
+}
+
+#inline never
+fn from_data(vec<u8> data):result_t {
+    var none = result_t{image: image_empty()}
+    if data.len() < 2 { return none }
+    return result_t{ok: true, image: image_t{width: data.len() as u32, height: 2, data: data}}
+}
+
+int fail = 0
+
+// 0 for the step fail names, else an address made of a and step
+#inline never
+fn step(anyptr a, int n):anyptr {
+    if n == fail { return 0 as anyptr }
+    return (a as int + n) as anyptr
+}
+
+fn decode(anyptr p):result_t {
+    var none = result_t{image: image_empty()}
+    if p == (0 as anyptr) { return none }
+    var n = step(p, 2) as int % 7
+    if n == 0 { return none }
+    return from_data(vec<u8>.alloc(&ac.heap, 0, n))
+}
+
+// none is made in the caller's result buffer (x8): the returns of the other blocks copy into that buffer, through
+// the var that holds its address
+#inline never
+fn read():result_t {
+    var none = result_t{image: image_empty()}
+    var board = step(1 as anyptr, 4)
+    if board == (0 as anyptr) { return none }
+    var png_type = step(board, 5)
+    if png_type != (0 as anyptr) {
+        var png = step(png_type, 6)
+        if png != (0 as anyptr) { return decode(png) }
+    }
+    var tiff_type = step(board, 7)
+    if tiff_type == (0 as anyptr) { return none }
+    var tiff = step(tiff_type, 11)
+    if tiff == (0 as anyptr) { return none }
+    var data = step(tiff, 13)
+    if data == (0 as anyptr) { return none }
+    return decode(data)
+}
+
+fn main() {
+    for fail < 14 {
+        var r = read()
+        println(fail, r.ok, r.image.width, r.image.data.len())
+        fail += 1
+    }
+}
+--- output.txt
+0 true 4 4
+1 true 4 4
+2 false 0 0
+3 true 4 4
+4 false 0 0
+5 true 3 3
+6 true 3 3
+7 true 4 4
+8 true 4 4
+9 true 4 4
+10 true 4 4
+11 true 4 4
+12 true 4 4
+13 true 4 4

@@ -1,0 +1,54 @@
+=== test_x_remat_before_phi_moves
+--- main.x
+type span_t = struct {
+    int a
+    int b
+    int c
+    int d
+}
+
+int total = 0
+
+#inline never
+fn shape(int w) {
+    total += w % 7
+}
+
+#inline never
+fn read(ptr<span_t> s):int {
+    return s.a + s.d
+}
+
+// the call splits the address of end, and the part after it, which takes a register the moment the call returns, is
+// the last thing the loop does: its address goes into a register next to the move of w1 into w0
+#inline never
+fn walk(int n, int k):int {
+    int v0 = n * 3 + k
+    int v1 = n * 4 + k
+    int v2 = n * 5 + k
+    int v3 = n * 6 + k
+    int v4 = n * 7 + k
+    int v5 = n * 8 + k
+    int v6 = n * 9 + k
+    int v7 = n * 10 + k
+    int v8 = n * 11 + k
+    span_t end = span_t{a: n, b: k, c: 3, d: 4}
+    int w0 = k
+    int sum = 0
+    for w0 < n {
+        int w1 = w0 + 2
+        sum += v0 + v1 + v2 + v3 + v4 + v5 + v6 + v7 + v8
+        if end.c > sum {
+            sum += end.d
+        }
+        shape(w1)
+        w0 = w1
+    }
+    return sum + read(&end) + v0 + v1 + v2 + v3 + v4 + v5 + v6 + v7 + v8
+}
+
+fn main() {
+    println(walk(40, 1), walk(41, 2), total)
+}
+--- output.txt
+53153 54666 123

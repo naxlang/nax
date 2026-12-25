@@ -1,0 +1,110 @@
+=== test_x_addressed_scalar_fuse_copy_imm
+--- main.x
+#inline never
+fn sink(ptr<int> p, int v) {
+    *p = v
+}
+
+// fuse: the compare is made before the call that writes x through its address
+#inline never
+fn fuse_call(int v):int {
+    var x = v
+    var t = x < 10
+    sink(&x, 20)
+    if t { return 1 }
+    return 0
+}
+
+// copy propagation: y is a copy of x made before the call
+#inline never
+fn copy_call(int v):int {
+    var x = v
+    var y = x
+    sink(&x, 20)
+    return y
+}
+
+// immediate propagation: x == k with k a var made from an immediate
+#inline never
+fn imm_call(int a):int {
+    var k = 7
+    var t = 0
+    sink(&k, a)
+    if a == k { t = 1 }
+    return t
+}
+
+// fuse through a negation
+#inline never
+fn fuse_not(int v):int {
+    var x = v
+    var t = !(x < 10)
+    sink(&x, 20)
+    if t { return 1 }
+    return 0
+}
+
+fn main() {
+    println(fuse_call(5), copy_call(5), imm_call(9), fuse_not(5))
+}
+--- output.txt
+1 5 1 0
+
+=== test_x_addressed_scalar_mul_chain_loop
+--- main.x
+#inline never
+fn seti(ptr<int> p, int v) {
+    *p = v
+}
+
+#inline never
+fn setb(ptr<bool> p, bool v) {
+    *p = v
+}
+
+// reduce_muls: k is 8 when it is read, not 3
+#inline never
+fn mul_call(int a):int {
+    var k = 8
+    seti(&k, 3)
+    return a * k
+}
+
+// && on a bool a call wrote through its address
+#inline never
+fn chain_call(int a):int {
+    var b = true
+    setb(&b, false)
+    if b && a > 0 {
+        return 1
+    }
+    return 0
+}
+
+// the value saved before the call, compared after it
+#inline never
+fn changed(int v):bool {
+    var x = v
+    var old = x
+    seti(&x, v + 1)
+    return old != x
+}
+
+// a loop counter updated through its address
+#inline never
+fn count_to(int n):int {
+    var i = 0
+    var steps = 0
+    for i < n {
+        var before = i
+        seti(&i, i + 2)
+        steps += i - before
+    }
+    return steps
+}
+
+fn main() {
+    println(mul_call(5), chain_call(1), changed(3), count_to(6))
+}
+--- output.txt
+15 0 true 6
