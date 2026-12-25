@@ -10,6 +10,7 @@
 #include "src/build/config.h"
 #include "src/error.h"
 #include "src/package.h"
+#include "src/symbol/symbol.h"
 #include "utils/helper.h"
 
 /**
@@ -18,30 +19,21 @@
 static table_t *package_unit_table = NULL;
 static table_t *module_display_table = NULL;
 
-typedef enum {
-    SOURCE_VARIANT_PLAIN = 0,
-    SOURCE_VARIANT_OS,
-    SOURCE_VARIANT_OS_ARCH,
-} source_variant_kind_t;
-
 typedef struct {
     char *path; // absolute path
-    source_variant_kind_t kind;
-    uint8_t os; // 0 when SOURCE_VARIANT_PLAIN
-    uint8_t arch; // 0 unless SOURCE_VARIANT_OS_ARCH
-    char *mod_ident; // NULL means there is no mod declaration
-} scan_variant_t;
-
-typedef struct {
-    char *slot_key; // absolute path with the target suffix stripped
     char *rel_dir; // directory path relative to the package, "" for the root
-    char *base; // file name without the target suffix and .n
-    slice_t *variants; // scan_variant_t*
-} scan_slot_t;
+    char *base; // file name without .n / .x
+    char *mod_ident; // NULL means there is no mod declaration
+    bool active; // false when leading #!target excludes the current target
+} scan_source_t;
 
 static bool ident_is_valid(char *ident) {
     char first = ident ? ident[0] : '\0';
     return (first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z') || first == '_';
+}
+
+static bool ident_char(char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
 }
 
 char *module_ident_join(char *package_name, char *module_path) {
@@ -99,8 +91,7 @@ char *module_source_rel_path(char *package_dir, char *source_path) {
 }
 
 /**
- * a nax source is either .n (normal mode) or .x (x mode), the extension is part of the
- * module identity so foo.n and foo.x are distinct slots rather than variants of one module
+ * a nax source is either .n (normal mode) or .x (x mode)
  */
 char *module_source_ext(char *filename) {
     if (ends_with(filename, SOURCE_EXT_N)) {
@@ -117,17 +108,15 @@ bool module_unit_has_source_named(module_unit_t *unit, char *name) {
     char *expect_x = str_connect(name, SOURCE_EXT_X);
 
     for (int i = 0; i < unit->sources->count; ++i) {
-        char *slot_key = module_source_slot_key(unit->sources->take[i]);
-        char *basename = strrchr(slot_key, '/');
-        basename = basename ? basename + 1 : slot_key;
+        char *source = unit->sources->take[i];
+        char *basename = strrchr(source, '/');
+        basename = basename ? basename + 1 : source;
 
         if (str_equal(basename, expect_n) || str_equal(basename, expect_x)) {
-            free(slot_key);
             free(expect_n);
             free(expect_x);
             return true;
         }
-        free(slot_key);
     }
 
     free(expect_n);
@@ -150,97 +139,258 @@ static char *module_source_diag_path(char *package_dir, char *source_path) {
     return rel;
 }
 
+static void header_advance(const char **p, int *line, int *col) {
+    if (**p == '\n') {
+        (*line)++;
+        *col = 1;
+    } else {
+        (*col)++;
+    }
+    (*p)++;
+}
+
+static void header_skip_ws_and_comments(const char **p, const char *end, int *line, int *col) {
+    while (*p < end) {
+        if (**p == ' ' || **p == '\t' || **p == '\r' || **p == '\n') {
+            header_advance(p, line, col);
+            continue;
+        }
+
+        if (*p + 1 < end && (*p)[0] == '/' && (*p)[1] == '/') {
+            header_advance(p, line, col);
+            header_advance(p, line, col);
+            while (*p < end && **p != '\n') {
+                header_advance(p, line, col);
+            }
+            continue;
+        }
+
+        if (*p + 1 < end && (*p)[0] == '/' && (*p)[1] == '*') {
+            header_advance(p, line, col);
+            header_advance(p, line, col);
+            while (*p < end && !(*p + 1 < end && (*p)[0] == '*' && (*p)[1] == '/')) {
+                header_advance(p, line, col);
+            }
+            if (*p + 1 < end) {
+                header_advance(p, line, col);
+                header_advance(p, line, col);
+            }
+            continue;
+        }
+
+        break;
+    }
+}
+
 /**
- * Read the leading mod declaration of a source file. Skips the UTF-8 BOM, blank lines and comments.
- * mod and the identifier after it must sit on the same line, matching parser_is_mod_decl in the parser.
+ * Skip spaces, tabs and single-line block comments. Returns false if a block comment spans a newline.
  */
-static char *module_source_read_mod(char *source_path) {
-    char *source = file_read(source_path);
-    if (!source) {
-        return NULL;
+static bool header_skip_inline_ws(const char **p, const char *end, int *line, int *col) {
+    while (*p < end) {
+        if (**p == ' ' || **p == '\t' || **p == '\r') {
+            header_advance(p, line, col);
+            continue;
+        }
+
+        if (*p + 1 < end && (*p)[0] == '/' && (*p)[1] == '*') {
+            header_advance(p, line, col);
+            header_advance(p, line, col);
+            while (*p < end && !(*p + 1 < end && (*p)[0] == '*' && (*p)[1] == '/')) {
+                if (**p == '\n') {
+                    return false;
+                }
+                header_advance(p, line, col);
+            }
+            if (*p + 1 >= end) {
+                return false;
+            }
+            header_advance(p, line, col);
+            header_advance(p, line, col);
+            continue;
+        }
+
+        break;
     }
 
-    char *p = source;
-    char *result = NULL;
+    return true;
+}
+
+static bool header_eval_target_line(char *diag_path, const char *p, const char *end, int line, int col) {
+    bool match = false;
+
+    while (true) {
+        header_skip_inline_ws(&p, end, &line, &col);
+
+        const char *name_start = p;
+        int name_line = line;
+        int name_col = col;
+        while (p < end && ident_char(*p)) {
+            header_advance(&p, &line, &col);
+        }
+
+        size_t len = (size_t) (p - name_start);
+        char *name = NULL;
+        if (len > 0) {
+            name = mallocz(len + 1);
+            memcpy(name, name_start, len);
+        } else if (p < end) {
+            name = mallocz(2);
+            name[0] = *p;
+        } else {
+            name = strdup("");
+        }
+
+        bool item_match = false;
+        bool known = len > 0 && target_item_eval(name, NULL, &item_match);
+        if (!known) {
+            dump_global_errorf(diag_path, name_line, name_col, "unknown target '%s'", name);
+            free(name);
+            return false;
+        }
+        free(name);
+
+        match = match || item_match;
+
+        header_skip_inline_ws(&p, end, &line, &col);
+        if (p < end && *p == ',') {
+            header_advance(&p, &line, &col);
+            continue;
+        }
+
+        break;
+    }
+
+    header_skip_ws_and_comments(&p, end, &line, &col);
+    if (p < end) {
+        dump_global_errorf(diag_path, line, col, "unexpected token in #!target directive");
+        return false;
+    }
+
+    return match;
+}
+
+/**
+ * Read optional leading `#!target <t1>[, <t2> ...]` and optional leading `mod <ident>`.
+ * Skips the UTF-8 BOM, blank lines and comments.
+ * `#!target` applies to the whole file regardless of whether `mod` is present.
+ */
+static void module_source_read_header(char *source_path, char *diag_path, char **mod_ident_out, bool *active_out) {
+    *mod_ident_out = NULL;
+    *active_out = true;
+
+    char *source = file_read(source_path);
+    if (!source) {
+        return;
+    }
+
+    const char *p = source;
+    const char *src_end = source + strlen(source);
+    int line = 1;
+    int col = 1;
 
     // UTF-8 BOM
-    if (strlen(p) >= 3 && (unsigned char) p[0] == 0xEF && (unsigned char) p[1] == 0xBB &&
+    if (src_end - p >= 3 && (unsigned char) p[0] == 0xEF && (unsigned char) p[1] == 0xBB &&
         (unsigned char) p[2] == 0xBF) {
         p += 3;
     }
 
-    while (*p) {
-        // whitespace and newlines
-        if (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') {
-            p++;
-            continue;
+    header_skip_ws_and_comments(&p, src_end, &line, &col);
+
+    // optional file-level #!target
+    if (p + 1 < src_end && p[0] == '#' && p[1] == '!') {
+        int label_line = line;
+        int label_col = col;
+        header_advance(&p, &line, &col); // #
+        header_advance(&p, &line, &col); // !
+
+        const char *label_start = p;
+        while (p < src_end && ident_char(*p)) {
+            header_advance(&p, &line, &col);
+        }
+        size_t label_len = (size_t) (p - label_start);
+        char *label = mallocz(label_len + 1);
+        memcpy(label, label_start, label_len);
+
+        if (!str_equal(label, MACRO_TARGET)) {
+            dump_global_errorf(diag_path, label_line, label_col, "unknown file label '%s'", label);
+            free(label);
+            *active_out = false;
+            goto done;
+        }
+        free(label);
+
+        const char *target_start = p;
+        int target_line = line;
+        int target_col = col;
+
+        while (p < src_end && *p != '\n') {
+            if (p + 1 < src_end && p[0] == '/' && p[1] == '/') {
+                while (p < src_end && *p != '\n') {
+                    header_advance(&p, &line, &col);
+                }
+                break;
+            }
+            if (p + 1 < src_end && p[0] == '/' && p[1] == '*') {
+                header_advance(&p, &line, &col);
+                header_advance(&p, &line, &col);
+                while (p < src_end && !(p + 1 < src_end && p[0] == '*' && p[1] == '/')) {
+                    header_advance(&p, &line, &col);
+                }
+                if (p + 1 < src_end) {
+                    header_advance(&p, &line, &col);
+                    header_advance(&p, &line, &col);
+                }
+                continue;
+            }
+            header_advance(&p, &line, &col);
         }
 
-        // line comment
-        if (p[0] == '/' && p[1] == '/') {
-            p += 2;
-            while (*p && *p != '\n') {
-                p++;
-            }
-            continue;
-        }
+        *active_out = header_eval_target_line(diag_path, target_start, p, target_line, target_col);
 
-        // block comment
-        if (p[0] == '/' && p[1] == '*') {
-            p += 2;
-            while (*p && !(p[0] == '*' && p[1] == '/')) {
-                p++;
+        header_skip_ws_and_comments(&p, src_end, &line, &col);
+        if (p + 1 < src_end && p[0] == '#' && p[1] == '!') {
+            int next_line = line;
+            int next_col = col;
+            header_advance(&p, &line, &col);
+            header_advance(&p, &line, &col);
+            const char *next_start = p;
+            while (p < src_end && ident_char(*p)) {
+                header_advance(&p, &line, &col);
             }
-            if (*p) {
-                p += 2;
+            size_t next_len = (size_t) (p - next_start);
+            char *next_label = mallocz(next_len + 1);
+            memcpy(next_label, next_start, next_len);
+            if (str_equal(next_label, MACRO_TARGET)) {
+                dump_global_errorf(diag_path, next_line, next_col, "#!target redeclared");
+            } else {
+                dump_global_errorf(diag_path, next_line, next_col, "unknown file label '%s'", next_label);
             }
-            continue;
+            free(next_label);
+            *active_out = false;
+            goto done;
         }
-
-        break;
     }
 
-    if (strncmp(p, MOD_DECL_IDENT, strlen(MOD_DECL_IDENT)) != 0) {
+    size_t mod_len = strlen(MOD_DECL_IDENT);
+    if ((size_t) (src_end - p) < mod_len || strncmp(p, MOD_DECL_IDENT, mod_len) != 0) {
         goto done;
     }
 
-    char *cursor = p + strlen(MOD_DECL_IDENT);
+    const char *cursor = p + mod_len;
+    int cur_line = line;
+    int cur_col = col + (int) mod_len;
 
     // mod must be followed by a space or tab, otherwise this is just an identifier starting with mod
-    if (*cursor != ' ' && *cursor != '\t') {
+    if (cursor >= src_end || (*cursor != ' ' && *cursor != '\t')) {
         goto done;
     }
 
-    // skip spaces and inline block comments; the scanner drops comments, so this must behave the same
-    while (*cursor) {
-        if (*cursor == ' ' || *cursor == '\t') {
-            cursor++;
-            continue;
-        }
-
-        if (cursor[0] == '/' && cursor[1] == '*') {
-            char *end = strstr(cursor + 2, "*/");
-            if (!end) {
-                goto done;
-            }
-
-            // a block comment spanning lines puts mod and ident on different lines, so this is not a module declaration
-            for (char *scan = cursor; scan < end; ++scan) {
-                if (*scan == '\n') {
-                    goto done;
-                }
-            }
-
-            cursor = end + 2;
-            continue;
-        }
-
-        break;
+    if (!header_skip_inline_ws(&cursor, src_end, &cur_line, &cur_col)) {
+        goto done;
     }
 
-    char *ident_start = cursor;
-    while (*cursor && ((*cursor >= 'a' && *cursor <= 'z') || (*cursor >= 'A' && *cursor <= 'Z') ||
-                       (*cursor >= '0' && *cursor <= '9') || *cursor == '_')) {
+    const char *ident_start = cursor;
+    while (cursor < src_end && ident_char(*cursor)) {
         cursor++;
     }
 
@@ -249,101 +399,37 @@ static char *module_source_read_mod(char *source_path) {
     }
 
     size_t length = (size_t) (cursor - ident_start);
-    result = mallocz(length + 1);
-    memcpy(result, ident_start, length);
+    char *mod_ident = mallocz(length + 1);
+    memcpy(mod_ident, ident_start, length);
+    *mod_ident_out = mod_ident;
 
 done:
     free(source);
-    return result;
 }
 
-/**
- * Parse the target suffix in a file name.
- * name.<os>_<arch>.n / name.<os>.n / name.n
- * base_out receives the file name without the suffix and .n
- */
-static void source_parse_variant(char *filename, char **base_out, source_variant_kind_t *kind_out, uint8_t *os_out,
-                                 uint8_t *arch_out) {
-    assert(module_source_ext(filename));
-
-    char *stem = strdup(filename);
-    stem[strlen(stem) - 2] = '\0'; // strip .n / .x, both are two chars
-
-    *kind_out = SOURCE_VARIANT_PLAIN;
-    *os_out = 0;
-    *arch_out = 0;
-
-    char *last_dot = strrchr(stem, '.');
-    if (last_dot != NULL) {
-        char *suffix = last_dot + 1;
-
-        char *underscore = strchr(suffix, '_');
-        if (underscore != NULL) {
-            size_t os_length = (size_t) (underscore - suffix);
-            char *os_str = mallocz(os_length + 1);
-            memcpy(os_str, suffix, os_length);
-
-            uint8_t os = os_to_uint8(os_str);
-            uint8_t arch = arch_to_uint8(underscore + 1);
-            if (os != 0 && arch != 0) {
-                *kind_out = SOURCE_VARIANT_OS_ARCH;
-                *os_out = os;
-                *arch_out = arch;
-                *last_dot = '\0';
-                *base_out = stem;
-                return;
-            }
-        } else {
-            uint8_t os = os_to_uint8(suffix);
-            if (os != 0) {
-                *kind_out = SOURCE_VARIANT_OS;
-                *os_out = os;
-                *last_dot = '\0';
-                *base_out = stem;
-                return;
-            }
-        }
-    }
-
-    *base_out = stem;
-}
-
-char *module_source_slot_key(char *source_path) {
-    char *dir = path_dir(source_path);
-    char *filename = strrchr(source_path, '/');
-    filename = filename ? filename + 1 : source_path;
-
-    char *ext = module_source_ext(filename);
-    if (!ext) {
-        return NULL;
-    }
-
-    char *base = NULL;
-    source_variant_kind_t kind;
-    uint8_t os, arch;
-    source_parse_variant(filename, &base, &kind, &os, &arch);
-
-    char *key = path_join(strdup(dir), str_connect(base, ext));
-    free(dir);
-    return key;
+bool module_source_is_active(char *source_path, char *diag_path) {
+    char *mod_ident = NULL;
+    bool active = true;
+    module_source_read_header(source_path, diag_path, &mod_ident, &active);
+    free(mod_ident);
+    return active;
 }
 
 static int scan_source_compare(const void *a, const void *b) {
     return strcmp(*(char **) a, *(char **) b);
 }
 
-static int scan_slot_compare(const void *a, const void *b) {
-    scan_slot_t *left = *(scan_slot_t **) a;
-    scan_slot_t *right = *(scan_slot_t **) b;
-    return strcmp(left->slot_key, right->slot_key);
+static int scan_item_compare(const void *a, const void *b) {
+    scan_source_t *left = *(scan_source_t **) a;
+    scan_source_t *right = *(scan_source_t **) b;
+    return strcmp(left->path, right->path);
 }
 
 /**
- * Recursively scan the package directory, collecting every .n file into logical source slots
- * stops at a nested package.toml, since a nested package owns a separate PackageInstanceId
+ * Recursively scan the package directory, collecting every .n / .x file.
+ * Stops at a nested package.toml, since a nested package owns a separate PackageInstanceId.
  */
-static void package_scan_dir(package_unit_t *pu, table_t *slot_table, slice_t *slots, table_t *visited_dirs,
-                             char *dir, char *rel_dir) {
+static void package_scan_dir(package_unit_t *pu, slice_t *sources, table_t *visited_dirs, char *dir, char *rel_dir) {
     char canonical[PATH_MAX] = "";
     char *identity = realpath(dir, canonical) ? canonical : dir;
     if (table_exist(visited_dirs, identity)) {
@@ -389,7 +475,7 @@ static void package_scan_dir(package_unit_t *pu, table_t *slot_table, slice_t *s
             }
 
             char *child_rel = strlen(rel_dir) == 0 ? strdup(name) : path_join(strdup(rel_dir), name);
-            package_scan_dir(pu, slot_table, slots, visited_dirs, full_path, child_rel);
+            package_scan_dir(pu, sources, visited_dirs, full_path, child_rel);
             continue;
         }
 
@@ -398,133 +484,63 @@ static void package_scan_dir(package_unit_t *pu, table_t *slot_table, slice_t *s
             continue;
         }
 
-        char *base = NULL;
-        source_variant_kind_t kind;
-        uint8_t os, arch;
-        source_parse_variant(name, &base, &kind, &os, &arch);
+        char *base = strdup(name);
+        base[strlen(base) - 2] = '\0'; // strip .n / .x, both are two chars
 
-        char *slot_key = path_join(strdup(dir), str_connect(base, ext));
+        char *diag_path = module_source_diag_path(pu->package_dir, full_path);
+        scan_source_t *src = NEW(scan_source_t);
+        src->path = full_path;
+        src->rel_dir = rel_dir;
+        src->base = base;
+        module_source_read_header(full_path, diag_path, &src->mod_ident, &src->active);
 
-        scan_slot_t *slot = table_get(slot_table, slot_key);
-        if (!slot) {
-            slot = NEW(scan_slot_t);
-            slot->slot_key = slot_key;
-            slot->rel_dir = rel_dir;
-            slot->base = base;
-            slot->variants = slice_new();
-            table_set(slot_table, slot_key, slot);
-            slice_push(slots, slot);
-        }
-
-        scan_variant_t *variant = NEW(scan_variant_t);
-        variant->path = full_path;
-        variant->kind = kind;
-        variant->os = os;
-        variant->arch = arch;
-        variant->mod_ident = module_source_read_mod(full_path);
-
-        slice_push(slot->variants, variant);
+        slice_push(sources, src);
     }
 }
 
 /**
- * Check that a single variant's mod declaration matches its expected name
+ * Check that a source's mod declaration matches its expected name
  */
-static void package_check_mod_ident(package_unit_t *pu, scan_slot_t *slot, scan_variant_t *variant) {
-    if (!variant->mod_ident) {
+static void package_check_mod_ident(package_unit_t *pu, scan_source_t *src) {
+    if (!src->mod_ident) {
         return;
     }
 
-    char *rel_path = module_source_diag_path(pu->package_dir, variant->path);
+    char *rel_path = module_source_diag_path(pu->package_dir, src->path);
 
-    if (!ident_is_valid(variant->mod_ident)) {
-        dump_global_errorf(rel_path, 1, 1, "'mod %s' is not a valid identifier", variant->mod_ident);
+    if (!ident_is_valid(src->mod_ident)) {
+        dump_global_errorf(rel_path, 1, 1, "'mod %s' is not a valid identifier", src->mod_ident);
         return;
     }
 
-    if (strlen(slot->rel_dir) == 0) {
+    if (strlen(src->rel_dir) == 0) {
         // package root, checked against package.toml name, independent of the physical directory name
-        if (!str_equal(variant->mod_ident, pu->package_name)) {
+        if (!str_equal(src->mod_ident, pu->package_name)) {
             dump_global_errorf(rel_path, 1, 1,
                                "'mod %s' does not match package name '%s', use 'mod %s'",
-                               variant->mod_ident, pu->package_name, pu->package_name);
+                               src->mod_ident, pu->package_name, pu->package_name);
         }
         return;
     }
 
     // a normal subdirectory, checked against the current directory basename
-    char *dir_name = strrchr(slot->rel_dir, '/');
-    dir_name = dir_name ? dir_name + 1 : slot->rel_dir;
+    char *dir_name = strrchr(src->rel_dir, '/');
+    dir_name = dir_name ? dir_name + 1 : src->rel_dir;
 
-    if (!str_equal(variant->mod_ident, dir_name)) {
+    if (!str_equal(src->mod_ident, dir_name)) {
         dump_global_errorf(rel_path, 1, 1, "'mod %s' does not match directory '%s', use 'mod %s'",
-                           variant->mod_ident, dir_name, dir_name);
+                           src->mod_ident, dir_name, dir_name);
     }
 }
 
-/**
- * All variants of one logical source slot must belong to the same module
- */
-static void package_check_slot_membership(package_unit_t *pu, scan_slot_t *slot) {
-    scan_variant_t *first = slot->variants->take[0];
-
-    for (int i = 1; i < slot->variants->count; ++i) {
-        scan_variant_t *variant = slot->variants->take[i];
-
-        bool same = (first->mod_ident == NULL && variant->mod_ident == NULL) ||
-                    (first->mod_ident != NULL && variant->mod_ident != NULL &&
-                     str_equal(first->mod_ident, variant->mod_ident));
-        if (same) {
-            continue;
-        }
-
-        char *rel_path = module_source_diag_path(pu->package_dir, variant->path);
-        char *first_rel_path = module_source_diag_path(pu->package_dir, first->path);
-
-        dump_global_errorf(rel_path, 1, 1,
-                           "target variants of '%s' must belong to the same module, but %s declares %s%s%s and %s declares %s%s%s",
-                           slot->base, first_rel_path, first->mod_ident ? "'mod " : "no ",
-                           first->mod_ident ? first->mod_ident : "mod", first->mod_ident ? "'" : "",
-                           rel_path, variant->mod_ident ? "'mod " : "no ",
-                           variant->mod_ident ? variant->mod_ident : "mod", variant->mod_ident ? "'" : "");
-    }
-}
-
-/**
- * Select the active variant for the current target, NULL means the slot is inactive for it
- */
-static scan_variant_t *package_select_variant(scan_slot_t *slot) {
-    scan_variant_t *result = NULL;
-
-    for (int i = 0; i < slot->variants->count; ++i) {
-        scan_variant_t *variant = slot->variants->take[i];
-
-        if (variant->kind == SOURCE_VARIANT_OS_ARCH) {
-            if (variant->os != BUILD_OS || variant->arch != BUILD_ARCH) {
-                continue;
-            }
-        } else if (variant->kind == SOURCE_VARIANT_OS) {
-            if (variant->os != BUILD_OS) {
-                continue;
-            }
-        }
-
-        if (!result || variant->kind > result->kind) {
-            result = variant;
-        }
+static bool package_source_is_dir_entry(package_unit_t *pu, scan_source_t *src) {
+    if (strlen(src->rel_dir) == 0) {
+        return str_equal(src->base, pu->package_name);
     }
 
-    return result;
-}
-
-static bool package_slot_is_dir_entry(package_unit_t *pu, scan_slot_t *slot) {
-    if (strlen(slot->rel_dir) == 0) {
-        return str_equal(slot->base, pu->package_name);
-    }
-
-    char *dir_name = strrchr(slot->rel_dir, '/');
-    dir_name = dir_name ? dir_name + 1 : slot->rel_dir;
-    return str_equal(slot->base, dir_name);
+    char *dir_name = strrchr(src->rel_dir, '/');
+    dir_name = dir_name ? dir_name + 1 : src->rel_dir;
+    return str_equal(src->base, dir_name);
 }
 
 static char *module_unit_layout_desc(package_unit_t *pu, module_unit_t *unit) {
@@ -533,44 +549,44 @@ static char *module_unit_layout_desc(package_unit_t *pu, module_unit_t *unit) {
 }
 
 static void package_unit_build(package_unit_t *pu) {
-    table_t *slot_table = table_new();
     table_t *visited_dirs = table_new();
-    slice_t *slots = slice_new();
+    table_t *dir_mod_parts = table_new(); // module_path -> (void*) 1 when any part declares `mod`
+    slice_t *sources = slice_new();
 
-    package_scan_dir(pu, slot_table, slots, visited_dirs, pu->package_dir, "");
+    package_scan_dir(pu, sources, visited_dirs, pu->package_dir, "");
 
-    // slots are processed in slot key order so the result is independent of directory enumeration order
-    qsort(slots->take, (size_t) slots->count, sizeof(slots->take[0]), scan_slot_compare);
+    // sources are processed in path order so the result is independent of directory enumeration order
+    qsort(sources->take, (size_t) sources->count, sizeof(sources->take[0]), scan_item_compare);
 
-    for (int i = 0; i < slots->count; ++i) {
-        scan_slot_t *slot = slots->take[i];
+    for (int i = 0; i < sources->count; ++i) {
+        scan_source_t *src = sources->take[i];
 
-        table_set(pu->slot_all, slot->slot_key, (void *) 1);
+        table_set(pu->source_all, src->path, (void *) 1);
 
-        // an inactive variant's body is not built, but its mod header still has to be checked
-        for (int j = 0; j < slot->variants->count; ++j) {
-            package_check_mod_ident(pu, slot, slot->variants->take[j]);
-        }
+        // an inactive file's body is not built, but its mod header still has to be checked
+        package_check_mod_ident(pu, src);
 
-        package_check_slot_membership(pu, slot);
-
-        scan_variant_t *active = package_select_variant(slot);
-        if (!active) {
+        if (!src->active) {
+            if (src->mod_ident) {
+                char *dir_module_path = str_replace(strdup(src->rel_dir), "/", ".");
+                table_set(dir_mod_parts, dir_module_path, (void *) 1);
+            }
             continue;
         }
 
-        table_set(pu->slot_active, slot->slot_key, active->path);
-
-        bool is_dir_entry = package_slot_is_dir_entry(pu, slot);
+        bool is_dir_entry = package_source_is_dir_entry(pu, src);
         char *module_path;
         bool is_dir_module;
-        if (active->mod_ident || is_dir_entry) {
-            module_path = str_replace(strdup(slot->rel_dir), "/", ".");
+        if (src->mod_ident || is_dir_entry) {
+            module_path = str_replace(strdup(src->rel_dir), "/", ".");
             is_dir_module = true;
+            if (src->mod_ident) {
+                table_set(dir_mod_parts, module_path, (void *) 1);
+            }
         } else {
-            module_path = strlen(slot->rel_dir) == 0
-                                  ? strdup(slot->base)
-                                  : str_connect_by(str_replace(strdup(slot->rel_dir), "/", "."), slot->base, ".");
+            module_path = strlen(src->rel_dir) == 0
+                                  ? strdup(src->base)
+                                  : str_connect_by(str_replace(strdup(src->rel_dir), "/", "."), src->base, ".");
             is_dir_module = false;
         }
 
@@ -583,25 +599,25 @@ static void package_unit_build(package_unit_t *pu) {
                 conflict->module_ident = module_ident_join(pu->package_name, module_path);
                 conflict->module_key = module_key_join(pu->package_dir, module_path);
                 module_key_register(conflict->module_key, conflict->module_ident);
-                conflict->mod_ident = active->mod_ident;
-                conflict->canonical_path = is_dir_entry ? active->path : NULL;
+                conflict->mod_ident = src->mod_ident;
+                conflict->canonical_path = is_dir_entry ? src->path : NULL;
                 conflict->is_dir_module = is_dir_module;
                 conflict->sources = slice_new();
-                slice_push(conflict->sources, active->path);
+                slice_push(conflict->sources, src->path);
 
-                char *rel_path = module_source_diag_path(pu->package_dir, active->path);
+                char *rel_path = module_source_diag_path(pu->package_dir, src->path);
                 dump_global_errorf(rel_path, 1, 1, "module %s is defined by two layouts: %s and %s",
                                    conflict->module_ident, module_unit_layout_desc(pu, unit),
                                    module_unit_layout_desc(pu, conflict));
                 continue;
             }
 
-            slice_push(unit->sources, active->path);
+            slice_push(unit->sources, src->path);
             if (is_dir_entry) {
-                unit->canonical_path = active->path;
-                unit->mod_ident = active->mod_ident;
+                unit->canonical_path = src->path;
+                unit->mod_ident = src->mod_ident;
             }
-            table_set(pu->slot_index, slot->slot_key, unit);
+            table_set(pu->source_index, src->path, unit);
             continue;
         }
 
@@ -610,16 +626,16 @@ static void package_unit_build(package_unit_t *pu) {
         unit->module_ident = module_ident_join(pu->package_name, module_path);
         unit->module_key = module_key_join(pu->package_dir, module_path);
         module_key_register(unit->module_key, unit->module_ident);
-        unit->mod_ident = active->mod_ident;
-        unit->canonical_path = is_dir_entry ? active->path : NULL;
+        unit->mod_ident = src->mod_ident;
+        unit->canonical_path = is_dir_entry ? src->path : NULL;
         unit->is_dir_module = is_dir_module;
         unit->sources = slice_new();
         unit->package_dir = pu->package_dir;
         unit->package_conf = pu->package_conf;
-        slice_push(unit->sources, active->path);
+        slice_push(unit->sources, src->path);
 
         table_set(pu->module_index, module_path, unit);
-        table_set(pu->slot_index, slot->slot_key, unit);
+        table_set(pu->source_index, src->path, unit);
         slice_push(pu->units, unit);
     }
 
@@ -640,7 +656,8 @@ static void package_unit_build(package_unit_t *pu) {
                                    unit->module_ident, expected, expected);
             }
 
-            if ((strlen(unit->module_path) == 0 || unit->sources->count > 1) && !unit->mod_ident) {
+            bool multi_part = unit->sources->count > 1 || table_exist(dir_mod_parts, unit->module_path);
+            if ((strlen(unit->module_path) == 0 || multi_part) && !unit->mod_ident) {
                 char *rel_path = module_source_diag_path(pu->package_dir, unit->canonical_path);
                 dump_global_errorf(rel_path, 1, 1, "module %s requires 'mod %s' in '%s.n'",
                                    unit->module_ident, expected, expected);
@@ -680,9 +697,8 @@ package_unit_t *package_unit_load(char *package_dir, toml_table_t *package_conf)
     pu->package_name = name.u.s;
     pu->package_conf = package_conf;
     pu->module_index = table_new();
-    pu->slot_index = table_new();
-    pu->slot_active = table_new();
-    pu->slot_all = table_new();
+    pu->source_index = table_new();
+    pu->source_all = table_new();
     pu->units = slice_new();
 
     // register before building to avoid recursively loading the same package
@@ -698,28 +714,15 @@ module_unit_t *package_unit_find_module(package_unit_t *pu, char *module_path) {
 }
 
 module_unit_t *package_unit_find_source(package_unit_t *pu, char *source_path) {
-    char *slot_key = module_source_slot_key(source_path);
-    if (!slot_key) {
+    if (!source_path) {
         return NULL;
     }
-
-    return table_get(pu->slot_index, slot_key);
+    return table_get(pu->source_index, source_path);
 }
 
-char *package_unit_slot_active(package_unit_t *pu, char *source_path) {
-    char *slot_key = module_source_slot_key(source_path);
-    if (!slot_key) {
-        return NULL;
-    }
-
-    return table_get(pu->slot_active, slot_key);
-}
-
-bool package_unit_slot_exists(package_unit_t *pu, char *source_path) {
-    char *slot_key = module_source_slot_key(source_path);
-    if (!slot_key) {
+bool package_unit_source_exists(package_unit_t *pu, char *source_path) {
+    if (!source_path) {
         return false;
     }
-
-    return table_exist(pu->slot_all, slot_key);
+    return table_exist(pu->source_all, source_path);
 }

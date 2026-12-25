@@ -1,3 +1,4 @@
+#!target linux_arm64, linux_riscv64
 mod syscall
 
 import runtime
@@ -705,8 +706,14 @@ pub fn rmdir(string path):void! {
     call6(SYS_UNLINKAT, AT_FDCWD as anyptr, path.ref(), AT_REMOVEDIR as anyptr, 0, 0, 0)
 }
 
+#target linux_arm64
 pub fn rename(string oldpath, string newpath):void! {
     call6(SYS_RENAMEAT, AT_FDCWD as anyptr, oldpath.ref(), AT_FDCWD as anyptr, newpath.ref(), 0, 0)
+}
+
+#target linux_riscv64
+pub fn rename(string oldpath, string newpath):void! {
+    call6(SYS_RENAMEAT2, AT_FDCWD as anyptr, oldpath.ref(), AT_FDCWD as anyptr, newpath.ref(), 0, 0)
 }
 
 pub fn exit(int status):void! {

@@ -233,6 +233,7 @@ struct module_t {
     slice_t *macro_calls; // ast_macro_call_t*
     bool parser_in_macro; // parsing a macro body, where quote and compile-time @ calls are allowed
     char *parser_macro; // the macro whose expansion is being parsed, the new nodes remember it
+    uint8_t parser_file_target_arch; // single arch locked by a file-level #!target, 0 when not locked
 
     // analyzer defer 语义检查，>0 表示当前位于 defer block 内
     int64_t in_defer_block_depth;

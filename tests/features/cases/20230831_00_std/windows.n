@@ -1,3 +1,6 @@
+#!target windows
+mod stdtest
+
 import os
 import path
 

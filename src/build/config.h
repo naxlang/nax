@@ -163,6 +163,41 @@ static inline uint8_t arch_to_uint8(char *arch) {
     return 0;
 }
 
+/**
+ * Evaluate a single positive #target / #!target item (e.g. linux, arm64, darwin_arm64).
+ * Returns false if name is not a known target; otherwise writes *arch_out (0 if no arch) and *match_out.
+ */
+static inline bool target_item_eval(const char *name, uint8_t *arch_out, bool *match_out) {
+    if (!name || name[0] == '\0') {
+        return false;
+    }
+
+    uint8_t os = 0;
+    uint8_t arch = 0;
+    const char *underscore = strchr(name, '_');
+    if (underscore) {
+        char *os_part = strndup(name, (size_t) (underscore - name));
+        os = os_to_uint8(os_part);
+        arch = arch_to_uint8((char *) (underscore + 1));
+        free(os_part);
+        if (!os || !arch) {
+            return false;
+        }
+    } else {
+        os = os_to_uint8((char *) name);
+        arch = arch_to_uint8((char *) name);
+        if (!os && !arch) {
+            return false;
+        }
+    }
+
+    if (arch_out) {
+        *arch_out = arch;
+    }
+    *match_out = (!os || os == BUILD_OS) && (!arch || arch == BUILD_ARCH);
+    return true;
+}
+
 static inline void config_init() {
     WORKDIR = get_workdir();
     // 当前所在目录的最后一级目录(当 import 已 base_ns 开头时，表示从 root_ns 进行文件搜索)
