@@ -22,6 +22,9 @@ typedef struct {
     table_t *ndef; // var ident -> how many ops define it
     table_t *def; // var ident -> the op that defines it
     table_t *nuse; // var ident -> how many operands read it
+    // var ident -> 1, a var whose storage a `LEA VAR` takes the address of (`&x` of a scalar): a store through the
+    // address changes it, a call that has the address may, with no op here defining it again. Every ident of the var.
+    table_t *addressed;
 } info_t;
 
 // the vars op names, into out after the ones it holds
@@ -48,6 +51,17 @@ static info_t *info_build(closure_t *c) {
     info->ndef = table_new();
     info->def = table_new();
     info->nuse = table_new();
+    info->addressed = table_new();
+    table_t *addressed_old = table_new();
+    for (int i = 0; i < c->blocks->count; ++i) {
+        basic_block_t *block = c->blocks->take[i];
+        LINKED_FOR(block->operations) {
+            lir_op_t *op = LINKED_VALUE();
+            if (op->code == LIR_OPCODE_LEA && op->first && op->first->assert_type == LIR_OPERAND_VAR) {
+                table_set(addressed_old, ((lir_var_t *) op->first->value)->old, (void *) 1);
+            }
+        }
+    }
     slice_t *vars = slice_new();
     for (int i = 0; i < c->blocks->count; ++i) {
         basic_block_t *block = c->blocks->take[i];
@@ -57,6 +71,9 @@ static info_t *info_build(closure_t *c) {
             op_vars_into(op, vars);
             for (int j = 0; j < vars->count; ++j) {
                 lir_var_t *v = vars->take[j];
+                if (addressed_old->count > 0 && table_exist(addressed_old, v->old)) {
+                    table_set(info->addressed, v->ident, (void *) 1);
+                }
                 if (is_def(v)) {
                     table_incr(info->ndef, v->ident);
                     table_set(info->def, v->ident, op);
@@ -67,6 +84,7 @@ static info_t *info_build(closure_t *c) {
         }
     }
     slice_free(vars);
+    table_free(addressed_old);
     return info;
 }
 
@@ -74,19 +92,31 @@ static void info_free(info_t *info) {
     table_free(info->ndef);
     table_free(info->def);
     table_free(info->nuse);
+    table_free(info->addressed);
     free(info);
 }
 
-// the op that makes the var, NULL unless exactly one op does
+// the var holds the value its one def gives it wherever it is read: one op defines it and its address is not taken
+static bool ssa_value(info_t *info, lir_var_t *v) {
+    return table_count(info->ndef, v->ident) == 1 && !table_exist(info->addressed, v->ident);
+}
+
+// a var the operand names holds the value its def gave it (ssa_value), or the operand names none
+static bool operand_ssa_value(info_t *info, lir_operand_t *o) {
+    return o->assert_type != LIR_OPERAND_VAR || ssa_value(info, o->value);
+}
+
+// the op that makes the var's value, NULL unless it is an ssa_value
 static lir_op_t *single_def(info_t *info, char *ident) {
-    if (table_count(info->ndef, ident) != 1) {
+    if (table_count(info->ndef, ident) != 1 || table_exist(info->addressed, ident)) {
         return NULL;
     }
     return table_get(info->def, ident);
 }
 
+// k is a map_imm_kind, never TYPE_BOOL: a bool is a u8
 static bool reg_kind_ok(type_kind k) {
-    return is_number(k) || is_vector(k) || k == TYPE_ANYPTR || k == TYPE_BOOL;
+    return is_number(k) || is_vector(k) || k == TYPE_ANYPTR;
 }
 
 // one var can stand in for the other: the same register class and width
@@ -140,8 +170,7 @@ static bool copy_propagate(info_t *info) {
                 continue;
             }
             lir_var_t *dst = op->output->value;
-            if (str_equal(src->ident, dst->ident) || table_count(info->ndef, dst->ident) != 1 ||
-                table_count(info->ndef, src->ident) != 1) {
+            if (str_equal(src->ident, dst->ident) || !ssa_value(info, dst) || !ssa_value(info, src)) {
                 continue;
             }
             // a var that holds the address of a pinned aggregate keeps the pin
@@ -197,7 +226,7 @@ static int64_t access_size(lir_indirect_addr_t *addr) {
         return 0;
     }
     type_kind k = t.map_imm_kind;
-    if (!(is_number(k) || k == TYPE_ANYPTR || k == TYPE_BOOL)) {
+    if (!(is_number(k) || k == TYPE_ANYPTR)) {
         return 0;
     }
     return type_kind_sizeof(k);
@@ -271,7 +300,7 @@ static bool fold_addr(info_t *info, lir_indirect_addr_t *addr, bool lea) {
         } else {
             break;
         }
-        if (table_count(info->ndef, next->ident) != 1) {
+        if (!ssa_value(info, next)) {
             break;
         }
         if (k > INT32_MAX || k < INT32_MIN) {
@@ -434,23 +463,17 @@ static int known_on_edge(lir_var_t *v, basic_block_t *from, basic_block_t *to, i
         }
         return known;
     }
+    // from is a pred: it ends in a BAL, after its branch if it has one
     linked_node *end = linked_last(from->operations);
-    if (!end || !end->value) {
-        return -1;
-    }
-    lir_op_t *test = OP(end);
-    lir_op_t *bal = NULL;
-    if (test->code == LIR_OPCODE_BAL) {
-        bal = test;
-        test = end->prev && end->prev->value ? OP(end->prev) : NULL;
-    }
+    lir_op_t *bal = OP(end);
+    lir_op_t *test = OP(end->prev);
     bool k;
     lir_var_t *t = bool_branch_test(test, &k);
     if (!t || !str_equal(t->ident, v->ident)) {
         return -1;
     }
     bool taken = str_equal(branch_label(test), to->name);
-    bool falls = bal && str_equal(branch_label(bal), to->name);
+    bool falls = str_equal(branch_label(bal), to->name);
     if (taken == falls) {
         return -1;
     }
@@ -543,9 +566,6 @@ static bool thread_phi_branches(info_t *info) {
             continue;
         }
         slice_t *body = phi->first->value;
-        if (body->count != join->preds->count) {
-            continue;
-        }
         for (int at = join->preds->count - 1; at >= 0 && join->preds->count > 1; --at) {
             basic_block_t *pred = join->preds->take[at];
             lir_op_t *pops[2];
@@ -568,10 +588,9 @@ static bool thread_phi_branches(info_t *info) {
             // BEE p, k goes to x when p == k
             bool to_x = (ops[1]->code == LIR_OPCODE_BEE) == ((bool) known == k);
             basic_block_t *target = to_x ? x : y;
-            lir_op_t *first = target->first_op ? OP(target->first_op) : NULL;
+            // the op after the LABEL
             linked_node *second = linked_first(target->operations)->succ;
-            if (target == join || (second && second->value && OP(second)->code == LIR_OPCODE_PHI) ||
-                (first && first->code == LIR_OPCODE_PHI)) {
+            if (target == join || (second && second->value && OP(second)->code == LIR_OPCODE_PHI)) {
                 continue;
             }
             lir_operand_t *label = lir_label_operand(target->name, true);
@@ -603,9 +622,9 @@ static bool thread_phi_branches(info_t *info) {
  * The memory a compare reads is loaded where the compare is, into vars, so the compare can be made again elsewhere
  * from them: a store after it cannot change what it saw.
  */
-static bool load_compared(closure_t *c, lir_op_t *def) {
+static void load_compared(closure_t *c, lir_op_t *def) {
     if (def->first->assert_type != LIR_OPERAND_INDIRECT_ADDR && def->second->assert_type != LIR_OPERAND_INDIRECT_ADDR) {
-        return true;
+        return;
     }
     for (int i = 0; i < c->blocks->count; ++i) {
         basic_block_t *block = c->blocks->take[i];
@@ -624,10 +643,9 @@ static bool load_compared(closure_t *c, lir_op_t *def) {
                 linked_insert_before(block->operations, node, lir_op_move(temp, o));
                 *slots[k] = lir_reset_operand(temp, pos[k]);
             }
-            return true;
+            return;
         }
     }
-    return false;
 }
 
 /**
@@ -677,13 +695,15 @@ static bool fuse_branch(info_t *info, lir_op_t *op) {
         if (def->first->assert_type == LIR_OPERAND_IMM && def->second->assert_type == LIR_OPERAND_IMM) {
             return false;
         }
+        // the compare is made again at the branch: what it reads must be the same there
+        if (!operand_ssa_value(info, def->first) || !operand_ssa_value(info, def->second)) {
+            return false;
+        }
         if (is_float(lir_operand_type(def->first).map_imm_kind) ||
             is_float(lir_operand_type(def->second).map_imm_kind)) {
             return false;
         }
-        if (!load_compared(info->c, def)) {
-            return false;
-        }
+        load_compared(info->c, def);
         op->code = code;
         op->first = lir_reset_operand(def->first, LIR_FLAG_FIRST);
         op->second = lir_reset_operand(def->second, LIR_FLAG_SECOND);
@@ -697,13 +717,9 @@ static bool fuse_branches(info_t *info) {
     closure_t *c = info->c;
     for (int i = 0; i < c->blocks->count; ++i) {
         basic_block_t *block = c->blocks->take[i];
-        // block->last_op is set at the end of ssa_opt, not yet
+        // a block ends in a BAL, a conditional branch is the op before it (block->last_op is not set yet)
         linked_node *last = linked_last(block->operations);
-        if (last && last->value && fuse_branch(info, OP(last))) {
-            changed = true;
-        }
-        // a block can end in two branches, the conditional one is not last
-        if (last && last->prev && last->prev->value && fuse_branch(info, OP(last->prev))) {
+        if (last->prev && last->prev->value && fuse_branch(info, OP(last->prev))) {
             changed = true;
         }
     }
@@ -768,8 +784,8 @@ static bool store_zeros(info_t *info) {
             } else if (k == TYPE_FLOAT64 || k == TYPE_FLOAT) {
                 zero = float_operand(0.0);
                 ((lir_imm_t *) zero->value)->kind = k;
-            } else if (is_integer(k) || k == TYPE_BOOL) {
-                zero = k == TYPE_BOOL ? bool_operand(false) : integer_operand(0, k);
+            } else if (is_integer(k)) {
+                zero = integer_operand(0, k);
             } else {
                 continue;
             }
@@ -1638,14 +1654,6 @@ static table_t *ref_derived(closure_t *c, char *root) {
     return derived;
 }
 
-static bool ref_offset(lir_operand_t *o, table_t *derived, int64_t *offset) {
-    if (!o || o->assert_type != LIR_OPERAND_VAR || !table_exist(derived, ((lir_var_t *) o->value)->ident)) {
-        return false;
-    }
-    *offset = (int64_t) (intptr_t) table_get(derived, ((lir_var_t *) o->value)->ident) - 1;
-    return true;
-}
-
 /**
  * A call in a loop gets the slot itself only if each round writes all of it before reading it, in the call's block,
  * and nothing else of the loop touches it: then what the callee wrote in a former round is never seen.
@@ -1669,12 +1677,12 @@ static bool ref_rewritten(closure_t *c, basic_block_t *block, lir_op_t *call, ta
         bool reads = false;
         if (op->code == LIR_OPCODE_MEMCPY) {
             slice_t *args = op->first->value;
-            reads = ref_offset(args->take[1], derived, &off);
+            reads = agg_derived_offset(derived, args->take[1], &off);
         } else {
             lir_operand_t *ins[] = {op->first, op->second, op->addend};
             for (int k = 0; k < 3; ++k) {
                 if (ins[k] && ins[k]->assert_type == LIR_OPERAND_INDIRECT_ADDR &&
-                    ref_offset(((lir_indirect_addr_t *) ins[k]->value)->base, derived, &off)) {
+                    agg_derived_offset(derived, ((lir_indirect_addr_t *) ins[k]->value)->base, &off)) {
                     reads = true;
                 }
             }
@@ -1687,13 +1695,14 @@ static bool ref_rewritten(closure_t *c, basic_block_t *block, lir_op_t *call, ta
         int64_t n = 0;
         if (op->code == LIR_OPCODE_MEMCPY) {
             slice_t *args = op->first->value;
-            if (ref_offset(args->take[0], derived, &off) && op->addend && op->addend->assert_type == LIR_OPERAND_IMM) {
+            if (agg_derived_offset(derived, args->take[0], &off) && op->addend &&
+                op->addend->assert_type == LIR_OPERAND_IMM) {
                 from = off;
                 n = ((lir_imm_t *) op->addend->value)->int_value;
             }
         } else if (op->output && op->output->assert_type == LIR_OPERAND_INDIRECT_ADDR) {
             lir_indirect_addr_t *addr = op->output->value;
-            if (!addr->index && ref_offset(addr->base, derived, &off)) {
+            if (!addr->index && agg_derived_offset(derived, addr->base, &off)) {
                 from = off + addr->offset;
                 n = addr->type.storage_size;
             }
@@ -1728,7 +1737,8 @@ static bool ref_rewritten(closure_t *c, basic_block_t *block, lir_op_t *call, ta
             int64_t off;
             if (op->code == LIR_OPCODE_MEMCPY) {
                 slice_t *args = op->first->value;
-                if (ref_offset(args->take[0], derived, &off) || ref_offset(args->take[1], derived, &off)) {
+                if (agg_derived_offset(derived, args->take[0], &off) ||
+                    agg_derived_offset(derived, args->take[1], &off)) {
                     return false;
                 }
                 continue;
@@ -1736,7 +1746,7 @@ static bool ref_rewritten(closure_t *c, basic_block_t *block, lir_op_t *call, ta
             lir_operand_t *all[] = {op->first, op->second, op->addend, op->output};
             for (int k = 0; k < 4; ++k) {
                 if (all[k] && all[k]->assert_type == LIR_OPERAND_INDIRECT_ADDR &&
-                    ref_offset(((lir_indirect_addr_t *) all[k]->value)->base, derived, &off)) {
+                    agg_derived_offset(derived, ((lir_indirect_addr_t *) all[k]->value)->base, &off)) {
                     return false;
                 }
             }
@@ -1777,6 +1787,8 @@ static bool ref_operand_ok(lir_op_t *op, lir_operand_t *o, table_t *derived, lir
             }
             if (ref_var(addr->base, derived)) {
                 *uses = true;
+                // LEA [d + i * s] -> x: ref_derived does not follow x
+                return !(op->code == LIR_OPCODE_LEA && o == op->first && addr->index);
             }
             return true;
         }
@@ -1789,7 +1801,8 @@ static bool ref_operand_ok(lir_op_t *op, lir_operand_t *o, table_t *derived, lir
             }
             return true;
         }
-        case LIR_OPERAND_VARS: {
+        case LIR_OPERAND_VARS:
+        case LIR_OPERAND_PHI_BODY: { // nor the output of a phi
             slice_t *vars = o->value;
             for (int i = 0; i < vars->count; ++i) {
                 if (table_exist(derived, ((lir_var_t *) vars->take[i])->ident)) {
@@ -2316,7 +2329,7 @@ static slots_t slots_build(closure_t *c) {
                 }
                 continue; // the LEA that defines a slot var
             }
-            bool address = op->code == LIR_OPCODE_LEA || op->code == LIR_OPCODE_RAW_ASM;
+            bool address = op->code == LIR_OPCODE_LEA;
             slots_note(&s, op->first, address);
             slots_note(&s, op->second, address);
             slots_note(&s, op->addend, address);
@@ -2341,13 +2354,13 @@ static int forward_add(slots_t *s, known_t *known, int n, char *base, int64_t of
 static bool forward_ok(info_t *info, lir_operand_t *value, type_kind kind) {
     if (value->assert_type == LIR_OPERAND_VAR) {
         lir_var_t *v = value->value;
-        return v->type.map_imm_kind == kind && table_count(info->ndef, v->ident) == 1 && !pinned(info->c, v);
+        return v->type.map_imm_kind == kind && ssa_value(info, v) && !pinned(info->c, v);
     }
     if (value->assert_type == LIR_OPERAND_IMM) {
         lir_imm_t *imm = value->value;
-        return (is_integer(kind) || kind == TYPE_BOOL) ? (is_integer(imm->kind) || imm->kind == TYPE_BOOL) &&
-                                                             type_kind_sizeof(imm->kind) == type_kind_sizeof(kind)
-                                                       : imm->kind == kind;
+        return is_integer(kind) ? (is_integer(imm->kind) || imm->kind == TYPE_BOOL) &&
+                                      type_kind_sizeof(imm->kind) == type_kind_sizeof(kind)
+                                : imm->kind == kind;
     }
     return false;
 }
@@ -2575,7 +2588,6 @@ static bool forward_stores(info_t *info) {
                 continue;
             }
             if (op->code == LIR_OPCODE_CALL || op->code == LIR_OPCODE_RT_CALL || op->code == LIR_OPCODE_MEMCPY ||
-                op->code == LIR_OPCODE_RAW_ASM || op->code == LIR_OPCODE_PUSH || op->code == LIR_OPCODE_POP ||
                 op->code == LIR_OPCODE_SAFEPOINT || op->code == LIR_OPCODE_RET || op->code == LIR_OPCODE_RETURN ||
                 op->code == LIR_OPCODE_VSTORE) {
                 // a value kept past a call costs a callee-saved register; the slot is read again instead
@@ -2593,21 +2605,8 @@ static bool forward_stores(info_t *info) {
     return changed;
 }
 
-// an inst call (RAW_ASM) runs on the registers its operands get: the passes leave such a closure as it is
-static bool has_raw_asm(closure_t *c) {
-    for (int i = 0; i < c->blocks->count; ++i) {
-        basic_block_t *block = c->blocks->take[i];
-        LINKED_FOR(block->operations) {
-            if (OP(node)->code == LIR_OPCODE_RAW_ASM) {
-                return true;
-            }
-        }
-    }
-    return false;
-}
-
 void ssa_opt(closure_t *c) {
-    if (c->fndef->is_asm || c->fndef->is_naked || has_raw_asm(c)) {
+    if (c->fndef->is_asm || c->fndef->is_naked) {
         return;
     }
 
@@ -2686,7 +2685,7 @@ void ssa_opt(closure_t *c) {
  * loads and stores that used it, a param nothing reads
  */
 void lir_dce(closure_t *c) {
-    if (c->fndef->is_asm || c->fndef->is_naked || has_raw_asm(c)) {
+    if (c->fndef->is_asm || c->fndef->is_naked) {
         return;
     }
     if (!remove_dead_ops(c, true)) {

@@ -18,4 +18,10 @@ void agg_opt(closure_t *c);
  */
 void agg_mark_padding(type_t t, bool *bytes, int64_t size);
 
+/**
+ * derived maps the ident of each var that points into one aggregate to its offset + 1. When o is such a var, *offset
+ * is where it points.
+ */
+bool agg_derived_offset(table_t *derived, lir_operand_t *o, int64_t *offset);
+
 #endif // NAX_SRC_AGG_OPT_H_

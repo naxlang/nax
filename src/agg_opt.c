@@ -64,7 +64,7 @@ static bool leaf_kind_ok(type_t t) {
     if (sroa_pointers && (k == TYPE_ANYPTR || k == TYPE_PTR || k == TYPE_REF)) {
         return true;
     }
-    return is_integer(k) || is_float(k) || k == TYPE_BOOL;
+    return is_integer(k) || is_float(k); // a bool is a u8
 }
 
 static bool flatten_leaf(type_t t, int64_t base, cand_t *c) {
@@ -242,10 +242,7 @@ static bool address_op(lir_op_t *op) {
         case LIR_OPCODE_MEMCPY:
         case LIR_OPCODE_CALL:
         case LIR_OPCODE_RT_CALL:
-        case LIR_OPCODE_RAW_ASM:
         case LIR_OPCODE_PHI:
-        case LIR_OPCODE_PUSH:
-        case LIR_OPCODE_POP:
             return true;
         default:
             return false;
@@ -263,7 +260,12 @@ static void collect(sroa_t *s) {
 
     for (int k = 0; k < s->n; ++k) {
         lir_op_t *op = s->ops[k];
+        // FN_BEGIN defines the params: a param assigned again has two defs
         if (op->code == LIR_OPCODE_FN_BEGIN) {
+            slice_t *params = op->output && op->output->assert_type == LIR_OPERAND_PARAMS ? op->output->value : NULL;
+            for (int i = 0; params && i < params->count; ++i) {
+                table_incr(s->defs, ((lir_var_t *) params->take[i])->ident);
+            }
             continue;
         }
         count_operand(s, op->first, false);
@@ -795,10 +797,13 @@ static void cleanup_clone_branches(closure_t *c) {
     ops_store(o);
 }
 
-// the count of the definitions of each var: the params and the ops that write it, a NOP one when nop
+// the count of the definitions of each var: the params and the live ops that write it, a NOP one when nop
 static table_t *def_counts(ops_t *o, bool nop) {
     table_t *defs = table_new();
     for (int i = 0; i < o->n; ++i) {
+        if (o->dead[i]) {
+            continue;
+        }
         lir_op_t *op = o->ops[i];
         if (op->code == LIR_OPCODE_FN_BEGIN && op->output && op->output->assert_type == LIR_OPERAND_PARAMS) {
             slice_t *params = op->output->value;
@@ -999,6 +1004,10 @@ static void pin_uses(table_t *alias, table_t *escaped, lir_op_t *op, lir_operand
         case LIR_OPERAND_INDIRECT_ADDR: {
             lir_indirect_addr_t *addr = o->value;
             char *root = pin_root(alias, addr->index);
+            // LEA [a + i * s] -> x: unpin_followed does not follow x
+            if (!root && op->code == LIR_OPCODE_LEA && o == op->first && addr->index) {
+                root = pin_root(alias, addr->base);
+            }
             if (root) {
                 table_set(escaped, root, (void *) 1);
             }
@@ -1260,8 +1269,7 @@ static stack_agg_t *lea_agg(lir_op_t *op) {
     return ((lir_stack_t *) op->first->value)->agg;
 }
 
-// the offset into the aggregate the var points to, when it is one of derived
-static bool derived_offset(table_t *derived, lir_operand_t *o, int64_t *offset) {
+bool agg_derived_offset(table_t *derived, lir_operand_t *o, int64_t *offset) {
     if (!o || o->assert_type != LIR_OPERAND_VAR) {
         return false;
     }
@@ -1282,7 +1290,7 @@ static int derived_operand_use(lir_op_t *op, lir_operand_t *o, table_t *derived)
     int64_t offset;
     switch (o->assert_type) {
         case LIR_OPERAND_VAR:
-            if (!derived_offset(derived, o, &offset)) {
+            if (!agg_derived_offset(derived, o, &offset)) {
                 return USE_NONE;
             }
             if (op->code == LIR_OPCODE_MEMCPY) {
@@ -1294,17 +1302,18 @@ static int derived_operand_use(lir_op_t *op, lir_operand_t *o, table_t *derived)
                                ? USE_OTHER // made by something that is no address of it
                                : USE_LEA_DEF;
             }
-            if (op->code == LIR_OPCODE_MOVE && o == op->first && derived_offset(derived, op->output, &offset)) {
+            if (op->code == LIR_OPCODE_MOVE && o == op->first && agg_derived_offset(derived, op->output, &offset)) {
                 return USE_BASE;
             }
             return USE_OTHER;
         case LIR_OPERAND_INDIRECT_ADDR: {
             lir_indirect_addr_t *addr = o->value;
             int use = USE_NONE;
-            if (derived_offset(derived, addr->base, &offset)) {
-                use |= USE_BASE;
+            if (agg_derived_offset(derived, addr->base, &offset)) {
+                // LEA [d + i * s] -> x: derived_vars does not follow x, its address goes anywhere
+                use |= op->code == LIR_OPCODE_LEA && o == op->first && addr->index ? USE_OTHER : USE_BASE;
             }
-            if (derived_offset(derived, addr->index, &offset)) {
+            if (agg_derived_offset(derived, addr->index, &offset)) {
                 use |= USE_OTHER;
             }
             return use;
@@ -1322,7 +1331,7 @@ static int derived_operand_use(lir_op_t *op, lir_operand_t *o, table_t *derived)
             slice_t *vars = o->value;
             for (int i = 0; i < vars->count; ++i) {
                 lir_operand_t v = {.assert_type = LIR_OPERAND_VAR, .value = vars->take[i]};
-                if (derived_offset(derived, &v, &offset)) {
+                if (agg_derived_offset(derived, &v, &offset)) {
                     return USE_OTHER;
                 }
             }
@@ -1340,7 +1349,8 @@ static int derived_use(lir_op_t *op, table_t *derived) {
 
 /**
  * The vars that point into the aggregate var `root` names: root itself at 0, and the vars a LEA [d + off] or a MOVE d
- * makes from one of them, at their offset. Each has one def, else it may point elsewhere too: NULL then.
+ * makes from one of them, at their offset. Each has one def, else it may point elsewhere too, and no pin (a & of a
+ * field, linear_stack_pin), else its address goes anywhere: NULL then.
  */
 static table_t *derived_vars(ops_t *o, lir_var_t *root, table_t *defs) {
     table_t *derived = table_new();
@@ -1356,7 +1366,7 @@ static table_t *derived_vars(ops_t *o, lir_var_t *root, table_t *defs) {
             }
             int64_t offset;
             if (op->code == LIR_OPCODE_MOVE) {
-                if (!derived_offset(derived, op->first, &offset)) {
+                if (!agg_derived_offset(derived, op->first, &offset)) {
                     continue;
                 }
             } else {
@@ -1364,7 +1374,7 @@ static table_t *derived_vars(ops_t *o, lir_var_t *root, table_t *defs) {
                     continue;
                 }
                 lir_indirect_addr_t *addr = op->first->value;
-                if (addr->index || !derived_offset(derived, addr->base, &offset)) {
+                if (addr->index || !agg_derived_offset(derived, addr->base, &offset)) {
                     continue;
                 }
                 offset += addr->offset;
@@ -1373,7 +1383,7 @@ static table_t *derived_vars(ops_t *o, lir_var_t *root, table_t *defs) {
             if (table_exist(derived, x->ident)) {
                 continue;
             }
-            if (table_count(defs, x->ident) != 1 || offset < 0) {
+            if (table_count(defs, x->ident) != 1 || offset < 0 || table_exist(o->c->stack_pins, x->old)) {
                 return NULL;
             }
             table_set(derived, x->ident, (void *) (intptr_t) (offset + 1));
@@ -1389,7 +1399,7 @@ static void covered_bytes(lir_op_t *op, table_t *derived, int64_t agg_size, bool
     int64_t from = 0;
     int64_t size = 0;
     if (op->code == LIR_OPCODE_MEMCPY) {
-        if (!derived_offset(derived, memcpy_dst(op), &base) || !op->addend ||
+        if (!agg_derived_offset(derived, memcpy_dst(op), &base) || !op->addend ||
             op->addend->assert_type != LIR_OPERAND_IMM) {
             return;
         }
@@ -1401,7 +1411,7 @@ static void covered_bytes(lir_op_t *op, table_t *derived, int64_t agg_size, bool
             return;
         }
         lir_indirect_addr_t *addr = dst->value;
-        if (addr->index || !derived_offset(derived, addr->base, &base)) {
+        if (addr->index || !agg_derived_offset(derived, addr->base, &base)) {
             return;
         }
         from = base + addr->offset;
@@ -1493,7 +1503,7 @@ static bool copy_elim_one(ops_t *o, int m, bool *marks, table_t *lea_pos, table_
     lir_var_t *dst = memcpy_dst(cp)->value;
     lir_var_t *src = memcpy_src(cp)->value;
     if (str_equal(dst->ident, src->ident) || !table_exist(lea_pos, dst->ident) || !table_exist(lea_pos, src->ident) ||
-        table_exist(o->c->stack_pins, src->old) || size <= 0 || size > 4096) {
+        table_exist(o->c->stack_pins, src->old) || size > 4096) {
         return false;
     }
 
@@ -1525,11 +1535,8 @@ static bool copy_elim_one(ops_t *o, int m, bool *marks, table_t *lea_pos, table_
             return false;
         }
         if (first < 0) {
-            first = i;
+            first = i; // the copy itself reads src: there is one
         }
-    }
-    if (first < 0) {
-        return false;
     }
 
     bool *bytes = calloc(size, sizeof(bool));
@@ -1550,11 +1557,16 @@ static bool copy_elim_one(ops_t *o, int m, bool *marks, table_t *lea_pos, table_
         }
     }
 
+    // dst and the vars that point into it: none used before the copy, none let go in a loop
+    table_t *dst_derived = derived_vars(o, dst, defs);
+    if (!dst_derived) {
+        return false;
+    }
     for (int i = 0; i < o->n; ++i) {
         if (o->dead[i] || i == dst_lea || i == m) {
             continue;
         }
-        int use = op_use(o->ops[i], dst->ident);
+        int use = derived_use(o->ops[i], dst_derived);
         if (use == USE_NONE || use == USE_LEA_DEF) {
             continue;
         }
@@ -1582,11 +1594,8 @@ static bool copy_elim_one(ops_t *o, int m, bool *marks, table_t *lea_pos, table_
     if (!straight) {
         // the entry: after FN_BEGIN, which defines the params the LEA must not come before
         int entry = 0;
-        while (entry < o->n && (o->dead[entry] || o->ops[entry]->code != LIR_OPCODE_FN_BEGIN)) {
+        while (o->ops[entry]->code != LIR_OPCODE_FN_BEGIN) {
             entry++;
-        }
-        if (entry >= o->n) {
-            entry = src_lea; // no FN_BEGIN: it stays
         }
         if (entry < src_lea) {
             hoist_ops(o, entry + 1, &src_lea, 1);
@@ -1711,7 +1720,7 @@ typedef struct {
 static bool address_apart(ops_t *o, table_t *defs, table_t *derived, lir_operand_t *base, int64_t offset,
                           int64_t size, into_t *into) {
     int64_t at;
-    if (derived_offset(derived, base, &at)) {
+    if (agg_derived_offset(derived, base, &at)) {
         return true;
     }
     lir_op_t *lea = root_lea_offset(o, defs, base, &at);
@@ -1760,13 +1769,13 @@ static bool reads_derived(lir_op_t *op, table_t *derived) {
         return false;
     }
     if (op->code == LIR_OPCODE_MEMCPY) {
-        return derived_offset(derived, memcpy_src(op), &offset);
+        return agg_derived_offset(derived, memcpy_src(op), &offset);
     }
     lir_operand_t *ins[] = {op->first, op->second, op->addend};
     for (int k = 0; k < 3; ++k) {
         lir_operand_t *x = ins[k];
         if (x && x->assert_type == LIR_OPERAND_INDIRECT_ADDR &&
-            derived_offset(derived, ((lir_indirect_addr_t *) x->value)->base, &offset)) {
+            agg_derived_offset(derived, ((lir_indirect_addr_t *) x->value)->base, &offset)) {
             return true;
         }
     }
@@ -1805,7 +1814,7 @@ static bool region_hidden(ops_t *o, table_t *defs, lir_op_t *lea) {
             continue;
         }
         int64_t at;
-        if (op->code == LIR_OPCODE_RETURN && derived_offset(derived, op->first, &at) && at == 0 && !op->second &&
+        if (op->code == LIR_OPCODE_RETURN && agg_derived_offset(derived, op->first, &at) && at == 0 && !op->second &&
             !op->output) {
             continue;
         }
@@ -1871,12 +1880,12 @@ static bool copy_into_one(ops_t *o, int b, table_t *lea_pos, table_t *defs, slic
     }
     lir_var_t *t = memcpy_src(cp)->value;
     lir_operand_t *to = memcpy_dst(cp);
-    if (!table_exist(lea_pos, t->ident) || table_exist(o->c->stack_pins, t->old) || size <= 0 || size > 4096) {
+    if (!table_exist(lea_pos, t->ident) || table_exist(o->c->stack_pins, t->old) || size > 4096) {
         return false;
     }
     int t_lea = (int) (intptr_t) table_get(lea_pos, t->ident) - 1;
     stack_agg_t *agg = lea_agg(o->ops[t_lea]);
-    if (!agg || agg->type.storage_size != size || o->ops[t_lea]->first == o->c->errable_storage || t_lea > b) {
+    if (!agg || agg->type.storage_size != size || o->ops[t_lea]->first == o->c->errable_storage) {
         return false;
     }
     table_t *derived = derived_vars(o, t, defs);
@@ -1884,15 +1893,14 @@ static bool copy_into_one(ops_t *o, int b, table_t *lea_pos, table_t *defs, slic
         return false;
     }
     int64_t offset;
-    if (derived_offset(derived, to, &offset)) {
+    if (agg_derived_offset(derived, to, &offset)) {
         return false;
     }
     into_t into = {.size = size};
     lir_op_t *region_lea = root_lea_offset(o, defs, to, &into.from);
     into.region = region_lea ? region_lea->first->value : NULL;
     lir_stack_t *region = into.region;
-    if (!region || region == o->ops[t_lea]->first->value ||
-        ((lir_stack_t *) o->ops[t_lea]->first->value)->slot == region->slot) {
+    if (!region || ((lir_stack_t *) o->ops[t_lea]->first->value)->slot == region->slot) {
         return false;
     }
     into.hidden = region_hidden(o, defs, region_lea);
@@ -1911,10 +1919,10 @@ static bool copy_into_one(ops_t *o, int b, table_t *lea_pos, table_t *defs, slic
             return false;
         }
         if (a < 0) {
-            a = i;
+            a = i; // the copy itself reads t: there is one
         }
     }
-    if (a < 0 || a == b) {
+    if (a == b) {
         return false;
     }
     // the address of R, made after t is first written (the literal of `return T{.., f: t, ..}` is laid out at the
@@ -1932,8 +1940,9 @@ static bool copy_into_one(ops_t *o, int b, table_t *lea_pos, table_t *defs, slic
     lir_op_t *first = o->ops[a];
     bool round = first->code == LIR_OPCODE_MEMCPY && first->addend && first->addend->assert_type == LIR_OPERAND_IMM &&
                  ((lir_imm_t *) first->addend->value)->int_value == size &&
-                 derived_offset(derived, memcpy_dst(first), &offset) && offset == 0 &&
-                 !derived_offset(derived, memcpy_src(first), &offset) && same_address(o, defs, memcpy_src(first), to);
+                 agg_derived_offset(derived, memcpy_dst(first), &offset) && offset == 0 &&
+                 !agg_derived_offset(derived, memcpy_src(first), &offset) &&
+                 same_address(o, defs, memcpy_src(first), to);
 
     bool *bytes = calloc(size, sizeof(bool));
     agg_mark_padding(agg->type, bytes, size);
@@ -1945,8 +1954,7 @@ static bool copy_into_one(ops_t *o, int b, table_t *lea_pos, table_t *defs, slic
         }
         lir_op_t *op = o->ops[i];
         if (op->code == LIR_OPCODE_LABEL || lir_op_branch(op) || op->code == LIR_OPCODE_RETURN ||
-            op->code == LIR_OPCODE_CALL || op->code == LIR_OPCODE_RT_CALL || op->code == LIR_OPCODE_RAW_ASM ||
-            op->code == LIR_OPCODE_PUSH || op->code == LIR_OPCODE_POP || op->code == LIR_OPCODE_PHI) {
+            op->code == LIR_OPCODE_CALL || op->code == LIR_OPCODE_RT_CALL || op->code == LIR_OPCODE_PHI) {
             ok = false;
             break;
         }
@@ -2015,7 +2023,7 @@ static bool copy_read_one(ops_t *o, int m, table_t *lea_pos, table_t *defs, slic
     }
     lir_var_t *t = memcpy_dst(cp)->value;
     lir_operand_t *from = memcpy_src(cp);
-    if (!table_exist(lea_pos, t->ident) || table_exist(o->c->stack_pins, t->old) || size <= 0) {
+    if (!table_exist(lea_pos, t->ident) || table_exist(o->c->stack_pins, t->old)) {
         return false;
     }
     char *from_ident = ((lir_var_t *) from->value)->ident;
@@ -2032,7 +2040,7 @@ static bool copy_read_one(ops_t *o, int m, table_t *lea_pos, table_t *defs, slic
         return false;
     }
     int64_t offset;
-    if (derived_offset(derived, from, &offset)) {
+    if (agg_derived_offset(derived, from, &offset)) {
         return false;
     }
     // t: written by the copy only, read after it, the address going nowhere else
@@ -2056,9 +2064,9 @@ static bool copy_read_one(ops_t *o, int m, table_t *lea_pos, table_t *defs, slic
             }
             bool writes = false;
             if (op->code == LIR_OPCODE_MEMCPY) {
-                writes = derived_offset(derived, memcpy_dst(op), &offset);
+                writes = agg_derived_offset(derived, memcpy_dst(op), &offset);
             } else if (op->output && op->output->assert_type == LIR_OPERAND_INDIRECT_ADDR) {
-                writes = derived_offset(derived, ((lir_indirect_addr_t *) op->output->value)->base, &offset);
+                writes = agg_derived_offset(derived, ((lir_indirect_addr_t *) op->output->value)->base, &offset);
             }
             if (writes) {
                 return false;
@@ -2106,9 +2114,7 @@ static bool copy_read_one(ops_t *o, int m, table_t *lea_pos, table_t *defs, slic
         // the index check's throw writes no memory of the program
         bool index_throw = op->code == LIR_OPCODE_RT_CALL && label_ident(op->first) &&
                            str_equal(label_ident(op->first), RT_CALL_THROW_INDEX_OUT_ERROR);
-        if ((op->code == LIR_OPCODE_CALL || op->code == LIR_OPCODE_RT_CALL || op->code == LIR_OPCODE_RAW_ASM ||
-             op->code == LIR_OPCODE_PUSH || op->code == LIR_OPCODE_POP) &&
-            !index_throw) {
+        if ((op->code == LIR_OPCODE_CALL || op->code == LIR_OPCODE_RT_CALL) && !index_throw) {
             return false;
         }
         if (op->code == LIR_OPCODE_MEMCPY) {
@@ -2144,16 +2150,7 @@ static void copy_elim(closure_t *c) {
     int start = 0;
     for (int taken = 0; taken < 64;) {
         table_t *lea_pos = table_new();
-        table_t *defs = table_new();
-        for (int i = 0; i < o->n; ++i) {
-            if (o->dead[i]) {
-                continue;
-            }
-            lir_op_t *op = o->ops[i];
-            if (op->code != LIR_OPCODE_NOP && op->output && op->output->assert_type == LIR_OPERAND_VAR) {
-                table_incr(defs, ((lir_var_t *) op->output->value)->ident);
-            }
-        }
+        table_t *defs = def_counts(o, false);
         for (int i = 0; i < o->n; ++i) {
             if (o->dead[i] || !lea_agg(o->ops[i])) {
                 continue;
