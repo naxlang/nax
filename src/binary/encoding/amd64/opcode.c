@@ -221,6 +221,39 @@ amd64_opcode_inst_t mov_r16_rm16 = {"mov", "mov", 0x66, {0x8B}, {OPCODE_EXT_SLAS
 
 amd64_opcode_inst_t mov_r32_rm32 = {"mov", "mov", 0, {0x8B}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_R32, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_RM32, ENCODING_TYPE_MODRM_RM}}};
 amd64_opcode_inst_t mov_r64_rm64 = {"mov", "mov", 0, {0x8B}, {OPCODE_EXT_REX_W, OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_R64, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_RM64, ENCODING_TYPE_MODRM_RM}}};
+// cmovcc r, r/m: 0F 40+cc, no byte form
+amd64_opcode_inst_t cmovo_r32_rm32 = {"cmovo", "cmovo", 0, {0x0F, 0x40}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_R32, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_RM32, ENCODING_TYPE_MODRM_RM}}};
+amd64_opcode_inst_t cmovo_r64_rm64 = {"cmovo", "cmovo", 0, {0x0F, 0x40}, {OPCODE_EXT_REX_W, OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_R64, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_RM64, ENCODING_TYPE_MODRM_RM}}};
+amd64_opcode_inst_t cmovno_r32_rm32 = {"cmovno", "cmovno", 0, {0x0F, 0x41}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_R32, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_RM32, ENCODING_TYPE_MODRM_RM}}};
+amd64_opcode_inst_t cmovno_r64_rm64 = {"cmovno", "cmovno", 0, {0x0F, 0x41}, {OPCODE_EXT_REX_W, OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_R64, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_RM64, ENCODING_TYPE_MODRM_RM}}};
+amd64_opcode_inst_t cmovb_r32_rm32 = {"cmovb", "cmovb", 0, {0x0F, 0x42}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_R32, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_RM32, ENCODING_TYPE_MODRM_RM}}};
+amd64_opcode_inst_t cmovb_r64_rm64 = {"cmovb", "cmovb", 0, {0x0F, 0x42}, {OPCODE_EXT_REX_W, OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_R64, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_RM64, ENCODING_TYPE_MODRM_RM}}};
+amd64_opcode_inst_t cmovae_r32_rm32 = {"cmovae", "cmovae", 0, {0x0F, 0x43}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_R32, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_RM32, ENCODING_TYPE_MODRM_RM}}};
+amd64_opcode_inst_t cmovae_r64_rm64 = {"cmovae", "cmovae", 0, {0x0F, 0x43}, {OPCODE_EXT_REX_W, OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_R64, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_RM64, ENCODING_TYPE_MODRM_RM}}};
+amd64_opcode_inst_t cmove_r32_rm32 = {"cmove", "cmove", 0, {0x0F, 0x44}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_R32, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_RM32, ENCODING_TYPE_MODRM_RM}}};
+amd64_opcode_inst_t cmove_r64_rm64 = {"cmove", "cmove", 0, {0x0F, 0x44}, {OPCODE_EXT_REX_W, OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_R64, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_RM64, ENCODING_TYPE_MODRM_RM}}};
+amd64_opcode_inst_t cmovne_r32_rm32 = {"cmovne", "cmovne", 0, {0x0F, 0x45}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_R32, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_RM32, ENCODING_TYPE_MODRM_RM}}};
+amd64_opcode_inst_t cmovne_r64_rm64 = {"cmovne", "cmovne", 0, {0x0F, 0x45}, {OPCODE_EXT_REX_W, OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_R64, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_RM64, ENCODING_TYPE_MODRM_RM}}};
+amd64_opcode_inst_t cmovbe_r32_rm32 = {"cmovbe", "cmovbe", 0, {0x0F, 0x46}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_R32, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_RM32, ENCODING_TYPE_MODRM_RM}}};
+amd64_opcode_inst_t cmovbe_r64_rm64 = {"cmovbe", "cmovbe", 0, {0x0F, 0x46}, {OPCODE_EXT_REX_W, OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_R64, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_RM64, ENCODING_TYPE_MODRM_RM}}};
+amd64_opcode_inst_t cmova_r32_rm32 = {"cmova", "cmova", 0, {0x0F, 0x47}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_R32, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_RM32, ENCODING_TYPE_MODRM_RM}}};
+amd64_opcode_inst_t cmova_r64_rm64 = {"cmova", "cmova", 0, {0x0F, 0x47}, {OPCODE_EXT_REX_W, OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_R64, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_RM64, ENCODING_TYPE_MODRM_RM}}};
+amd64_opcode_inst_t cmovs_r32_rm32 = {"cmovs", "cmovs", 0, {0x0F, 0x48}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_R32, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_RM32, ENCODING_TYPE_MODRM_RM}}};
+amd64_opcode_inst_t cmovs_r64_rm64 = {"cmovs", "cmovs", 0, {0x0F, 0x48}, {OPCODE_EXT_REX_W, OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_R64, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_RM64, ENCODING_TYPE_MODRM_RM}}};
+amd64_opcode_inst_t cmovns_r32_rm32 = {"cmovns", "cmovns", 0, {0x0F, 0x49}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_R32, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_RM32, ENCODING_TYPE_MODRM_RM}}};
+amd64_opcode_inst_t cmovns_r64_rm64 = {"cmovns", "cmovns", 0, {0x0F, 0x49}, {OPCODE_EXT_REX_W, OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_R64, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_RM64, ENCODING_TYPE_MODRM_RM}}};
+amd64_opcode_inst_t cmovp_r32_rm32 = {"cmovp", "cmovp", 0, {0x0F, 0x4A}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_R32, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_RM32, ENCODING_TYPE_MODRM_RM}}};
+amd64_opcode_inst_t cmovp_r64_rm64 = {"cmovp", "cmovp", 0, {0x0F, 0x4A}, {OPCODE_EXT_REX_W, OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_R64, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_RM64, ENCODING_TYPE_MODRM_RM}}};
+amd64_opcode_inst_t cmovnp_r32_rm32 = {"cmovnp", "cmovnp", 0, {0x0F, 0x4B}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_R32, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_RM32, ENCODING_TYPE_MODRM_RM}}};
+amd64_opcode_inst_t cmovnp_r64_rm64 = {"cmovnp", "cmovnp", 0, {0x0F, 0x4B}, {OPCODE_EXT_REX_W, OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_R64, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_RM64, ENCODING_TYPE_MODRM_RM}}};
+amd64_opcode_inst_t cmovl_r32_rm32 = {"cmovl", "cmovl", 0, {0x0F, 0x4C}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_R32, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_RM32, ENCODING_TYPE_MODRM_RM}}};
+amd64_opcode_inst_t cmovl_r64_rm64 = {"cmovl", "cmovl", 0, {0x0F, 0x4C}, {OPCODE_EXT_REX_W, OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_R64, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_RM64, ENCODING_TYPE_MODRM_RM}}};
+amd64_opcode_inst_t cmovge_r32_rm32 = {"cmovge", "cmovge", 0, {0x0F, 0x4D}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_R32, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_RM32, ENCODING_TYPE_MODRM_RM}}};
+amd64_opcode_inst_t cmovge_r64_rm64 = {"cmovge", "cmovge", 0, {0x0F, 0x4D}, {OPCODE_EXT_REX_W, OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_R64, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_RM64, ENCODING_TYPE_MODRM_RM}}};
+amd64_opcode_inst_t cmovle_r32_rm32 = {"cmovle", "cmovle", 0, {0x0F, 0x4E}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_R32, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_RM32, ENCODING_TYPE_MODRM_RM}}};
+amd64_opcode_inst_t cmovle_r64_rm64 = {"cmovle", "cmovle", 0, {0x0F, 0x4E}, {OPCODE_EXT_REX_W, OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_R64, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_RM64, ENCODING_TYPE_MODRM_RM}}};
+amd64_opcode_inst_t cmovg_r32_rm32 = {"cmovg", "cmovg", 0, {0x0F, 0x4F}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_R32, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_RM32, ENCODING_TYPE_MODRM_RM}}};
+amd64_opcode_inst_t cmovg_r64_rm64 = {"cmovg", "cmovg", 0, {0x0F, 0x4F}, {OPCODE_EXT_REX_W, OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_R64, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_RM64, ENCODING_TYPE_MODRM_RM}}};
 
 // mov seg -> reg
 amd64_opcode_inst_t mov_r64_seg = {"mov", "mov", 0, {0x8B}, {OPCODE_EXT_REX_W, OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_R64, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_SEG64, ENCODING_TYPE_MODRM_RM}}};
@@ -546,6 +579,8 @@ amd64_opcode_inst_t subsd_xmm1_xmm2m64 = {"sub", "subsd", 0xF2, {0x0F, 0x5C}, {O
 amd64_opcode_inst_t subss_xmm1_xmm2m32 = {"sub", "subss", 0xF3, {0x0F, 0x5C}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_XMM1S32, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_XMM2M32, ENCODING_TYPE_MODRM_RM}}};
 amd64_opcode_inst_t mulsd_xmm1_xmm2m64 = {"fmul", "mulsd", 0xF2, {0x0F, 0x59}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_XMM1S64, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_XMM2M64, ENCODING_TYPE_MODRM_RM}}};
 amd64_opcode_inst_t mulss_xmm1_xmm2m32 = {"fmul", "mulss", 0xF3, {0x0F, 0x59}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_XMM1S32, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_XMM2M32, ENCODING_TYPE_MODRM_RM}}};
+amd64_opcode_inst_t sqrtsd_xmm1_xmm2m64 = {"fsqrt", "sqrtsd", 0xF2, {0x0F, 0x51}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_XMM1S64, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_XMM2M64, ENCODING_TYPE_MODRM_RM}}};
+amd64_opcode_inst_t sqrtss_xmm1_xmm2m32 = {"fsqrt", "sqrtss", 0xF3, {0x0F, 0x51}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_XMM1S32, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_XMM2M32, ENCODING_TYPE_MODRM_RM}}};
 amd64_opcode_inst_t divsd_xmm1_xmm2m64 = {"fdiv", "divsd", 0xF2, {0x0F, 0x5E}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_XMM1S64, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_XMM2M64, ENCODING_TYPE_MODRM_RM}}};
 
 amd64_opcode_inst_t divss_xmm1_xmm2m32 = {"fdiv", "divss", 0xF3, {0x0F, 0x5E}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_XMM1S32, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_XMM2M32, ENCODING_TYPE_MODRM_RM}}};
@@ -962,6 +997,40 @@ void amd64_opcode_init() {
     opcode_tree_build(&subss_xmm1_xmm2m32);
     opcode_tree_build(&subsd_xmm1_xmm2m64);
     opcode_tree_build(&mulss_xmm1_xmm2m32);
+    opcode_tree_build(&sqrtsd_xmm1_xmm2m64);
+    opcode_tree_build(&sqrtss_xmm1_xmm2m32);
+    opcode_tree_build(&cmovo_r32_rm32);
+    opcode_tree_build(&cmovo_r64_rm64);
+    opcode_tree_build(&cmovno_r32_rm32);
+    opcode_tree_build(&cmovno_r64_rm64);
+    opcode_tree_build(&cmovb_r32_rm32);
+    opcode_tree_build(&cmovb_r64_rm64);
+    opcode_tree_build(&cmovae_r32_rm32);
+    opcode_tree_build(&cmovae_r64_rm64);
+    opcode_tree_build(&cmove_r32_rm32);
+    opcode_tree_build(&cmove_r64_rm64);
+    opcode_tree_build(&cmovne_r32_rm32);
+    opcode_tree_build(&cmovne_r64_rm64);
+    opcode_tree_build(&cmovbe_r32_rm32);
+    opcode_tree_build(&cmovbe_r64_rm64);
+    opcode_tree_build(&cmova_r32_rm32);
+    opcode_tree_build(&cmova_r64_rm64);
+    opcode_tree_build(&cmovs_r32_rm32);
+    opcode_tree_build(&cmovs_r64_rm64);
+    opcode_tree_build(&cmovns_r32_rm32);
+    opcode_tree_build(&cmovns_r64_rm64);
+    opcode_tree_build(&cmovp_r32_rm32);
+    opcode_tree_build(&cmovp_r64_rm64);
+    opcode_tree_build(&cmovnp_r32_rm32);
+    opcode_tree_build(&cmovnp_r64_rm64);
+    opcode_tree_build(&cmovl_r32_rm32);
+    opcode_tree_build(&cmovl_r64_rm64);
+    opcode_tree_build(&cmovge_r32_rm32);
+    opcode_tree_build(&cmovge_r64_rm64);
+    opcode_tree_build(&cmovle_r32_rm32);
+    opcode_tree_build(&cmovle_r64_rm64);
+    opcode_tree_build(&cmovg_r32_rm32);
+    opcode_tree_build(&cmovg_r64_rm64);
     opcode_tree_build(&mulsd_xmm1_xmm2m64);
     opcode_tree_build(&divss_xmm1_xmm2m32);
     opcode_tree_build(&divsd_xmm1_xmm2m64);
@@ -1392,6 +1461,15 @@ static bool has_rex_extension(opcode_ext *list) {
     return false;
 }
 
+static bool has_plain_rex_extension(opcode_ext *list) {
+    for (int i = 0; i < 4; ++i) {
+        if (list[i] == OPCODE_EXT_REX) {
+            return true;
+        }
+    }
+    return false;
+}
+
 amd64_opcode_inst_t *opcode_select(amd64_asm_inst_t *asm_inst) {
     amd64_opcode_tree_node_t *current = table_get(opcode_tree_root->succs, asm_inst->name);
     assert(current != NULL && dsprintf("cannot identify asm operation %s ", asm_inst->name));
@@ -1476,6 +1554,20 @@ amd64_opcode_inst_t *opcode_select(amd64_asm_inst_t *asm_inst) {
 
 
         insts.list[insts.count++] = inst;
+    }
+
+    // a plain rex form is the form beside it with a 0x40 prefix, only spl, bpl, sil, dil and r8b..r15b need it, and
+    // need_rex_ext gives it to them: the others take the shorter form
+    if (!has64_reg) {
+        int kept = 0;
+        for (int i = 0; i < insts.count; ++i) {
+            if (!has_plain_rex_extension(insts.list[i]->extensions)) {
+                insts.list[kept++] = insts.list[i];
+            }
+        }
+        if (kept > 0) {
+            insts.count = kept;
+        }
     }
 
     if (insts.count == 0) {

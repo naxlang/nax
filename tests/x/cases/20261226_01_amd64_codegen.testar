@@ -1,0 +1,241 @@
+=== test_x_div_rem_pow2
+--- main.x
+#inline never
+fn div2(int x):int { return x / 2 }
+#inline never
+fn rem2(int x):int { return x % 2 }
+#inline never
+fn div8(int x):int { return x / 8 }
+#inline never
+fn rem8(int x):int { return x % 8 }
+#inline never
+fn div_big(int x):int { return x / 2147483648 }
+#inline never
+fn rem_big(int x):int { return x % 2147483648 }
+#inline never
+fn udiv4(u64 x):u64 { return x / 4 }
+#inline never
+fn urem_big(u64 x):u64 { return x % 1073741824 }
+#inline never
+fn div32(i32 x):i32 { return x / 1073741824 }
+#inline never
+fn rem32(i32 x):i32 { return x % 2 }
+#inline never
+fn udiv32(u32 x):u32 { return x / 2147483648 }
+#inline never
+fn urem32(u32 x):u32 { return x % 16 }
+
+// a power of two divisor is shifts and masks; the divisor in a var is the divide instruction
+fn main() {
+    [int; 25] xs = [0, 1, -1, 2, -2, 3, -3, 7, -7, 8, -8, 9, -9, 15, -15, 16, -16, 1000001, -1000001, 2147483647, -2147483648, 4294967296, -4294967297, 9223372036854775807, -9223372036854775807 - 1]
+    int two = 2
+    int eight = 8
+    int big = 2147483648
+    u64 four = 4
+    u64 ubig = 1073741824
+    i32 b32 = 1073741824
+    i32 two32 = 2
+    u32 u31 = 2147483648
+    u32 sixteen = 16
+    int bad = 0
+    int i = 0
+    for i < 25 {
+        int x = xs[i]
+        if div2(x) != x / two || rem2(x) != x % two || div8(x) != x / eight || rem8(x) != x % eight {
+            bad += 1
+        }
+        if div_big(x) != x / big || rem_big(x) != x % big {
+            bad += 1
+        }
+        u64 u = x as u64
+        if udiv4(u) != u / four || urem_big(u) != u % ubig {
+            bad += 1
+        }
+        i32 y = x as i32
+        if div32(y) != y / b32 || rem32(y) != y % two32 {
+            bad += 1
+        }
+        u32 v = x as u32
+        if udiv32(v) != v / u31 || urem32(v) != v % sixteen {
+            bad += 1
+        }
+        i += 1
+    }
+    println(div2(-7), rem2(-7), div8(-17), rem8(-17), div32(-1073741825), rem32(-3), bad)
+}
+--- output.txt
+-3 -1 -2 -1 -1 -1 0
+
+=== test_x_struct_eightbytes
+--- main.x
+type span_t = struct {
+    i32 a
+    i32 b
+}
+
+type rect_t = struct {
+    i32 x0
+    i32 y0
+    i32 x1
+    i32 y1
+}
+
+type frect_t = struct {
+    f32 x
+    f32 y
+    f32 w
+    f32 h
+}
+
+type mixed_t = struct {
+    u8 a
+    u16 b
+    i32 c
+    i64 d
+}
+
+type small_t = struct {
+    bool ok
+    u8 k
+    i16 v
+    f32 f
+}
+
+type pair_t = struct {
+    i32 n
+    f32 f
+}
+
+// a struct in registers built from fields narrower than its eightbytes: returned and passed as an argument
+#inline never
+fn make_span(i32 a, i32 b):span_t {
+    return span_t{a: a, b: b}
+}
+
+#inline never
+fn make_rect(i32 a, i32 b):rect_t {
+    return rect_t{x0: a, y0: b, x1: a + b, y1: -a}
+}
+
+#inline never
+fn make_frect(f32 a, f32 b):frect_t {
+    return frect_t{x: a, y: b, w: a * b, h: -a}
+}
+
+#inline never
+fn make_mixed(u8 a, u16 b, i32 c, i64 d):mixed_t {
+    return mixed_t{a: a, b: b, c: c, d: d}
+}
+
+#inline never
+fn make_small(bool ok, u8 k, i16 v, f32 f):small_t {
+    return small_t{ok: ok, k: k, v: v, f: f}
+}
+
+#inline never
+fn make_pair(i32 n, f32 f):pair_t {
+    return pair_t{n: n, f: f}
+}
+
+#inline never
+fn sum(rect_t r, span_t s, small_t k, frect_t f, pair_t p, mixed_t m):f64 {
+    i32 ints = r.x0 + r.y0 * 3 + r.x1 * 5 + r.y1 * 7 + s.a * 11 + s.b * 13 + (k.k as i32) + (k.v as i32) * 17 + p.n * 19
+    f32 floats = f.x + f.y * 2.0 + f.w * 4.0 + f.h * 8.0 + k.f + p.f
+    f64 total = (ints as f64) + (floats as f64) + (m.a as f64) + (m.b as f64) + (m.c as f64) + (m.d as f64)
+    if k.ok {
+        total += 1000.0
+    }
+    return total
+}
+
+fn main() {
+    var s = make_span(-7, 2147483647)
+    var r = make_rect(-3, 40000)
+    var f = make_frect(1.5, -2.25)
+    var m = make_mixed(255 as u8, 65535 as u16, -1, -9007199254740993)
+    var k = make_small(true, 200 as u8, -12345 as i16, 0.5)
+    var p = make_pair(-2, 3.25)
+    println(s.a, s.b, r.x0, r.y0, r.x1, r.y1)
+    println(f.x, f.y, f.w, f.h)
+    println(m.a, m.b, m.c, m.d)
+    println(k.ok, k.k, k.v, k.f, p.n, p.f)
+    println(sum(rect_t{x0: s.a, y0: 5, x1: r.x1, y1: -9}, span_t{a: 3, b: -4},
+        small_t{ok: true, k: 9 as u8, v: -2 as i16, f: 0.25}, frect_t{x: 1.0, y: 2.0, w: 3.0, h: f.h},
+        pair_t{n: p.n, f: 0.5}, mixed_t{a: 1 as u8, b: 2 as u16, c: 3, d: 4}))
+}
+--- output.txt
+-7 2147483647 -3 40000 39997 3
+1.500000 -2.250000 -3.375000 -1.500000
+255 65535 -1 -9007199254740993
+true 200 -12345 0.500000 -2 3.250000
+200863.750000
+
+=== test_x_sqrt_select_threading
+--- main.x
+import libc
+
+// sqrt and sqrtf are instructions
+#inline never
+fn hyp(f32 a, f32 b):f32 {
+    return libc.sqrtf(a * a + b * b)
+}
+
+#inline never
+fn hyp64(f64 a, f64 b):f64 {
+    return libc.sqrt(a * a + b * b)
+}
+
+// min, max and clamp: a branch around one move of a register is a conditional move
+#inline never
+fn clamp(int v, int lo, int hi):int {
+    int r = v
+    if r < lo { r = lo }
+    if r > hi { r = hi }
+    return r
+}
+
+#inline never
+fn clamp32(i32 v, i32 lo, i32 hi):i32 {
+    i32 r = v
+    if r < lo { r = lo }
+    if r > hi { r = hi }
+    return r
+}
+
+#inline never
+fn umax(u64 a, u64 b):u64 {
+    u64 r = a
+    if b > a { r = b }
+    return r
+}
+
+// the branches of a chain of tests jump where the next one goes
+#inline never
+fn classify(int a, int b):int {
+    if a == 0 {
+        return 1
+    } else if a == 1 && b != 2 {
+        return 2
+    } else if a == 2 || b == 3 {
+        return 3
+    }
+    int n = 0
+    int i = a
+    for i >= 0 && i != 9 {
+        i -= 1
+        n += 1
+    }
+    return n * 10
+}
+
+fn main() {
+    println(hyp(3.0, 4.0), hyp(-0.0, 0.0), libc.sqrtf(-1.0) != libc.sqrtf(-1.0), hyp64(5.0, 12.0), libc.sqrt(2.0))
+    println(clamp(-5, 0, 10), clamp(5, 0, 10), clamp(50, 0, 10), clamp32(-2147483648, -3, 3), clamp32(7, -3, 3))
+    println(umax(1, 18446744073709551615), umax(5, 3))
+    println(classify(0, 0), classify(1, 0), classify(1, 2), classify(2, 0), classify(5, 3), classify(4, 0), classify(-1, 0))
+}
+--- output.txt
+5.000000 0.000000 true 13.000000 1.414214
+0 5 10 -3 3
+18446744073709551615 5
+1 2 20 3 3 50 0

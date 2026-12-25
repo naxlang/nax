@@ -77,6 +77,81 @@ int64_t amd64_abi_type_classify(type_t t, amd64_class_t *lo, amd64_class_t *hi,
     return amd64_type_classify(t, lo, hi, offset);
 }
 
+#define AMD64_EIGHTBYTE_FIELDS 8
+
+// the scalars of t laid out from offset, their offsets and sizes in out; false when there are more than max
+static bool amd64_scalars(type_t t, uint64_t offset, uint64_t *offsets, uint64_t *sizes, int *n, int max) {
+    if (!is_abi_struct_like(t)) {
+        if (*n == max) {
+            return false;
+        }
+        offsets[*n] = offset;
+        sizes[*n] = t.storage_size;
+        *n += 1;
+        return true;
+    }
+    list_t *elements = t.abi_struct;
+    offset = align_up(offset, t.align);
+    for (int i = 0; i < elements->length; i++) {
+        type_t element = *(type_t *) ct_list_value(elements, i);
+        offset = align_up(offset, element.align);
+        if (!amd64_scalars(element, offset, offsets, sizes, n, max)) {
+            return false;
+        }
+        offset += element.storage_size;
+    }
+    return true;
+}
+
+/**
+ * The eightbyte at offset of the struct p points to, as the value of kind a register takes. A field that fills it is
+ * loaded whole; narrower fields are loaded each in its size and put in place with shifts and ors, the float ones too,
+ * through an integer register. An 8 byte load of the bytes that narrower stores wrote, as a struct literal writes
+ * them, waits until they reach the cache: store forwarding takes the bytes of a single store.
+ */
+static lir_operand_t *amd64_eightbyte(closure_t *c, linked_t *list, type_t t, lir_operand_t *p, uint64_t offset,
+                                      type_kind kind) {
+    uint64_t offsets[AMD64_EIGHTBYTE_FIELDS * 2];
+    uint64_t sizes[AMD64_EIGHTBYTE_FIELDS * 2];
+    int n = 0;
+    bool fit = amd64_scalars(t, 0, offsets, sizes, &n, AMD64_EIGHTBYTE_FIELDS * 2);
+    int from = 0;
+    while (fit && from < n && offsets[from] < offset) {
+        from++;
+    }
+    int to = from;
+    while (fit && to < n && offsets[to] < offset + QWORD) {
+        to++;
+    }
+    if (!fit || to - from < 2) {
+        return indirect_addr_operand(c->module, type_kind_new(kind), p, offset);
+    }
+
+    static type_kind uint_kinds[] = {[BYTE] = TYPE_UINT8, [WORD] = TYPE_UINT16, [DWORD] = TYPE_UINT32};
+    type_t word = type_kind_new(TYPE_UINT64);
+    lir_operand_t *acc = NULL;
+    for (int i = from; i < to; ++i) {
+        // movzx from memory, a 4 byte load clears the high half
+        lir_operand_t *field = indirect_addr_operand(c->module, type_kind_new(uint_kinds[sizes[i]]), p, offsets[i]);
+        lir_operand_t *wide = temp_var_operand(c->module, word);
+        linked_push(list, lir_op_new(LIR_OPCODE_UEXT, field, NULL, wide));
+        if (offsets[i] > offset) {
+            linked_push(list, lir_op_new(LIR_OPCODE_USHL, wide, int_operand((offsets[i] - offset) * 8), wide));
+        }
+        if (acc) {
+            linked_push(list, lir_op_new(LIR_OPCODE_OR, acc, wide, acc));
+        } else {
+            acc = wide;
+        }
+    }
+    if (is_float(kind)) {
+        lir_operand_t *f = temp_var_operand(c->module, type_kind_new(kind));
+        linked_push(list, lir_op_new(LIR_OPCODE_BITCAST, acc, NULL, f));
+        return f;
+    }
+    return acc;
+}
+
 linked_t *amd64_lower_return(closure_t *c, lir_op_t *op) {
     linked_t *result = linked_new();
 
@@ -120,11 +195,12 @@ linked_t *amd64_lower_return(closure_t *c, lir_op_t *op) {
 
     if (is_abi_struct_like(return_type)) {
         // return_operand 保存的是一个指针，需要 indirect 这个值，将响应的值 mov 到寄存器中
-        lir_operand_t *src = indirect_addr_operand(c->module, type_kind_new(lo_kind), return_operand, 0);
-        linked_push(result, lir_op_move(lo_dst_reg, src));
-
+        lir_operand_t *src = amd64_windows_abi()
+                                     ? indirect_addr_operand(c->module, type_kind_new(lo_kind), return_operand, 0)
+                                     : amd64_eightbyte(c, result, return_type, return_operand, 0, lo_kind);
+        lir_operand_t *hi_dst_reg = NULL;
+        lir_operand_t *hi_src = NULL;
         if (count == 2) {
-            lir_operand_t *hi_dst_reg = NULL;
             type_kind hi_kind;
             if (hi == AMD64_CLASS_INTEGER) {
                 hi_dst_reg = operand_new(LIR_OPERAND_REG, rdx);
@@ -133,8 +209,11 @@ linked_t *amd64_lower_return(closure_t *c, lir_op_t *op) {
                 hi_dst_reg = operand_new(LIR_OPERAND_REG, xmm1s64);
                 hi_kind = TYPE_FLOAT64;
             }
-            src = indirect_addr_operand(c->module, type_kind_new(hi_kind), return_operand, QWORD);
-            linked_push(result, lir_op_move(hi_dst_reg, src));
+            hi_src = amd64_eightbyte(c, result, return_type, return_operand, QWORD, hi_kind);
+        }
+        linked_push(result, lir_op_move(lo_dst_reg, src));
+        if (hi_src) {
+            linked_push(result, lir_op_move(hi_dst_reg, hi_src));
         }
     } else {
         assert(count == 1);

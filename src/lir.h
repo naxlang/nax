@@ -1389,6 +1389,53 @@ static inline bool lir_op_contain_cmp(lir_op_t *op) {
     return (lir_op_branch_cmp(op) || lir_op_scc(op));
 }
 
+/**
+ * The opcode that compares the operands in the other order: `a < b` is `b > a`. 0 when the opcode has none.
+ */
+static inline lir_opcode_t lir_cmp_mirror(lir_opcode_t code) {
+    switch (code) {
+        case LIR_OPCODE_BEE:
+        case LIR_OPCODE_BNE:
+        case LIR_OPCODE_SEE:
+        case LIR_OPCODE_SNE:
+            return code;
+        case LIR_OPCODE_BLT:
+            return LIR_OPCODE_BGT;
+        case LIR_OPCODE_BGT:
+            return LIR_OPCODE_BLT;
+        case LIR_OPCODE_BLE:
+            return LIR_OPCODE_BGE;
+        case LIR_OPCODE_BGE:
+            return LIR_OPCODE_BLE;
+        case LIR_OPCODE_BULT:
+            return LIR_OPCODE_BUGT;
+        case LIR_OPCODE_BUGT:
+            return LIR_OPCODE_BULT;
+        case LIR_OPCODE_BULE:
+            return LIR_OPCODE_BUGE;
+        case LIR_OPCODE_BUGE:
+            return LIR_OPCODE_BULE;
+        case LIR_OPCODE_SLT:
+            return LIR_OPCODE_SGT;
+        case LIR_OPCODE_SGT:
+            return LIR_OPCODE_SLT;
+        case LIR_OPCODE_SLE:
+            return LIR_OPCODE_SGE;
+        case LIR_OPCODE_SGE:
+            return LIR_OPCODE_SLE;
+        case LIR_OPCODE_USLT:
+            return LIR_OPCODE_USGT;
+        case LIR_OPCODE_USGT:
+            return LIR_OPCODE_USLT;
+        case LIR_OPCODE_USLE:
+            return LIR_OPCODE_USGE;
+        case LIR_OPCODE_USGE:
+            return LIR_OPCODE_USLE;
+        default:
+            return 0;
+    }
+}
+
 // a 128 bit vector register, xmm or v seen as a whole
 static inline bool lir_operand_vector_reg(lir_operand_t *operand) {
     if (operand->assert_type != LIR_OPERAND_REG) {

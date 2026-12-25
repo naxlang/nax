@@ -253,6 +253,7 @@ typedef struct {
     bool need_rex_ext; // reg index > 7, e.g. r8,r9,r8w...
     uint8_t count;
     amd64_asm_operand_t *operands[4]; // 最多 4 个参数
+    bool near; // a jump to a label of its function that a rel8 reaches, see amd64_near_jumps
     int line;
     int column;
     void *raw; // lir_op_t* of a "raw" inst, the machine code of an inst

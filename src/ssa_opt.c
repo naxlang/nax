@@ -843,6 +843,83 @@ static bool reduce_muls(info_t *info) {
     return changed;
 }
 
+// `out = code first, second` in front of node, out a new var of first's type
+static lir_operand_t *insert_op(info_t *info, basic_block_t *block, linked_node *node, lir_opcode_t code,
+                                lir_operand_t *first, lir_operand_t *second) {
+    lir_operand_t *out = temp_var_operand_with_alloc(info->c->module, lir_operand_type(first));
+    linked_insert_before(block->operations, node, lir_op_new(code, first, second, out));
+    return lir_reset_operand(out, LIR_FLAG_FIRST);
+}
+
+// a 64 bit integer var, or a 32 bit one where the ops of 32 bit vars are 32 bit instructions (riscv64 shifts the
+// whole register)
+static bool div_var(lir_operand_t *o) {
+    if (!o || o->assert_type != LIR_OPERAND_VAR) {
+        return false;
+    }
+    type_kind k = ((lir_var_t *) o->value)->type.map_imm_kind;
+    int size = is_integer(k) ? type_kind_sizeof(k) : 0;
+    return size == 8 || (size == 4 && BUILD_ARCH != ARCH_RISCV64);
+}
+
+/**
+ * A divide or a remainder of a 64 or 32 bit integer by a power of two k is shifts and masks, as compilers make it: an
+ * x86 idiv takes tens of cycles. Unsigned, the quotient is a shift and the remainder the low bits. Signed, the quotient
+ * rounds toward zero: x + (k - 1 when x < 0) shifted right; the remainder is x less that sum with its low bits cleared.
+ */
+static bool reduce_divs(info_t *info) {
+    bool changed = false;
+    closure_t *c = info->c;
+    for (int i = 0; i < c->blocks->count; ++i) {
+        basic_block_t *block = c->blocks->take[i];
+        LINKED_FOR(block->operations) {
+            lir_op_t *op = LINKED_VALUE();
+            if (op->code != LIR_OPCODE_UDIV && op->code != LIR_OPCODE_UREM && op->code != LIR_OPCODE_SDIV &&
+                op->code != LIR_OPCODE_SREM) {
+                continue;
+            }
+            int64_t v = 0;
+            // the masks are 32 bit immediates, a signed 32 bit divisor is at most 1 << 30
+            if (!div_var(op->output) || !div_var(op->first) || !known_int(info, op->second, &v) || v < 2 ||
+                (v & (v - 1)) != 0) {
+                continue;
+            }
+            type_kind k = lir_operand_type(op->output).map_imm_kind;
+            int bits = type_kind_sizeof(k) * 8;
+            if (v > ((int64_t) 1 << (bits == 64 || !is_signed(k) ? 31 : 30))) {
+                continue;
+            }
+            int shift = __builtin_ctzll((uint64_t) v);
+            lir_operand_t *x = op->first;
+            if (op->code == LIR_OPCODE_UDIV) {
+                op->code = LIR_OPCODE_USHR;
+                op->second = lir_reset_operand(int_operand(shift), LIR_FLAG_SECOND);
+            } else if (op->code == LIR_OPCODE_UREM) {
+                op->code = LIR_OPCODE_AND;
+                op->second = lir_reset_operand(integer_operand(v - 1, k), LIR_FLAG_SECOND);
+            } else {
+                // k - 1 when x < 0, else 0: the sign spread over the word, its low bits
+                lir_operand_t *bias =
+                        shift == 1 ? x : insert_op(info, block, node, LIR_OPCODE_SSHR, x, int_operand(bits - 1));
+                bias = insert_op(info, block, node, LIR_OPCODE_USHR, bias, int_operand(bits - shift));
+                lir_operand_t *sum = insert_op(info, block, node, LIR_OPCODE_ADD, x, bias);
+                if (op->code == LIR_OPCODE_SDIV) {
+                    op->code = LIR_OPCODE_SSHR;
+                    op->first = sum;
+                    op->second = lir_reset_operand(int_operand(shift), LIR_FLAG_SECOND);
+                } else {
+                    lir_operand_t *low = insert_op(info, block, node, LIR_OPCODE_AND, sum, integer_operand(-v, k));
+                    op->code = LIR_OPCODE_SUB;
+                    op->first = lir_reset_operand(x, LIR_FLAG_FIRST);
+                    op->second = lir_reset_operand(low, LIR_FLAG_SECOND);
+                }
+            }
+            changed = true;
+        }
+    }
+    return changed;
+}
+
 /**
  * A var made by moving an integer immediate is the immediate where an op takes one for its second operand: a
  * compare, a compare branch, an add or a sub. Lower loads one that does not fit the instruction again, next to it.
@@ -2619,6 +2696,7 @@ void ssa_opt(closure_t *c) {
     info = info_build(c);
     changed |= propagate_imm(info);
     changed |= reduce_muls(info);
+    changed |= reduce_divs(info);
     info_free(info);
 
     info = info_build(c);

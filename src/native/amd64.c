@@ -141,13 +141,16 @@ static amd64_asm_operand_t *lir_operand_trans_amd64(closure_t *c, lir_op_t *op, 
         return AMD64_REG(reg);
     }
 
+    // a slot is stack->slot from rbp, and rbp is rsp + stack_offset in the body of a fn with a frame: [rbp + d] needs
+    // no sib byte, so it is taken unless only the rsp offset fits a byte
     if (operand->assert_type == LIR_OPERAND_STACK) {
         lir_stack_t *stack = operand->value;
 
         int64_t sp_offset = c->stack_offset - (-stack->slot);
-        return SIB_REG(rsp, NULL, 0, sp_offset, stack->size);
-
-        //        return DISP_REG(rbp, stack->slot, stack->size);
+        if (c->fndef->is_naked || (stack->slot < INT8_MIN && sp_offset <= INT8_MAX)) {
+            return SIB_REG(rsp, NULL, 0, sp_offset, stack->size);
+        }
+        return DISP_REG(rbp, stack->slot, stack->size);
     }
 
     if (operand->assert_type == LIR_OPERAND_IMM) {
@@ -1102,7 +1105,8 @@ static slice_t *amd64_native_zext(closure_t *c, lir_op_t *op) {
 // lir GT foo,bar => result // foo GT bar // foo > bar // foo - bar > 0
 //  foo(dst) - bar(src)
 static slice_t *amd64_native_scc(closure_t *c, lir_op_t *op) {
-    assert(op->first->assert_type == LIR_OPERAND_REG || op->second->assert_type == LIR_OPERAND_REG);
+    assert(op->first->assert_type == LIR_OPERAND_REG || op->second->assert_type == LIR_OPERAND_REG ||
+           op->second->assert_type == LIR_OPERAND_IMM);
     slice_t *operations = slice_new();
 
     amd64_asm_operand_t *first = lir_operand_trans_amd64(c, op, op->first);
@@ -1126,6 +1130,15 @@ static slice_t *amd64_native_scc(closure_t *c, lir_op_t *op) {
     return operations;
 }
 
+
+// sqrtss or sqrtsd, by the size of the registers
+static slice_t *amd64_native_fmath(closure_t *c, lir_op_t *op) {
+    slice_t *operations = slice_new();
+    amd64_asm_operand_t *first = lir_operand_trans_amd64(c, op, op->first);
+    amd64_asm_operand_t *result = lir_operand_trans_amd64(c, op, op->output);
+    slice_push(operations, AMD64_INST("fsqrt", result, first));
+    return operations;
+}
 
 static slice_t *amd64_native_label(closure_t *c, lir_op_t *op) {
     slice_t *operations = slice_new();
@@ -1572,7 +1585,8 @@ static slice_t *amd64_native_lea(closure_t *c, lir_op_t *op) {
  */
 static slice_t *amd64_native_bcc(closure_t *c, lir_op_t *op) {
     assert(op->output->assert_type == LIR_OPERAND_SYMBOL_LABEL);
-    assert(op->first->assert_type == LIR_OPERAND_REG || op->second->assert_type == LIR_OPERAND_REG);
+    assert(op->first->assert_type == LIR_OPERAND_REG || op->second->assert_type == LIR_OPERAND_REG ||
+           op->second->assert_type == LIR_OPERAND_IMM);
 
     slice_t *operations = slice_new();
 
@@ -1739,6 +1753,7 @@ amd64_native_fn amd64_native_table[] = {
     [LIR_OPCODE_SITOF] = amd64_native_sitof,
     [LIR_OPCODE_UITOF] = amd64_native_uitof,
     [LIR_OPCODE_BITCAST] = amd64_native_bitcast,
+    [ARM64_OPCODE_FSQRT] = amd64_native_fmath,
 
     [LIR_OPCODE_SAFEPOINT] = amd64_native_safepoint,
 
@@ -1796,6 +1811,313 @@ static slice_t *amd64_native_block(closure_t *c, basic_block_t *block) {
     return operations;
 }
 
+// the label a jmp or a jcc goes to, NULL for any other instruction
+static char *amd64_jump_target(amd64_asm_inst_t *a) {
+    if (a->name[0] != 'j' || a->count != 1 || a->operands[0]->type != AMD64_ASM_OPERAND_TYPE_SYMBOL) {
+        return NULL;
+    }
+    return ((asm_symbol_t *) a->operands[0]->value)->name;
+}
+
+static bool amd64_is_label(amd64_asm_inst_t *a) {
+    return str_equal(a->name, "label") && a->count == 1 && a->operands[0]->type == AMD64_ASM_OPERAND_TYPE_SYMBOL;
+}
+
+static char *amd64_label_name(amd64_asm_inst_t *a) {
+    return ((asm_symbol_t *) a->operands[0]->value)->name;
+}
+
+// the labels from ops[from] on, up to the first instruction, name target
+static bool amd64_label_at(slice_t *ops, int from, char *target) {
+    for (int j = from; j < ops->count && amd64_is_label(ops->take[j]); ++j) {
+        if (str_equal(amd64_label_name(ops->take[j]), target)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * A jmp or a jcc whose target starts with a jmp goes where that jmp goes: the `LABEL L; jmp M` block of an edge
+ * costs a second jump each time the branch is taken.
+ */
+static void amd64_thread_branches(closure_t *c) {
+    slice_t *ops = c->asm_operations;
+    table_t *first_of = table_new(); // label -> 1 + the index of the first instruction after it
+    for (int i = 0; i < ops->count; ++i) {
+        amd64_asm_inst_t *a = ops->take[i];
+        if (!amd64_is_label(a)) {
+            continue;
+        }
+        int j = i + 1;
+        while (j < ops->count && amd64_is_label(ops->take[j])) {
+            j++;
+        }
+        if (j < ops->count) {
+            table_set(first_of, amd64_label_name(a), (void *) (intptr_t) (j + 1));
+        }
+    }
+    for (int i = 0; i < ops->count; ++i) {
+        amd64_asm_inst_t *a = ops->take[i];
+        char *name = amd64_jump_target(a);
+        if (!name) {
+            continue;
+        }
+        char *to = name;
+        amd64_asm_operand_t *to_operand = NULL;
+        for (int k = 0; k < 16; ++k) {
+            intptr_t at = (intptr_t) table_get(first_of, to);
+            if (!at) {
+                break;
+            }
+            amd64_asm_inst_t *t = ops->take[at - 1];
+            char *next = amd64_jump_target(t);
+            if (!next || t == a || !str_equal(t->name, "jmp") || str_equal(next, name)) {
+                break;
+            }
+            to = next;
+            to_operand = t->operands[0];
+        }
+        if (to != name) {
+            amd64_asm_inst_t *copy = NEW(amd64_asm_inst_t);
+            *copy = *a;
+            amd64_asm_operand_t *operand = NEW(amd64_asm_operand_t);
+            *operand = *to_operand;
+            copy->operands[0] = operand;
+            ops->take[i] = copy;
+        }
+    }
+    table_free(first_of);
+}
+
+// how many instructions name each label, a raw inst that takes one included
+static table_t *amd64_label_refs(slice_t *ops) {
+    table_t *refs = table_new();
+    for (int i = 0; i < ops->count; ++i) {
+        amd64_asm_inst_t *a = ops->take[i];
+        if (amd64_is_label(a)) {
+            continue;
+        }
+        if (a->raw) {
+            char *label = lir_op_raw_label(a->raw);
+            if (label) {
+                table_incr(refs, label);
+            }
+        }
+        for (int k = 0; k < a->count; ++k) {
+            amd64_asm_operand_t *o = a->operands[k];
+            if (o && o->type == AMD64_ASM_OPERAND_TYPE_SYMBOL && ((asm_symbol_t *) o->value)->name) {
+                table_incr(refs, ((asm_symbol_t *) o->value)->name);
+            }
+        }
+    }
+    return refs;
+}
+
+/**
+ * Code after a jmp or a ret that no jump reaches is dropped: the `LABEL L; jmp M` blocks of the edges that threading
+ * went around. A jmp to the label right after it goes too. A label stays, it takes no space
+ */
+static void amd64_drop_unreachable(closure_t *c) {
+    slice_t *ops = c->asm_operations;
+    table_t *used = amd64_label_refs(ops);
+    slice_t *kept = slice_capacity_new(ops->count);
+    bool dead = false;
+    for (int i = 0; i < ops->count; ++i) {
+        amd64_asm_inst_t *a = ops->take[i];
+        if (amd64_is_label(a)) {
+            asm_symbol_t *s = a->operands[0]->value;
+            if (i == 0 || !s->is_local || table_get(used, s->name)) {
+                dead = false;
+            }
+            slice_push(kept, a);
+            continue;
+        }
+        if (dead) {
+            continue;
+        }
+        slice_push(kept, a);
+        if (str_equal(a->name, "jmp") || str_equal(a->name, "ret")) {
+            dead = true;
+        }
+    }
+    table_free(used);
+
+    // jmp L; LABEL..; LABEL L
+    slice_t *out = slice_capacity_new(kept->count);
+    for (int i = 0; i < kept->count; ++i) {
+        amd64_asm_inst_t *a = kept->take[i];
+        if (!str_equal(a->name, "jmp") || !amd64_jump_target(a) || !amd64_label_at(kept, i + 1, amd64_jump_target(a))) {
+            slice_push(out, a);
+        }
+    }
+    c->asm_operations = out;
+}
+
+// the jcc of the opposite condition, NULL for any other instruction
+static char *amd64_jcc_inverse(char *name) {
+    static char *pairs[][2] = {{"je", "jne"}, {"jl", "jge"}, {"jle", "jg"}, {"jb", "jae"}, {"jbe", "ja"}, {"js", "jns"}, {"jp", "jnp"}, {"jo", "jno"}};
+    for (int i = 0; i < sizeof(pairs) / sizeof(pairs[0]); ++i) {
+        if (str_equal(name, pairs[i][0])) {
+            return pairs[i][1];
+        }
+        if (str_equal(name, pairs[i][1])) {
+            return pairs[i][0];
+        }
+    }
+    return NULL;
+}
+
+/**
+ * jcc L; jmp M; L: -> jncc M; L: the branch that skips a jump jumps itself where that jump goes, the taken
+ * path of an if whose else is placed somewhere else
+ */
+static void amd64_invert_branches(closure_t *c) {
+    slice_t *ops = c->asm_operations;
+    slice_t *out = slice_capacity_new(ops->count);
+    for (int i = 0; i < ops->count; ++i) {
+        amd64_asm_inst_t *a = ops->take[i];
+        char *inverse = amd64_jump_target(a) ? amd64_jcc_inverse(a->name) : NULL;
+        amd64_asm_inst_t *j = i + 1 < ops->count ? ops->take[i + 1] : NULL;
+        if (inverse && j && str_equal(j->name, "jmp") && amd64_jump_target(j) &&
+            amd64_label_at(ops, i + 2, amd64_jump_target(a))) {
+            amd64_asm_inst_t *copy = NEW(amd64_asm_inst_t);
+            *copy = *a;
+            copy->name = inverse;
+            copy->operands[0] = j->operands[0];
+            slice_push(out, copy);
+            i += 1;
+            continue;
+        }
+        slice_push(out, a);
+    }
+    c->asm_operations = out;
+}
+
+/**
+ * jcc L; <throw>; L: -> jncc C; L: ... C: <throw> after the function: the run between, up to its first jmp, calls a
+ * throw_ of the runtime (the index check of a vec) and jumps away, its labels go with it. The checked path falls
+ * through instead of jumping over it, and its code is not spread by the error path, as LLVM places a panic
+ */
+static void amd64_sink_throws(closure_t *c) {
+    slice_t *ops = c->asm_operations;
+    slice_t *out = slice_capacity_new(ops->count);
+    slice_t *tail = slice_new();
+    int sunk = 0;
+    for (int i = 0; i < ops->count; ++i) {
+        amd64_asm_inst_t *a = ops->take[i];
+        char *target = amd64_jump_target(a);
+        char *inverse = target ? amd64_jcc_inverse(a->name) : NULL;
+        bool throws = false;
+        int end = i + 1;
+        while (inverse && end < ops->count) {
+            amd64_asm_inst_t *b = ops->take[end++];
+            throws |= str_equal(b->name, "call") && b->count == 1 &&
+                      b->operands[0]->type == AMD64_ASM_OPERAND_TYPE_SYMBOL &&
+                      starts_with(((asm_symbol_t *) b->operands[0]->value)->name, "throw_");
+            if (str_equal(b->name, "jmp") || str_equal(b->name, "ret")) {
+                break;
+            }
+        }
+        if (!throws || !str_equal(((amd64_asm_inst_t *) ops->take[end - 1])->name, "jmp") ||
+            !amd64_label_at(ops, end, target)) {
+            slice_push(out, a);
+            continue;
+        }
+        char suffix[32];
+        snprintf(suffix, sizeof(suffix), ".throw.%d", sunk++);
+        char *cold = local_sym_with_fn(c, suffix);
+        amd64_asm_inst_t *jump = NEW(amd64_asm_inst_t);
+        *jump = *a;
+        jump->name = inverse;
+        jump->operands[0] = AMD64_SYMBOL(cold, true);
+        slice_push(out, jump);
+        // an operand of its own: the encoder rewrites the one of the jump into its offset
+        amd64_asm_inst_t *label = NEW(amd64_asm_inst_t);
+        *label = *jump;
+        label->name = "label";
+        label->operands[0] = AMD64_SYMBOL(cold, true);
+        slice_push(tail, label);
+        for (int k = i + 1; k < end; ++k) {
+            slice_push(tail, ops->take[k]);
+        }
+        i = end - 1;
+    }
+    slice_concat(out, tail);
+    c->asm_operations = out;
+}
+
+static bool amd64_zero_imm(amd64_asm_operand_t *o) {
+    return (o->type == AMD64_ASM_OPERAND_TYPE_UINT8 && ((asm_uint8_t *) o->value)->value == 0) ||
+           (o->type == AMD64_ASM_OPERAND_TYPE_UINT16 && ((asm_uint16_t *) o->value)->value == 0) ||
+           (o->type == AMD64_ASM_OPERAND_TYPE_UINT32 && ((asm_uint32_t *) o->value)->value == 0);
+}
+
+/**
+ * Shorter encodings of the same: mov r64, imm32 of a positive imm is mov r32, imm32, which clears the high half
+ * (5 bytes instead of 7), and cmp r, 0 is test r, r, the same flags (CF and OF clear, ZF, SF and PF of r)
+ */
+static void amd64_shorten(closure_t *c) {
+    for (int i = 0; i < c->asm_operations->count; ++i) {
+        amd64_asm_inst_t *a = c->asm_operations->take[i];
+        if (a->count != 2 || a->operands[0]->type != AMD64_ASM_OPERAND_TYPE_REG) {
+            continue;
+        }
+        amd64_asm_operand_t *reg = a->operands[0];
+        amd64_asm_operand_t *imm = a->operands[1];
+        if (str_equal(a->name, "mov") && reg->size == QWORD && imm->type == AMD64_ASM_OPERAND_TYPE_UINT32 &&
+            (int32_t) ((asm_uint32_t *) imm->value)->value >= 0) {
+            a->operands[0] = AMD64_REG(reg_select(((reg_t *) reg->value)->index, TYPE_UINT32));
+        } else if (str_equal(a->name, "cmp") && amd64_zero_imm(imm)) {
+            a->name = "test";
+            a->operands[1] = reg;
+        }
+    }
+}
+
+static bool amd64_plain_reg(amd64_asm_operand_t *o) {
+    return o && o->type == AMD64_ASM_OPERAND_TYPE_REG && (o->size == DWORD || o->size == QWORD);
+}
+
+/**
+ * jcc L; mov r, s; L: -> cmov(not cc) r, s: the flags keep the value or take the other one, no branch to predict.
+ * The min, max and clamp of an `if a < x { x = a }`. Registers of 4 or 8 bytes: cmov has no byte form, and a 4 byte
+ * one clears the high half of r as the 4 byte mov does
+ */
+static void amd64_select_moves(closure_t *c) {
+    slice_t *ops = c->asm_operations;
+    table_t *refs = amd64_label_refs(ops);
+    slice_t *kept = slice_capacity_new(ops->count);
+    for (int i = 0; i < ops->count; ++i) {
+        amd64_asm_inst_t *a = ops->take[i];
+        char *target = amd64_jump_target(a);
+        char *inverse = target ? amd64_jcc_inverse(a->name) : NULL;
+        // the move after the labels of its block that nothing jumps to
+        int at = i + 1;
+        while (inverse && at < ops->count && amd64_is_label(ops->take[at])) {
+            if (table_get(refs, amd64_label_name(ops->take[at]))) {
+                inverse = NULL;
+                break;
+            }
+            at++;
+        }
+        amd64_asm_inst_t *m = inverse && at < ops->count ? ops->take[at] : NULL;
+        if (m && str_equal(m->name, "mov") && m->count == 2 && amd64_plain_reg(m->operands[0]) &&
+            amd64_plain_reg(m->operands[1]) && m->operands[0]->size == m->operands[1]->size &&
+            amd64_label_at(ops, at + 1, target)) {
+            amd64_asm_inst_t *sel = NEW(amd64_asm_inst_t);
+            *sel = *m;
+            sel->name = str_connect("cmov", inverse + 1);
+            slice_push(kept, sel);
+            i = at;
+            continue;
+        }
+        slice_push(kept, a);
+    }
+    table_free(refs);
+    c->asm_operations = kept;
+}
+
 void amd64_native(closure_t *c) {
     assert(c->module);
 
@@ -1807,5 +2129,14 @@ void amd64_native(closure_t *c) {
     for (int i = 0; i < c->blocks->count; ++i) {
         basic_block_t *block = c->blocks->take[i];
         slice_concat(c->asm_operations, amd64_native_block(c, block));
+    }
+
+    if (!c->fndef || !(c->fndef->is_asm || c->fndef->is_naked)) {
+        amd64_thread_branches(c);
+        amd64_drop_unreachable(c);
+        amd64_invert_branches(c);
+        amd64_sink_throws(c);
+        amd64_select_moves(c);
+        amd64_shorten(c);
     }
 }

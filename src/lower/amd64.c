@@ -415,6 +415,31 @@ static linked_t *amd64_lower_float_eq(closure_t *c, lir_op_t *op) {
     return list;
 }
 
+/**
+ * A call of libm sqrt or sqrtf becomes sqrtsd or sqrtss: no call, so no spill of the live float registers around it.
+ * floor, ceil and trunc take roundss, which x86-64 has from v2 on only. asm keeps its calls
+ */
+static void amd64_lower_fmath(closure_t *c, lir_op_t *op) {
+    if (c->fndef->is_asm || op->code != LIR_OPCODE_CALL || op->raw_call || !op->output ||
+        op->first->assert_type != LIR_OPERAND_SYMBOL_LABEL) {
+        return;
+    }
+    slice_t *args = op->second->value;
+    if (!args || args->count != 1) {
+        return;
+    }
+    type_kind kind = lir_operand_type(args->take[0]).map_imm_kind;
+    if (!is_float(kind) || lir_operand_type(op->output).map_imm_kind != kind) {
+        return;
+    }
+    char *ident = ((lir_symbol_label_t *) op->first->value)->ident;
+    if (str_equal(ident, kind == TYPE_FLOAT32 ? "sqrtf" : "sqrt")) {
+        op->code = ARM64_OPCODE_FSQRT;
+        op->first = lir_reset_operand(args->take[0], LIR_FLAG_FIRST);
+        op->second = NULL;
+    }
+}
+
 static void amd64_lower_block(closure_t *c, basic_block_t *block) {
     linked_t *operations = linked_new();
     LINKED_FOR(block->operations) {
@@ -426,6 +451,7 @@ static void amd64_lower_block(closure_t *c, basic_block_t *block) {
             continue;
         }
 
+        amd64_lower_fmath(c, op);
         amd64_prepare_neg_float(op);
 
         linked_t *symbol_operations = linked_new();
@@ -511,9 +537,22 @@ static void amd64_lower_block(closure_t *c, basic_block_t *block) {
             continue;
         }
 
-        // an asm line compares a register it names as it is
+        // `cmp reg, imm` and `cmp [mem], imm` take the immediate second: an integer immediate on the left is swapped to
+        // the right, instead of being loaded into a register first
+        bool int_cmp = lir_op_contain_cmp(op) && !is_float(lir_operand_type(op->first).map_imm_kind);
+        if (!c->fndef->is_asm && int_cmp && op->first->assert_type == LIR_OPERAND_IMM &&
+            (op->second->assert_type == LIR_OPERAND_VAR || op->second->assert_type == LIR_OPERAND_INDIRECT_ADDR)) {
+            lir_operand_t *imm = op->first;
+            op->first = lir_reset_operand(op->second, LIR_FLAG_FIRST);
+            op->second = lir_reset_operand(imm, LIR_FLAG_SECOND);
+            op->code = lir_cmp_mirror(op->code);
+        }
+
+        // an asm line compares a register it names as it is, and memory is compared with an integer immediate in place
         if (lir_op_contain_cmp(op) && op->first->assert_type != LIR_OPERAND_VAR &&
-            !(c->fndef->is_asm && op->first->assert_type == LIR_OPERAND_REG)) {
+            !(c->fndef->is_asm && op->first->assert_type == LIR_OPERAND_REG) &&
+            !(int_cmp && op->first->assert_type == LIR_OPERAND_INDIRECT_ADDR &&
+              op->second->assert_type == LIR_OPERAND_IMM)) {
             op->first = amd64_convert_first_to_temp(c, operations, op->first);
             linked_push(operations, op);
             continue;
@@ -543,7 +582,7 @@ static void amd64_lower_block(closure_t *c, basic_block_t *block) {
             continue;
         }
 
-        if (lir_op_convert(op)) {
+        if (lir_op_convert(op) || lir_op_fmath(op)) {
             if (op->code == LIR_OPCODE_UITOF) {
                 lir_operand_t *ax_operand = lir_reg_operand(rax->index, lir_operand_type(op->first));
                 linked_push(operations, lir_op_move(ax_operand, op->first));
