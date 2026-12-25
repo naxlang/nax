@@ -310,9 +310,9 @@ static bool fold_addr(info_t *info, lir_indirect_addr_t *addr, bool lea) {
         int64_t off = addr->offset + k;
         // arm64: an access reaches an offset below 16M with one add of its upper bits (src/native/arm64.c), so the
         // sole use of a def that needs two instructions itself (an offset or immediate beyond 4095) folds it in
-        bool far = BUILD_ARCH == ARCH_ARM64 && !lea && (k > 4095 || k < -4095) && off >= 0 && off < (1 << 24) &&
-                   table_count(info->nuse, base->ident) == 1;
-        if (!far && !offset_fits(off, access_size(addr), lea)) {
+        bool upper_add = BUILD_ARCH == ARCH_ARM64 && !lea && (k > 4095 || k < -4095) && off >= 0 && off < (1 << 24) &&
+                         table_count(info->nuse, base->ident) == 1;
+        if (!upper_add && !offset_fits(off, access_size(addr), lea)) {
             break;
         }
         // the use moves from the def's output to its base
@@ -1451,7 +1451,7 @@ static bool rebase_far_zero_stores(closure_t *c) {
             char *base = ((lir_var_t *) addr->base->value)->ident;
             // the run of zero stores to the base, and the lowest offset of a word in it past the reach of stp
             linked_node *end = node;
-            int far = 0;
+            int past_reach = 0;
             int64_t from = INT64_MAX;
             while (end != block->operations->rear && end->value) {
                 int64_t n = 0;
@@ -1460,12 +1460,12 @@ static bool rebase_far_zero_stores(closure_t *c) {
                     break;
                 }
                 if (n == 8 && a->offset > ZERO_PAIR_REACH) {
-                    far++;
+                    past_reach++;
                     from = a->offset < from ? a->offset : from;
                 }
                 end = end->succ;
             }
-            if (far < 4) {
+            if (past_reach < 4) {
                 node = end;
                 continue;
             }
