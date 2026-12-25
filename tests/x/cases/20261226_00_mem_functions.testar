@@ -3,7 +3,7 @@
 import allocator as ac
 import libc
 
-const BASE = 8192
+const BASE = 16384
 
 fn at(vec<u8> v, int i):anyptr {
     return (&v[0] as anyptr as int + i) as anyptr
@@ -82,8 +82,9 @@ fn filled(int n, int off):bool {
 }
 
 fn main() {
-    [int; 27] sizes = [0, 1, 2, 3, 4, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 100, 127, 128, 129, 1000, 2047, 2048, 2049, 3000, 8000]
-    [int; 14] dists = [-4000, -129, -64, -17, -16, -1, 0, 1, 15, 16, 17, 64, 129, 4000]
+    [int; 32] sizes = [0, 1, 2, 3, 4, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 100, 127, 128, 129, 200, 256, 257, 300, 1000, 2047, 2048, 2049, 3000, 8000, 9000]
+    // 4100 and -4100 are 4 bytes apart in a page, 10000 and -10000 apart for every size
+    [int; 18] dists = [-10000, -4100, -4000, -129, -64, -17, -16, -1, 0, 1, 15, 16, 17, 64, 129, 4000, 4100, 10000]
     var moves = 0
     var bad_moves = 0
     var compares = 0
@@ -91,10 +92,10 @@ fn main() {
     var sets = 0
     var bad_sets = 0
     var s = 0
-    for s < 27 {
+    for s < 32 {
         var n = sizes[s]
         var d = 0
-        for d < 14 {
+        for d < 18 {
             moves += 1
             if !moved(n, dists[d]) {
                 bad_moves += 1
@@ -132,6 +133,6 @@ fn main() {
 }
 
 --- output.txt
-moves 378 bad 0
-compares 78 bad 0
-sets 108 bad 0
+moves 576 bad 0
+compares 93 bad 0
+sets 128 bad 0
