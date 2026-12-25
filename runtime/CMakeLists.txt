@@ -48,6 +48,10 @@ FILE(GLOB_RECURSE RUNTIMES ./*c aco/acosw.S)
 message("runtime os: ${CMAKE_SYSTEM_NAME} arch: ${CMAKE_SYSTEM_PROCESSOR}")
 add_library(runtime STATIC ${RUNTIMES} ${UTILS})
 
+# memcmp/memcpy/memmove themselves: the compiler must not make their copy loops calls of memcpy
+set_source_files_properties(mem_amd64.c PROPERTIES COMPILE_OPTIONS
+        "-fno-builtin;$<$<C_COMPILER_ID:GNU>:-fno-tree-loop-distribute-patterns>")
+
 set_target_properties(runtime PROPERTIES
         ARCHIVE_OUTPUT_DIRECTORY ${LIB_OUTPUT_PREFIX}/${CMAKE_SYSTEM_NAME}_${CMAKE_SYSTEM_PROCESSOR})
 
