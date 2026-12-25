@@ -827,6 +827,7 @@ static void mach_amd64_operation_encodings(mach_context_t *ctx, slice_t *closure
     for (int i = 0; i < closures->count; ++i) {
         closure_t *c = closures->take[i];
         uint64_t fn_offset = 0;
+        amd64_near_jumps(c);
 
         for (int j = 0; j < c->asm_operations->count; ++j) {
             amd64_asm_inst_t *operation = c->asm_operations->take[j];
@@ -890,8 +891,14 @@ static void mach_amd64_operation_encodings(mach_context_t *ctx, slice_t *closure
                         amd64_rewrite_rel_symbol(operation, rel_operand, rel_diff);
                     } else {
                         // 引用了 label 符号，但是符号目前不在符号表中(可能在后续 text 中，也可以能不在，所以需要二次扫描才能确定,这里仅仅占位)
-                        // 此时使用 rel32 占位，~~其中 jmp 指令后续可能需要替换 rel8~~
-                        amd64_rewrite_rel_symbol(operation, rel_operand, 0);
+                        // 此时使用 rel32 占位，a near jump a rel8
+                        if (operation->near) {
+                            rel_operand->type = AMD64_ASM_OPERAND_TYPE_UINT8;
+                            rel_operand->size = BYTE;
+                            rel_operand->value = NEW(asm_uint8_t);
+                        } else {
+                            amd64_rewrite_rel_symbol(operation, rel_operand, 0);
+                        }
                         temp->rel_operand = rel_operand; // 等到二次遍历时再确认是否需要改写
                         temp->rel_symbol = symbol_operand->name;
                     }
