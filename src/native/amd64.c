@@ -2055,59 +2055,6 @@ static void amd64_invert_branches(closure_t *c) {
     c->asm_operations = out;
 }
 
-/**
- * jcc L; <throw>; L: -> jncc C; L: ... C: <throw> after the function: the run between, up to its first jmp, calls a
- * throw_ of the runtime (the index check of a vec) and jumps away, its labels go with it. The checked path falls
- * through instead of jumping over it, and its code is not spread by the error path, as LLVM places a panic
- */
-static void amd64_sink_throws(closure_t *c) {
-    slice_t *ops = c->asm_operations;
-    slice_t *out = slice_capacity_new(ops->count);
-    slice_t *tail = slice_new();
-    int sunk = 0;
-    for (int i = 0; i < ops->count; ++i) {
-        amd64_asm_inst_t *a = ops->take[i];
-        char *target = amd64_jump_target(a);
-        char *inverse = target ? amd64_jcc_inverse(a->name) : NULL;
-        bool throws = false;
-        int end = i + 1;
-        while (inverse && end < ops->count) {
-            amd64_asm_inst_t *b = ops->take[end++];
-            throws |= str_equal(b->name, "call") && b->count == 1 &&
-                      b->operands[0]->type == AMD64_ASM_OPERAND_TYPE_SYMBOL &&
-                      starts_with(((asm_symbol_t *) b->operands[0]->value)->name, "throw_");
-            if (str_equal(b->name, "jmp") || str_equal(b->name, "ret")) {
-                break;
-            }
-        }
-        if (!throws || !str_equal(((amd64_asm_inst_t *) ops->take[end - 1])->name, "jmp") ||
-            !flow_label_at(&amd64_flow, ops, end, target)) {
-            slice_push(out, a);
-            continue;
-        }
-        char suffix[32];
-        snprintf(suffix, sizeof(suffix), ".throw.%d", sunk++);
-        char *cold = local_sym_with_fn(c, suffix);
-        amd64_asm_inst_t *jump = NEW(amd64_asm_inst_t);
-        *jump = *a;
-        jump->name = inverse;
-        jump->operands[0] = AMD64_SYMBOL(cold, true);
-        slice_push(out, jump);
-        // an operand of its own: the encoder rewrites the one of the jump into its offset
-        amd64_asm_inst_t *label = NEW(amd64_asm_inst_t);
-        *label = *jump;
-        label->name = "label";
-        label->operands[0] = AMD64_SYMBOL(cold, true);
-        slice_push(tail, label);
-        for (int k = i + 1; k < end; ++k) {
-            slice_push(tail, ops->take[k]);
-        }
-        i = end - 1;
-    }
-    slice_concat(out, tail);
-    c->asm_operations = out;
-}
-
 static bool amd64_zero_imm(amd64_asm_operand_t *o) {
     return (o->type == AMD64_ASM_OPERAND_TYPE_UINT8 && ((asm_uint8_t *) o->value)->value == 0) ||
            (o->type == AMD64_ASM_OPERAND_TYPE_UINT16 && ((asm_uint16_t *) o->value)->value == 0) ||
@@ -2156,7 +2103,6 @@ void amd64_native(closure_t *c) {
         // the runs the copies replace go after them
         amd64_tail_dup(c);
         c->asm_operations = flow_drop_unreachable(&amd64_flow, c->asm_operations);
-        amd64_sink_throws(c);
         c->asm_operations = flow_select_moves(&amd64_flow, c->asm_operations);
         amd64_shorten(c);
     }
