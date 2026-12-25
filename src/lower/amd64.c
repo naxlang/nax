@@ -416,6 +416,30 @@ static linked_t *amd64_lower_float_eq(closure_t *c, lir_op_t *op) {
 }
 
 /**
+ * SELECT a, b, t, f compares a register a with b, as a compare does (an integer immediate a is swapped to b), and
+ * moves t or f, which cmov takes from registers only
+ */
+static linked_t *amd64_lower_select(closure_t *c, lir_op_t *op) {
+    linked_t *list = linked_new();
+    slice_t *args = op->first->value;
+    bool int_cmp = !is_float(lir_operand_type(args->take[0]).map_imm_kind);
+    if (int_cmp && ((lir_operand_t *) args->take[0])->assert_type == LIR_OPERAND_IMM) {
+        lir_operand_t *imm = args->take[0];
+        args->take[0] = args->take[1];
+        args->take[1] = imm;
+        op->cond = lir_cmp_mirror(op->cond);
+    }
+    for (int i = 0; i < args->count; ++i) {
+        lir_operand_t *o = args->take[i];
+        if (o->assert_type != LIR_OPERAND_VAR && !(i == 1 && int_cmp)) {
+            args->take[i] = amd64_convert_first_to_temp(c, list, o);
+        }
+    }
+    linked_push(list, op);
+    return list;
+}
+
+/**
  * A call of libm sqrt or sqrtf becomes sqrtsd or sqrtss: no call, so no spill of the live float registers around it.
  * floor, ceil and trunc take roundss, which x86-64 has from v2 on only. asm keeps its calls
  */
@@ -476,6 +500,11 @@ static void amd64_lower_block(closure_t *c, basic_block_t *block) {
         // after amd64_lower_imm: a float immediate is read from its symbol
         if (amd64_float_eq(c, op)) {
             linked_concat(operations, amd64_lower_float_eq(c, op));
+            continue;
+        }
+
+        if (op->code == LIR_OPCODE_SELECT) {
+            linked_concat(operations, amd64_lower_select(c, op));
             continue;
         }
 
@@ -626,7 +655,7 @@ static void amd64_lower_block(closure_t *c, basic_block_t *block) {
         }
 
         // 所有都三元运算都是不兼容 amd64 的，所以这里尽可能的进行三元转换为二元的处理
-        if (lir_op_ternary(op) || lir_op_vector(op)) {
+        if (lir_op_ternary(op) || lir_op_vector(op) || op->code == LIR_OPCODE_FMIN || op->code == LIR_OPCODE_FMAX) {
             linked_concat(operations, amd64_lower_ternary(c, op));
             continue;
         }

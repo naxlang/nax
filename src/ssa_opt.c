@@ -1007,6 +1007,9 @@ static bool computes(lir_opcode_t code) {
         case LIR_OPCODE_SITOF:
         case LIR_OPCODE_UITOF:
         case LIR_OPCODE_CLV:
+        case LIR_OPCODE_SELECT:
+        case LIR_OPCODE_FMIN:
+        case LIR_OPCODE_FMAX:
             return true;
         default:
             return false;
@@ -2694,6 +2697,520 @@ static bool forward_stores(info_t *info) {
     return changed;
 }
 
+// the ops an arm of a select may run before the branch would have chosen it
+#define SELECT_SPECULATE 4
+
+// the immediate a single MOVE put in v, NULL for another def
+static lir_imm_t *imm_def(info_t *info, lir_var_t *v) {
+    lir_op_t *def = single_def(info, v->ident);
+    if (!def || def->code != LIR_OPCODE_MOVE || def->first->assert_type != LIR_OPERAND_IMM) {
+        return NULL;
+    }
+    return def->first->value;
+}
+
+// v holds what the operand o is: o names v, or o is the immediate a MOVE put in v
+static bool value_is(info_t *info, lir_var_t *v, lir_operand_t *o) {
+    if (o->assert_type == LIR_OPERAND_VAR) {
+        return str_equal(((lir_var_t *) o->value)->ident, v->ident);
+    }
+    lir_imm_t *imm = imm_def(info, v);
+    if (o->assert_type != LIR_OPERAND_IMM || !imm || imm->kind != ((lir_imm_t *) o->value)->kind) {
+        return false;
+    }
+    lir_imm_t *k = o->value;
+    if (k->kind == TYPE_FLOAT32) {
+        return memcmp(&k->f32_value, &imm->f32_value, sizeof(float)) == 0;
+    }
+    return is_float(k->kind) && k->uint_value == imm->uint_value;
+}
+
+// the bool constant in v: 1 true, 0 false, -1 not one
+static int bool_const(info_t *info, lir_var_t *v) {
+    lir_imm_t *imm = imm_def(info, v);
+    return imm && imm->kind == TYPE_BOOL ? imm->bool_value : -1;
+}
+
+/**
+ * The op that makes out what a phi takes from the arms of br: vt where it jumps, vf where it falls through, NULL when
+ * that needs the branch. A float is the min or the max of the compared values when it takes one of them and br is
+ * BGT or BLE, whose compare is p > q: out = p > q ? p : q is maxss p, q and out = p > q ? q : p is minss q, p, the
+ * same on a NaN and on +0 and -0. Bools of constants are the compare, `a && w` and `a || w` an and or an or of a and
+ * w. Anything else of an integer register is a SELECT, the cmov of the jump's flags
+ */
+static lir_op_t *select_phi(info_t *info, lir_op_t *br, lir_operand_t *out, lir_var_t *vt, lir_var_t *vf) {
+    if (str_equal(vt->ident, vf->ident)) {
+        return lir_op_move(out, operand_new(LIR_OPERAND_VAR, vt));
+    }
+    lir_operand_t *p = br->first;
+    lir_operand_t *q = br->second;
+    type_kind kind = ((lir_var_t *) out->value)->type.map_imm_kind;
+    bool float_cmp = is_float(lir_operand_type(p).map_imm_kind);
+    if (is_float(kind)) {
+        lir_var_t *hi = br->code == LIR_OPCODE_BGT ? vt : (br->code == LIR_OPCODE_BLE ? vf : NULL);
+        lir_var_t *lo = hi == vt ? vf : vt;
+        if (!hi || !float_cmp) {
+            return NULL;
+        }
+        if (value_is(info, hi, p) && value_is(info, lo, q)) {
+            return lir_op_new(LIR_OPCODE_FMAX, p, q, out);
+        }
+        if (value_is(info, hi, q) && value_is(info, lo, p)) {
+            return lir_op_new(LIR_OPCODE_FMIN, q, p, out);
+        }
+        return NULL;
+    }
+    if (!is_integer_or_anyptr(kind) && kind != TYPE_BOOL) {
+        return NULL;
+    }
+
+    int bt = bool_const(info, vt);
+    int bf = bool_const(info, vf);
+    if (bt >= 0 && bf >= 0) {
+        if (bt == bf) {
+            return lir_op_move(out, bool_operand(bt));
+        }
+        return lir_op_new(lir_branch_scc(bt ? br->code : lir_branch_inverse(br->code)), p, q, out);
+    }
+
+    // br tests the bool a: the arm whose edge knows a brings a, out is a when a is that value, the other's w when not
+    bool k;
+    lir_var_t *a = bool_branch_test(br, &k);
+    if (a && kind == TYPE_BOOL) {
+        bool jumps = br->code == LIR_OPCODE_BEE ? k : !k; // a where br jumps
+        lir_var_t *w = NULL;
+        bool known = jumps;
+        if (str_equal(vt->ident, a->ident) || bt == jumps) {
+            w = vf;
+        } else if (str_equal(vf->ident, a->ident) || bf == !jumps) {
+            w = vt;
+            known = !jumps;
+        }
+        if (w) {
+            return lir_op_new(known ? LIR_OPCODE_OR : LIR_OPCODE_AND, operand_new(LIR_OPERAND_VAR, a),
+                              operand_new(LIR_OPERAND_VAR, w), out);
+        }
+    }
+
+    // a float == or != is no single flag (amd64_lower_float_eq)
+    if (!reg_or_imm(p) || !reg_or_imm(q) || (p->assert_type == LIR_OPERAND_IMM && q->assert_type == LIR_OPERAND_IMM) ||
+        (float_cmp && (br->code == LIR_OPCODE_BEE || br->code == LIR_OPCODE_BNE))) {
+        return NULL;
+    }
+    slice_t *args = slice_new();
+    slice_push(args, p);
+    slice_push(args, q);
+    slice_push(args, operand_new(LIR_OPERAND_VAR, vt));
+    slice_push(args, operand_new(LIR_OPERAND_VAR, vf));
+    lir_op_t *sel = lir_op_new(LIR_OPCODE_SELECT, operand_new(LIR_OPERAND_ARGS, args), NULL, out);
+    sel->cond = br->code;
+    return sel;
+}
+
+// the join of an arm of a two way branch in from: the arm's only pred is from, it ends in a BAL to its only succ
+static basic_block_t *arm_join(basic_block_t *arm, basic_block_t *from) {
+    if (arm->preds->count != 1 || arm->preds->take[0] != from || arm->succs->count != 1) {
+        return NULL;
+    }
+    linked_node *first = linked_first(arm->operations);
+    linked_node *last = linked_last(arm->operations);
+    basic_block_t *join = arm->succs->take[0];
+    if (!first->value || OP(first)->code != LIR_OPCODE_LABEL || first == last || OP(last)->code != LIR_OPCODE_BAL ||
+        !str_equal(branch_label(OP(last)), join->name)) {
+        return NULL;
+    }
+    return join;
+}
+
+// where b is in c->blocks, whose ids the passes that move blocks only renumber at the end
+static int block_at(closure_t *c, basic_block_t *b) {
+    for (int i = 0; i < c->blocks->count; ++i) {
+        if (c->blocks->take[i] == b) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static void remove_block(closure_t *c, basic_block_t *b) {
+    slice_remove(c->blocks, block_at(c, b));
+}
+
+/**
+ * `Bcc p, q -> X; BAL Y` where X and Y only compute values, pure ops that cannot fault and SELECT_SPECULATE of them at
+ * most, and join in J, which takes one of each phi's values from each: the arms run before the compare, the phis
+ * become the ops select_phi makes of their two values, and the branch goes, the jump to one arm or over the other
+ * that a well predicted if still pays. J then continues the block, an if around this one sees an arm of values
+ */
+static bool select_branch(info_t *info, basic_block_t *a) {
+    closure_t *c = info->c;
+    linked_node *bal_node = linked_last(a->operations);
+    if (!bal_node->value || !bal_node->prev || !bal_node->prev->value) {
+        return false;
+    }
+    lir_op_t *bal = OP(bal_node);
+    lir_op_t *br = OP(bal_node->prev);
+    if (bal->code != LIR_OPCODE_BAL || !lir_op_branch_cmp(br)) {
+        return false;
+    }
+    basic_block_t *x = succ_named(a, branch_label(br));
+    basic_block_t *y = succ_named(a, branch_label(bal));
+    if (!x || !y || x == y || a->succs->count != 2) {
+        return false;
+    }
+    basic_block_t *join = arm_join(x, a);
+    if (!join || join != arm_join(y, a) || join == a || join->preds->count != 2) {
+        return false;
+    }
+
+    slice_t *moved = slice_new();
+    basic_block_t *arms[2] = {x, y};
+    for (int i = 0; i < 2; ++i) {
+        linked_node *end = linked_last(arms[i]->operations);
+        for (linked_node *node = linked_first(arms[i]->operations)->succ; node != end; node = node->succ) {
+            lir_op_t *op = OP(node);
+            if (op->code == LIR_OPCODE_PHI || !pure_op(info, op) || moved->count == SELECT_SPECULATE) {
+                slice_free(moved);
+                return false;
+            }
+            slice_push(moved, op);
+        }
+    }
+
+    int ix = join->preds->take[0] == x ? 0 : 1;
+    slice_t *phis = slice_new();
+    slice_t *selects = slice_new();
+    for (linked_node *node = linked_first(join->operations)->succ; node->value && OP(node)->code == LIR_OPCODE_PHI;
+         node = node->succ) {
+        lir_op_t *phi = OP(node);
+        slice_t *body = phi->first->value;
+        lir_op_t *sel = phi->output->assert_type == LIR_OPERAND_VAR && body->count == 2
+                                ? select_phi(info, br, phi->output, body->take[ix], body->take[1 - ix])
+                                : NULL;
+        if (!sel) {
+            phis->count = 0;
+            break;
+        }
+        slice_push(phis, node);
+        slice_push(selects, sel);
+    }
+    if (phis->count == 0) {
+        slice_free(moved);
+        slice_free(phis);
+        slice_free(selects);
+        return false;
+    }
+
+    linked_node *br_node = bal_node->prev;
+    for (int i = 0; i < moved->count; ++i) {
+        linked_insert_before(a->operations, br_node, moved->take[i]);
+    }
+    for (int i = 0; i < selects->count; ++i) {
+        lir_op_t *sel = selects->take[i];
+        linked_insert_before(a->operations, br_node, sel);
+        table_set(info->def, ((lir_var_t *) sel->output->value)->ident, sel);
+    }
+    for (int i = 0; i < phis->count; ++i) {
+        linked_remove(join->operations, phis->take[i]);
+    }
+    linked_remove(a->operations, br_node);
+    lir_operand_t *label = lir_label_operand(join->name, true);
+    label->pos = bal->output->pos;
+    bal->output = label;
+    a->succs->count = 0;
+    slice_push(a->succs, join);
+    join->preds->count = 0;
+    slice_push(join->preds, a);
+    remove_block(c, x);
+    remove_block(c, y);
+    slice_free(moved);
+    slice_free(phis);
+    slice_free(selects);
+
+    // the join is the rest of the block now (cfg_merge_blocks keeps the end and a match block)
+    if (str_equal(join->name, c->end_label) || strstr(join->name, MATCH_IDENT)) {
+        return true;
+    }
+    linked_remove(a->operations, linked_last(a->operations));
+    for (linked_node *node = linked_first(join->operations)->succ; node != join->operations->rear; node = node->succ) {
+        linked_push(a->operations, node->value);
+    }
+    a->succs = join->succs;
+    for (int i = 0; i < join->succs->count; ++i) {
+        basic_block_t *s = join->succs->take[i];
+        for (int j = 0; j < s->preds->count; ++j) {
+            if (s->preds->take[j] == join) {
+                s->preds->take[j] = a;
+            }
+        }
+    }
+    remove_block(c, join);
+    return true;
+}
+
+static bool select_branches(closure_t *c) {
+    info_t *info = info_build(c);
+    bool changed = false;
+    bool more = true;
+    while (more) {
+        more = false;
+        for (int i = 0; i < c->blocks->count; ++i) {
+            more |= select_branch(info, c->blocks->take[i]);
+        }
+        changed |= more;
+    }
+    info_free(info);
+    if (changed) {
+        for (int i = 0; i < c->blocks->count; ++i) {
+            ((basic_block_t *) c->blocks->take[i])->id = i;
+        }
+    }
+    return changed;
+}
+
+// the var and the bits of the int or bool immediate a `BEE/BNE v, k` (either order) tests, NULL for another op
+static lir_var_t *eq_branch_test(lir_op_t *op, uint64_t *k) {
+    if (!op || (op->code != LIR_OPCODE_BEE && op->code != LIR_OPCODE_BNE) || !op->first || !op->second) {
+        return NULL;
+    }
+    lir_operand_t *var = op->first->assert_type == LIR_OPERAND_VAR ? op->first : op->second;
+    lir_operand_t *imm = var == op->first ? op->second : op->first;
+    if (var->assert_type != LIR_OPERAND_VAR) {
+        return NULL;
+    }
+    // a bool param is a u8 var
+    lir_var_t *v = var->value;
+    type_kind kind = v->type.map_imm_kind;
+    int64_t value;
+    bool b;
+    if (kind != TYPE_BOOL && !is_integer(kind)) {
+        return NULL;
+    }
+    if (bool_imm(imm, &b)) {
+        *k = b;
+    } else if (int_imm(imm, &value)) {
+        int bits = type_kind_sizeof(kind) * 8;
+        *k = bits >= 64 ? (uint64_t) value : (uint64_t) value & ((1ULL << bits) - 1);
+    } else {
+        return NULL;
+    }
+    return v;
+}
+
+static bool block_has(basic_block_t *block, lir_op_t *op) {
+    LINKED_FOR(block->operations) {
+        if (LINKED_VALUE() == op) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static int pred_index(basic_block_t *block, basic_block_t *pred) {
+    for (int i = 0; i < block->preds->count; ++i) {
+        if (block->preds->take[i] == pred) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+// the value bodies of the phis of block, one value a pred
+static slice_t *phi_bodies(basic_block_t *block) {
+    slice_t *bodies = slice_new();
+    for (linked_node *node = linked_first(block->operations)->succ; node->value && OP(node)->code == LIR_OPCODE_PHI;
+         node = node->succ) {
+        slice_push(bodies, OP(node)->first->value);
+    }
+    return bodies;
+}
+
+static bool phis_match(basic_block_t *block) {
+    slice_t *bodies = phi_bodies(block);
+    bool match = true;
+    for (int i = 0; i < bodies->count; ++i) {
+        match &= ((slice_t *) bodies->take[i])->count == block->preds->count;
+    }
+    slice_free(bodies);
+    return match;
+}
+
+// a new pred of block brings each phi what the pred at index does (push the pred after)
+static void phis_dup(basic_block_t *block, int index) {
+    slice_t *bodies = phi_bodies(block);
+    for (int i = 0; i < bodies->count; ++i) {
+        slice_t *body = bodies->take[i];
+        lir_var_t *v = NEW(lir_var_t);
+        *v = *(lir_var_t *) body->take[index];
+        slice_push(body, v);
+    }
+    slice_free(bodies);
+}
+
+// the pred at index goes, with what it brings each phi
+static void pred_drop(basic_block_t *block, int index) {
+    slice_t *bodies = phi_bodies(block);
+    for (int i = 0; i < bodies->count; ++i) {
+        slice_remove(bodies->take[i], index);
+    }
+    slice_free(bodies);
+    slice_remove(block->preds, index);
+}
+
+/**
+ * Whether v == k whenever from goes on to to: 1 it is, 0 it is not, -1 not known. A `BEE/BNE v, c` that ends from and
+ * goes to `to` on one outcome only says v == c or v != c; a block knows what all its preds know, up to def, the op that
+ * makes v: the block of def knows nothing of the v it makes
+ */
+static int known_eq(lir_var_t *v, lir_op_t *def, uint64_t k, basic_block_t *from, basic_block_t *to, int depth) {
+    if (depth > 6) {
+        return -1;
+    }
+    linked_node *end = linked_last(from->operations);
+    lir_op_t *test = end && end->value ? OP(end) : NULL;
+    lir_op_t *bal = NULL;
+    if (test && test->code == LIR_OPCODE_BAL) {
+        bal = test;
+        test = end->prev && end->prev->value ? OP(end->prev) : NULL;
+    }
+    uint64_t c;
+    lir_var_t *t = eq_branch_test(test, &c);
+    if (t && str_equal(t->ident, v->ident)) {
+        bool taken = str_equal(branch_label(test), to->name);
+        bool falls = bal && str_equal(branch_label(bal), to->name);
+        // BEE v, c is taken when v == c, BNE v, c when v != c
+        bool eq = taken == (test->code == LIR_OPCODE_BEE);
+        if (taken != falls && (eq || c == k)) {
+            return eq && c == k;
+        }
+    }
+    if (block_has(from, def) || from->preds->count == 0) {
+        return -1;
+    }
+    int known = -1;
+    for (int i = 0; i < from->preds->count; ++i) {
+        int r = known_eq(v, def, k, from->preds->take[i], from, depth + 1);
+        if (r < 0 || (i > 0 && r != known)) {
+            return -1;
+        }
+        known = r;
+    }
+    return known;
+}
+
+/**
+ * A block that only branches on `v == k`, which a test before it decided already for a pred: the pred goes straight
+ * to the succ the branch takes, and brings the phis there what the block did, values made before the block. `if is_x
+ * {..} else {..}; if is_x {..}` tests is_x once, the row of `if dir == ROW && has_x {..} else if dir == COLUMN {..}`
+ * skips the second test. The last pred stays when no other would reach the other target, and the edges of the block
+ * to a target with other preds now are split: the register allocator puts the moves of an edge in the block at one
+ * end. A block that goes nowhere then is dropped, and a pred that goes to the block after it takes its place, where
+ * that edge falls through as the block's did
+ */
+static bool thread_known_branch(info_t *info, basic_block_t *e) {
+    closure_t *c = info->c;
+    lir_op_t *ops[2];
+    if (e == c->entry || block_body(e, ops, 2) != 2 || ops[1]->code != LIR_OPCODE_BAL ||
+        strstr(e->name, MATCH_IDENT)) {
+        return false;
+    }
+    uint64_t k;
+    lir_var_t *v = eq_branch_test(ops[0], &k);
+    lir_op_t *def = v && !pinned(c, v) ? single_def(info, v->ident) : NULL;
+    basic_block_t *x = succ_named(e, branch_label(ops[0]));
+    basic_block_t *y = succ_named(e, branch_label(ops[1]));
+    if (!def || !x || !y || x == y || x == e || y == e || !phis_match(x) || !phis_match(y)) {
+        return false;
+    }
+
+    slice_t *preds = slice_new();
+    slice_t *targets = slice_new();
+    bool to_x = false;
+    bool to_y = false;
+    for (int i = 0; i < e->preds->count; ++i) {
+        basic_block_t *pred = e->preds->take[i];
+        linked_node *end = linked_last(pred->operations);
+        if (pred == e || pred->succs->count != 1 || !end->value || OP(end)->code != LIR_OPCODE_BAL) {
+            continue;
+        }
+        int known = known_eq(v, def, k, pred, e, 0);
+        // BEE v, k goes to x when v == k
+        basic_block_t *target = (known == 1) == (ops[0]->code == LIR_OPCODE_BEE) ? x : y;
+        if (known < 0 || target == pred) {
+            continue;
+        }
+        to_x |= target == x;
+        to_y |= target == y;
+        slice_push(preds, pred);
+        slice_push(targets, target);
+    }
+    if (preds->count == e->preds->count && !(to_x && to_y)) {
+        preds->count--;
+    }
+    int at = block_at(c, e);
+    basic_block_t *next = at + 1 < c->blocks->count ? c->blocks->take[at + 1] : NULL;
+    basic_block_t *mover = NULL;
+    for (int i = 0; i < preds->count; ++i) {
+        basic_block_t *pred = preds->take[i];
+        basic_block_t *target = targets->take[i];
+        lir_op_t *jump = OP(linked_last(pred->operations));
+        lir_operand_t *label = lir_label_operand(target->name, true);
+        label->pos = jump->output->pos;
+        jump->output = label;
+        pred->succs->take[0] = target;
+        phis_dup(target, pred_index(target, e));
+        slice_push(target->preds, pred);
+        slice_remove(e->preds, pred_index(e, pred));
+        if (target == next && pred != c->entry) {
+            mover = pred;
+        }
+    }
+    bool changed = preds->count > 0;
+    slice_free(preds);
+    slice_free(targets);
+    if (!changed) {
+        return false;
+    }
+    basic_block_t *succs[2] = {x, y};
+    for (int i = 0; i < 2; ++i) {
+        if (e->preds->count == 0) {
+            pred_drop(succs[i], pred_index(succs[i], e));
+        } else if (succs[i]->preds->count > 1) {
+            split_edge(c, e, succs[i]);
+        }
+    }
+    if (e->preds->count == 0) {
+        remove_block(c, e);
+        if (mover) {
+            remove_block(c, mover);
+            slice_insert(c->blocks, block_at(c, next), mover);
+        }
+    }
+    return true;
+}
+
+static bool thread_known_branches(closure_t *c) {
+    info_t *info = info_build(c);
+    bool changed = false;
+    for (int round = 0; round < 4; ++round) {
+        bool more = false;
+        for (int i = 0; i < c->blocks->count; ++i) {
+            more |= thread_known_branch(info, c->blocks->take[i]);
+        }
+        changed |= more;
+        if (!more) {
+            break;
+        }
+    }
+    info_free(info);
+    if (changed) {
+        for (int i = 0; i < c->blocks->count; ++i) {
+            ((basic_block_t *) c->blocks->take[i])->id = i;
+        }
+    }
+    return changed;
+}
+
 // an inst call (RAW_ASM) runs on the registers its operands get: the passes leave such a closure as it is
 static bool has_raw_asm(closure_t *c) {
     for (int i = 0; i < c->blocks->count; ++i) {
@@ -2766,6 +3283,13 @@ void ssa_opt(closure_t *c) {
     info = info_build(c);
     changed |= fuse_branches(info);
     info_free(info);
+
+    // the cmov, minss and maxss of amd64, then the branches a test before them decided (only the lower of arm64
+    // reads the domers these leave as they were)
+    if (BUILD_ARCH == ARCH_AMD64) {
+        changed |= select_branches(c);
+        changed |= thread_known_branches(c);
+    }
 
     changed |= remove_dead_ops(c, false);
     changed |= merge_zero_stores(c);

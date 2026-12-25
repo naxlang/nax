@@ -563,6 +563,13 @@ typedef enum {
     ARM64_OPCODE_FRINTZ, // trunc
     ARM64_OPCODE_FRINTA, // round, ties away from zero
     ARM64_OPCODE_FSQRT,
+
+    // amd64 selects (ssa_opt select_branches). SELECT: first holds the args (a, b, t, f), output = t when the compare
+    // branch op->cond of a and b would jump, f when not. FMIN and FMAX: output = first < second (first > second) ?
+    // first : second, as minss and maxss: second on a NaN or on equal operands
+    LIR_OPCODE_SELECT,
+    LIR_OPCODE_FMIN,
+    LIR_OPCODE_FMAX,
 } lir_opcode_t;
 
 typedef struct lir_operand_t lir_operand_t;
@@ -599,6 +606,7 @@ typedef struct lir_op_t {
     // the ARM64_OPCODE_*_SH ops: second shifted by shift_amount, shift_kind 0 lsl, 1 lsr, 2 asr
     uint8_t shift_kind;
     uint8_t shift_amount;
+    lir_opcode_t cond; // SELECT: the compare branch code
 
     int line;
     int column;

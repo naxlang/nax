@@ -1439,6 +1439,67 @@ static inline lir_opcode_t lir_cmp_mirror(lir_opcode_t code) {
     }
 }
 
+/**
+ * The branch that jumps on the other outcome of the same compare: a float BLE (jbe) jumps on a NaN, BGT (ja) does
+ * not. 0 for another opcode.
+ */
+static inline lir_opcode_t lir_branch_inverse(lir_opcode_t code) {
+    switch (code) {
+        case LIR_OPCODE_BEE:
+            return LIR_OPCODE_BNE;
+        case LIR_OPCODE_BNE:
+            return LIR_OPCODE_BEE;
+        case LIR_OPCODE_BLT:
+            return LIR_OPCODE_BGE;
+        case LIR_OPCODE_BGE:
+            return LIR_OPCODE_BLT;
+        case LIR_OPCODE_BLE:
+            return LIR_OPCODE_BGT;
+        case LIR_OPCODE_BGT:
+            return LIR_OPCODE_BLE;
+        case LIR_OPCODE_BULT:
+            return LIR_OPCODE_BUGE;
+        case LIR_OPCODE_BUGE:
+            return LIR_OPCODE_BULT;
+        case LIR_OPCODE_BULE:
+            return LIR_OPCODE_BUGT;
+        case LIR_OPCODE_BUGT:
+            return LIR_OPCODE_BULE;
+        default:
+            return 0;
+    }
+}
+
+/**
+ * The compare that is true where the branch jumps. 0 for another opcode.
+ */
+static inline lir_opcode_t lir_branch_scc(lir_opcode_t code) {
+    switch (code) {
+        case LIR_OPCODE_BEE:
+            return LIR_OPCODE_SEE;
+        case LIR_OPCODE_BNE:
+            return LIR_OPCODE_SNE;
+        case LIR_OPCODE_BLT:
+            return LIR_OPCODE_SLT;
+        case LIR_OPCODE_BGE:
+            return LIR_OPCODE_SGE;
+        case LIR_OPCODE_BLE:
+            return LIR_OPCODE_SLE;
+        case LIR_OPCODE_BGT:
+            return LIR_OPCODE_SGT;
+        case LIR_OPCODE_BULT:
+            return LIR_OPCODE_USLT;
+        case LIR_OPCODE_BUGE:
+            return LIR_OPCODE_USGE;
+        case LIR_OPCODE_BULE:
+            return LIR_OPCODE_USLE;
+        case LIR_OPCODE_BUGT:
+            return LIR_OPCODE_USGT;
+        default:
+            return 0;
+    }
+}
+
 // a 128 bit vector register, xmm or v seen as a whole
 static inline bool lir_operand_vector_reg(lir_operand_t *operand) {
     if (operand->assert_type != LIR_OPERAND_REG) {

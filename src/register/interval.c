@@ -143,9 +143,10 @@ static alloc_kind_e alloc_kind_of_use(closure_t *c, lir_op_t *op, lir_var_t *var
         return ALLOC_KIND_MUST;
     }
 
-    // an inst and a vector op are given registers only
+    // an inst, a vector op and a select are given registers only
     if (op->code == LIR_OPCODE_RAW_ASM || lir_op_vector(op) || op->code == LIR_OPCODE_BITCAST ||
-        op->code == LIR_OPCODE_VLOAD || op->code == LIR_OPCODE_VSTORE || op->code == LIR_OPCODE_MEMCPY) {
+        op->code == LIR_OPCODE_VLOAD || op->code == LIR_OPCODE_VSTORE || op->code == LIR_OPCODE_MEMCPY ||
+        op->code == LIR_OPCODE_SELECT) {
         return ALLOC_KIND_MUST;
     }
 

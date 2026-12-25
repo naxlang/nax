@@ -221,6 +221,9 @@ string lir_opcode_to_string[] = {
         [ARM64_OPCODE_FSQRT] = "ARM64_FSQRT",
         [ARM64_OPCODE_FMSUB] = "ARM64_FMSUB",
         [ARM64_OPCODE_FNMSUB] = "ARM64_FNMSUB",
+        [LIR_OPCODE_SELECT] = "SELECT",
+        [LIR_OPCODE_FMIN] = "FMIN ",
+        [LIR_OPCODE_FMAX] = "FMAX ",
 };
 
 void debug_parser(int line, char *token) {

@@ -581,6 +581,10 @@ amd64_opcode_inst_t mulsd_xmm1_xmm2m64 = {"fmul", "mulsd", 0xF2, {0x0F, 0x59}, {
 amd64_opcode_inst_t mulss_xmm1_xmm2m32 = {"fmul", "mulss", 0xF3, {0x0F, 0x59}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_XMM1S32, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_XMM2M32, ENCODING_TYPE_MODRM_RM}}};
 amd64_opcode_inst_t sqrtsd_xmm1_xmm2m64 = {"fsqrt", "sqrtsd", 0xF2, {0x0F, 0x51}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_XMM1S64, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_XMM2M64, ENCODING_TYPE_MODRM_RM}}};
 amd64_opcode_inst_t sqrtss_xmm1_xmm2m32 = {"fsqrt", "sqrtss", 0xF3, {0x0F, 0x51}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_XMM1S32, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_XMM2M32, ENCODING_TYPE_MODRM_RM}}};
+amd64_opcode_inst_t minsd_xmm1_xmm2m64 = {"fmin", "minsd", 0xF2, {0x0F, 0x5D}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_XMM1S64, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_XMM2M64, ENCODING_TYPE_MODRM_RM}}};
+amd64_opcode_inst_t minss_xmm1_xmm2m32 = {"fmin", "minss", 0xF3, {0x0F, 0x5D}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_XMM1S32, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_XMM2M32, ENCODING_TYPE_MODRM_RM}}};
+amd64_opcode_inst_t maxsd_xmm1_xmm2m64 = {"fmax", "maxsd", 0xF2, {0x0F, 0x5F}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_XMM1S64, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_XMM2M64, ENCODING_TYPE_MODRM_RM}}};
+amd64_opcode_inst_t maxss_xmm1_xmm2m32 = {"fmax", "maxss", 0xF3, {0x0F, 0x5F}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_XMM1S32, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_XMM2M32, ENCODING_TYPE_MODRM_RM}}};
 amd64_opcode_inst_t divsd_xmm1_xmm2m64 = {"fdiv", "divsd", 0xF2, {0x0F, 0x5E}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_XMM1S64, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_XMM2M64, ENCODING_TYPE_MODRM_RM}}};
 
 amd64_opcode_inst_t divss_xmm1_xmm2m32 = {"fdiv", "divss", 0xF3, {0x0F, 0x5E}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_XMM1S32, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_XMM2M32, ENCODING_TYPE_MODRM_RM}}};
@@ -1034,6 +1038,10 @@ void amd64_opcode_init() {
     opcode_tree_build(&mulsd_xmm1_xmm2m64);
     opcode_tree_build(&divss_xmm1_xmm2m32);
     opcode_tree_build(&divsd_xmm1_xmm2m64);
+    opcode_tree_build(&minss_xmm1_xmm2m32);
+    opcode_tree_build(&minsd_xmm1_xmm2m64);
+    opcode_tree_build(&maxss_xmm1_xmm2m32);
+    opcode_tree_build(&maxsd_xmm1_xmm2m64);
     opcode_tree_build(&comiss);
     opcode_tree_build(&comisd);
 
