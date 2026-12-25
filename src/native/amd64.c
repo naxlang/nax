@@ -1203,8 +1203,9 @@ static bool amd64_reg_is_float(reg_t *reg) {
     return (reg->flag & FLAG(LIR_FLAG_ALLOC_FLOAT)) != 0;
 }
 
+// the Microsoft x64 nonvolatile registers the allocator hands out: rbx, rsi, rdi, r12-r15 and xmm6-xmm15
 static bool amd64_windows_gp_is_nonvolatile(uint8_t index) {
-    return index == rsi->index || index == rdi->index ||
+    return index == rbx->index || index == rsi->index || index == rdi->index ||
            (index >= r12->index && index <= r15->index);
 }
 
@@ -1238,7 +1239,7 @@ static void amd64_windows_collect_callee_saved(closure_t *c) {
                 }
 
                 if (amd64_reg_is_float(reg)) {
-                    if (reg->index >= xmm6->index && reg->index <= xmm14->index &&
+                    if (reg->index >= xmm6->index && reg->index <= xmm15->index &&
                         !xmm_seen[reg->index]) {
                         xmm_seen[reg->index] = true;
                         slice_push(saved, reg_select(reg->index, TYPE_FLOAT64));
