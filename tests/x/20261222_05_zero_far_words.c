@@ -21,17 +21,17 @@ static int count_memcpy(char *name) {
 // the zero stores (CLV) of the fn named name past offset 504 of their base, where no stp reaches
 static int far_zero_stores(char *name) {
     closure_t *c = closure_of(name);
-    int far = 0;
+    int count = 0;
     for (int i = 0; i < c->blocks->count; ++i) {
         LINKED_FOR(((basic_block_t *) c->blocks->take[i])->operations) {
             lir_op_t *op = node->value;
             if (op->code != LIR_OPCODE_CLV || op->output->assert_type != LIR_OPERAND_INDIRECT_ADDR) {
                 continue;
             }
-            far += ((lir_indirect_addr_t *) op->output->value)->offset > 504;
+            count += ((lir_indirect_addr_t *) op->output->value)->offset > 504;
         }
     }
-    return far;
+    return count;
 }
 
 int main(void) {
