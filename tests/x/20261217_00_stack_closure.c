@@ -22,8 +22,8 @@ int main(void) {
     assert_true(!calls("main.total", RT_CALL_MALLOC));
     assert_true(!calls("main.small", RT_CALL_MALLOC));
     // Both values pass through apply. Only total needs room for nine captures.
-    ast_fndef_t *small = symbol_table_get_noref("main.small")->ast_value;
+    ast_fndef_t *small_fn = symbol_table_get_noref("main.small")->ast_value;
     ast_fndef_t *total = symbol_table_get_noref("main.total")->ast_value;
-    assert_true(type_sizeof(small->return_type) == POINTER_SIZE);
+    assert_true(type_sizeof(small_fn->return_type) == POINTER_SIZE);
     assert_true(type_sizeof(total->return_type) == 9 * POINTER_SIZE);
 }
