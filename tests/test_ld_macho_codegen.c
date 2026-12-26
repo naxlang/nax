@@ -312,7 +312,7 @@ static void test_arm64_branch_island(void) {
     unlink(output_path);
 }
 
-static void test_indirect_symbol_alias(void) {
+static void test_indirect_symbol_alias(bool names) {
     static const char strings[] = "\0_main\0_alias\0";
     size_t segment_size = sizeof(ld_segment_command_64_t) + sizeof(ld_section_64_t);
     size_t commands_size = segment_size + sizeof(ld_symtab_command_t);
@@ -386,6 +386,7 @@ static void test_indirect_symbol_alias(void) {
     options.output_path = output_path;
     options.entry_symbol = "alias";
     options.adhoc_codesign = false;
+    if (!names) assert(ld_parse_flags(&options, "-s -no_exported_symbols") == LD_OK);
     assert(ld_add_input(&options, object_path) == LD_OK);
     assert(ld_link(&options) == LD_OK);
     ld_options_deinit(&options);
@@ -403,6 +404,7 @@ static void test_indirect_symbol_alias(void) {
     const ld_section_64_t *text = NULL;
     const ld_entry_point_command_t *entry = NULL;
     const ld_symtab_command_t *output_symtab = NULL;
+    const ld_dyld_info_command_t *output_dyld = NULL;
     cursor = sizeof(*output_header);
     for (uint32_t command_index = 0; command_index < output_header->ncmds; command_index++) {
         const ld_load_command_t *command = (const ld_load_command_t *) (image + cursor);
@@ -420,10 +422,12 @@ static void test_indirect_symbol_alias(void) {
             entry = (const ld_entry_point_command_t *) command;
         } else if (command->cmd == LD_LC_SYMTAB) {
             output_symtab = (const ld_symtab_command_t *) command;
+        } else if (command->cmd == LD_LC_DYLD_INFO_ONLY) {
+            output_dyld = (const ld_dyld_info_command_t *) command;
         }
         cursor += command->cmdsize;
     }
-    assert(text != NULL && entry != NULL && output_symtab != NULL);
+    assert(text != NULL && entry != NULL && output_symtab != NULL && output_dyld != NULL);
     assert(entry->entryoff == text->offset);
     assert(output_symtab->symoff +
                    (uint64_t) output_symtab->nsyms * sizeof(ld_nlist_64_t) <=
@@ -439,8 +443,14 @@ static void test_indirect_symbol_alias(void) {
         if (strcmp(name, "_main") == 0) main_value = output_symbols[i].n_value;
         if (strcmp(name, "_alias") == 0) alias_value = output_symbols[i].n_value;
     }
-    assert(main_value == text->addr);
+    assert(main_value == (names ? text->addr : 0U));
     assert(alias_value == main_value);
+    /* The trie spells names a letter an edge: "_main" ends in 'n' and its string end. */
+    bool exported = false;
+    for (uint32_t i = 0; i + 1U < output_dyld->export_size; i++) {
+        if (memcmp(image + output_dyld->export_off + i, "n", 2U) == 0) exported = true;
+    }
+    assert(exported == names);
 
     free(image);
     unlink(object_path);
@@ -450,5 +460,6 @@ static void test_indirect_symbol_alias(void) {
 void test_ld_macho_codegen(void) {
     test_compact_unwind_regular_page();
     test_arm64_branch_island();
-    test_indirect_symbol_alias();
+    test_indirect_symbol_alias(true);
+    test_indirect_symbol_alias(false);
 }

@@ -142,6 +142,12 @@ Mach-O archives are lazy by default. Passing `-ObjC` through `--ldflags`
 additionally extracts archive members that define Objective-C classes or
 categories, or contain Swift metadata, matching the opt-in behavior of ld64.
 
+`-s` leaves the names of definitions out of the symbol table on every target,
+and `-no_exported_symbols` leaves them out of the export trie of a Mach-O
+program, both as ld64 and LLD have them. A panic does not need either: it
+finds its position in tables of the runtime. An ELF output keeps an empty
+`.symtab`.
+
 The Darwin backend currently emits arm64 `MH_EXECUTE`. The ELF backend emits
 little-endian static ELF64 for Linux x86_64, aarch64, and riscv64: `pie=false`
 selects the fixed-base `ET_EXEC` path and `pie=true` selects a base-zero,

@@ -366,6 +366,15 @@ static int ld_parse_flag_token(ld_options_t *options, const char *token, const c
         options->objc_load = true;
         return LD_OK;
     }
+    if (strcmp(token, "-s") == 0) {
+        options->strip = true;
+        return LD_OK;
+    }
+    if (strcmp(token, "-no_exported_symbols") == 0) {
+        if (options->os != LD_OS_DARWIN) return LD_UNSUPPORTED;
+        options->no_exported_symbols = true;
+        return LD_OK;
+    }
     if (strcmp(token, "-framework") == 0) {
         if (!next || !*next) {
             return LD_INVALID_ARGUMENT;
