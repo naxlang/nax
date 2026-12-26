@@ -1578,17 +1578,21 @@ static bool nrvo_candidate(closure_t *c, char *r) {
     if (defs != 1) {
         return false;
     }
+    // `return s.first`, the first field of a larger s: r is the address of all of s, which the buffer has no room for
+    int64_t room = c->fndef->return_type.storage_size;
     // `return f()`: the result f writes where the caller's pointer points goes to the caller's buffer at once. Only
     // .x: in .n the collector may read the buffer while f runs, before f has written it (as for call_result_in_place)
     if (def->code == LIR_OPCODE_CALL) {
-        return c->fndef->is_x && !def->raw_call && !def->result_ref && result_by_ref(lir_operand_type(def->output));
+        type_t rt = lir_operand_type(def->output);
+        return c->fndef->is_x && !def->raw_call && !def->result_ref && result_by_ref(rt) && rt.storage_size <= room;
     }
     if (def->code != LIR_OPCODE_LEA || def->first->assert_type != LIR_OPERAND_STACK) {
         return false;
     }
     lir_stack_t *stack = def->first->value;
-    if (!stack->agg || (c->errable_storage && c->errable_storage->assert_type == LIR_OPERAND_STACK &&
-                        ((lir_stack_t *) c->errable_storage->value)->slot == stack->slot)) {
+    if (!stack->agg || stack->agg->type.storage_size > room ||
+        (c->errable_storage && c->errable_storage->assert_type == LIR_OPERAND_STACK &&
+         ((lir_stack_t *) c->errable_storage->value)->slot == stack->slot)) {
         return false;
     }
     int refs = 0;
