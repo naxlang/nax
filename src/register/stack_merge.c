@@ -136,6 +136,7 @@ static void alias_round(alias_t *alias) {
                     }
                 }
             }
+            slice_free(inputs);
         }
     }
 }
@@ -161,6 +162,7 @@ static void scan_slots(closure_t *c, merge_item_t *items) {
                 item->pinned |= item->lea;
                 item->lea = true;
             }
+            slice_free(operands);
         }
     }
 }

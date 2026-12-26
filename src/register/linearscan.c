@@ -160,6 +160,7 @@ static void linear_posthandle(closure_t *c, slice_t *origin_blocks) {
                 }
                 slice_push(c->callee_saved, whole);
             }
+            slice_free(regs);
             current = current->succ;
         }
     }

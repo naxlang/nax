@@ -796,6 +796,7 @@ void interval_build(closure_t *c) {
                     interval_add_use_pos(c, interval, op->id, alloc_kind_of_def(c, op, operand->value));
                 }
             }
+            slice_free(def_operands);
 
             // phi body 中到 var 已经在上面通过 live 到形式补充了 range, 这里不需要重复操作了
             if (op->code == LIR_OPCODE_PHI) {
@@ -822,6 +823,7 @@ void interval_build(closure_t *c) {
                     interval_add_use_pos(c, interval, op->id, alloc_kind_of_use(c, op, operand->value));
                 }
             }
+            slice_free(use_operands);
 
             current = current->prev;
         }
@@ -852,7 +854,9 @@ void interval_build(closure_t *c) {
                 }
             }
         }
+        slice_free(block->alloc_live_in);
         block->alloc_live_in = lives;
+        table_free(live_table);
 
         // a var live in at a loop header lives through the whole loop (above it only got the ranges), but the blocks of
         // the loop body were handled before the header and their alloc_live_in lacks it. resolve_data_flow reads
@@ -1594,6 +1598,7 @@ static uint64_t op_regs_taken(lir_op_t *op) {
             taken |= (uint64_t) 1 << whole->alloc_id;
         }
     }
+    slice_free(regs);
     return taken;
 }
 
@@ -1809,6 +1814,7 @@ void resolve_data_flow(closure_t *c) {
             // for each interval it live at begin of successor do ? 怎么拿这样的 interval? 最简单办法是通过 live
             // live not contain phi def interval, 这里使用的 live in 是 ssa 计算的 live in, 相较于 interval build 中的 live in 更加的完整
             // 所以这里的 var 对应的 interval 可以无法找到和 form 对应的 interval, 只是直接跳过即可
+            slice_t *vars = extract_var_operands(to->first_op->value, LIR_FLAG_USE | LIR_FLAG_DEF);
             for (int j = 0; j < live_in->count; ++j) {
                 lir_var_t *var = live_in->take[j];
                 interval_t *parent_interval = table_get(c->interval_table, var->ident);
@@ -1827,7 +1833,6 @@ void resolve_data_flow(closure_t *c) {
                 //  如果 live var interval 刚好是在 to->first_op 中到 use 作为声明周期到则需要特殊处理
                 // from->last_op 不需要担心这个问题，其总是 branch op
                 bool is_use = false;
-                slice_t *vars = extract_var_operands(to->first_op->value, LIR_FLAG_USE | LIR_FLAG_DEF);
                 for (int k = 0; k < vars->count; ++k) {
                     lir_var_t *temp_var = vars->take[k];
                     if (str_equal(temp_var->ident, var->ident) && temp_var->flag & FLAG(LIR_FLAG_USE)) {
@@ -1850,6 +1855,9 @@ void resolve_data_flow(closure_t *c) {
                     slice_push(r.to_list, to_interval);
                 }
             }
+            slice_free(vars);
+            slice_free(live_in);
+            table_free(live_table);
 
             // phi def interval(label op -> phi op -> ... -> phi op -> other op)
             linked_node *current = linked_first(to->operations)->succ;
@@ -1883,6 +1891,8 @@ void resolve_data_flow(closure_t *c) {
 
             // 按顺序插入 move
             resolve_mappings(c, &r);
+            slice_free(r.from_list);
+            slice_free(r.to_list);
         }
     }
 }
@@ -2142,6 +2152,14 @@ static lir_operand_t *cycle_tmp_operand(closure_t *c, basic_block_t *block, int 
     return frame_slot_operand(frame_slot_new(c, size, false), 0, size, kind);
 }
 
+// src read as an integer of its size
+static lir_operand_t *indirect_as_uint(lir_operand_t *src, uint8_t size) {
+    lir_indirect_addr_t *addr = NEW(lir_indirect_addr_t);
+    *addr = *(lir_indirect_addr_t *) src->value;
+    addr->type = type_kind_new(uint_kind_of_size(size));
+    return operand_new(LIR_OPERAND_INDIRECT_ADDR, addr);
+}
+
 static void move_one(closure_t *c, basic_block_t *block, int i, slice_t *src, slice_t *src2, slice_t *dst,
                      slice_t *status, slice_t *moves, linked_t *new_ops) {
     lir_op_t *current_op = moves->take[i];
@@ -2152,6 +2170,10 @@ static void move_one(closure_t *c, basic_block_t *block, int i, slice_t *src, sl
     }
 
     status->take[i] = (void *) MOVE_STATUS_BEING_MOVED;
+
+    // a value in memory that dst[i] is the address of, and the frame slot that keeps it
+    lir_operand_t *loaded = NULL;
+    lir_operand_t *loaded_slot = NULL;
 
     for (int j = 0; j < src->count; ++j) {
         if (j == i) continue;
@@ -2172,10 +2194,16 @@ static void move_one(closure_t *c, basic_block_t *block, int i, slice_t *src, sl
                 lir_operand_t *orig_src = first_conflict ? move_op->first : move_op->second;
                 lir_operand_t *tmp_operand = cycle_tmp_operand(c, block, move_op->id, orig_src);
 
-                // instruction: tmp <- src[j] (save the source value before dst[i] overwrites it)
-                lir_op_t *tmp_mov = lir_op_move(tmp_operand, orig_src);
-                tmp_mov->id = move_op->id;
-                linked_push(new_ops, tmp_mov);
+                if (tmp_operand->assert_type == LIR_OPERAND_STACK && orig_src->assert_type == LIR_OPERAND_INDIRECT_ADDR) {
+                    assertf(!loaded, "two values of a move cycle are at the address in one register");
+                    loaded = orig_src;
+                    loaded_slot = tmp_operand;
+                } else {
+                    // instruction: tmp <- src[j] (save the source value before dst[i] overwrites it)
+                    lir_op_t *tmp_mov = lir_op_move(tmp_operand, orig_src);
+                    tmp_mov->id = move_op->id;
+                    linked_push(new_ops, tmp_mov);
+                }
 
                 // Update src[j] or src2[j] to use tmp
                 if (first_conflict) {
@@ -2186,6 +2214,19 @@ static void move_one(closure_t *c, basic_block_t *block, int i, slice_t *src, sl
                 }
             }
         }
+    }
+
+    // No machine moves memory to memory and no register is free, but every other reader of dst[i] is done by now: the
+    // value goes to its slot through dst[i], over its own address
+    if (loaded) {
+        uint8_t size = type_value_size(lir_operand_type(loaded));
+        reg_t *through = reg_select2(((reg_t *) ((lir_operand_t *) dst->take[i])->value)->index, LIR_FLAG_ALLOC_INT, size);
+        assert(through);
+        lir_op_t *load = lir_op_move(operand_new(LIR_OPERAND_REG, through), indirect_as_uint(loaded, size));
+        lir_op_t *store = lir_op_move(loaded_slot, operand_new(LIR_OPERAND_REG, through));
+        load->id = store->id = current_op->id;
+        linked_push(new_ops, load);
+        linked_push(new_ops, store);
     }
 
     // Build the final instruction with potentially updated source operands
@@ -2234,9 +2275,14 @@ void parallel_moves(closure_t *c, basic_block_t *block, slice_t *moves, linked_t
         slice_push(status, (void *) MOVE_STATUS_TO_MOVE);
     }
 
-    for (int i = 0; i < moves->count; ++i) {
-        if (status->take[i] == (void *) MOVE_STATUS_TO_MOVE) {
-            move_one(c, block, i, src, src2, dst, status, moves, new_ops);
+    // A cycle keeps the value of the move it is entered at, in a frame slot when no register is free: those out of a
+    // register first, a value in the frame cannot be moved to a slot
+    for (int from_memory = 0; from_memory < 2; ++from_memory) {
+        for (int i = 0; i < moves->count; ++i) {
+            bool in_memory = ((lir_operand_t *) src->take[i])->assert_type != LIR_OPERAND_REG;
+            if (status->take[i] == (void *) MOVE_STATUS_TO_MOVE && in_memory == from_memory) {
+                move_one(c, block, i, src, src2, dst, status, moves, new_ops);
+            }
         }
     }
 
@@ -2369,6 +2415,7 @@ static bool spill_slot_effect(spill_vars_t *v, lir_op_t *op, uint64_t *state, bo
             state[bit / 64] |= mask;
         }
     }
+    slice_free(defs);
     return false;
 }
 
@@ -2503,6 +2550,7 @@ void replace_virtual_register(closure_t *c) {
                     var_replace(operand, interval);
                 }
             }
+            slice_free(var_operands);
 
             if (op->code == LIR_OPCODE_MOVE) {
                 if (lir_operand_equal(op->first, op->output)) {

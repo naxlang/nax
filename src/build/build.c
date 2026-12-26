@@ -136,13 +136,13 @@ static void elf_custom_links() {
 
     // caller - --------------------------------------------------------------------------
     ct_caller_data = callers_serialize();
-    elf_put_data(ctx->data_caller_section, ct_caller_data, ct_caller_list->length * sizeof(caller_t));
+    elf_put_data(ctx->data_caller_section, ct_caller_data, ct_caller_size);
     sym = (Elf64_Sym) {
             .st_shndx = ctx->data_caller_section->sh_index,
             .st_value = 0,
             .st_other = 0,
             .st_info = ELF64_ST_INFO(STB_GLOBAL, STT_OBJECT),
-            .st_size = ct_rtype_size,
+            .st_size = ct_caller_size,
     };
     // 注册段名称与 runtime 中的符号进行绑定
     elf_put_sym(ctx->symtab_section, ctx->symtab_hash, &sym, SYMBOL_CALLER_DATA);
@@ -247,7 +247,7 @@ static void mach_custom_links() {
 
     // caller --------------------------------------------------------------------------
     ct_caller_data = callers_serialize();
-    mach_put_data(ctx->data_caller_section, ct_caller_data, ct_caller_list->length * sizeof(caller_t));
+    mach_put_data(ctx->data_caller_section, ct_caller_data, ct_caller_size);
     // 注册段名称与 runtime 中的符号进行绑定
     mach_put_sym(ctx->symtab_command, &(struct nlist_64) {
                                               .n_type = N_SECT | N_EXT,
@@ -459,10 +459,8 @@ static void coff_custom_links() {
                       sizeof(ct_fndef_count));
 
     ct_caller_data = callers_serialize();
-    uint64_t caller_size =
-            (uint64_t) ct_caller_list->length * sizeof(caller_t);
     coff_put_metadata(object, caller, SYMBOL_CALLER_DATA, ct_caller_data,
-                      caller_size);
+                      ct_caller_size);
     uint64_t caller_count = (uint64_t) ct_caller_list->length;
     coff_put_metadata(object, globals, SYMBOL_CALLER_COUNT, &caller_count,
                       sizeof(caller_count));
@@ -1329,6 +1327,9 @@ static void build_init(char *build_entry) {
     // type ct_rtype_table
     ct_rtype_table = table_new();
     ct_rtype_list = ct_list_new(sizeof(rtype_t));
+    ct_rtype_used = ct_list_new(sizeof(rtype_t));
+    ct_rtype_used_table = table_new();
+    ct_rtype_used_early = slice_new();
     ct_rtype_data = NULL;
     ct_rtype_count = 0;
     ct_rtype_size = 0;
@@ -1407,6 +1408,13 @@ static void build_assembler(slice_t *modules) {
 
     // append custom type
     ct_register_rtype(type_kind_new(TYPE_RAW_STRING));
+
+    // the gc looks up the type of every global, collect_symdef_list
+    SLICE_FOR(symbol_var_list) {
+        symbol_t *s = SLICE_VALUE(symbol_var_list);
+        if (!s->is_local) type_hash_use(((ast_var_decl_t *) s->ast_value)->type);
+    }
+    ct_rtypes_collect();
 
     assembler_custom_links();
 }

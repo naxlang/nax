@@ -1,0 +1,50 @@
+=== test_to_string_alloc
+--- main.x
+// The string is a copy its allocator owns, NUL-terminated as every string
+import allocator as ac
+import libc
+
+fn main() {
+    var raw = libc.strdup('hello'.to_cstr())
+    var s = raw.to_string_alloc(&ac.heap)
+    *(raw as ptr<u8>) = 74
+    println(s, s.len(), raw.to_string_alloc(&ac.heap), libc.strcmp(s.to_cstr(), 'hello'.to_cstr()))
+    libc.free(raw as anyptr)
+    println(s == 'hello')
+    s.deinit()
+
+    println(''.to_cstr().to_string_alloc(&ac.heap).len())
+
+    var name = libc.getenv('NAX_NO_SUCH_VARIABLE'.to_cstr())
+    println(name as anyptr == null)
+}
+
+--- output.txt
+hello 5 Jello 0
+true
+0
+true
+
+=== test_null
+--- main.x
+import allocator as ac
+import libc
+
+fn main() {
+    var name = libc.getenv('NAX_NO_SUCH_VARIABLE'.to_cstr())
+    println(name.to_string_alloc(&ac.heap))
+}
+
+--- output.txt
+panic: 'raw string is empty' at libc/libc.x:27:33
+
+=== test_gc_string_in_x
+--- main.x
+import libc
+
+fn main() {
+    println('a'.to_cstr().to_string())
+}
+
+--- output.txt
+nax-test/main.x:4:22: cstr.to_string is not supported in .x, use cstr.to_string_alloc with an allocator

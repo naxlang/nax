@@ -185,6 +185,9 @@ int main(void) {
     // lowering reads rtypes from the registry that build_init() creates (lir_stack_alloc)
     ct_rtype_table = table_new();
     ct_rtype_list = ct_list_new(sizeof(rtype_t));
+    ct_rtype_used = ct_list_new(sizeof(rtype_t));
+    ct_rtype_used_table = table_new();
+    ct_rtype_used_early = slice_new();
 
     if (!test_windows_aggregate_classification()) return 1;
     if (!test_small_aggregate_return_registers()) return 1;

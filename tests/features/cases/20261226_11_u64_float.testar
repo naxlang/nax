@@ -1,0 +1,86 @@
+=== test_u64_float_both_ways
+--- main.x
+#inline never
+fn u2d(u64 v):f64 { return v as f64 }
+
+#inline never
+fn u2f(u64 v):f32 { return v as f32 }
+
+#inline never
+fn d2u(f64 v):u64 { return v as u64 }
+
+#inline never
+fn f2u(f32 v):u64 { return v as u64 }
+
+fn d_bits(f64 v):u64 {
+    var x = v
+    return *(&x as anyptr as ptr<u64>)
+}
+
+fn f_bits(f32 v):u32 {
+    var x = v
+    return *(&x as anyptr as ptr<u32>)
+}
+
+#inline never
+fn steps(f64 at, u64 span, u64 step):f64 {
+    var raw = at * (span as f64)
+    var tail = span % step
+    if raw >= (span as f64) - (tail as f64) * 0.5 { return -1.0 }
+    return raw / (step as f64)
+}
+
+fn show(u64 v) {
+    var d = u2d(v)
+    var f = u2f(v)
+    println(v, d_bits(d), f_bits(f))
+}
+
+fn main() {
+    println('odd', u2d(1), u2d(3), u2d(2001), u2f(1), u2f(7))
+    println('steps', steps(0.25, 2000, 1), steps(0.5, 7, 3))
+
+    // 2^53 + 1 ties to even; the halves of the last ones lose a bit that decides the rounding
+    show(9007199254740993)
+    show(9007199254740995)
+    show(9223372036854775807)
+    show(9223372036854775808)
+    show(9223372036854776832)
+    show(9223372036854776833)
+    show(13835058055282163713)
+    show(18446744073709551615)
+    show(16777217)
+    show(9223372586610589697)
+
+    println('back', d2u(0.0), d2u(1.9), d2u(4611686018427387904.0), d2u(9223372036854775808.0))
+    println('back', d2u(9223372036854777856.0), d2u(1.5e19), d2u(18446744073709549568.0))
+    println('back', f2u(3.7), f2u(9223372036854775808.0), f2u(1.5e19), f2u(18446742974197923840.0))
+
+    // every bit on its own and with the lowest one, there and back
+    u64 bit = 1
+    var bad = 0
+    for bit != 0 {
+        if d2u(u2d(bit)) != bit || f2u(u2f(bit)) != bit { bad += 1 }
+        if bit <= 4503599627370496 && d2u(u2d(bit | 1)) != (bit | 1) { bad += 1 }
+        bit = bit << 1
+    }
+    println('bad', bad)
+}
+
+--- output.txt
+odd 1.000000 3.000000 2001.000000 1.000000 7.000000
+steps 500.000000 1.166667
+9007199254740993 4845873199050653696 1509949440
+9007199254740995 4845873199050653698 1509949440
+9223372036854775807 4890909195324358656 1593835520
+9223372036854775808 4890909195324358656 1593835520
+9223372036854776832 4890909195324358656 1593835520
+9223372036854776833 4890909195324358657 1593835520
+13835058055282163713 4893160995138043904 1598029824
+18446744073709551615 4895412794951729152 1602224128
+16777217 4715268810125344768 1266679808
+9223372586610589697 4890909195592794112 1593835521
+back 0 1 4611686018427387904 9223372036854775808
+back 9223372036854777856 15000000000000000000 18446744073709549568
+back 3 9223372036854775808 15000000520515485696 18446742974197923840
+bad 0

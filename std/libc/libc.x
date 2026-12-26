@@ -1,5 +1,6 @@
 mod libc
 
+import allocator.types.{allocatable}
 import libc.cross
 
 pub type cstr = anyptr
@@ -16,8 +17,18 @@ pub fn to_cfn(anyptr closure):anyptr {
 pub const AF_INET = 2
 pub const AF_INET6 = 10
 
+// a copy the gc owns, for .n only
 #linkid rt_string_new
 pub fn cstr.to_string(self):string
+
+// to_string for .x: a copy owned by a, to be freed with deinit
+pub fn cstr.to_string_alloc(self, allocatable a):string {
+    if self == null {
+        panic('raw string is empty')
+    }
+
+    return string.alloc(a, self as anyptr, strlen(self) as int)
+}
 
 // stdlib.h
 #linkid atoi

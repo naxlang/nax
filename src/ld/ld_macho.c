@@ -3013,7 +3013,7 @@ static int ld_make_symbol_tables(ld_context_t *ctx, ld_linkedit_t *linkedit) {
     }
     for (size_t object_index = 0; object_index < ctx->objects.count; object_index++) {
         ld_object_t *object = ctx->objects.items[object_index];
-        if (!object->selected) continue;
+        if (!object->selected || ctx->options->strip) continue;
         for (size_t symbol_index = 0; symbol_index < object->symbol_count; symbol_index++) {
             if (ld_output_local_symbol(&object->symbols[symbol_index], NULL)) {
                 if (local_count == UINT32_MAX) goto too_many;
@@ -3029,6 +3029,8 @@ static int ld_make_symbol_tables(ld_context_t *ctx, ld_linkedit_t *linkedit) {
         ld_assign_linker_symbol_output(ctx, symbol);
         if (symbol->kind == LD_SYMBOL_DEFINED || symbol->kind == LD_SYMBOL_ABSOLUTE ||
             symbol->kind == LD_SYMBOL_COMMON) {
+            /* strip(1) keeps these two as well. */
+            if (ctx->options->strip && !symbol->execute_header && !symbol->referenced_dynamically) continue;
             ld_symbol_list_t *list =
                     symbol->visibility == LD_VISIBILITY_GLOBAL
                             ? &defined
@@ -3049,7 +3051,7 @@ static int ld_make_symbol_tables(ld_context_t *ctx, ld_linkedit_t *linkedit) {
 
     for (size_t object_index = 0; object_index < ctx->objects.count; object_index++) {
         ld_object_t *object = ctx->objects.items[object_index];
-        if (!object->selected) continue;
+        if (!object->selected || ctx->options->strip) continue;
         for (size_t symbol_index = 0; symbol_index < object->symbol_count; symbol_index++) {
             ld_input_symbol_t *input = &object->symbols[symbol_index];
             const ld_output_section_t *output = NULL;
@@ -3169,7 +3171,7 @@ static int ld_make_symbol_tables(ld_context_t *ctx, ld_linkedit_t *linkedit) {
                 for (ld_symbol_t *symbol = ctx->symbols; symbol;
                      symbol = symbol->hh.next) {
                     if (symbol->stub_index == stub) {
-                        uint32_t value = symbol->symtab_index;
+                        uint32_t value = symbol->symtab_index == UINT32_MAX ? 0x80000000U : symbol->symtab_index;
                         if (ld_bytes_put(&linkedit->indirect, &value, sizeof(value)) != LD_OK) goto oom;
                         found = true;
                         break;
@@ -3815,6 +3817,13 @@ static int ld_finalize_symbols(ld_context_t *ctx) {
             if (ld_symbol_push(&ctx->dynamic_symbols, symbol) != LD_OK) {
                 return ld_fail(ctx, LD_IO_ERROR, "out of memory collecting dynamic symbols");
             }
+        }
+    }
+    for (ld_symbol_t *symbol = ctx->symbols; symbol && ctx->options->no_exported_symbols; symbol = symbol->hh.next) {
+        if (symbol->visibility == LD_VISIBILITY_GLOBAL && !symbol->execute_header &&
+            (symbol->kind == LD_SYMBOL_DEFINED || symbol->kind == LD_SYMBOL_ABSOLUTE ||
+             symbol->kind == LD_SYMBOL_COMMON)) {
+            symbol->visibility = LD_VISIBILITY_HIDDEN;
         }
     }
     return LD_OK;

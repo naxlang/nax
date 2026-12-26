@@ -70,6 +70,10 @@ typedef struct {
     bool adhoc_codesign;
     /* Match ld64's -ObjC archive-member extraction policy. */
     bool objc_load;
+    /* -s: no names of definitions in the symbol table. */
+    bool strip;
+    /* -no_exported_symbols, as in ld64: nothing the program defines is found by dlsym. */
+    bool no_exported_symbols;
 
     ld_string_list_t inputs;
     ld_string_list_t library_paths;

@@ -157,6 +157,12 @@ void alloc_section_names(elf_context_t *ctx, bool is_obj);
 
 uint64_t elf_put_global_symbol(elf_context_t *ctx, char *name, void *value, uint8_t value_size);
 
+// the ident of a package member without the __pkg_%016x. of its package
+static inline char *package_key_skip(char *ident) {
+    size_t key = strlen("__pkg_") + 16;
+    return strncmp(ident, "__pkg_", 6) == 0 && strlen(ident) > key && ident[key] == '.' ? ident + key + 1 : ident;
+}
+
 /**
  * 基于 symbol fn 生成基础的 fn list
  */
@@ -187,12 +193,13 @@ static inline uint64_t collect_fndef_list(void *ctx) {
         fndef_t *f = &ct_fndef_list[count++];
         size += sizeof(fndef_t);
 
+        assertf(c->stack_offset <= UINT32_MAX && c->text_count <= UINT32_MAX, "fn %s is too large", c->linkident);
         f->stack_size = c->stack_offset; // native 的时候已经进行了 16byte 对齐了
         uint64_t gc_bits_size = calc_gc_bits_size(f->stack_size, POINTER_SIZE);
         bitmap_grow_to(c->stack_gc_bits, gc_bits_size);
         assert(gc_bits_size <= c->stack_gc_bits->size);
         f->gc_bits_offset = data_put(c->stack_gc_bits->bits, gc_bits_size);
-        f->name_offset = strtable_put(c->linkident);
+        f->name_offset = strtable_put(package_key_skip(c->linkident)); // read by people, in a backtrace
         f->relpath_offset = strtable_put(c->fndef->rel_path);
         f->line = c->fndef->line;
         f->column = c->fndef->column;
@@ -251,7 +258,6 @@ static inline uint64_t collect_symdef_list(void *ctx) {
             symdef->size = (int64_t) s->data;
         }
         symdef->base = 0; // 这里引用了全局符号表段地址
-        symdef->name_offset = strtable_put(var_decl->ident);
 
         // 注册重定位完成堆 base 的处理
         if (BUILD_OS == OS_LINUX) {

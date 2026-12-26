@@ -1,0 +1,95 @@
+=== test_closure_floats
+--- main.x
+// A closure passed by value goes in the registers a struct of its captures goes in: captures of floats alone go in float
+// registers, and the integer arguments around it keep theirs
+type box_t = struct {
+    int calls
+}
+
+#inline never
+fn box_t.run(*self, int a, int b, int c, int d, fn(f64):f64 body):f64 {
+    self.calls += 1
+    return body((a * 1000 + b * 100 + c * 10 + d) as f64)
+}
+
+#inline never
+fn box_t.run_f(*self, f32 a, f64 b, fn(f64):f64 body, f32 c):f64 {
+    self.calls += 1
+    return body(a as f64 + b) + c as f64
+}
+
+#inline never
+fn both(fn(f64):f64 f, fn(f64):f64 g, int n):f64 {
+    return f(1.0) * 100.0 + g(2.0) + n as f64
+}
+
+#inline never
+fn one_f32(ptr<box_t> b, f32 x) {
+    println(b.run(1, 2, 3, 4, fn(f64 v):f64 { return v + x as f64 }), b.run_f(1.0, 2.0, fn(f64 v):f64 { return v * x as f64 }, 0.5))
+}
+
+#inline never
+fn two_f32(ptr<box_t> b, f32 x, f32 y) {
+    println(b.run(1, 2, 3, 4, fn(f64 v):f64 { return v + (x - y) as f64 }), b.run_f(1.0, 2.0, fn(f64 v):f64 { return v * (x - y) as f64 }, 0.5))
+}
+
+#inline never
+fn three_f32(ptr<box_t> b, f32 x, f32 y, f32 z) {
+    println(b.run(1, 2, 3, 4, fn(f64 v):f64 { return v + (x - y * z) as f64 }), b.run_f(1.0, 2.0, fn(f64 v):f64 { return v * (x - y * z) as f64 }, 0.5))
+}
+
+#inline never
+fn four_f32(ptr<box_t> b, f32 x, f32 y, f32 z, f32 w) {
+    println(b.run(1, 2, 3, 4, fn(f64 v):f64 { return v + (x - y * z + w) as f64 }), b.run_f(1.0, 2.0, fn(f64 v):f64 { return v * (x - y * z + w) as f64 }, 0.5))
+}
+
+#inline never
+fn two_f64(ptr<box_t> b, f64 x, f64 y) {
+    println(b.run(1, 2, 3, 4, fn(f64 v):f64 { return v + x - y }), b.run_f(1.0, 2.0, fn(f64 v):f64 { return v * (x - y) }, 0.5))
+}
+
+#inline never
+fn mixed(ptr<box_t> b, f64 x, int n, f32 y, u8 k) {
+    println(b.run(1, 2, 3, 4, fn(f64 v):f64 { return v + x + n as f64 }), b.run_f(1.0, 2.0, fn(f64 v):f64 { return v * y as f64 + k as f64 }, 0.5))
+}
+
+#inline never
+fn pair(f32 x, f32 y, f64 z) {
+    println(both(fn(f64 v):f64 { return v + (x - y) as f64 }, fn(f64 v):f64 { return v * z }, 7))
+}
+
+#inline never
+fn scale(f32 x, f32 y, f32 z):fn(f64):f64 {
+    return fn(f64 v):f64 { return v * (x - y * z) as f64 }
+}
+
+#inline never
+fn shift(f64 x, f64 y):fn(f64):f64 {
+    return fn(f64 v):f64 { return v + x - y }
+}
+
+fn main():void! {
+    var b = box_t{}
+    one_f32(&b, 0.5)
+    two_f32(&b, 5.0, 1.5)
+    three_f32(&b, 9.0, 2.0, 1.5)
+    four_f32(&b, 9.0, 2.0, 1.5, 0.25)
+    two_f64(&b, 8.0, 0.5)
+    mixed(&b, 0.25, 6, 1.5, 3)
+    pair(3.0, 1.0, 4.0)
+    println(b.calls)
+    var f = scale(9.0, 2.0, 1.5)
+    var g = shift(8.0, 0.5)
+    println(f(2.0), g(2.0))
+}
+
+--- output.txt
+1234.500000 2.000000
+1237.500000 11.000000
+1240.000000 18.500000
+1240.250000 19.250000
+1241.500000 23.000000
+1240.250000 8.000000
+315.000000
+12
+12.000000 9.500000

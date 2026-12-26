@@ -550,10 +550,6 @@ static bool coff_amd64_test_unwind_object(void) {
     COFF_AMD64_TEST_CHECK(caller->offset == 33U);
     COFF_AMD64_TEST_CHECK(caller->line == 17U);
     COFF_AMD64_TEST_CHECK(caller->column == 9U);
-    COFF_AMD64_TEST_CHECK(strcmp(
-                                  ct_strtable_data +
-                                          caller->target_name_offset,
-                                  "ExitProcess") == 0);
     COFF_AMD64_TEST_CHECK(coff_section_size(coff_object_data(object)) == 4U);
     COFF_AMD64_TEST_CHECK(!coff_object_find_symbol(
             object, "__nax_unwind_plan$entry", NULL));

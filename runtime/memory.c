@@ -19,29 +19,6 @@ mutex_t gc_stage_locker;
 
 memory_t *memory = NULL;
 
-void callers_deserialize() {
-    sc_map_init_64v(&rt_caller_map, rt_caller_count * 2, 0);
-
-    rt_caller_ptr = &rt_caller_data;
-    DEBUGF("[runtime.callers_deserialize] count=%lu", rt_caller_count);
-
-    // 生成 table 数据，可以通过 ret_addr 快速定位到 caller, caller 可以快速定位到 fn
-    for (int i = 0; i < rt_caller_count; ++i) {
-        caller_t *caller = &rt_caller_ptr[i];
-        assert(((uint64_t) caller->data) >= 0);
-        fndef_t *f = &rt_fndef_ptr[(uint64_t) caller->data];
-        caller->offset += f->base; // ret addr
-        caller->data = f;
-
-        sc_map_put_64v(&rt_caller_map, caller->offset, caller);
-        DEBUGF("[runtime.callers_deserialize] call '%s' ret_addr=%p, in fn=%s(%p), file=%s",
-               STRTABLE(caller->target_name_offset),
-               (void *) caller->offset, STRTABLE(f->name_offset),
-               (void *) f->base,
-               STRTABLE(f->relpath_offset));
-    }
-}
-
 void fndefs_deserialize() {
     rt_fndef_ptr = &rt_fndef_data;
     // debug
@@ -139,8 +116,8 @@ void symdefs_deserialize() {
             }
         }
 
-        DEBUGF("[runtime.symdefs_deserialize] name=%s, .data_base=%p, size=%ld, hash=%d",
-               STRTABLE(s.name_offset), (void *) s.base,
+        DEBUGF("[runtime.symdefs_deserialize] .data_base=%p, size=%ld, hash=%d",
+               (void *) s.base,
                s.size, s.hash);
     }
 }

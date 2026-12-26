@@ -8,10 +8,14 @@ void ct_list_grow(list_t *l) {
 }
 
 list_t *ct_list_new(uint64_t element_size) {
+    return ct_list_new_cap(element_size, VEC_DEFAULT_CAPACITY);
+}
+
+list_t *ct_list_new_cap(uint64_t element_size, uint64_t capacity) {
     list_t *list = malloc(sizeof(list_t));
     list->element_size = element_size;
     list->length = 0;
-    list->capacity = VEC_DEFAULT_CAPACITY;
+    list->capacity = capacity > 0 ? capacity : 1; // ct_list_grow doubles it
     list->take = mallocz(list->capacity * element_size);
 
     return list;

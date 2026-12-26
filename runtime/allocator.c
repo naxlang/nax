@@ -1266,7 +1266,6 @@ void runtime_deserialize_init() {
     nstrtable_deserialize();
     ndata_deserialize();
     fndefs_deserialize();
-    callers_deserialize();
     rtypes_deserialize();
     symdefs_deserialize();
     DEBUGF("[runtime_deserialize_init] deserialize success");

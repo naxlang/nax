@@ -1,0 +1,53 @@
+=== test_return_first_field
+--- main.x
+// `return s.first`: the address of the first field is the address of all of s, which is larger than what is returned.
+// Made in the caller's buffer, s would write past the end of it, over the result of the call before
+type pair_t = struct {
+    i64 a
+    i64 b
+    i64 c
+}
+
+type wide_t = struct {
+    pair_t first
+    i64 tail
+    i64 tail2
+}
+
+#inline never
+fn wide_t.fill(*self, i64 n) {
+    self.first = pair_t{a: n, b: n + 1, c: n + 2}
+    self.tail = 111
+    self.tail2 = 222
+}
+
+#inline never
+fn first_of(i64 n):pair_t {
+    var w = wide_t{}
+    w.fill(n)
+    return w.first
+}
+
+#inline never
+fn wide(i64 n):wide_t {
+    return wide_t{first: pair_t{a: n, b: n + 1, c: n + 2}, tail: 333, tail2: 444}
+}
+
+#inline never
+fn first_of_call(i64 n):pair_t {
+    return wide(n).first
+}
+
+#inline never
+fn show(pair_t p, pair_t q) {
+    println(p.a, p.b, p.c, q.a, q.b, q.c)
+}
+
+fn main():void! {
+    show(first_of(1), first_of(10))
+    show(first_of_call(1), first_of_call(10))
+}
+
+--- output.txt
+1 2 3 10 11 12
+1 2 3 10 11 12

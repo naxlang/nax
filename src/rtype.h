@@ -768,7 +768,7 @@ static inline rtype_t rtype_struct(type_t t) {
         offset = align_up(offset, field_align);
 
         rtype_field_t field = {
-                .name_offset = strtable_put(p->name),
+                .name_offset = (int64_t) p->name, // ct_rtypes_collect puts it into the strtable
                 .offset = offset,
                 .hash = type_hash(p->type),
         };
@@ -899,7 +899,7 @@ static inline rtype_t reflect_type(type_t t) {
             rtype = rtype_origin(t);
     }
     if (t.ident) {
-        rtype.ident_offset = strtable_put(t.ident);
+        rtype.ident_offset = (uint64_t) t.ident; // ct_rtypes_collect puts it into the strtable
     }
 
     rtype.storage_kind = type_storage_kind(t);
@@ -926,7 +926,7 @@ static inline void ct_register_rtype(type_t t) {
     }
 }
 
-// the index of a registered rtype in rt_rtype_data, which is ct_rtype_list in registration order
+// the index of a registered rtype in ct_rtype_list
 static inline int64_t ct_rtype_index(int64_t hash) {
     int64_t index = (int64_t) table_get(ct_rtype_table, itoa(hash)) - 1;
     assertf(index >= 0, "rtype %ld is not registered", hash);
@@ -937,6 +937,89 @@ static inline int64_t ct_rtype_index(int64_t hash) {
 static inline bool ct_rtype_has_ptr(type_t t) {
     rtype_t *rtype = ct_list_value(ct_rtype_list, ct_rtype_index(type_hash(t)));
     return rtype->last_ptr > 0;
+}
+
+// The checker registers every type it meets, ten thousand in a large program and most of them fn types. The program can
+// only ask for those whose hash or place in rt_rtype_data its code and data hold, and for what they are made of: only
+// these are written. Every hash that goes into the program passes here.
+// Returns the place of the rtype in rt_rtype_data, -1 when the type is not registered yet.
+static inline int64_t ct_rtype_use(int64_t hash) {
+    char *key = itoa(hash);
+    int64_t place = (int64_t) table_get(ct_rtype_used_table, key);
+    if (place == 0) {
+        int64_t index = (int64_t) table_get(ct_rtype_table, key);
+        if (index == 0) {
+            slice_push(ct_rtype_used_early, (void *) hash);
+            return -1;
+        }
+        rtype_t rtype = *(rtype_t *) ct_list_value(ct_rtype_list, index - 1);
+        ct_list_push(ct_rtype_used, &rtype);
+        place = ct_rtype_used->length;
+        table_set(ct_rtype_used_table, key, (void *) place);
+    }
+    return place - 1;
+}
+
+// the hash of a type for the program to look up
+static inline int64_t type_hash_use(type_t t) {
+    int64_t hash = type_hash(t);
+    ct_rtype_use(hash);
+    return hash;
+}
+
+// the bytes at hashes_offset: the fields of a struct, the hashes of the types within any other
+static inline int64_t rtype_hashes_size(rtype_t *rtype) {
+    if (rtype->hashes_offset < 0) return 0;
+    if (rtype->kind == TYPE_STRUCT) return rtype->length * (int64_t) sizeof(rtype_field_t);
+    if (rtype->kind == TYPE_ARR) return sizeof(int64_t); // length counts the elements
+    return rtype->length * (int64_t) sizeof(int64_t);
+}
+
+// Once all code is assembled: ct_rtype_list becomes the rtypes in use, and ct_data and the strtable get what they refer
+// to. Until here ct_data holds what every registered rtype refers to and nothing else.
+static inline void ct_rtypes_collect() {
+    for (uint64_t i = 0; i < ct_rtype_list->length; ++i) { // the runtime picks these by their kind
+        rtype_t *rtype = ct_list_value(ct_rtype_list, i);
+        bool made_of_others = rtype->kind > TYPE_STRING && rtype->kind <= TYPE_ENUM && rtype->kind != TYPE_ANYPTR;
+        if (!made_of_others) ct_rtype_use(rtype->hash);
+    }
+    slice_t *early = ct_rtype_used_early;
+    ct_rtype_used_early = slice_new();
+    SLICE_FOR(early) {
+        ct_rtype_use((int64_t) SLICE_VALUE(early));
+    }
+
+    uint8_t *registered = ct_data;
+    ct_data = NULL;
+    for (uint64_t i = 0; i < ct_rtype_used->length; ++i) { // it grows by the types within
+        rtype_t rtype = *(rtype_t *) ct_list_value(ct_rtype_used, i);
+        if (rtype.ident_offset) rtype.ident_offset = strtable_put((char *) rtype.ident_offset);
+        if (rtype.malloc_gc_bits_offset >= 0) {
+            rtype.malloc_gc_bits_offset = data_put(registered + rtype.malloc_gc_bits_offset,
+                                                   calc_gc_bits_size(rtype.gc_heap_size, POINTER_SIZE));
+        }
+        int64_t size = rtype_hashes_size(&rtype);
+        if (size > 0) {
+            uint8_t *from = registered + rtype.hashes_offset;
+            rtype.hashes_offset = data_put(from, size);
+            if (rtype.kind == TYPE_STRUCT) {
+                for (int64_t j = 0; j < rtype.length; ++j) {
+                    rtype_field_t field = ((rtype_field_t *) from)[j];
+                    ct_rtype_use(field.hash);
+                    ((rtype_field_t *) CTDATA(rtype.hashes_offset))[j].name_offset = strtable_put((char *) field.name_offset);
+                }
+            } else {
+                for (int64_t j = 0; j < size / (int64_t) sizeof(int64_t); ++j) {
+                    ct_rtype_use(((int64_t *) from)[j]);
+                }
+            }
+        }
+        *(rtype_t *) ct_list_value(ct_rtype_used, i) = rtype;
+    }
+
+    ct_rtype_list = ct_rtype_used;
+    ct_rtype_count = ct_rtype_list->length;
+    ct_rtype_size = ct_rtype_count * sizeof(rtype_t);
 }
 
 #endif //NAX_SRC_RTYPE_H_

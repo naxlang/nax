@@ -594,7 +594,7 @@ static void scan_stack(n_processor_t *p, coroutine_t *co) {
             continue;
         }
 
-        DEBUGF("[runtime_gc.scan_stack] find fn_name=%s by ret_addr=%p, fn->stack_size=%ld, bp=%p",
+        DEBUGF("[runtime_gc.scan_stack] find fn_name=%s by ret_addr=%p, fn->stack_size=%u, bp=%p",
                STRTABLE(fn->name_offset),
                (void *) ret_addr, fn->stack_size, (void *) share_stack_frame_bp);
 
@@ -970,8 +970,8 @@ static void scan_global() {
 
         if (is_gc_alloc(rtype->kind)) {
             addr_t addr = fetch_addr_value(s.base);
-            DEBUGF("[runtime.scan_global] name=%s, kind=%s, base=%p, addr=%p, need gc",
-                   STRTABLE(s.name_offset), type_kind_str[rtype->kind], s.base, addr);
+            DEBUGF("[runtime.scan_global] kind=%s, base=%p, addr=%p, need gc",
+                   type_kind_str[rtype->kind], s.base, addr);
 
             if (span_of(addr)) {
                 // s.base 是 data 段中的地址， fetch_addr_value 则是取出该地址中存储的数据
@@ -993,17 +993,17 @@ static void scan_global() {
                     // need gc
                     addr_t addr = fetch_addr_value(current);
                     if (span_of(addr)) {
-                        DEBUGF("[runtime.scan_global] name=%s, kind=%s, base=%p(%p), index=%d, addr=%p need gc",
-                               STRTABLE(s.name_offset), type_kind_str[rtype->kind], s.base, current, index, addr);
+                        DEBUGF("[runtime.scan_global] kind=%s, base=%p(%p), index=%d, addr=%p need gc",
+                               type_kind_str[rtype->kind], s.base, current, index, addr);
 
                         rt_linked_fixalloc_push(&p->gc_worklist, (void *) addr);
                     } else {
-                        DEBUGF("[runtime.scan_global] name=%s, kind=%s, base=%p(%p), index=%d, addr=%p not in span",
-                               STRTABLE(s.name_offset), type_kind_str[rtype->kind], s.base, current, index, addr);
+                        DEBUGF("[runtime.scan_global] kind=%s, base=%p(%p), index=%d, addr=%p not in span",
+                               type_kind_str[rtype->kind], s.base, current, index, addr);
                     }
                 } else {
-                    DEBUGF("[runtime.scan_global] name=%s, kind=%s, base=%p(%p), index=%d, not need gc",
-                           STRTABLE(s.name_offset), type_kind_str[rtype->kind], s.base, current, index);
+                    DEBUGF("[runtime.scan_global] kind=%s, base=%p(%p), index=%d, not need gc",
+                           type_kind_str[rtype->kind], s.base, current, index);
                 }
 
 
@@ -1011,8 +1011,8 @@ static void scan_global() {
                 index += 1;
             }
         } else {
-            DEBUGF("[runtime.scan_global] name=%s, kind=%s, base=%p, not need gc, skip",
-                   STRTABLE(s.name_offset), type_kind_str[rtype->kind], s.base);
+            DEBUGF("[runtime.scan_global] kind=%s, base=%p, not need gc, skip",
+                   type_kind_str[rtype->kind], s.base);
         }
     }
 

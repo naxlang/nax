@@ -6636,6 +6636,14 @@ static int ld_elf_build_output_symtab(ld_elf_backend_t *backend,
     size_t pltgot_symbol_name_count = 0U;
     int status = LD_OK;
 
+    if (backend->ctx->options->strip) {
+        ld_elf_symtab_result_t result = ld_elf_symtab_build(NULL, 0U, NULL, 0U, table, NULL);
+        return result == LD_ELF_SYMTAB_OK
+                       ? LD_OK
+                       : ld_elf_fail(backend->ctx, LD_IO_ERROR, "cannot build ELF symbol table: %s",
+                                     ld_elf_symtab_result_string(result));
+    }
+
     for (size_t i = 0; i < backend->outputs.count && status == LD_OK; i++) {
         ld_elf_output_section_t *output = backend->outputs.items[i];
         status = ld_elf_symtab_entry_push(
