@@ -284,8 +284,11 @@ static uint8_t find_free_reg(allocate_t *a, interval_t *current, int *free_pos) 
             if (free_pos[i] > free_pos[full_reg_id]) {
                 full_reg_id = i;
             }
-        } else if (free_pos[i] >= current->first_range->from + 1) {
+        } else if (free_pos[i] > current->first_range->from + 1 ||
+                   (free_pos[i] == current->first_range->from + 1 && (free_pos[i] & 1))) {
             // 寄存器部分时间空闲，需要后续 split
+            // not one that the instruction after the gap current starts in writes: current would move away in that
+            // same gap, and a move behind the instruction reads what it wrote
             // 优先选择 hint 寄存器，其次选择空闲时间最长的
             if (max_part_reg_id == 0 || i == hint_reg_id ||
                 (max_part_reg_id != hint_reg_id && free_pos[i] > free_pos[max_part_reg_id])) {
