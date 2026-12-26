@@ -1,0 +1,86 @@
+=== test_move_cycle
+--- main.x
+// The arguments of alloc in joined trade registers in a circle and every register is taken: one of them, a word of the
+// allocator interface, is read through a register that takes another. It went from memory to memory, which no
+// instruction of amd64 does
+import allocator as ac
+
+fn u16be(ptr<vec<u8>> out, int v):void {
+    (*out).push(((v >> 8) & 255) as u8)
+    (*out).push((v & 255) as u8)
+}
+
+fn u32be(ptr<vec<u8>> out, int v):void {
+    (*out).push(((v >> 24) & 255) as u8)
+    (*out).push(((v >> 16) & 255) as u8)
+    (*out).push(((v >> 8) & 255) as u8)
+    (*out).push((v & 255) as u8)
+}
+
+#inline never
+fn part():vec<u8> {
+    var out = vec<u8>.alloc(&ac.heap, 0, 0)
+    var i = 0
+    for i < 14 {
+        u16be(&out, i + 1)
+        i += 1
+    }
+    return out
+}
+
+#inline never
+fn table(string tag, int kind, int flags, int set, vec<u8> sub):vec<u8> {
+    var out = vec<u8>.alloc(&ac.heap, 0, 0)
+    var i = 0
+    for i < tag.len() {
+        out.push(tag[i])
+        i += 1
+    }
+    u16be(&out, kind)
+    u16be(&out, flags)
+    u16be(&out, set + sub.len())
+    u16be(&out, 7)
+    return out
+}
+
+fn joined():vec<u8> {
+    var first = part()
+    var second = part()
+    second[25] = 2
+    var out = table('mark', 9, 0, 0, vec<u8>.alloc(&ac.heap, 0, 0))
+    var end = out.len()
+    out[end - 3] = 2
+    out[end - 1] = 10
+    u16be(&out, 18)
+    u16be(&out, 1)
+    u16be(&out, 4)
+    u32be(&out, 16)
+    u16be(&out, 1)
+    u16be(&out, 4)
+    u32be(&out, 8 + first.len())
+    var index = 0
+    for index < first.len() {
+        out.push(first[index])
+        index += 1
+    }
+    index = 0
+    for index < second.len() {
+        out.push(second[index])
+        index += 1
+    }
+    return out
+}
+
+fn main() {
+    var out = joined()
+    var sum = 0
+    var i = 0
+    for i < out.len() {
+        sum = (sum * 31 + out[i] as int) % 1000003
+        i += 1
+    }
+    println(out.len(), sum, out[9] as int)
+}
+
+--- output.txt
+86 957994 2

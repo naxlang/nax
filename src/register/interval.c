@@ -2142,6 +2142,14 @@ static lir_operand_t *cycle_tmp_operand(closure_t *c, basic_block_t *block, int 
     return frame_slot_operand(frame_slot_new(c, size, false), 0, size, kind);
 }
 
+// src read as an integer of its size
+static lir_operand_t *indirect_as_uint(lir_operand_t *src, uint8_t size) {
+    lir_indirect_addr_t *addr = NEW(lir_indirect_addr_t);
+    *addr = *(lir_indirect_addr_t *) src->value;
+    addr->type = type_kind_new(uint_kind_of_size(size));
+    return operand_new(LIR_OPERAND_INDIRECT_ADDR, addr);
+}
+
 static void move_one(closure_t *c, basic_block_t *block, int i, slice_t *src, slice_t *src2, slice_t *dst,
                      slice_t *status, slice_t *moves, linked_t *new_ops) {
     lir_op_t *current_op = moves->take[i];
@@ -2152,6 +2160,10 @@ static void move_one(closure_t *c, basic_block_t *block, int i, slice_t *src, sl
     }
 
     status->take[i] = (void *) MOVE_STATUS_BEING_MOVED;
+
+    // a value in memory that dst[i] is the address of, and the frame slot that keeps it
+    lir_operand_t *loaded = NULL;
+    lir_operand_t *loaded_slot = NULL;
 
     for (int j = 0; j < src->count; ++j) {
         if (j == i) continue;
@@ -2172,10 +2184,16 @@ static void move_one(closure_t *c, basic_block_t *block, int i, slice_t *src, sl
                 lir_operand_t *orig_src = first_conflict ? move_op->first : move_op->second;
                 lir_operand_t *tmp_operand = cycle_tmp_operand(c, block, move_op->id, orig_src);
 
-                // instruction: tmp <- src[j] (save the source value before dst[i] overwrites it)
-                lir_op_t *tmp_mov = lir_op_move(tmp_operand, orig_src);
-                tmp_mov->id = move_op->id;
-                linked_push(new_ops, tmp_mov);
+                if (tmp_operand->assert_type == LIR_OPERAND_STACK && orig_src->assert_type == LIR_OPERAND_INDIRECT_ADDR) {
+                    assertf(!loaded, "two values of a move cycle are at the address in one register");
+                    loaded = orig_src;
+                    loaded_slot = tmp_operand;
+                } else {
+                    // instruction: tmp <- src[j] (save the source value before dst[i] overwrites it)
+                    lir_op_t *tmp_mov = lir_op_move(tmp_operand, orig_src);
+                    tmp_mov->id = move_op->id;
+                    linked_push(new_ops, tmp_mov);
+                }
 
                 // Update src[j] or src2[j] to use tmp
                 if (first_conflict) {
@@ -2186,6 +2204,19 @@ static void move_one(closure_t *c, basic_block_t *block, int i, slice_t *src, sl
                 }
             }
         }
+    }
+
+    // No machine moves memory to memory and no register is free, but every other reader of dst[i] is done by now: the
+    // value goes to its slot through dst[i], over its own address
+    if (loaded) {
+        uint8_t size = type_value_size(lir_operand_type(loaded));
+        reg_t *through = reg_select2(((reg_t *) ((lir_operand_t *) dst->take[i])->value)->index, LIR_FLAG_ALLOC_INT, size);
+        assert(through);
+        lir_op_t *load = lir_op_move(operand_new(LIR_OPERAND_REG, through), indirect_as_uint(loaded, size));
+        lir_op_t *store = lir_op_move(loaded_slot, operand_new(LIR_OPERAND_REG, through));
+        load->id = store->id = current_op->id;
+        linked_push(new_ops, load);
+        linked_push(new_ops, store);
     }
 
     // Build the final instruction with potentially updated source operands
@@ -2234,9 +2265,14 @@ void parallel_moves(closure_t *c, basic_block_t *block, slice_t *moves, linked_t
         slice_push(status, (void *) MOVE_STATUS_TO_MOVE);
     }
 
-    for (int i = 0; i < moves->count; ++i) {
-        if (status->take[i] == (void *) MOVE_STATUS_TO_MOVE) {
-            move_one(c, block, i, src, src2, dst, status, moves, new_ops);
+    // A cycle keeps the value of the move it is entered at, in a frame slot when no register is free: those out of a
+    // register first, a value in the frame cannot be moved to a slot
+    for (int from_memory = 0; from_memory < 2; ++from_memory) {
+        for (int i = 0; i < moves->count; ++i) {
+            bool in_memory = ((lir_operand_t *) src->take[i])->assert_type != LIR_OPERAND_REG;
+            if (status->take[i] == (void *) MOVE_STATUS_TO_MOVE && in_memory == from_memory) {
+                move_one(c, block, i, src, src2, dst, status, moves, new_ops);
+            }
         }
     }
 
