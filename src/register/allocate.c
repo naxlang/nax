@@ -877,6 +877,10 @@ bool allocate_block_reg(closure_t *c, allocate_t *a) {
             // 但是一旦到了 pos 位置，current 必须 split at and spill child
             SET_BLOCK_POS(select->assigned, pos);
         } else {
+            // one that current never meets leaves its register to all of current, whatever it is used for later
+            if (pos >= a->current->last_range->to) {
+                continue;
+            }
             pos = interval_next_use_position(select, first_from);
             SET_USE_POS(select->assigned, pos);
         }
