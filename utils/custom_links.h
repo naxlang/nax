@@ -14,19 +14,18 @@ typedef struct {
     addr_t base; // data 中的数据对应的虚拟内存中的地址(通常在 .data section 中)
     int64_t size;
     int64_t hash;
-    int64_t name_offset;
 } symdef_t;
 
 typedef struct {
     addr_t base; // text 虚拟地址起点,在 .data.fndef 段中占有 8byte 段空间，通过重定位补齐
-    uint64_t size; // 这里的 size 是 fn 编译成二进制后占用的空间的大小
-    int64_t stack_size; // 基于当前函数 frame 占用的栈的大小(主要包括 args 和 locals，不包括 prev rbp 和 return addr)
-    uint64_t line;
-    uint64_t column;
+    uint32_t size; // 这里的 size 是 fn 编译成二进制后占用的空间的大小
+    uint32_t stack_size; // 基于当前函数 frame 占用的栈的大小(主要包括 args 和 locals，不包括 prev rbp 和 return addr)
+    uint32_t line;
+    uint32_t column;
 
-    uint64_t name_offset;
-    uint64_t relpath_offset; // 文件路径
-    uint64_t gc_bits_offset; // uint64_t gc_bits_size = calc_gc_bits_size(f->stack_size, POINTER_SIZE);
+    uint32_t name_offset;
+    uint32_t relpath_offset; // 文件路径
+    uint32_t gc_bits_offset; // uint64_t gc_bits_size = calc_gc_bits_size(f->stack_size, POINTER_SIZE);
 } fndef_t;
 
 typedef struct {
@@ -34,7 +33,6 @@ typedef struct {
     uint64_t line; // line
     uint64_t column; // column
     void *data; // fn_base 对应的 fn_name, 只占用 8byte 的地址数据, collect 收集完成时会被替换成 fndef list 中对应的 index
-    uint64_t target_name_offset;
 } caller_t;
 
 
@@ -82,9 +80,7 @@ extern fndef_t rt_fndef_data;
 extern fndef_t *rt_fndef_ptr;
 
 extern uint64_t rt_caller_count;
-extern caller_t rt_caller_data;
-extern caller_t *rt_caller_ptr;
-extern struct sc_map_64v rt_caller_map;
+extern caller_t rt_caller_data; // caller_reader_t reads it
 
 extern uint64_t rt_rtype_count;
 extern rtype_t rt_rtype_data;
@@ -124,6 +120,7 @@ extern fndef_t *ct_fndef_list;
 
 // - caller
 extern uint8_t *ct_caller_data;
+extern uint64_t ct_caller_size;
 extern list_t *ct_caller_list;
 
 // - rtype
@@ -132,6 +129,9 @@ extern uint8_t *ct_rtype_data;
 extern uint64_t ct_rtype_size; // rtype + gc_bits + element_kinds 的总数据量大小, sh_size 预申请需要该值，已经在 reflect_type 时计算完毕
 extern list_t *ct_rtype_list;
 extern table_t *ct_rtype_table; // 避免 rtype_vec 重复写入
+extern list_t *ct_rtype_used; // the rtypes the binary carries, in the order they are met, ct_rtype_use
+extern table_t *ct_rtype_used_table; // the index plus one in ct_rtype_used by the hash
+extern slice_t *ct_rtype_used_early; // hashes in use before their type is registered
 
 // - errset
 extern slice_t *ct_errset_names; // display names, the errset with id i + 1 at index i
@@ -155,22 +155,87 @@ static inline uint8_t *symdefs_serialize() {
 }
 
 
-// 定长数据，直接进行序列化
+// The callers in the binary: a few bytes each, as the line tables of Go and DWARF are, for a program has 25000 of them
+// and only a panic reads them, once, from the first on. Each is told as the steps from the one before it: the offset in
+// its fn with a bit that a fn begins (then by how many fns on), the line, and the column with a bit that the file it was
+// inlined from follows.
+typedef struct {
+    const uint8_t *at;
+    uint64_t fn; // index of the fndef
+    uint64_t offset; // of the return address in the fn
+    uint64_t line;
+    uint64_t column;
+    uint64_t path; // strtable offset + 1 of the file inlined from, or 0
+} caller_reader_t;
+
+static inline uint8_t *caller_put(uint8_t *p, uint64_t v) {
+    while (v >= 0x80) {
+        *p++ = (uint8_t) (v | 0x80);
+        v >>= 7;
+    }
+    *p++ = (uint8_t) v;
+    return p;
+}
+
+static inline uint8_t *caller_put_step(uint8_t *p, uint64_t from, uint64_t to) {
+    int64_t step = (int64_t) (to - from);
+    return caller_put(p, ((uint64_t) step << 1) ^ (uint64_t) (step >> 63));
+}
+
+static inline uint64_t caller_take(caller_reader_t *r) {
+    uint64_t v = 0;
+    int shift = 0;
+    uint8_t byte;
+    do {
+        byte = *r->at++;
+        v |= (uint64_t) (byte & 0x7f) << shift;
+        shift += 7;
+    } while (byte & 0x80);
+    return v;
+}
+
+static inline uint64_t caller_take_step(caller_reader_t *r, uint64_t from) {
+    uint64_t v = caller_take(r);
+    return from + ((v >> 1) ^ (0 - (v & 1)));
+}
+
+static inline void caller_next(caller_reader_t *r) {
+    uint64_t offset = caller_take(r);
+    if (offset & 1) {
+        r->fn = caller_take_step(r, r->fn);
+        r->offset = 0;
+    }
+    r->offset += offset >> 1;
+    r->line = caller_take_step(r, r->line);
+    uint64_t column = caller_take(r);
+    r->column = column >> 1;
+    r->path = column & 1 ? caller_take(r) : 0;
+}
+
 static inline uint8_t *callers_serialize() {
-    // 更新 rt_fndef_index
+    // five numbers of at most ten bytes
+    uint8_t *data = mallocz((uint64_t) ct_caller_list->length * 50 + 1);
+    uint8_t *p = data;
+    uint64_t fn = 0;
+    uint64_t offset = 0;
+    uint64_t line = 0;
     for (int i = 0; i < ct_caller_list->length; i++) {
         caller_t *caller = ct_list_value(ct_caller_list, i);
         assert(caller->data);
-        caller->data = (void *) ((closure_t *) caller->data)->rt_fndef_index;
+        uint64_t in = ((closure_t *) caller->data)->rt_fndef_index;
+        bool begins = in != fn || caller->offset < offset;
+        p = caller_put(p, (begins ? caller->offset : caller->offset - offset) << 1 | begins);
+        if (begins) p = caller_put_step(p, fn, in);
+        p = caller_put_step(p, line, caller->line);
+        uint64_t column = caller->column & 0xFFFFFFFFULL;
+        uint64_t path = caller->column >> 32;
+        p = caller_put(p, column << 1 | (path != 0));
+        if (path) p = caller_put(p, path);
+        fn = in;
+        offset = caller->offset;
+        line = caller->line;
     }
-
-    uint64_t size = sizeof(caller_t) * ct_caller_list->length;
-    if (size == 0) {
-        return NULL;
-    }
-    uint8_t *data = mallocz(size);
-    memmove(data, ct_caller_list->take, size);
-
+    ct_caller_size = (uint64_t) (p - data);
     return data;
 }
 

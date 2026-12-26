@@ -183,8 +183,6 @@ void rtypes_deserialize();
 
 void fndefs_deserialize();
 
-void callers_deserialize();
-
 void symdefs_deserialize();
 
 uint32_t rt_find_errset(char *name);

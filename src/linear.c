@@ -442,7 +442,7 @@ static lir_operand_t *linear_default_string(module_t *m, type_t t, lir_operand_t
     OP_PUSH(lir_op_move(len_dst, int_operand(0)));
     OP_PUSH(lir_op_move(cap_dst, int_operand(0)));
     OP_PUSH(lir_op_move(elem_size_dst, int_operand(type_kind_sizeof(TYPE_UINT8))));
-    OP_PUSH(lir_op_move(hash_dst, int_operand(type_hash(t))));
+    OP_PUSH(lir_op_move(hash_dst, int_operand(type_hash_use(t))));
     OP_PUSH(lir_op_move(allocator_dst, int_operand(0)));
     OP_PUSH(lir_op_move(allocator_vtable_dst, int_operand(0)));
 
@@ -472,7 +472,7 @@ static lir_operand_t *linear_string(module_t *m, type_t t, lir_operand_t *raw_st
     OP_PUSH(lir_op_move(len_dst, int_operand(length)));
     OP_PUSH(lir_op_move(cap_dst, int_operand(length + 1)));
     OP_PUSH(lir_op_move(elem_size_dst, int_operand(type_kind_sizeof(TYPE_UINT8))));
-    OP_PUSH(lir_op_move(hash_dst, int_operand(type_hash(t))));
+    OP_PUSH(lir_op_move(hash_dst, int_operand(type_hash_use(t))));
     // a literal owns no memory, string.deinit leaves it alone
     OP_PUSH(lir_op_move(allocator_dst, int_operand(0)));
     OP_PUSH(lir_op_move(allocator_vtable_dst, int_operand(0)));
@@ -482,7 +482,7 @@ static lir_operand_t *linear_string(module_t *m, type_t t, lir_operand_t *raw_st
 
 static lir_operand_t *linear_default_nullable(module_t *m, type_t t, lir_operand_t *target) {
     type_t null_type = type_kind_new(TYPE_NULL);
-    uint64_t rtype_hash = type_hash(null_type);
+    uint64_t rtype_hash = type_hash_use(null_type);
     lir_operand_t *null_operand = temp_var_operand(m, null_type);
     null_operand = linear_default_operand(m, null_type, null_operand);
 
@@ -505,7 +505,7 @@ static lir_operand_t *linear_default_nullable(module_t *m, type_t t, lir_operand
 
 static lir_operand_t *linear_default_any(module_t *m, type_t t, lir_operand_t *target) {
     type_t null_type = type_kind_new(TYPE_NULL);
-    uint64_t rtype_hash = type_hash(null_type);
+    uint64_t rtype_hash = type_hash_use(null_type);
     lir_operand_t *null_operand = temp_var_operand(m, null_type);
     null_operand = linear_default_operand(m, null_type, null_operand);
 
@@ -547,7 +547,7 @@ linear_default_vec(module_t *m, type_t t, lir_operand_t *target) {
     OP_PUSH(lir_op_move(len_dst, int_operand(0)));
     OP_PUSH(lir_op_move(cap_dst, int_operand(0)));
     OP_PUSH(lir_op_move(elem_size_dst, int_operand(t.vec->element_type.storage_size)));
-    OP_PUSH(lir_op_move(hash_dst, int_operand(type_hash(t))));
+    OP_PUSH(lir_op_move(hash_dst, int_operand(type_hash_use(t))));
     OP_PUSH(lir_op_move(allocator_dst, int_operand(0)));
     OP_PUSH(lir_op_move(allocator_vtable_dst, int_operand(0)));
     return target;
@@ -592,7 +592,7 @@ linear_unsafe_vec_new(module_t *m, type_t t, uint64_t len, lir_operand_t *target
     OP_PUSH(lir_op_move(len_dst, int_operand(len)));
     OP_PUSH(lir_op_move(cap_dst, int_operand(len)));
     OP_PUSH(lir_op_move(elem_size_dst, int_operand(t.vec->element_type.storage_size)));
-    OP_PUSH(lir_op_move(hash_dst, int_operand(type_hash(t))));
+    OP_PUSH(lir_op_move(hash_dst, int_operand(type_hash_use(t))));
     OP_PUSH(lir_op_move(allocator_dst, int_operand(0)));
     OP_PUSH(lir_op_move(allocator_vtable_dst, int_operand(0)));
 
@@ -600,7 +600,7 @@ linear_unsafe_vec_new(module_t *m, type_t t, uint64_t len, lir_operand_t *target
         OP_PUSH(lir_op_move(data_dst, int_operand(0)));
     } else {
         lir_operand_t *data_ptr = temp_var_operand_with_alloc(m, type_kind_new(TYPE_ANYPTR));
-        lir_operand_t *element_hash = int_operand(type_hash(t.vec->element_type));
+        lir_operand_t *element_hash = int_operand(type_hash_use(t.vec->element_type));
         lir_operand_t *len_operand = int_operand(len);
         push_rt_call(m, RT_CALL_ARRAY_NEW, data_ptr, 2, element_hash, len_operand);
         OP_PUSH(lir_op_move(data_dst, data_ptr));
@@ -630,7 +630,7 @@ linear_stack_vec_new(module_t *m, type_t t, uint64_t len, lir_operand_t *target)
     OP_PUSH(lir_op_move(len_dst, int_operand(len)));
     OP_PUSH(lir_op_move(cap_dst, int_operand(len)));
     OP_PUSH(lir_op_move(elem_size_dst, int_operand(t.vec->element_type.storage_size)));
-    OP_PUSH(lir_op_move(hash_dst, int_operand(type_hash(t))));
+    OP_PUSH(lir_op_move(hash_dst, int_operand(type_hash_use(t))));
     OP_PUSH(lir_op_move(allocator_dst, int_operand(0)));
     OP_PUSH(lir_op_move(allocator_vtable_dst, int_operand(0)));
 
@@ -734,8 +734,8 @@ static lir_operand_t *linear_default_map(module_t *m, type_t t, lir_operand_t *t
     OP_PUSH(lir_op_move(hash_table_dst, int_operand(0)));
     OP_PUSH(lir_op_move(key_data_dst, int_operand(0)));
     OP_PUSH(lir_op_move(value_data_dst, int_operand(0)));
-    OP_PUSH(lir_op_move(key_hash_dst, integer_operand((uint64_t) type_hash(t.map->key_type), TYPE_UINT64)));
-    OP_PUSH(lir_op_move(value_hash_dst, integer_operand((uint64_t) type_hash(t.map->value_type), TYPE_UINT64)));
+    OP_PUSH(lir_op_move(key_hash_dst, integer_operand((uint64_t) type_hash_use(t.map->key_type), TYPE_UINT64)));
+    OP_PUSH(lir_op_move(value_hash_dst, integer_operand((uint64_t) type_hash_use(t.map->value_type), TYPE_UINT64)));
     OP_PUSH(lir_op_move(len_dst, integer_operand(0, TYPE_UINT64)));
     OP_PUSH(lir_op_move(cap_dst, integer_operand(0, TYPE_UINT64)));
 
@@ -758,7 +758,7 @@ static lir_operand_t *linear_default_set(module_t *m, type_t t, lir_operand_t *t
 
     OP_PUSH(lir_op_move(hash_table_dst, int_operand(0)));
     OP_PUSH(lir_op_move(key_data_dst, int_operand(0)));
-    OP_PUSH(lir_op_move(key_hash_dst, integer_operand((uint64_t) type_hash(t.set->element_type), TYPE_UINT64)));
+    OP_PUSH(lir_op_move(key_hash_dst, integer_operand((uint64_t) type_hash_use(t.set->element_type), TYPE_UINT64)));
     OP_PUSH(lir_op_move(len_dst, integer_operand(0, TYPE_UINT64)));
     OP_PUSH(lir_op_move(cap_dst, integer_operand(0, TYPE_UINT64)));
     return target;
@@ -1111,7 +1111,7 @@ static void linear_bind_local_storage(module_t *m, ast_var_decl_t *var_decl, boo
     lir_operand_t *temp_operand = temp_var_operand(m, type_kind_new(TYPE_ANYPTR));
 
     // - 基于原始类型申请堆空间,此时 temp_operand 时一个指针类型
-    uint64_t rtype_hash = type_hash(symbol_var->type);
+    uint64_t rtype_hash = type_hash_use(symbol_var->type);
     push_rt_call(m, RT_CALL_GC_MALLOC, temp_operand, 1, int_operand(rtype_hash));
     OP_PUSH(lir_op_move(heap_operand, temp_operand));
 
@@ -1146,7 +1146,7 @@ static lir_operand_t *linear_var_decl(module_t *m, ast_var_decl_t *var_decl) {
 
     if (var_decl->type.storage_kind == STORAGE_KIND_IND) {
         if (symbol_var->type.in_heap) {
-            uint64_t rtype_hash = type_hash(var->type);
+            uint64_t rtype_hash = type_hash_use(var->type);
             // 更新类型避免在 lower 被识别成 struct 进行 amd64 下的特殊值传递
             type_t temp_type = var->type;
             var->type = type_kind_new(TYPE_ANYPTR);
@@ -1256,7 +1256,7 @@ static lir_operand_t *linear_value_ref(module_t *module, lir_operand_t *operand)
 static void linear_write_barrier_rtype(module_t *m, type_t t, lir_operand_t *dst_ref, lir_operand_t *src) {
     lir_operand_t *src_ref = linear_value_ref(m, src);
     push_rt_call(m, RT_CALL_WRITE_BARRIER_RTYPE, NULL, 4, dst_ref, src_ref, int_operand(t.storage_size),
-                 int_operand(type_hash(t)));
+                 int_operand(type_hash_use(t)));
 }
 
 static void linear_store(module_t *module, type_t type, lir_operand_t *dst, lir_operand_t *src) {
@@ -1938,7 +1938,7 @@ static void linear_for_iterator(module_t *m, ast_for_iterator_stmt_t *ast) {
     // map or list
     lir_operand_t *iterator_target = linear_expr(m, ast->iterate, NULL);
 
-    uint64_t rtype_hash = type_hash(ast->iterate.type);
+    uint64_t rtype_hash = type_hash_use(ast->iterate.type);
 
     // cursor 初始值
     lir_operand_t *cursor_operand = unique_var_operand(m, type_kind_new(TYPE_INT), ITERATOR_CURSOR);
@@ -3396,7 +3396,7 @@ static lir_operand_t *linear_tagged_union_new(module_t *m, ast_expr_t expr, lir_
             payload_ptr = lea_operand_pointer(m, payload_operand);
         }
 
-        payload_type_hash = type_hash(payload_type);
+        payload_type_hash = type_hash_use(payload_type);
     }
 
     if (!target) {
@@ -3425,7 +3425,7 @@ static lir_operand_t *linear_new_expr(module_t *m, ast_expr_t expr, lir_operand_
 
     if (new_expr->type.kind == TYPE_FN) {
         // new T(f) of a fn type: the heap {entry, captures}, a call passes the captures as the env
-        push_rt_call(m, RT_CALL_GC_MALLOC, target, 1, int_operand(type_hash(new_expr->box_type)));
+        push_rt_call(m, RT_CALL_GC_MALLOC, target, 1, int_operand(type_hash_use(new_expr->box_type)));
         type_t ptr = type_kind_new(TYPE_ANYPTR);
         type_t fn = new_expr->default_expr->type;
         lir_operand_t *src = linear_expr(m, *new_expr->default_expr, NULL);
@@ -3441,7 +3441,7 @@ static lir_operand_t *linear_new_expr(module_t *m, ast_expr_t expr, lir_operand_
         return target;
     }
 
-    uint64_t rtype_hash = type_hash(new_expr->type);
+    uint64_t rtype_hash = type_hash_use(new_expr->type);
     push_rt_call(m, RT_CALL_GC_MALLOC, target, 1, int_operand(rtype_hash));
 
     if (new_expr->type.kind == TYPE_STRUCT) {
@@ -3537,7 +3537,7 @@ static lir_operand_t *linear_reflect_hash_expr(module_t *m, ast_expr_t expr, lir
         target = temp_var_operand_with_alloc(m, expr.type);
     }
 
-    OP_PUSH(lir_op_move(target, int_operand(type_hash(ast->target_type))));
+    OP_PUSH(lir_op_move(target, int_operand(type_hash_use(ast->target_type))));
     return target;
 }
 
@@ -3663,11 +3663,12 @@ static char *linear_interface_vtable(module_t *m, ast_typedef_stmt_t *typedef_st
     vtable->value = mallocz(vtable->size);
     vtable->relocs = slice_new();
 
-    // rt_rtype_data holds the rtypes in registration order
     asm_global_reloc_t *rtype_reloc = NEW(asm_global_reloc_t);
     rtype_reloc->offset = offsetof(n_vtable_t, rtype);
     rtype_reloc->name = SYMBOL_RTYPE_DATA;
-    rtype_reloc->addend = ct_rtype_index(rtype_hash) * (int64_t) sizeof(rtype_t);
+    int64_t rtype_place = ct_rtype_use((int64_t) rtype_hash);
+    assertf(rtype_place >= 0, "rtype %ld is not registered", (int64_t) rtype_hash);
+    rtype_reloc->addend = rtype_place * (int64_t) sizeof(rtype_t);
     slice_push(vtable->relocs, rtype_reloc);
 
     for (int i = 0; i < fn_idents->count; ++i) {
@@ -3802,7 +3803,7 @@ static lir_operand_t *linear_as_expr(module_t *m, ast_expr_t expr, lir_operand_t
         }
         OP_PUSH(lir_op_move(out_ptr, out_src));
         bool is_x = m->is_x;
-        push_rt_call(m, RT_CALL_ANY_CASTING, NULL, 4, out_ptr, int_operand(src_rtype_hash), any_value,
+        push_rt_call(m, RT_CALL_ANY_CASTING, NULL, 4, out_ptr, int_operand(type_hash_use(as_expr->src.type)), any_value,
                      bool_operand(is_x));
 
         return target;
@@ -3829,7 +3830,7 @@ static lir_operand_t *linear_as_expr(module_t *m, ast_expr_t expr, lir_operand_t
             out_src = lea_operand_pointer(m, target);
         }
         OP_PUSH(lir_op_move(out_ptr, out_src));
-        push_rt_call(m, RT_CALL_UNION_CASTING, NULL, 3, out_ptr, int_operand(src_rtype_hash), union_value);
+        push_rt_call(m, RT_CALL_UNION_CASTING, NULL, 3, out_ptr, int_operand(type_hash_use(as_expr->src.type)), union_value);
 
         return target;
     }
@@ -3842,7 +3843,7 @@ static lir_operand_t *linear_as_expr(module_t *m, ast_expr_t expr, lir_operand_t
             lir_operand_t *temp = temp_var_operand(m, as_expr->target_type);
             OP_PUSH(lir_op_nop_def(temp));
             lir_operand_t *output_ref = lea_operand_pointer(m, temp);
-            uint64_t target_rtype_hash = type_hash(as_expr->target_type);
+            uint64_t target_rtype_hash = type_hash_use(as_expr->target_type);
             lir_operand_t *any_ptr = temp_var_operand(m, type_kind_new(TYPE_ANYPTR));
             OP_PUSH(lir_op_move(any_ptr, src_operand));
             lir_operand_t *ok = temp_var_operand(m, type_kind_new(TYPE_BOOL));
@@ -3860,7 +3861,7 @@ static lir_operand_t *linear_as_expr(module_t *m, ast_expr_t expr, lir_operand_t
                 out_src = lea_operand_pointer(m, target);
             }
             OP_PUSH(lir_op_move(output_ref, out_src));
-            uint64_t target_rtype_hash = type_hash(as_expr->target_type);
+            uint64_t target_rtype_hash = type_hash_use(as_expr->target_type);
             lir_operand_t *any_ptr = temp_var_operand(m, type_kind_new(TYPE_ANYPTR));
             OP_PUSH(lir_op_move(any_ptr, src_operand));
             lir_operand_t *ok = temp_var_operand(m, type_kind_new(TYPE_BOOL));
@@ -3879,7 +3880,7 @@ static lir_operand_t *linear_as_expr(module_t *m, ast_expr_t expr, lir_operand_t
             lir_operand_t *temp = temp_var_operand(m, as_expr->target_type);
             OP_PUSH(lir_op_nop_def(temp));
             lir_operand_t *output_ref = lea_operand_pointer(m, temp);
-            uint64_t target_rtype_hash = type_hash(as_expr->target_type);
+            uint64_t target_rtype_hash = type_hash_use(as_expr->target_type);
             lir_operand_t *union_ptr = temp_var_operand(m, type_kind_new(TYPE_ANYPTR));
             OP_PUSH(lir_op_move(union_ptr, src_operand));
             lir_operand_t *ok = temp_var_operand(m, type_kind_new(TYPE_BOOL));
@@ -3896,7 +3897,7 @@ static lir_operand_t *linear_as_expr(module_t *m, ast_expr_t expr, lir_operand_t
                 out_src = lea_operand_pointer(m, target);
             }
             OP_PUSH(lir_op_move(output_ref, out_src));
-            uint64_t target_rtype_hash = type_hash(as_expr->target_type);
+            uint64_t target_rtype_hash = type_hash_use(as_expr->target_type);
             lir_operand_t *union_ptr = temp_var_operand(m, type_kind_new(TYPE_ANYPTR));
             OP_PUSH(lir_op_move(union_ptr, src_operand));
             lir_operand_t *ok = temp_var_operand(m, type_kind_new(TYPE_BOOL));
@@ -3934,7 +3935,7 @@ static lir_operand_t *linear_as_expr(module_t *m, ast_expr_t expr, lir_operand_t
             OP_PUSH(lir_op_move(output_ref, out_src));
         }
 
-        uint64_t target_rtype_hash = type_hash(as_expr->target_type);
+        uint64_t target_rtype_hash = type_hash_use(as_expr->target_type);
         lir_operand_t *interface_ptr = temp_var_operand(m, type_kind_new(TYPE_ANYPTR));
         OP_PUSH(lir_op_move(interface_ptr, src_operand));
         lir_operand_t *ok = temp_var_operand(m, type_kind_new(TYPE_BOOL));
@@ -4328,7 +4329,7 @@ static lir_operand_t *linear_literal(module_t *m, ast_expr_t expr, lir_operand_t
 
     // 面对像 1.tostr() 这样的表达式的时候，需要创建一个堆分配的 target, expr.type 是 int/bool 等等类型
     if (!m->is_x && expr.type.in_heap && !target) {
-        uint64_t rtype_hash = type_hash(expr.type);
+        uint64_t rtype_hash = type_hash_use(expr.type);
         lir_operand_t *temp_operand = temp_var_operand(m, type_refof(expr.type));
         push_rt_call(m, RT_CALL_GC_MALLOC, temp_operand, 1, int_operand(rtype_hash));
 
@@ -4407,7 +4408,7 @@ static lir_operand_t *linear_fn_value(module_t *m, ast_fndef_t *fn, lir_operand_
         if (m->is_x) {
             push_rt_call(m, RT_CALL_MALLOC, target, 1, int_operand(fn->type.storage_size));
         } else {
-            push_rt_call(m, RT_CALL_GC_MALLOC, target, 1, int_operand(type_hash(fn->type)));
+            push_rt_call(m, RT_CALL_GC_MALLOC, target, 1, int_operand(type_hash_use(fn->type)));
         }
     } else if (!target) {
         target = temp_var_operand_with_alloc(m, fn->type);

@@ -342,7 +342,6 @@ static void coff_amd64_record_caller(
             .column = caller_column_encode(operation->column),
             .data = closure,
     };
-    if (target) caller.target_name_offset = strtable_put(target->name);
     ct_list_push(ct_caller_list, &caller);
 }
 

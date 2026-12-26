@@ -1075,7 +1075,7 @@ static inline lir_operand_t *temp_var_operand_with_alloc(module_t *m, type_t typ
         if (type.in_heap) {
             lir_var->type = type_kind_new(TYPE_ANYPTR);
 
-            OP_PUSH(lir_rtcall(RT_CALL_GC_MALLOC, target, 1, int_operand(type_hash(type))));
+            OP_PUSH(lir_rtcall(RT_CALL_GC_MALLOC, target, 1, int_operand(type_hash_use(type))));
         } else {
             OP_PUSH(lir_stack_alloc(m->current_closure, type, target));
         }

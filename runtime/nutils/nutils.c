@@ -174,13 +174,22 @@ void rt_dump_stack_backtrace(void) {
 #endif
 }
 
+// Only a panic asks, once, so the callers are looked through from the first on and nothing is made of them when the
+// program starts.
 static caller_t *caller_from_return_address(addr_t ret_addr) {
-    caller_t *caller = sc_map_get_64v(&rt_caller_map, ret_addr);
-    if (caller) return caller;
-    if (!rt_caller_ptr) return NULL;
-
+    static __thread caller_t found;
+    caller_reader_t r = {.at = (const uint8_t *) &rt_caller_data};
     for (uint64_t i = 0; i < rt_caller_count; ++i) {
-        if (rt_caller_ptr[i].offset == ret_addr) return &rt_caller_ptr[i];
+        caller_next(&r);
+        if (rt_fndef_ptr[r.fn].base + r.offset == ret_addr) {
+            found = (caller_t) {
+                    .offset = ret_addr,
+                    .line = r.line,
+                    .column = r.path << 32 | r.column,
+                    .data = &rt_fndef_ptr[r.fn],
+            };
+            return &found;
+        }
     }
     return NULL;
 }
