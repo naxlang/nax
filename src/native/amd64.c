@@ -1632,6 +1632,12 @@ static slice_t *amd64_native_lea(closure_t *c, lir_op_t *op) {
     // lea 取的是 first 的地址，amd64 下一定是 8byte
     first->size = QWORD;
 
+    // a * 8 + 1 of a smaller integer is a lea too (peephole_lea_fusion). There is none to 1 or 2 bytes, whose register
+    // may hold anything above them
+    if (result->size < DWORD) {
+        result = AMD64_REG(reg_select(((reg_t *) result->value)->index, TYPE_UINT32));
+    }
+
     slice_push(operations, AMD64_INST("lea", result, first));
     return operations;
 }

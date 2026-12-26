@@ -260,6 +260,9 @@ amd64_opcode_inst_t lea_r64_m = {"lea", "lea", 0, {0x8D}, {OPCODE_EXT_REX_W, OPC
                                                                                                          {OPERAND_TYPE_M, ENCODING_TYPE_MODRM_RM},
                                                                                                  }};
 
+// the low half of the address: what 32 bit arithmetic makes of the same numbers
+amd64_opcode_inst_t lea_r32_m = {"lea", "lea", 0, {0x8D}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_R32, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_M, ENCODING_TYPE_MODRM_RM}}};
+
 amd64_opcode_inst_t syscall_inst = {"syscall_inst", "syscall_inst", 0, {0x0F, 0x05}, {}, {}};
 
 // sign extend the dividend of idiv into rdx:rax, edx:eax, dx:ax or ax
@@ -601,6 +604,7 @@ void amd64_opcode_init() {
     opcode_tree_root->key = "root";
     // 收集所有指令，进行注册
     opcode_tree_build(&lea_r64_m);
+    opcode_tree_build(&lea_r32_m);
     opcode_tree_build(&syscall_inst);
     opcode_tree_build(&cqo);
     opcode_tree_build(&cdq);
