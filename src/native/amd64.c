@@ -1062,15 +1062,27 @@ static slice_t *amd64_native_uitof(closure_t *c, lir_op_t *op) {
             slice_push(operations, AMD64_INST("cvtsi2sd", output, first));
         }
     } else {
-        // 64位：统一使用右移-转换-乘2
+        // cvtsi2sd takes a signed number, so one from 2^63 on is converted as its half, and doubled. The bit that the
+        // half loses goes into its lowest one, which only the rounding sees
+        static int64_t uitof_count = 0;
+        char *cvt = output->size == DWORD ? "cvtsi2ss" : "cvtsi2sd";
+        char *name = dsprintf(".uitof.%lld", (long long) uitof_count++);
+        char *high_ident = local_sym_with_fn(c, dsprintf("%s.high", name));
+        char *even_ident = local_sym_with_fn(c, dsprintf("%s.even", name));
+        char *end_ident = local_sym_with_fn(c, dsprintf("%s.end", name));
+
+        slice_push(operations, AMD64_INST("test", first, first));
+        slice_push(operations, AMD64_INST("jl", AMD64_SYMBOL(high_ident, true)));
+        slice_push(operations, AMD64_INST(cvt, output, first));
+        slice_push(operations, AMD64_INST("jmp", AMD64_SYMBOL(end_ident, true)));
+        slice_push(operations, AMD64_INST("label", AMD64_SYMBOL(high_ident, true)));
         slice_push(operations, AMD64_INST("shr", first, AMD64_UINT8(1)));
-        if (output->size == DWORD) {
-            slice_push(operations, AMD64_INST("cvtsi2ss", output, first));
-            slice_push(operations, AMD64_INST("add", output, output));
-        } else {
-            slice_push(operations, AMD64_INST("cvtsi2sd", output, first));
-            slice_push(operations, AMD64_INST("add", output, output));
-        }
+        slice_push(operations, AMD64_INST("jae", AMD64_SYMBOL(even_ident, true)));
+        slice_push(operations, AMD64_INST("or", first, amd64_alu_imm(first, AMD64_UINT32(1))));
+        slice_push(operations, AMD64_INST("label", AMD64_SYMBOL(even_ident, true)));
+        slice_push(operations, AMD64_INST(cvt, output, first));
+        slice_push(operations, AMD64_INST("add", output, output));
+        slice_push(operations, AMD64_INST("label", AMD64_SYMBOL(end_ident, true)));
     }
 
     return operations;

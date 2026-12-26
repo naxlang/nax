@@ -464,6 +464,40 @@ static void amd64_lower_fmath(closure_t *c, lir_op_t *op) {
     }
 }
 
+/**
+ * A float to an u64. cvttsd2si gives a signed number, and the least one for all that do not fit it, those from 2^63 on.
+ * They are converted less 2^63, and the top bit is put back:
+ *
+ * low = x as i64;  high = (x - 2^63) as i64;  output = low | (high & (low >> 63))
+ *
+ * The ops go behind node, each is lowered in its turn.
+ */
+static void amd64_lower_ftou64(closure_t *c, linked_t *operations, linked_node *node, lir_op_t *op) {
+    type_t float_type = lir_operand_type(op->first);
+    type_t int_type = type_kind_new(TYPE_INT64);
+    bool is_f32 = float_type.map_imm_kind == TYPE_FLOAT32;
+    double top = 9223372036854775808.0; // 2^63
+    lir_operand_t *x = temp_var_operand_with_alloc(c->module, float_type);
+    lir_operand_t *rest = temp_var_operand_with_alloc(c->module, float_type);
+    lir_operand_t *low = temp_var_operand_with_alloc(c->module, int_type);
+    lir_operand_t *high = temp_var_operand_with_alloc(c->module, int_type);
+    lir_operand_t *mask = temp_var_operand_with_alloc(c->module, int_type);
+    lir_operand_t *part = temp_var_operand_with_alloc(c->module, int_type);
+
+    lir_op_t *ops[] = {
+            lir_op_move(x, op->first),
+            lir_op_new(LIR_OPCODE_FTOSI, x, NULL, low),
+            lir_op_new(LIR_OPCODE_SUB, x, is_f32 ? float32_operand((float) top) : float_operand(top), rest),
+            lir_op_new(LIR_OPCODE_FTOSI, rest, NULL, high),
+            lir_op_new(LIR_OPCODE_SSHR, low, integer_operand(63, TYPE_INT64), mask),
+            lir_op_new(LIR_OPCODE_AND, high, mask, part),
+            lir_op_new(LIR_OPCODE_OR, low, part, op->output),
+    };
+    for (int i = 0; i < sizeof(ops) / sizeof(ops[0]); ++i) {
+        node = linked_insert_after(operations, node, ops[i]);
+    }
+}
+
 static void amd64_lower_block(closure_t *c, basic_block_t *block) {
     linked_t *operations = linked_new();
     LINKED_FOR(block->operations) {
@@ -472,6 +506,11 @@ static void amd64_lower_block(closure_t *c, basic_block_t *block) {
         // an inst call takes its operands as they are
         if (op->code == LIR_OPCODE_RAW_ASM) {
             linked_push(operations, op);
+            continue;
+        }
+
+        if (op->code == LIR_OPCODE_FTOUI && type_kind_sizeof(lir_operand_type(op->output).map_imm_kind) == QWORD) {
+            amd64_lower_ftou64(c, block->operations, LINKED_NODE(), op);
             continue;
         }
 
