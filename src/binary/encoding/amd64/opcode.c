@@ -1421,7 +1421,8 @@ amd64_opcode_inst_t *opcode_select(amd64_asm_inst_t *asm_inst) {
 
 
         // 生成 key
-        string key = itoa(asm_operand_to_key(operand->type, operand->size));
+        char key[24];
+        snprintf(key, sizeof(key), "%" PRId64, (int64_t) asm_operand_to_key(operand->type, operand->size));
 
         // current 匹配
         bool exists = table_exist(current->succs, key);
@@ -1433,7 +1434,7 @@ amd64_opcode_inst_t *opcode_select(amd64_asm_inst_t *asm_inst) {
 
     amd64_opcode_insts_t insts = {
             .count = 0,
-            .list = malloc(sizeof(amd64_opcode_inst_t) * 10)};
+            .list = malloc(sizeof(amd64_opcode_inst_t *) * (temps.count + 1))};
 
     asm_inst->need_rex_ext = has64_reg;
 
@@ -1466,7 +1467,9 @@ amd64_opcode_inst_t *opcode_select(amd64_asm_inst_t *asm_inst) {
 
     opcode_sort_insts(&insts);
 
-    return insts.list[0];
+    amd64_opcode_inst_t *selected = insts.list[0];
+    free(insts.list);
+    return selected;
 }
 
 void opcode_sort_insts(amd64_opcode_insts_t *insts) {
@@ -2360,6 +2363,11 @@ amd64_opcode_inst_t *amd64_asm_inst_encoding(amd64_asm_inst_t inst, uint8_t *dat
     amd64_opcode_inst_t *opcode = opcode_select(&inst);
     amd64_binary_format_t *format = opcode_fill(opcode, inst);
     opcode_format_encoding(format, data, count);
+    free(format->vex_prefix);
+    free(format->rex_prefix);
+    free(format->modrm);
+    free(format->sib);
+    free(format);
     //    data = realloc(data, *count); // 这里如果修改 data 的地址会导致外面的引用位置改变
 
 #ifdef DEBUG_ASM

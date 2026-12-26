@@ -1275,21 +1275,32 @@ static void recompute_live(closure_t *c) {
         }
     }
 
+    // the sets of all blocks share one copy of a var, in place of the one ssa made for each set. ssa_opt gets here once
+    // a fn, and from here on the sets are only read
+    lir_var_t **copies = calloc((size_t) vars->count + 1, sizeof(lir_var_t *));
+    for (int n = 0; n < vars->count; ++n) {
+        copies[n] = live_var_new(vars->take[n]);
+    }
     for (int b = 0; b < nblocks; ++b) {
         basic_block_t *block = c->blocks->take[b];
-        slice_t *live_in = slice_new();
-        slice_t *live_out = slice_new();
+        for (int i = 0; i < block->ssa_live_in->count; ++i) {
+            free(block->ssa_live_in->take[i]);
+        }
+        for (int i = 0; i < block->live_out->count; ++i) {
+            free(block->live_out->take[i]);
+        }
+        block->ssa_live_in->count = 0;
+        block->live_out->count = 0;
         for (int n = 0; n < vars->count; ++n) {
             if (BIT_HAS(in, b, n)) {
-                slice_push(live_in, live_var_new(vars->take[n]));
+                slice_push(block->ssa_live_in, copies[n]);
             }
             if (BIT_HAS(out, b, n)) {
-                slice_push(live_out, live_var_new(vars->take[n]));
+                slice_push(block->live_out, copies[n]);
             }
         }
-        block->ssa_live_in = live_in;
-        block->live_out = live_out;
     }
+    free(copies);
 #undef BIT_SET
 #undef BIT_HAS
     free(use);
@@ -3415,7 +3426,7 @@ static bool fold_constant_branches(closure_t *c) {
 // the domers of the blocks after a pass moved them, which the lower of arm64 reads
 static void recompute_domers(closure_t *c) {
     for (int i = 0; i < c->blocks->count; ++i) {
-        ((basic_block_t *) c->blocks->take[i])->domers = slice_new();
+        ((basic_block_t *) c->blocks->take[i])->domers->count = 0;
     }
     ssa_domers(c);
 }

@@ -38,7 +38,11 @@ bool table_set(table_t *t, char *key, void *value) {
         t->count++;
     }
 
-    entry->key = key;
+    if (is_new_key) {
+        entry->key = key;
+    } else {
+        free(key);
+    }
     entry->value = value;
 
     return is_new_key;

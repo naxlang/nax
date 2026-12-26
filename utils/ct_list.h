@@ -19,6 +19,9 @@ typedef struct {
  */
 list_t *ct_list_new(uint64_t element_size);
 
+// a list with room for exactly capacity elements, for lists that never grow
+list_t *ct_list_new_cap(uint64_t element_size, uint64_t capacity);
+
 /**
  * 示例
  * uint64 a = 233;

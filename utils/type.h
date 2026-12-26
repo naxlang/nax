@@ -5,6 +5,7 @@
 #include <float.h>
 #include <pthread.h>
 #include <stdarg.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -977,30 +978,55 @@ static inline int64_t type_storage_size(type_t t) {
     return POINTER_SIZE;
 }
 
+// The types at offset in the elements of from. A type is reduced again at each of its uses, mostly with the same
+// elements as before: old is shared then, nothing writes to a list once it is made.
+static inline list_t *type_abi_elements(list_t *old, list_t *from, uint64_t offset) {
+    bool same = old && old->length == from->length;
+    for (int i = 0; same && i < from->length; ++i) {
+        same = memcmp(ct_list_value(old, i), (uint8_t *) ct_list_value(from, i) + offset, sizeof(type_t)) == 0;
+    }
+    if (same) {
+        return old;
+    }
+
+    list_t *result = ct_list_new_cap(sizeof(type_t), from->length);
+    for (int i = 0; i < from->length; ++i) {
+        ct_list_push(result, (uint8_t *) ct_list_value(from, i) + offset);
+    }
+    return result;
+}
+
 static inline list_t *type_abi_struct(type_t t) {
     if (t.kind == TYPE_FN && t.fn->env) {
-        t = (type_t) {.kind = TYPE_STRUCT, .struct_ = t.fn->env};
+        t = (type_t) {.kind = TYPE_STRUCT, .struct_ = t.fn->env, .abi_struct = t.abi_struct};
     }
-    list_t *result = ct_list_new(sizeof(type_t));
 
     if (t.kind == TYPE_STRUCT) {
         assert(t.struct_ != NULL);
         assert(t.struct_->properties != NULL);
-        for (int i = 0; i < t.struct_->properties->length; ++i) {
-            struct_property_t *p = (struct_property_t *) ct_list_value(t.struct_->properties, i);
-            ct_list_push(result, &p->type);
-        }
-        return result;
+        return type_abi_elements(t.abi_struct, t.struct_->properties, offsetof(struct_property_t, type));
     }
 
     if (t.kind == TYPE_TUPLE) {
         assert(t.tuple != NULL);
         assert(t.tuple->elements != NULL);
-        for (int i = 0; i < t.tuple->elements->length; ++i) {
-            type_t *elem = (type_t *) ct_list_value(t.tuple->elements, i);
-            ct_list_push(result, elem);
-        }
-        return result;
+        return type_abi_elements(t.abi_struct, t.tuple->elements, 0);
+    }
+
+    // these kinds are the same runtime struct for every type, one list serves them all
+    static list_t *fixed_lists[TYPE_INTERFACE + 1] = {0};
+    bool is_fixed = t.kind == TYPE_FN || t.kind == TYPE_ANY || t.kind == TYPE_INTERFACE || t.kind == TYPE_STRING ||
+                    t.kind == TYPE_VEC || t.kind == TYPE_MAP || t.kind == TYPE_SET;
+    if (!is_fixed && t.kind != TYPE_UNION && t.kind != TYPE_TAGGED_UNION) {
+        return NULL;
+    }
+    if (is_fixed && fixed_lists[t.kind]) {
+        return fixed_lists[t.kind];
+    }
+
+    list_t *result = ct_list_new_cap(sizeof(type_t), is_fixed ? 7 : 2);
+    if (is_fixed) {
+        fixed_lists[t.kind] = result;
     }
 
     if (t.kind == TYPE_FN) {

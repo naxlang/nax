@@ -796,6 +796,7 @@ void interval_build(closure_t *c) {
                     interval_add_use_pos(c, interval, op->id, alloc_kind_of_def(c, op, operand->value));
                 }
             }
+            slice_free(def_operands);
 
             // phi body 中到 var 已经在上面通过 live 到形式补充了 range, 这里不需要重复操作了
             if (op->code == LIR_OPCODE_PHI) {
@@ -822,6 +823,7 @@ void interval_build(closure_t *c) {
                     interval_add_use_pos(c, interval, op->id, alloc_kind_of_use(c, op, operand->value));
                 }
             }
+            slice_free(use_operands);
 
             current = current->prev;
         }
@@ -852,7 +854,9 @@ void interval_build(closure_t *c) {
                 }
             }
         }
+        slice_free(block->alloc_live_in);
         block->alloc_live_in = lives;
+        table_free(live_table);
 
         // a var live in at a loop header lives through the whole loop (above it only got the ranges), but the blocks of
         // the loop body were handled before the header and their alloc_live_in lacks it. resolve_data_flow reads
@@ -1594,6 +1598,7 @@ static uint64_t op_regs_taken(lir_op_t *op) {
             taken |= (uint64_t) 1 << whole->alloc_id;
         }
     }
+    slice_free(regs);
     return taken;
 }
 
@@ -1809,6 +1814,7 @@ void resolve_data_flow(closure_t *c) {
             // for each interval it live at begin of successor do ? 怎么拿这样的 interval? 最简单办法是通过 live
             // live not contain phi def interval, 这里使用的 live in 是 ssa 计算的 live in, 相较于 interval build 中的 live in 更加的完整
             // 所以这里的 var 对应的 interval 可以无法找到和 form 对应的 interval, 只是直接跳过即可
+            slice_t *vars = extract_var_operands(to->first_op->value, LIR_FLAG_USE | LIR_FLAG_DEF);
             for (int j = 0; j < live_in->count; ++j) {
                 lir_var_t *var = live_in->take[j];
                 interval_t *parent_interval = table_get(c->interval_table, var->ident);
@@ -1827,7 +1833,6 @@ void resolve_data_flow(closure_t *c) {
                 //  如果 live var interval 刚好是在 to->first_op 中到 use 作为声明周期到则需要特殊处理
                 // from->last_op 不需要担心这个问题，其总是 branch op
                 bool is_use = false;
-                slice_t *vars = extract_var_operands(to->first_op->value, LIR_FLAG_USE | LIR_FLAG_DEF);
                 for (int k = 0; k < vars->count; ++k) {
                     lir_var_t *temp_var = vars->take[k];
                     if (str_equal(temp_var->ident, var->ident) && temp_var->flag & FLAG(LIR_FLAG_USE)) {
@@ -1850,6 +1855,9 @@ void resolve_data_flow(closure_t *c) {
                     slice_push(r.to_list, to_interval);
                 }
             }
+            slice_free(vars);
+            slice_free(live_in);
+            table_free(live_table);
 
             // phi def interval(label op -> phi op -> ... -> phi op -> other op)
             linked_node *current = linked_first(to->operations)->succ;
@@ -1883,6 +1891,8 @@ void resolve_data_flow(closure_t *c) {
 
             // 按顺序插入 move
             resolve_mappings(c, &r);
+            slice_free(r.from_list);
+            slice_free(r.to_list);
         }
     }
 }
@@ -2405,6 +2415,7 @@ static bool spill_slot_effect(spill_vars_t *v, lir_op_t *op, uint64_t *state, bo
             state[bit / 64] |= mask;
         }
     }
+    slice_free(defs);
     return false;
 }
 
@@ -2539,6 +2550,7 @@ void replace_virtual_register(closure_t *c) {
                     var_replace(operand, interval);
                 }
             }
+            slice_free(var_operands);
 
             if (op->code == LIR_OPCODE_MOVE) {
                 if (lir_operand_equal(op->first, op->output)) {

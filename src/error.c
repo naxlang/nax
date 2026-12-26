@@ -37,6 +37,14 @@ void push_errorf(module_t *m, ct_stage stage, int line, int column, char *format
 }
 
 void dump_errorf(module_t *m, ct_stage stage, int line, int column, char *format, ...) {
+    // intercept 用于 parser 前瞻错误屏蔽
+    // The parser only counts the errors of a type it tries, and most statements try one: no text is made for them.
+    if (m->intercept_errors != NULL) {
+        static ct_error_t intercepted = {0};
+        slice_push(m->intercept_errors, &intercepted);
+        return;
+    }
+
     ct_error_t *error = NEW(ct_error_t);
 
     va_list args;
@@ -56,12 +64,6 @@ void dump_errorf(module_t *m, ct_stage stage, int line, int column, char *format
     error->stage = stage;
     error->column = column;
     error->line = line;
-
-    // intercept 用于 parser 前瞻错误屏蔽
-    if (m->intercept_errors != NULL) {
-        slice_push(m->intercept_errors, error);
-        return;
-    }
 
     // 直接打印错误并退出，暂未实现错误恢复机制
     slice_push(m->errors, error);

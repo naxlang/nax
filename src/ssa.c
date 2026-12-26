@@ -8,10 +8,11 @@
 
 #include "src/debug/debug.h"
 
+// The renaming gives the copy an ident of its own and writes into neither string.
 static inline lir_var_t *live_var_copy(lir_var_t *var) {
     lir_var_t *new_var = NEW(lir_var_t);
-    new_var->ident = strdup(var->ident);
-    new_var->old = strdup(var->old);
+    new_var->ident = var->ident;
+    new_var->old = var->old;
 
     new_var->flag = var->flag;
     new_var->flag = var->flag;
@@ -121,6 +122,7 @@ static void ssa_asm_assign_check(closure_t *c) {
                     table_set(index_table, var->ident, (void *) (int64_t) (count++ + 1));
                 }
             }
+            slice_free(vars);
         }
     }
 
@@ -229,14 +231,13 @@ void ssa_domers(closure_t *c) {
     slice_push(basic_block->domers, basic_block);
 
     // 初始化其他 domers 为所有节点的集合 {B0,B1,B2,B3..}
+    // Dom[i] = N, one list for all of them: the first round below gives every block a list of its own
+    slice_t *all = slice_capacity_new(c->blocks->count);
+    slice_concat(all, c->blocks);
     for (int i = 1; i < c->blocks->count; ++i) {
-        slice_t *other = slice_new(); // basic_block_t
-
-        // Dom[i] = N
-        for (int k = 0; k < c->blocks->count; ++k) {
-            slice_push(other, c->blocks->take[k]);
-        }
-        ((basic_block_t *) c->blocks->take[i])->domers = other;
+        basic_block_t *block = c->blocks->take[i];
+        slice_free(block->domers);
+        block->domers = all;
     }
 
     // 求不动点
@@ -251,10 +252,14 @@ void ssa_domers(closure_t *c) {
             // 判断 domers 是否不同
             if (ssa_dom_changed(block->domers, new_dom)) {
                 changed = true;
-                block->domers = new_dom;
             }
+            if (block->domers != all) {
+                slice_free(block->domers);
+            }
+            block->domers = new_dom;
         }
     }
+    slice_free(all);
 }
 
 /**
@@ -316,6 +321,17 @@ void ssa_df(closure_t *c) {
     }
 }
 
+// Puts new in place of the set when they differ, and frees the other of the two.
+static bool ssa_live_set(slice_t **set, slice_t *new) {
+    if (!ssa_live_changed(*set, new)) {
+        slice_free(new);
+        return false;
+    }
+    slice_free(*set);
+    *set = new;
+    return true;
+}
+
 /**
  * 活动分析
  * live_in 在当前块 use，且未 def,或者存在与当前块 live out 中的的变量
@@ -323,30 +339,25 @@ void ssa_df(closure_t *c) {
  * @param c
  */
 void ssa_live(closure_t *c) {
-    // 初始化 live out 每个基本块为 ∅
-    for (int id = 0; id < c->blocks->count; ++id) {
-        slice_t *out = slice_new();
-        slice_t *in = slice_new();
-        ((basic_block_t *) c->blocks->take[id])->live_out = out;
-        ((basic_block_t *) c->blocks->take[id])->ssa_live_in = in;
-    }
-
+    // 初始化 live out 每个基本块为 ∅ (lir_new_block)
     bool changed = true;
     while (changed) {
         changed = false;
         for (int id = c->blocks->count - 1; id >= 0; --id) {
             basic_block_t *block = c->blocks->take[id];
-            slice_t *new_live_out = ssa_calc_live_out(c, c->blocks->take[id]);
-            if (ssa_live_changed(block->live_out, new_live_out)) {
-                changed = true;
-                block->live_out = new_live_out;
-            }
+            changed |= ssa_live_set(&block->live_out, ssa_calc_live_out(c, block));
+            changed |= ssa_live_set(&block->ssa_live_in, ssa_calc_live_in(c, block));
+        }
+    }
 
-            slice_t *new_live_in = ssa_calc_live_in(c, c->blocks->take[id]);
-            if (ssa_live_changed(block->ssa_live_in, new_live_in)) {
-                changed = true;
-                block->ssa_live_in = new_live_in;
-            }
+    // the renaming gives the vars of each set the names they have in its block
+    for (int id = 0; id < c->blocks->count; ++id) {
+        basic_block_t *block = c->blocks->take[id];
+        SLICE_FOR(block->live_out) {
+            block->live_out->take[_i] = live_var_copy(SLICE_VALUE(block->live_out));
+        }
+        SLICE_FOR(block->ssa_live_in) {
+            block->ssa_live_in->take[_i] = live_var_copy(SLICE_VALUE(block->ssa_live_in));
         }
     }
 }
@@ -402,6 +413,7 @@ void ssa_add_phi(closure_t *c) {
                 linked_push(work_list, df_block);
             }
         }
+        table_free(inserted);
     }
 
     c->ssa_globals = added_phi_globals;
@@ -424,11 +436,12 @@ slice_t *ssa_calc_live_out(closure_t *c, basic_block_t *block) {
             if (table_exist(exist_var, var->ident)) {
                 continue;
             }
-            slice_push(live_out, live_var_copy(var));
+            slice_push(live_out, var);
             table_set(exist_var, var->ident, var);
         }
     }
 
+    table_free(exist_var);
     return live_out;
 }
 
@@ -445,7 +458,7 @@ slice_t *ssa_calc_live_in(closure_t *c, basic_block_t *block) {
             continue;
         }
 
-        slice_push(live_in, live_var_copy(var));
+        slice_push(live_in, var);
         table_set(exist_var, var->ident, var);
     }
 
@@ -460,10 +473,11 @@ slice_t *ssa_calc_live_in(closure_t *c, basic_block_t *block) {
             continue;
         }
 
-        slice_push(live_in, live_var_copy(var));
+        slice_push(live_in, var);
         table_set(exist_var, var->ident, var);
     }
 
+    table_free(exist_var);
     return live_in;
 }
 
@@ -484,12 +498,12 @@ bool ssa_live_changed(slice_t *old, slice_t *new) {
     }
 
     // double count 判断同一个变量出现的次数,因为可能出现 new.count > old.count 的情况
-    uint8_t double_count = 0;
+    int double_count = 0;
     for (int i = 0; i < new->count; ++i) {
         string ident = ((lir_var_t *) new->take[i])->ident;
         void *has = table_get(var_count, ident);
         if (has == NULL) {
-            // table_free(var_count);
+            table_free(var_count);
             return true;
         }
 
@@ -497,11 +511,11 @@ bool ssa_live_changed(slice_t *old, slice_t *new) {
     }
 
     if (double_count != new->count) {
-        // table_free(var_count);
+        table_free(var_count);
         return true;
     }
 
-    // table_free(var_count);
+    table_free(var_count);
     return false;
 }
 
@@ -543,6 +557,8 @@ void ssa_use_def(closure_t *c) {
                 }
             }
 
+            slice_free(vars);
+
             // def
             vars = extract_var_operands(op, FLAG(LIR_FLAG_DEF));
             for (int i = 0; i < vars->count; ++i) {
@@ -569,12 +585,17 @@ void ssa_use_def(closure_t *c) {
                     linked_push(var_blocks, block);
                     table_set(c->ssa_var_block_exists, exists_key, var);
                 }
+                free(exists_key);
             }
+            slice_free(vars);
         }
 
         block->use = use;
         block->def = def;
+        table_free(exist_use);
+        table_free(exist_def);
     }
+    table_free(exist_global_vars);
 }
 
 /**
@@ -696,6 +717,7 @@ void ssa_rename_block(closure_t *c, basic_block_t *block, struct sc_map_s64 *var
             uint32_t number = stack->numbers[stack->count - 1];
             ssa_rename_var(var, number);
         }
+        slice_free(vars);
 
         vars = extract_var_operands(op, FLAG(LIR_FLAG_DEF));
         for (int i = 0; i < vars->count; ++i) {
@@ -704,6 +726,7 @@ void ssa_rename_block(closure_t *c, basic_block_t *block, struct sc_map_s64 *var
             uint32_t number = ssa_new_var_number(var, var_number_table, stack_table); // 新增定义
             ssa_rename_var(var, number);
         }
+        slice_free(vars);
 
         current = current->succ;
     }
@@ -774,6 +797,7 @@ void ssa_rename_block(closure_t *c, basic_block_t *block, struct sc_map_s64 *var
             assertf(stack, "var %s not found in stack table", var->old);
             stack->count--;
         }
+        slice_free(vars);
 
         current_node = current_node->succ;
     }

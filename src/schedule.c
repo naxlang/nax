@@ -585,6 +585,19 @@ static void schedule_segment(closure_t *c, basic_block_t *block, slice_t *segmen
         schedule_node_t *node = ctx.result->take[i];
         slice_push(result, node->op);
     }
+
+    for (int i = 0; i < ctx.nodes->count; i++) {
+        schedule_node_t *node = ctx.nodes->take[i];
+        slice_free(node->successors);
+        free(node);
+    }
+    slice_free(ctx.nodes);
+    slice_free(ctx.ready);
+    slice_free(ctx.result);
+    table_free(ctx.var_def_table);
+    table_free(ctx.last_mem_op);
+    table_free(ctx.reg_def_table);
+    table_free(ctx.reg_use_table);
 }
 
 
@@ -643,6 +656,8 @@ static void schedule_block(closure_t *c, basic_block_t *block) {
         linked_push(new_ops, result->take[i]);
     }
     block->operations = new_ops;
+    slice_free(result);
+    slice_free(segment);
 }
 
 /**
