@@ -1,0 +1,134 @@
+=== test_self_pointer
+--- main.n
+type node_t = struct {
+    ptr<node_t>? next
+    int id
+}
+
+fn pick<T>(ptr<node_t> node, T value):T {
+    return value
+}
+
+fn main() {
+    var n = node_t{id: 3}
+    assert(pick(&n, 7) == 7)
+    assert(pick(&n, 'text') == 'text')
+}
+
+=== test_circle_of_types
+--- main.n
+type node_t = struct {
+    [ref<edge_t>] to
+    int id
+}
+
+type edge_t = struct {
+    ref<node_t> from
+    int cost
+}
+
+fn pick<T>(ref<node_t> node, ref<edge_t> edge, T value):T {
+    return value
+}
+
+fn main() {
+    var n = new node_t(id = 3)
+    var e = new edge_t(from = n, cost = 4)
+    n.to.push(e)
+    assert(pick(n, e, 7) == 7)
+    assert(n.to[0].from.id == 3)
+}
+
+=== test_recursive_union
+--- main.n
+type tree = int|[tree]
+type bush = int|[bush]
+
+fn pick<T>(tree t, T value):T {
+    return value
+}
+
+fn main() {
+    tree t = 3
+    assert(pick(t, 7) == 7)
+
+    // a union is compared by its elements, not by its name
+    bush b = 4
+    assert(pick(b, 8) == 8)
+}
+
+=== test_infer_type_args
+--- main.n
+type list_t<T> = struct {
+    ptr<list_t<T>>? next
+    T value
+}
+
+type tree_t = struct {
+    [ref<tree_t>] kids
+    list_t<int> values
+}
+
+type pair_t<A, B> = struct {
+    A a
+    B b
+}
+
+type choice_t<T> = T|null
+
+fn first<T>(ptr<list_t<T>> list):T {
+    return list.value
+}
+
+fn apply<T>(ref<tree_t> tree, list_t<T> list, fn(T):T f):T {
+    return f(list.value)
+}
+
+fn second<A, B>((pair_t<A, A>, pair_t<A, B>) t):B {
+    return t[1].b
+}
+
+fn or_else<T>(choice_t<T> c, T other):T {
+    if c is T v {
+        return v
+    }
+    return other
+}
+
+fn main() {
+    var l = list_t<string>{value: 'first'}
+    assert(first(&l) == 'first')
+
+    var t = new tree_t()
+    t.values.value = 20
+    assert(apply(t, t.values, fn(int v):int { return v + 1 }) == 21)
+
+    assert(second((pair_t<int, int>{a: 1, b: 2}, pair_t<int, string>{a: 3, b: 'b'})) == 'b')
+
+    choice_t<int> c = 4
+    assert(or_else(c, 7) == 4)
+}
+
+=== test_other_type_failed
+--- main.n
+type a_t = struct {
+    ptr<a_t>? next
+    int id
+}
+
+type b_t = struct {
+    ptr<b_t>? next
+    int id
+}
+
+fn pick<T>(ptr<a_t> node, T value):T {
+    return value
+}
+
+fn main() {
+    var n = b_t{id: 3}
+    pick(&n, 7)
+}
+
+--- output.txt
+nax-test/main.n:17:10: type inconsistency, expect=ptr<main.a_t(struct)>, actual=ptr<main.b_t(struct)>
