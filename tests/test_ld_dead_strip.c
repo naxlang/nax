@@ -23,7 +23,7 @@ typedef struct {
     bool expected;
 } piece_t;
 
-static int link_object(const uint8_t *object, size_t size, ld_os_t os, const char *entry, bool dead_strip,
+static int link_object(const uint8_t *object, size_t size, ld_os_t os, const char *entry, const char *flags,
                        uint8_t **image, size_t *image_size, diagnostic_capture_t *capture) {
     char object_path[] = "/tmp/nax-ld-strip-object-XXXXXX";
     write_fixture(object_path, object, size);
@@ -44,8 +44,7 @@ static int link_object(const uint8_t *object, size_t size, ld_os_t os, const cha
     options.diagnostic = capture_diagnostic;
     options.diagnostic_context = capture;
     assert(!options.dead_strip);
-    assert(ld_parse_flags(&options, dead_strip ? "--gc-sections" : "--no-gc-sections") == LD_OK);
-    assert(options.dead_strip == dead_strip);
+    assert(ld_parse_flags(&options, flags) == LD_OK);
     assert(ld_add_input(&options, object_path) == LD_OK);
     int result = ld_link(&options);
     ld_options_deinit(&options);
@@ -70,7 +69,7 @@ static void check_pieces(const uint8_t *object, size_t size, ld_os_t os, const c
     uint8_t *image = NULL;
     size_t image_size = 0;
     diagnostic_capture_t capture = {0};
-    int result = link_object(object, size, os, entry, true, &image, &image_size, &capture);
+    int result = link_object(object, size, os, entry, "--gc-sections", &image, &image_size, &capture);
     if (result != LD_OK) fprintf(stderr, "%s\n", capture.message);
     assert(result == LD_OK);
     for (size_t i = 0; i < count; i++) {
@@ -82,7 +81,7 @@ static void check_pieces(const uint8_t *object, size_t size, ld_os_t os, const c
 
     /* With all of it the reference of the unreached piece has no target. */
     capture = (diagnostic_capture_t) {0};
-    assert(link_object(object, size, os, entry, false, &image, &image_size, &capture) != LD_OK);
+    assert(link_object(object, size, os, entry, "--gc-sections --no-gc-sections", &image, &image_size, &capture) != LD_OK);
     assert(strstr(capture.message, "missing") != NULL);
 }
 
@@ -318,14 +317,22 @@ static void test_macho_dead_strip(void) {
     size_t count = sizeof(pieces) / sizeof(pieces[0]), size;
     uint8_t *object = make_macho(pieces, count, true, &size);
     check_pieces(object, size, LD_OS_DARWIN, "_main", pieces, count);
+
+    /* what only dlsym looks up is kept by its name, and a name that is not there is an error */
+    uint8_t *image = NULL;
+    size_t image_size = 0;
+    diagnostic_capture_t capture = {0};
+    assert(link_object(object, size, LD_OS_DARWIN, "_main", "-dead_strip -u unreached_last", &image, &image_size, &capture) == LD_OK);
+    assert(has_word(image, image_size, PIECE_WORD(count - 1U)) && !has_word(image, image_size, PIECE_WORD(1)));
+    free(image);
+    assert(link_object(object, size, LD_OS_DARWIN, "_main", "-dead_strip -u nowhere", &image, &image_size, &capture) != LD_OK);
+    assert(strstr(capture.message, "nowhere") != NULL);
     free(object);
 
     /* Without the word of the compiler that symbols part the sections, all of a reached section stays. */
     object = make_macho(pieces, count, false, &size);
-    uint8_t *image = NULL;
-    size_t image_size = 0;
-    diagnostic_capture_t capture = {0};
-    assert(link_object(object, size, LD_OS_DARWIN, "_main", true, &image, &image_size, &capture) != LD_OK);
+    capture = (diagnostic_capture_t) {0};
+    assert(link_object(object, size, LD_OS_DARWIN, "_main", "-dead_strip", &image, &image_size, &capture) != LD_OK);
     assert(strstr(capture.message, "missing") != NULL);
     free(object);
 }

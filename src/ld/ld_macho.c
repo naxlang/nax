@@ -4100,6 +4100,9 @@ int ld_link_macho(ld_context_t *ctx) {
     }
 
     result = ld_require_symbol(ctx, ctx->entry_name);
+    for (size_t i = 0; result == LD_OK && i < ctx->options->required_symbols.count; i++) {
+        result = ld_require_symbol(ctx, ctx->options->required_symbols.items[i]);
+    }
     if (result != LD_OK) {
         return result;
     }

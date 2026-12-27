@@ -362,6 +362,9 @@ static bool ld_strip_is_root(const ld_input_section_t *section) {
 static void ld_mark_roots(ld_marker_t *marker) {
     ld_context_t *ctx = marker->ctx;
     ld_mark_symbol(marker, ld_symbol_find(ctx, ctx->entry_name));
+    for (size_t i = 0; i < ctx->options->required_symbols.count; i++) {
+        ld_mark_symbol(marker, ld_symbol_find(ctx, ctx->options->required_symbols.items[i]));
+    }
     for (ld_symbol_t *symbol = ctx->symbols; symbol; symbol = symbol->hh.next) {
         if (symbol->execute_header || symbol->referenced_dynamically) ld_mark_symbol(marker, symbol);
     }
