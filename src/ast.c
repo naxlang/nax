@@ -215,6 +215,7 @@ static type_struct_t *type_struct_copy(module_t *m, type_struct_t *temp) {
         struct_property_t *property = COPY_NEW(struct_property_t, temp_property);
         property->name = strdup(temp_property->name);
         property->type = type_copy(m, temp_property->type);
+        property->origin = temp_property->origin ? temp_property->origin : temp_property;
 
         property->right = ast_expr_copy(m, property->right);
 

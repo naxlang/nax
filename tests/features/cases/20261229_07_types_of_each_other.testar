@@ -1,0 +1,95 @@
+=== test_types_of_each_other
+--- main.x
+// two structs that name each other: one lies in the other, which has a fn that takes and returns both. The parts that lie in a
+// type are known however the way to it went
+type part_t = struct {
+    ptr<whole_t> owner
+    int n
+    [u64; 5] rest
+}
+
+type whole_t = struct {
+    int a = 1
+    fn(ptr<whole_t>, ptr<part_t>):part_t start
+    part_t row
+    [part_t; 3] many
+    ptr<part_t> to
+}
+
+#inline never
+fn like(ptr<whole_t> w, ptr<part_t> from):part_t {
+    var c = *from
+    c.owner = w
+    c.n += w.a + w.row.owner.row.owner.row.owner.a + w.to.owner.to.owner.many[1].n
+    return c
+}
+
+fn main() {
+    var u = whole_t{start: like}
+    u.row.owner = &u
+    u.to = &u.row
+    u.many[1].n = 100
+    u.row.owner.row.owner.row.owner.row.n = 3
+    println(u.row.n, u.start(&u, &u.row).n, @sizeof(whole_t), @sizeof(part_t))
+}
+--- output.txt
+3 105 248 56
+
+=== test_default_fn_of_its_struct
+--- main.x
+// the default of a field is a fn whose type names the struct the field is in
+type part_t = struct {
+    ptr<whole_t> owner
+    int n = 5
+    [u64; 40] rest
+}
+
+type whole_t = struct {
+    int a = 1
+    fn(ptr<whole_t>, ptr<part_t>):part_t start = like
+    fn(whole_t):int sum = total
+    part_t row
+    part_t column = part_t{n: 7}
+}
+
+fn whole_t.first(*self):part_t { return self.start(self, &self.row) }
+
+fn like(ptr<whole_t> w, ptr<part_t> from):part_t {
+    var c = *from
+    c.owner = w
+    c.n += w.a
+    return c
+}
+
+fn total(whole_t w):int { return w.column.n * 10 + w.a }
+
+// a copy of the type that comes from the type of a parameter has the defaults as well
+fn another<T>(ptr<T> from):T { return T{} }
+
+fn main() {
+    var u = whole_t{}
+    u.row.n = 5
+    var p = u.first()
+    println(p.n, p.owner == &u, u.sum(u))
+    var v = another(&u)
+    println(v.a, v.sum(v), v.column.n)
+}
+--- output.txt
+6 true 71
+1 71 7
+
+=== test_default_needs_itself
+--- main.x
+type s_t = struct {
+    int a = 1
+    int b = one(s_t{})
+}
+
+fn one(s_t s):int { return s.a }
+
+fn main() {
+    var x = s_t{}
+    println(x.b)
+}
+--- output.txt
+nax-test/main.x:3:16: the default value of struct field 'b' needs itself

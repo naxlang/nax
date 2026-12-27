@@ -495,6 +495,8 @@ typedef struct {
     char *name;
     void *right; // 可选的默认右值
     int64_t align; // align 入狱
+    void *origin; // the field this one is a copy of, NULL: it is no copy
+    bool right_ready; // the default value is inferred
 } struct_property_t;
 
 // 比如 type_struct_t 结构，如何能够将其传递到运行时，一旦运行时知道了该结构，编译时就不用费劲心机的在 lir

@@ -59,13 +59,30 @@ typedef struct infer_item_t {
 
 static _Thread_local infer_log_t *infer_log; // where the additions go, NULL: into the program
 static bool infer_declaring; // the fns are being declared, on all cores
+// the field whose default value this thread infers, and those around it
+typedef struct infer_default_t {
+    void *origin;
+    struct infer_default_t *outer;
+} infer_default_t;
+static _Thread_local infer_default_t *infer_defaults;
 static _Thread_local infer_item_t *infer_item;
 
 static pthread_mutex_t infer_mutex = PTHREAD_MUTEX_INITIALIZER;
 static _Thread_local int infer_locked; // how many times this thread holds it
 static slice_t *infer_specials; // under infer_mutex: the specialized fns nobody has inferred yet
 
-static type_t reduction_type_visited(module_t *m, type_t t, struct sc_map_s64 *visited);
+// The named types around the one that is reduced. A name comes up at most twice, the third time it stays a name. That is right
+// behind a pointer; what lies in another type is reduced however often its name came up, as its size is needed. Only one that
+// lies in itself stays a name there too, for type_recycle_check to find.
+typedef struct {
+    struct sc_map_s64 depths; // ident -> how often it is around << 32 | the last chain it was reduced in
+    uint32_t chain; // the types that lie in each other share one, each pointer begins another
+    uint32_t chains;
+    bool inside; // the type to come lies in the one around it
+} reduction_path_t;
+
+static type_t reduction_type_visited(module_t *m, type_t t, reduction_path_t *visited);
+static void infer_default(module_t *m, struct_property_t *p);
 static void reduction_at(module_t *m, type_t *t);
 static type_t infer_with_target(module_t *m, ast_expr_t *expr, type_t target_type, bool bind);
 static void infer_captures(module_t *m, ast_fndef_t *fn);
@@ -166,6 +183,7 @@ static void infer_replay(infer_log_t *log, linked_t *worklist) {
 // work(arg) as the item, an error ends it and stays in the item
 static void infer_run(infer_item_t *item, void (*work)(void *arg), void *arg) {
     jmp_buf *outer = error_catch;
+    infer_default_t *defaults = infer_defaults;
     jmp_buf caught;
     error_catch = &caught;
     infer_item = item;
@@ -181,6 +199,7 @@ static void infer_run(infer_item_t *item, void (*work)(void *arg), void *arg) {
     }
     infer_item = NULL;
     infer_log = NULL;
+    infer_defaults = defaults;
     error_catch = outer;
 }
 
@@ -254,7 +273,7 @@ void infer_errable_return(module_t *m, type_fn_t *fn) {
     fn->return_type = reduction_type(m, errable);
 }
 
-static type_t reduction_type_ident(module_t *m, type_t t, struct sc_map_s64 *visited);
+static type_t reduction_type_ident(module_t *m, type_t t, reduction_path_t *visited, bool inside);
 
 static type_fn_t *infer_call_left(module_t *m, ast_call_t *call, type_t target_type);
 
@@ -2375,7 +2394,7 @@ static list_t *infer_struct_properties(module_t *m, type_struct_t *type_struct, 
     }
 
 
-    // struct 默认参数处理, 默认参数的 infer 已经提前完成了，所以这里不需要二次重复进行 infer_right_expr
+    // struct 默认参数处理, 默认参数的 infer 已经提前完成了，所以这里不需要二次重复进行 infer_right_expr, see infer_default
     list_t *default_properties = type_struct->properties;
     for (int i = 0; i < default_properties->length; ++i) {
         struct_property_t *d = ct_list_value(default_properties, i);
@@ -2384,6 +2403,19 @@ static list_t *infer_struct_properties(module_t *m, type_struct_t *type_struct, 
             continue;
         }
         table_set(exists, d->name, d);
+        if (!d->right_ready) {
+            void *origin = d->origin ? d->origin : d;
+            d = COPY_NEW(struct_property_t, d);
+            d->origin = origin;
+            d->right = ast_expr_copy(m, d->right);
+            infer_default(m, d);
+            if (!d->right_ready) {
+                ast_expr_t *right = d->right;
+                m->current_line = right->line;
+                m->current_column = right->column;
+                INFER_ASSERTF(false, "the default value of struct field '%s' needs itself", d->name);
+            }
+        }
 
         ct_list_push(properties, d);
     }
@@ -4383,16 +4415,27 @@ static void reduction_at(module_t *m, type_t *t) {
     }
 }
 
-// the same for a type inside of another one
-static void reduction_element(module_t *m, type_t *t, struct sc_map_s64 *visited) {
+// the same for a part of another type, `inside`: it lies in that one
+static void reduction_part(module_t *m, type_t *t, reduction_path_t *visited, bool inside) {
     type_t element = type_stored(*t);
     if (element.in_heap == t->in_heap && type_is_laid_out(t)) {
         return;
     }
+    uint32_t chain = visited->chain;
+    visited->inside = inside;
+    if (!inside) {
+        visited->chain = ++visited->chains;
+    }
     element = reduction_type_visited(m, element, visited);
+    visited->chain = chain;
     if (memcmp(&element, t, sizeof(type_t)) != 0) {
         *t = element;
     }
+}
+
+// a type behind another one, as the type a pointer points at
+static void reduction_element(module_t *m, type_t *t, reduction_path_t *visited) {
+    reduction_part(m, t, visited, false);
 }
 
 // An expression that is a part of a type may need any fn and any global var of the program.
@@ -4411,7 +4454,26 @@ static type_t infer_in_type(module_t *m, ast_expr_t *expr, type_t target_type) {
     return type;
 }
 
-static type_t reduction_struct(module_t *m, type_t t, struct sc_map_s64 *visited) {
+// The default value of a field. It may be a fn that names the struct in its type, which comes back here: then the field is
+// left as it is, and the default is inferred by the one who began or where a copy of the struct made meanwhile is used.
+static void infer_default(module_t *m, struct_property_t *p) {
+    infer_default_t self = {.origin = p->origin ? p->origin : p, .outer = infer_defaults};
+    for (infer_default_t *d = infer_defaults; d; d = d->outer) {
+        if (d->origin == self.origin) {
+            return;
+        }
+    }
+    infer_defaults = &self;
+    type_t right_type = infer_in_type(m, p->right, p->type);
+    infer_defaults = self.outer;
+    if (p->type.kind == TYPE_UNKNOWN) {
+        INFER_ASSERTF(type_confirmed(right_type), "struct property '%s' type not confirmed", p->name);
+        p->type = right_type;
+    }
+    p->right_ready = true;
+}
+
+static type_t reduction_struct(module_t *m, type_t t, reduction_path_t *visited) {
     INFER_ASSERTF(t.kind == TYPE_STRUCT, "type kind=%s unexpect", type_format(t));
 
     type_struct_t *s = t.struct_;
@@ -4420,17 +4482,13 @@ static type_t reduction_struct(module_t *m, type_t t, struct sc_map_s64 *visited
         struct_property_t *p = ct_list_value(s->properties, i);
 
         if (p->type.kind != TYPE_UNKNOWN) {
-            reduction_element(m, &p->type, visited);
+            reduction_part(m, &p->type, visited, true);
         }
 
         // While the type arguments are open (generics_args_table, generics) the type is only compared with others. A
         // default value belongs to the type with its arguments.
         if (p->right && m->infer_type_args_stack) {
-            type_t right_type = infer_in_type(m, p->right, p->type);
-            if (p->type.kind == TYPE_UNKNOWN) {
-                INFER_ASSERTF(type_confirmed(right_type), "struct property '%s' type not confirmed", p->name);
-                p->type = right_type;
-            }
+            infer_default(m, p);
         }
 
         INFER_ASSERTF(type_confirmed(p->type), "struct property '%s' type not confirmed", p->name);
@@ -4440,7 +4498,7 @@ static type_t reduction_struct(module_t *m, type_t t, struct sc_map_s64 *visited
     return t;
 }
 
-static type_t reduction_complex_type(module_t *m, type_t t, struct sc_map_s64 *visited) {
+static type_t reduction_complex_type(module_t *m, type_t t, reduction_path_t *visited) {
     if (t.kind == TYPE_REF || t.kind == TYPE_PTR) {
         type_ptr_t *type_pointer = t.ptr;
         reduction_element(m, &type_pointer->value_type, visited);
@@ -4449,7 +4507,7 @@ static type_t reduction_complex_type(module_t *m, type_t t, struct sc_map_s64 *v
 
     if (t.kind == TYPE_ARR) {
         type_array_t *type_array = t.array;
-        reduction_element(m, &type_array->element_type, visited);
+        reduction_part(m, &type_array->element_type, visited, true);
 
         // not impl
 
@@ -4512,7 +4570,7 @@ static type_t reduction_complex_type(module_t *m, type_t t, struct sc_map_s64 *v
         INFER_ASSERTF(tuple->elements->length > 0, "tuple element empty");
         for (int i = 0; i < tuple->elements->length; ++i) {
             type_t *element = ct_list_value(tuple->elements, i);
-            reduction_element(m, element, visited);
+            reduction_part(m, element, visited, true);
         }
         return t;
     }
@@ -4537,16 +4595,15 @@ static type_t reduction_complex_type(module_t *m, type_t t, struct sc_map_s64 *v
     exit(1);
 }
 
-#define REDUCTION_IDENT_LEAVE_DEPTH()                              \
-    do {                                                           \
-        if (reduction_ident_depth_entered && t.ident) {            \
-            uint64_t depth_now = sc_map_get_s64(visited, t.ident); \
-            if (depth_now <= 1) {                                  \
-                sc_map_del_s64(visited, t.ident);                  \
-            } else {                                               \
-                sc_map_put_s64(visited, t.ident, depth_now - 1);   \
-            }                                                      \
-        }                                                          \
+#define REDUCTION_IDENT_LEAVE_DEPTH()                                       \
+    do {                                                                    \
+        if (reduction_ident_depth_entered && t.ident) {                     \
+            if (around) {                                                   \
+                sc_map_put_s64(&visited->depths, t.ident, around);          \
+            } else {                                                        \
+                sc_map_del_s64(&visited->depths, t.ident);                  \
+            }                                                               \
+        }                                                                   \
     } while (0)
 
 /**
@@ -4557,7 +4614,7 @@ static type_t reduction_complex_type(module_t *m, type_t t, struct sc_map_s64 *v
  * @param typedef_stmt the typedef t names
  * @return
  */
-static type_t reduction_typedef(module_t *m, type_t t, ast_typedef_stmt_t *typedef_stmt, struct sc_map_s64 *visited) {
+static type_t reduction_typedef(module_t *m, type_t t, ast_typedef_stmt_t *typedef_stmt, reduction_path_t *visited, bool inside) {
     if (!typedef_stmt->params) {
         INFER_ASSERTF(t.args == NULL, "typedef '%s' args mismatch", t.ident);
         // 检查右值是否 reduce 完成
@@ -4571,18 +4628,17 @@ static type_t reduction_typedef(module_t *m, type_t t, ast_typedef_stmt_t *typed
         }
     }
 
-    // 通过 ident 记录当前 reduction 路径深度: depth=1/2 继续, depth=3 中断
+    // 通过 ident 记录当前 reduction 路径深度: depth=1/2 继续, depth=3 中断, see reduction_path_t
     bool reduction_ident_depth_entered = false;
+    uint64_t around = 0;
     if (t.ident) {
-        uint64_t reduction_depth = sc_map_get_s64(visited, t.ident) + 1;
-        sc_map_put_s64(visited, t.ident, reduction_depth);
-        reduction_ident_depth_entered = true;
-
-        if (reduction_depth >= 3) {
-            // depth=3 中断返回前需要 -1
-            REDUCTION_IDENT_LEAVE_DEPTH();
+        around = sc_map_get_s64(&visited->depths, t.ident);
+        uint64_t reduction_depth = (around >> 32) + 1;
+        if (reduction_depth >= 3 && (!inside || (uint32_t) around == visited->chain)) {
             return t;
         }
+        sc_map_put_s64(&visited->depths, t.ident, reduction_depth << 32 | visited->chain);
+        reduction_ident_depth_entered = true;
     }
 
     // 判断是否包含 args, 如果包含 args 则需要每一次 reduction 都进行处理
@@ -4616,6 +4672,7 @@ static type_t reduction_typedef(module_t *m, type_t t, ast_typedef_stmt_t *typed
         // reduction 部分的 struct 的 right expr 如果是 struct，也只会进行到 infer_fn_decl 而不会处理 fn body 部分
         // 所以 fn body 部分还是包含 type_param, 如果此时将 type_param_table 置空，会导致后续 infer_fndef 时解析 param 异常
         // 更加正确的做法应该是将 type_param_table 赋值给相应的 ast_fndef
+        visited->inside = true;
         right_type_expr = reduction_type_visited(m, right_type_expr, visited);
 
         if (m->infer_type_args_stack) {
@@ -4651,6 +4708,7 @@ static type_t reduction_typedef(module_t *m, type_t t, ast_typedef_stmt_t *typed
     if (log && !typedef_stmt->infer_log) {
         infer_log = typedef_stmt->infer_log = NEW(infer_log_t);
     }
+    visited->inside = true;
     typedef_stmt->type_expr = reduction_type_visited(m, typedef_stmt->type_expr, visited);
     infer_log = log;
     m->infer_type_args_stack = stack;
@@ -4664,7 +4722,7 @@ static type_t reduction_typedef(module_t *m, type_t t, ast_typedef_stmt_t *typed
     return t;
 }
 
-static type_t reduction_type_ident(module_t *m, type_t t, struct sc_map_s64 *visited) {
+static type_t reduction_type_ident(module_t *m, type_t t, reduction_path_t *visited, bool inside) {
     symbol_t *symbol = symbol_table_get(t.ident);
     INFER_ASSERTF(symbol, "typedef '%s' not found", t.ident);
     INFER_ASSERTF(symbol->type == SYMBOL_TYPE, "'%s' is not a type", symbol->ident);
@@ -4673,24 +4731,24 @@ static type_t reduction_type_ident(module_t *m, type_t t, struct sc_map_s64 *vis
     ast_typedef_stmt_t *typedef_stmt = symbol->ast_value;
     bool is_unreduced = typedef_stmt->is_unreduced;
     if (is_unreduced) infer_lock();
-    t = reduction_typedef(m, t, typedef_stmt, visited);
+    t = reduction_typedef(m, t, typedef_stmt, visited, inside);
     if (is_unreduced) infer_unlock();
     infer_add_log(typedef_stmt->infer_log);
     return t;
 }
 
-static type_t reduction_tagged_union_type(module_t *m, type_t t, struct sc_map_s64 *visited) {
+static type_t reduction_tagged_union_type(module_t *m, type_t t, reduction_path_t *visited) {
     type_tagged_union_t *tagged_union = t.tagged_union;
 
     for (int i = 0; i < tagged_union->elements->length; ++i) {
         tagged_union_element_t *temp = ct_list_value(tagged_union->elements, i);
-        reduction_element(m, &temp->type, visited);
+        reduction_part(m, &temp->type, visited, true);
     }
 
     return t;
 }
 
-static type_t reduction_union_type(module_t *m, type_t t, struct sc_map_s64 *visited) {
+static type_t reduction_union_type(module_t *m, type_t t, reduction_path_t *visited) {
     type_union_t *type_union = t.union_;
     if (type_union->elements->length == 0) {
         return t;
@@ -4698,13 +4756,13 @@ static type_t reduction_union_type(module_t *m, type_t t, struct sc_map_s64 *vis
 
     for (int i = 0; i < t.union_->elements->length; ++i) {
         type_t *temp = ct_list_value(t.union_->elements, i);
-        reduction_element(m, temp, visited);
+        reduction_part(m, temp, visited, true);
     }
 
     return t;
 }
 
-static type_t reduction_enum(module_t *m, type_t t, struct sc_map_s64 *visited) {
+static type_t reduction_enum(module_t *m, type_t t, reduction_path_t *visited) {
     type_enum_t *enum_type = t.enum_;
     reduction_element(m, &enum_type->element_type, visited);
 
@@ -4742,7 +4800,7 @@ static type_t reduction_enum(module_t *m, type_t t, struct sc_map_s64 *visited) 
     return t;
 }
 
-static type_t reduction_interface(module_t *m, type_t t, struct sc_map_s64 *visited) {
+static type_t reduction_interface(module_t *m, type_t t, reduction_path_t *visited) {
     type_interface_t *type_interface = t.interface;
     generics_interface_fill_builtin_alloc_types(t);
 
@@ -4769,20 +4827,22 @@ static type_t reduction_interface(module_t *m, type_t t, struct sc_map_s64 *visi
 }
 
 type_t reduction_type(module_t *m, type_t t) {
-    struct sc_map_s64 visited;
-    sc_map_init_s64(&visited, 0, 0);
+    reduction_path_t visited = {0};
+    sc_map_init_s64(&visited.depths, 0, 0);
     t = reduction_type_visited(m, t, &visited);
-    sc_map_term_s64(&visited);
+    sc_map_term_s64(&visited.depths);
     return t;
 }
 
-static type_t reduction_type_visited(module_t *m, type_t t, struct sc_map_s64 *visited) {
+static type_t reduction_type_visited(module_t *m, type_t t, reduction_path_t *visited) {
     assert(t.kind > 0);
 
     char *ident = t.ident;
     type_ident_kind ident_kind = t.ident_kind;
     list_t *args = t.args;
     bool in_heap = t.in_heap;
+    bool inside = visited->inside;
+    visited->inside = false;
 
     if (t.kind == TYPE_UNKNOWN) {
         return t;
@@ -4798,7 +4858,7 @@ static type_t reduction_type_visited(module_t *m, type_t t, struct sc_map_s64 *v
     }
 
     if (type_is_ident(&t)) {
-        t = reduction_type_ident(m, t, visited);
+        t = reduction_type_ident(m, t, visited, inside);
         goto STATUS_DONE;
     }
 
@@ -4820,6 +4880,7 @@ static type_t reduction_type_visited(module_t *m, type_t t, struct sc_map_s64 *v
         }
 
         assert(arg_table);
+        visited->inside = inside;
         t = reduction_type_visited(m, *arg_type, visited);
         ident = t.ident;
         ident_kind = t.ident_kind;
