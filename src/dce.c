@@ -242,6 +242,11 @@ void dce_modules(slice_t *modules, bool final) {
         for (int j = 0; j < m->closures->count; ++j, ++k) {
             closure_t *c = m->closures->take[j];
             if (d.live[k]) {
+                // build_assembler emits what is used: a #linkid fn may be named by its linkid alone
+                symbol_t *s = symbol_table_get_noref(c->fndef->symbol_name);
+                if (s) {
+                    s->is_used = true;
+                }
                 slice_push(closures, c);
                 continue;
             }
