@@ -440,6 +440,14 @@ static void scan_stack(n_processor_t *p, coroutine_t *co) {
     uint64_t size = save_stack.valid_sz;
     assert(size > 0);
 
+#ifdef __WINDOWS
+    // C frames do not chain there: rbp points into the frame, as the unwind tables want it, and not at the rbp that was
+    // saved. A walk up from it reads what a slot happens to hold, and when that is an address in the stack, the frames
+    // that are alive are passed over. So the whole stack is scanned.
+    scan_saved_stack_conservative(worklist, &save_stack);
+    return;
+#endif
+
     addr_t stack_limit = (addr_t) co->aco.share_stack->align_retptr;
     if (size > save_stack.sz || sp_value == 0 || bp_value < sp_value ||
         bp_value >= stack_limit || sp_value >= stack_limit ||
