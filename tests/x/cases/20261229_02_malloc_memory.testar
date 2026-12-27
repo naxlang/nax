@@ -1,0 +1,35 @@
+=== test_malloc_memory
+--- main.x
+import libc
+
+#linkid open
+fn sys_open(anyptr path, i32 flags):i32
+
+#linkid read
+fn sys_read(i32 fd, anyptr buf, u64 len):i64
+
+// the most memory this program had, in KB; 0 where there is no /proc
+fn peak():int {
+    var fd = sys_open('/proc/self/status'.to_cstr() as anyptr, 0)
+    if fd < 0 { return 0 }
+    [u8; 4096] text = []
+    var len = sys_read(fd, &text[0] as anyptr, 4095) as int
+    var at = 0
+    for at + 6 < len && !(text[at] == 86 && text[at + 2] == 72 && text[at + 3] == 87 && text[at + 4] == 77) { at += 1 }
+    var kb = 0
+    for at < len && text[at] != 10 {
+        if text[at] >= 48 && text[at] <= 57 { kb = kb * 10 + (text[at] - 48) as int }
+        at += 1
+    }
+    return kb
+}
+
+fn main() {
+    var block = libc.malloc(100000) as ptr<u8>
+    *block = 7
+    var small = peak() < 1500
+    println(*block, small)
+    if !small { println(peak()) }
+}
+--- output.txt
+7 true
