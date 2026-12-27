@@ -659,10 +659,11 @@ static inline void elf_amd64_operation_encodings(elf_context_t *ctx, module_t *m
                 // 判断是否为标签符号引用, 比如 call symbol call(一次遍历时不能确定符号是否必定不存在，所以必须等二次遍历才能确定是否写入 rel)
                 if (amd64_is_call_op(operation->name) || amd64_is_jmp_op(operation->name)) {
                     // 标签符号
+                    // a fn whose address was taken before is in the table too, not defined yet or in another file
                     uint64_t sym_index = (uint64_t) table_get(ctx->symtab_hash, symbol_operand->name);
-                    if (sym_index > 0) {
+                    Elf64_Sym sym = ((Elf64_Sym *) ctx->symtab_section->data)[sym_index];
+                    if (sym_index > 0 && sym.st_shndx != SHN_UNDEF) {
                         // 引用了已经存在的符号，直接计算相对位置即可
-                        Elf64_Sym sym = ((Elf64_Sym *) ctx->symtab_section->data)[sym_index];
                         int rel_diff = sym.st_value - section_offset;
                         amd64_rewrite_rel_symbol(operation, rel_operand, rel_diff);
                     } else {

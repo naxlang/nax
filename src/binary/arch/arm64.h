@@ -393,10 +393,11 @@ static inline void elf_arm64_operation_encodings(elf_context_t *ctx, module_t *m
                 // 判断是否为分支/调用指令
                 if (arm64_is_call_op(operation) || arm64_is_branch_op(operation)) {
                     assert(rel_operand->type == ARM64_ASM_OPERAND_SYMBOL);
+                    // a fn whose address was taken before is in the table too, not defined yet or in another file
                     uint64_t sym_index = (uint64_t) table_get(ctx->symtab_hash, call_target);
-                    if (sym_index > 0) {
+                    Elf64_Sym sym = ((Elf64_Sym *) ctx->symtab_section->data)[sym_index];
+                    if (sym_index > 0 && sym.st_shndx != SHN_UNDEF) {
                         // 已存在的符号，计算相对偏移并进行符号改写
-                        Elf64_Sym sym = ((Elf64_Sym *) ctx->symtab_section->data)[sym_index];
                         int64_t rel_diff = sym.st_value - section_offset;
                         arm64_rewrite_rel_symbol(operation, rel_operand, rel_diff);
                     } else {
