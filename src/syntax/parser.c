@@ -1945,7 +1945,8 @@ static bool prev_token_is_type(token_t *prev) {
 }
 
 // for init; cond; update { }: two ';' outside of brackets on the line of the for, and the body after the second. What
-// comes after the body on that line does not count: `for x.next() { n += 1 }` has the ';' of the line end there
+// comes after the body on that line counts for no second ';' in `for x.next() { n += 1 }`, which has the one of the line end
+// there; two more statements and a block behind it on that line do
 static bool is_for_tradition_stmt(module_t *m) {
     int semicolon_count = 0;
     int close = 0;
