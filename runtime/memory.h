@@ -21,8 +21,6 @@ extern uint64_t allocated_total_bytes; // 当前分配的总空间
 extern atomic_size_t allocated_bytes; // 当前分配的内存空间
 extern uint64_t next_gc_bytes; // 下一次 gc 的内存量
 extern bool gc_barrier; // gc 屏障开启标识
-extern struct sc_map_sv const_str_pool;
-extern mutex_t const_str_pool_locker;
 
 extern uint8_t gc_stage; // gc 阶段
 extern mutex_t gc_stage_locker;
@@ -183,13 +181,10 @@ void rtypes_deserialize();
 
 void fndefs_deserialize();
 
-void callers_deserialize();
-
 void symdefs_deserialize();
 
 uint32_t rt_find_errset(char *name);
 
-void register_const_str_pool();
 
 static inline uint64_t rt_rtype_stack_size(int64_t rhash) {
     assert(rhash > 0 && "rhash empty");

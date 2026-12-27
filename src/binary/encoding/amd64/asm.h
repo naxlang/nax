@@ -290,5 +290,32 @@ static inline amd64_asm_operand_t *asm_match_int_operand(int64_t n) {
     return NULL;
 }
 
+#define AMD64_ALIGN 16 // of the fns and the loops that ask for it
+
+// what goes at offset for the next byte to be aligned: the long nops of the manual, one or two of them
+static inline uint8_t *amd64_align_nops(uint64_t offset, uint64_t *count) {
+    static const uint8_t nops[10][9] = {
+            {0},
+            {0x90},
+            {0x66, 0x90},
+            {0x0F, 0x1F, 0x00},
+            {0x0F, 0x1F, 0x40, 0x00},
+            {0x0F, 0x1F, 0x44, 0x00, 0x00},
+            {0x66, 0x0F, 0x1F, 0x44, 0x00, 0x00},
+            {0x0F, 0x1F, 0x80, 0x00, 0x00, 0x00, 0x00},
+            {0x0F, 0x1F, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00},
+            {0x66, 0x0F, 0x1F, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00},
+    };
+    uint64_t pad = -offset & (AMD64_ALIGN - 1);
+    uint8_t *bytes = mallocz(AMD64_ALIGN);
+    for (uint64_t at = 0; at < pad;) {
+        uint64_t n = pad - at > 9 ? 9 : pad - at;
+        memcpy(bytes + at, nops[n], n);
+        at += n;
+    }
+    *count = pad;
+    return bytes;
+}
+
 
 #endif //NAX_SRC_ASSEMBLER_X86_64_ASM_H_

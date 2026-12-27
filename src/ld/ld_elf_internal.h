@@ -97,6 +97,8 @@ struct ld_elf_section {
     bool nobits;
     bool discarded;
     bool group_discarded;
+    bool reached;   /* ld_elf_drop_unreached: something leads to it from the entry */
+    bool unreached; /* and nothing did */
     uint8_t link_order_discard_state;
 };
 

@@ -1,0 +1,79 @@
+=== test_register_written_at_once
+--- main.x
+// c is made right before c.table % 4, whose division writes rax, and got rax for the gap in between: it moved out of rax
+// behind that write, so the rest of the loop used the table number as the pointer (amd64)
+import libc
+
+type comp_t = struct {
+    int v
+    int h
+    int table
+    int stride
+    int id
+    int len
+}
+
+type dec_t = struct {
+    int failed
+    [i64; 4] tables
+    [comp_t; 4] comps
+    int scans
+    bool sampled
+    [int; 4] order
+    int seen
+}
+
+type parts_t = struct {
+    [int; 4] len
+}
+
+fn dec_t.row(*self, int width, int row, anyptr tmp, ptr<int> stream, bool progressive, ptr<parts_t> parts):int {
+    var sampled = self.sampled
+    var clobber = true
+    for j in 0..width {
+        for s in 0..self.scans {
+            var k = self.order[s]
+            ptr<comp_t> c = &self.comps[k]
+            var index = c.table % 4
+            ptr<i64> table = &self.tables[index]
+            var len = c.len
+            var offset = row * c.stride * 8 * c.v
+            len = parts.len[k] - offset
+            var v_count = 1
+            var h_count = 1
+            if sampled && !progressive {
+                v_count = c.v
+                h_count = c.h
+            }
+            for v in 0..v_count {
+                for h in 0..h_count {
+                    var size = 64
+                    if !clobber {
+                        size = 32
+                    }
+                    libc.memset(tmp, 0, (size * 4) as u64)
+                    var at = c.stride * v * 8 + ((j * c.h) + h) * 8
+                    clobber = at > 10
+                    self.seen += at * (*table as int) + len + c.id
+                }
+            }
+        }
+    }
+    return self.seen + *stream
+}
+
+fn main() {
+    var d = dec_t{scans: 3, sampled: true}
+    for i in 0..4 {
+        d.comps[i] = comp_t{v: 2, h: 1 + i % 2, table: i + 5, stride: 16, id: i + 1, len: 100}
+        d.tables[i] = (i * 10 + 1) as i64
+        d.order[i] = 3 - i
+    }
+    var stream = 7
+    var parts = parts_t{len: [1000, 2000, 3000, 4000]}
+    [i32; 64] tmp = []
+    println(d.row(2, 1, &tmp[0] as anyptr, &stream, false, &parts), d.failed)
+}
+
+--- output.txt
+76755 0

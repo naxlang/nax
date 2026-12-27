@@ -1,0 +1,87 @@
+=== test_values_across_call
+--- main.x
+// a call clobbers more values than there are registers: those that come back after it leave one for the next instruction
+type values_t = struct {
+    [f64; 24] d
+    [int; 24] n
+}
+
+#inline never
+fn next(int n):int {
+    return n * 2 + 1
+}
+
+#inline never
+fn floats(ptr<values_t> p, int k):f64 {
+    var d0 = p.d[0]
+    var d1 = p.d[1]
+    var d2 = p.d[2]
+    var d3 = p.d[3]
+    var d4 = p.d[4]
+    var d5 = p.d[5]
+    var d6 = p.d[6]
+    var d7 = p.d[7]
+    var d8 = p.d[8]
+    var d9 = p.d[9]
+    var d10 = p.d[10]
+    var d11 = p.d[11]
+    var d12 = p.d[12]
+    var d13 = p.d[13]
+    var d14 = p.d[14]
+    var d15 = p.d[15]
+    var d16 = p.d[16]
+    var d17 = p.d[17]
+    var d18 = p.d[18]
+    var d19 = p.d[19]
+    var d20 = p.d[20]
+    var d21 = p.d[21]
+    var d22 = p.d[22]
+    var d23 = p.d[23]
+    var r = next(k)
+    var a = d0 * d1
+    var b = d0 + d2
+    return a - b + r as f64 + d0 * 1.0 + d1 * 3.0 + d2 * 5.0 + d3 * 7.0 + d4 * 9.0 + d5 * 11.0 + d6 * 13.0 + d7 * 15.0 + d8 * 17.0 + d9 * 19.0 + d10 * 21.0 + d11 * 23.0 + d12 * 25.0 + d13 * 27.0 + d14 * 29.0 + d15 * 31.0 + d16 * 33.0 + d17 * 35.0 + d18 * 37.0 + d19 * 39.0 + d20 * 41.0 + d21 * 43.0 + d22 * 45.0 + d23 * 47.0
+}
+
+#inline never
+fn ints(ptr<values_t> p, int k):int {
+    var n0 = p.n[0]
+    var n1 = p.n[1]
+    var n2 = p.n[2]
+    var n3 = p.n[3]
+    var n4 = p.n[4]
+    var n5 = p.n[5]
+    var n6 = p.n[6]
+    var n7 = p.n[7]
+    var n8 = p.n[8]
+    var n9 = p.n[9]
+    var n10 = p.n[10]
+    var n11 = p.n[11]
+    var n12 = p.n[12]
+    var n13 = p.n[13]
+    var n14 = p.n[14]
+    var n15 = p.n[15]
+    var n16 = p.n[16]
+    var n17 = p.n[17]
+    var n18 = p.n[18]
+    var n19 = p.n[19]
+    var n20 = p.n[20]
+    var n21 = p.n[21]
+    var n22 = p.n[22]
+    var n23 = p.n[23]
+    var r = next(k)
+    var a = n0 ^ n1
+    var b = n0 + n2
+    return a - b + r + n0 * 1 + n1 * 3 + n2 * 5 + n3 * 7 + n4 * 9 + n5 * 11 + n6 * 13 + n7 * 15 + n8 * 17 + n9 * 19 + n10 * 21 + n11 * 23 + n12 * 25 + n13 * 27 + n14 * 29 + n15 * 31 + n16 * 33 + n17 * 35 + n18 * 37 + n19 * 39 + n20 * 41 + n21 * 43 + n22 * 45 + n23 * 47
+}
+
+fn main() {
+    var p = values_t{}
+    for i in 0..24 {
+        p.d[i] = i as f64 * 0.5
+        p.n[i] = i * 3
+    }
+    println(floats(&p, 0), floats(&p, 10), ints(&p, 0), ints(&p, -4))
+}
+--- output.txt
+4462.000000 4482.000000 26770 26762

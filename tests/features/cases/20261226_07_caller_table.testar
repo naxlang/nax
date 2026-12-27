@@ -1,0 +1,82 @@
+=== test_inlined_from_another_file
+--- package.toml
+name = "callers"
+version = "1.0.0"
+type = "bin"
+
+--- main.n
+import callers.mods
+
+fn between(int n):int {
+    return n * 2
+}
+
+fn main() {
+    var v = vec<int>.new(0, 3)
+    println(between(4))
+    println(mods.at(v, 2))
+    println(mods.at(v, 7))
+}
+
+--- mods/mods.n
+mod mods
+
+pub fn at(vec<int> v, int i):int {
+    return v[i]
+}
+
+--- output.txt
+8
+0
+panic: 'index out of range [7] with length 3' at nax-test/mods/mods.n:4:14
+
+=== test_a_call_above_the_one_before
+--- main.n
+#inline never
+fn add(int a, int b):int {
+    return a + b
+}
+
+#inline never
+fn check(bool ok):int {
+    assert(ok)
+    return 1
+}
+
+fn main() {
+    // The arguments are called before the call they are for, which is the line above them.
+    var n = add(
+        add(1, 2),
+        add(
+            check(true),
+            check(n_of(3) > 5),
+        ),
+    )
+    println(n)
+}
+
+#inline never
+fn n_of(int n):int {
+    return n + 1
+}
+
+--- output.txt
+panic: 'assertion failed' at nax-test/main.n:8:13
+
+=== test_the_line_of_a_std_panic
+--- main.n
+#inline never
+fn deep(int n):int {
+    if n == 0 {
+        panic('at the bottom')
+    }
+
+    return deep(n - 1) + 1
+}
+
+fn main() {
+    println(deep(300))
+}
+
+--- output.txt
+panic: 'at the bottom' at nax-test/main.n:4:27

@@ -16,6 +16,8 @@ typedef enum {
     R_MUL,
     R_SDIV,
     R_UDIV,
+    R_UMULH,
+    R_SMULH,
     R_MADD,
     R_MSUB,
     R_AND,
@@ -111,6 +113,8 @@ static char *arm64_raw_op_names[] = {
         [R_MUL] = "mul",
         [R_SDIV] = "sdiv",
         [R_UDIV] = "udiv",
+        [R_UMULH] = "umulh",
+        [R_SMULH] = "smulh",
         [R_MADD] = "madd",
         [R_MSUB] = "msub",
         [R_AND] = "and",
@@ -206,6 +210,8 @@ typedef enum {
     MUL,
     SDIV,
     UDIV,
+    UMULH,
+    SMULH,
     MADD,
     MSUB,
     AND,
@@ -594,6 +600,8 @@ typedef struct {
 #define W_MSUB(sz, rd, rn, rm, ra) (0x1b008000U | ((sz) << 31) | ((rm) << 16) | ((ra) << 10) | ((rn) << 5) | (rd))
 #define W_SDIV(sz, rd, rn, rm) (0x1ac00c00U | ((sz) << 31) | ((rm) << 16) | ((rn) << 5) | (rd))
 #define W_UDIV(sz, rd, rn, rm) (0x1ac00800U | ((sz) << 31) | ((rm) << 16) | ((rn) << 5) | (rd))
+#define W_UMULH(rd, rn, rm) (0x9bc07c00U | ((rm) << 16) | ((rn) << 5) | (rd))
+#define W_SMULH(rd, rn, rm) (0x9b407c00U | ((rm) << 16) | ((rn) << 5) | (rd))
 #define W_AND_S(sz, rd, rn, rm, imm) (0x0a000000U | ((sz) << 31) | ((rm) << 16) | (((imm) & ((1U << 6) - 1)) << 10) | ((rn) << 5) | (rd))
 #define W_ORR_S(sz, rd, rn, rm, imm) (0x2a000000U | ((sz) << 31) | ((rm) << 16) | (((imm) & ((1U << 6) - 1)) << 10) | ((rn) << 5) | (rd))
 #define W_EOR_S(sz, rd, rn, rm, imm) (0x4a000000U | ((sz) << 31) | ((rm) << 16) | (((imm) & ((1U << 6) - 1)) << 10) | ((rn) << 5) | (rd))

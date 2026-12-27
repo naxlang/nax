@@ -1033,24 +1033,20 @@ REDO:
     }
 }
 
+// 如果遍历没有找到符号则会添加一条  UND 符号信息到符号表中
+//  10: 0000000000000000     0 FUNC    GLOBAL DEFAULT  UND string_new
+static int elf_symbol_reference(elf_context_t *ctx, char *name, uint64_t symbol_type) {
+    uint64_t sym_index = (uint64_t) table_get(ctx->symtab_hash, name);
+    if (sym_index == 0) {
+        Elf64_Sym sym = {.st_info = ELF64_ST_INFO(STB_GLOBAL, symbol_type)};
+        sym_index = elf_put_sym(ctx->symtab_section, ctx->symtab_hash, &sym, name);
+    }
+    return (int) sym_index;
+}
+
 Elf64_Rela *
 elf_put_rel_data(elf_context_t *ctx, section_t *apply_section, uint64_t rel_offset, char *name, uint64_t symbol_type,
                  int64_t addend) {
-    Elf64_Sym sym = {
-            .st_shndx = 0,
-            .st_size = 0,
-            .st_info = ELF64_ST_INFO(STB_GLOBAL, symbol_type),
-            .st_other = 0,
-            .st_value = 0,
-    };
-    // 如果遍历没有找到符号则会添加一条  UND 符号信息到符号表中
-    //  10: 0000000000000000     0 FUNC    GLOBAL DEFAULT  UND string_new
-    uint64_t sym_index = (uint64_t) table_get(ctx->symtab_hash, name);
-    if (sym_index == 0) {
-        sym_index = elf_put_sym(ctx->symtab_section, ctx->symtab_hash, &sym, name);
-    }
-
-
     int reloc_type;
     if (BUILD_ARCH == ARCH_AMD64) {
         reloc_type = R_X86_64_64;
@@ -1062,8 +1058,26 @@ elf_put_rel_data(elf_context_t *ctx, section_t *apply_section, uint64_t rel_offs
         assert(false && "Unsupported architecture");
     }
 
-    return elf_put_relocate(ctx, ctx->symtab_section, apply_section, rel_offset, reloc_type, (int) sym_index,
-                            addend);
+    return elf_put_relocate(ctx, ctx->symtab_section, apply_section, rel_offset, reloc_type,
+                            elf_symbol_reference(ctx, name, symbol_type), addend);
+}
+
+Elf64_Rela *
+elf_put_rel_distance(elf_context_t *ctx, section_t *apply_section, uint64_t rel_offset, char *name, uint64_t symbol_type) {
+    int reloc_type;
+    if (BUILD_ARCH == ARCH_AMD64) {
+        reloc_type = R_X86_64_PC32;
+    } else if (BUILD_ARCH == ARCH_ARM64) {
+        reloc_type = R_AARCH64_PREL32;
+    } else if (BUILD_ARCH == ARCH_RISCV64) {
+        reloc_type = R_RISCV_32_PCREL;
+    } else {
+        assert(false && "Unsupported architecture");
+    }
+
+    // the relocation gives symbol + addend - place, and the place is rel_offset from the start
+    return elf_put_relocate(ctx, ctx->symtab_section, apply_section, rel_offset, reloc_type,
+                            elf_symbol_reference(ctx, name, symbol_type), (int64_t) rel_offset);
 }
 
 /**
@@ -1564,6 +1578,7 @@ elf_context_t *elf_context_new(char *output, uint8_t type) {
     ctx->symtab_hash = table_new();
     /* create standard sections */
     ctx->text_section = elf_section_new(ctx, ".text", SHT_PROGBITS, SHF_ALLOC | SHF_EXECINSTR);
+    ctx->text_section->sh_addralign = 16; // some loops and fns are aligned to it, see amd64_align_loops
     ctx->data_section = elf_section_new(ctx, ".data", SHT_PROGBITS, SHF_ALLOC | SHF_WRITE);
     // pe 需要特殊处理
     ctx->rodata_section = elf_section_new(ctx, ".data.ro", SHT_PROGBITS, ctx->shf_RELRO);

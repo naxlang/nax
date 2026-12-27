@@ -1,0 +1,45 @@
+=== test_float_struct_on_stack
+--- main.x
+// a struct of three or four doubles goes on the stack as a whole once too few float registers are left, over 16 bytes too
+type vec3_t = struct {
+    f64 x
+    f64 y
+    f64 z
+}
+
+type vec4_t = struct {
+    vec3_t v
+    f64 w
+}
+
+#inline never
+fn sum3(f64 a, f64 b, f64 c, f64 d, f64 e, f64 f, vec3_t v, vec3_t w, int n, f32 g):int {
+    return (a + b * 2.0 + c * 3.0 + d * 4.0 + e * 5.0 + f * 6.0 + v.x * 7.0 + v.y * 8.0 + v.z * 9.0 + w.x * 10.0 + w.y * 11.0 + w.z * 12.0) as int + n + (g as int) * 100000
+}
+
+#inline never
+fn sum4(vec4_t a, f32 b, vec4_t c, f64 d, vec4_t e, int n):int {
+    return (a.v.x + a.w * 2.0 + b as f64 * 3.0 + c.v.y * 4.0 + c.w * 5.0 + d * 6.0 + e.v.z * 7.0 + e.w * 8.0) as int + n
+}
+
+// the captures of a closure go as a struct of them would
+#inline never
+fn call(vec3_t a, vec3_t b, fn(f64):f64 body, f64 c):int {
+    return (body(a.x + b.z) + c) as int
+}
+
+#inline never
+fn with(f64 x, f64 y, f64 z):int {
+    return call(vec3_t{x: x, y: y, z: z}, vec3_t{x: z, y: y, z: x}, fn(f64 v):f64 { return v * x + y * z }, 1000.0)
+}
+
+fn main() {
+    var a = vec4_t{v: vec3_t{x: 1.0, y: 2.0, z: 3.0}, w: 4.0}
+    println(sum3(1.0, 2.0, 3.0, 4.0, 5.0, 6.0, vec3_t{x: 7.0, y: 8.0, z: 9.0}, vec3_t{x: 10.0, y: 11.0, z: 12.0}, 1000, 3.0))
+    println(sum4(a, 5.0, a, 6.0, a, 1000))
+    println(with(2.0, 3.0, 5.0))
+}
+--- output.txt
+301650
+1141
+1023

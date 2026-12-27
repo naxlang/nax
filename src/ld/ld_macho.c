@@ -347,7 +347,7 @@ static bool ld_symbol_is_external(const ld_input_symbol_t *symbol) {
     return (symbol->entry.n_type & LD_N_EXT) != 0;
 }
 
-static ld_symbol_t *ld_symbol_find(ld_context_t *ctx, const char *name) {
+ld_symbol_t *ld_symbol_find(ld_context_t *ctx, const char *name) {
     ld_symbol_t *symbol = NULL;
     HASH_FIND_STR(ctx->symbols, name, symbol);
     return symbol;
@@ -510,10 +510,10 @@ static int ld_register_input_symbol(ld_context_t *ctx, ld_object_t *object, ld_i
     symbol->dylib_index = SIZE_MAX;
     ld_symbol_set_rank(symbol, candidate_rank);
     symbol->tlv = false;
-    if (type == LD_N_SECT && input->entry.n_sect != 0 &&
-        input->entry.n_sect <= object->section_count) {
+    if (type == LD_N_SECT && input->section != 0 &&
+        input->section <= object->section_count) {
         uint32_t section_type =
-                object->sections[input->entry.n_sect - 1U].header.flags &
+                object->sections[input->section - 1U].header.flags &
                 LD_SECTION_TYPE;
         symbol->tlv = section_type == LD_S_THREAD_LOCAL_VARIABLES;
     }
@@ -824,7 +824,8 @@ static int ld_collect_sections(ld_context_t *ctx) {
         if (!object->selected) {
             continue;
         }
-        for (size_t section_index = 0; section_index < object->section_count; section_index++) {
+        for (size_t section_place = 0; section_place < object->section_count; section_place++) {
+            size_t section_index = object->section_order ? object->section_order[section_place] : section_place;
             ld_input_section_t *input = &object->sections[section_index];
             if (input->ignored) {
                 continue;
@@ -845,7 +846,7 @@ static int ld_collect_sections(ld_context_t *ctx) {
             if (!output) {
                 return ctx->error ? ctx->error : ld_fail(ctx, LD_IO_ERROR, "out of memory creating section %s,%s", segname, sectname);
             }
-            uint64_t alignment = 1ULL << output->align;
+            uint64_t alignment = 1ULL << ld_section_alignment(&input->header);
             uint64_t aligned_size;
             if (!ld_align_up_checked(output->size, alignment, &aligned_size) ||
                 input->header.size > UINT64_MAX - aligned_size) {
@@ -889,11 +890,11 @@ static int ld_collect_sections(ld_context_t *ctx) {
         dso_handle->visibility = LD_VISIBILITY_LOCAL;
     }
     for (ld_symbol_t *symbol = ctx->symbols; symbol; symbol = symbol->hh.next) {
-        if (symbol->kind != LD_SYMBOL_DEFINED || !symbol->input || !symbol->object || symbol->input->entry.n_sect == 0 ||
-            symbol->input->entry.n_sect > symbol->object->section_count) {
+        if (symbol->kind != LD_SYMBOL_DEFINED || !symbol->input || !symbol->object || symbol->input->section == 0 ||
+            symbol->input->section > symbol->object->section_count) {
             continue;
         }
-        ld_input_section_t *input = &symbol->object->sections[symbol->input->entry.n_sect - 1U];
+        ld_input_section_t *input = &symbol->object->sections[symbol->input->section - 1U];
         if (!input->output) {
             continue;
         }
@@ -2707,15 +2708,21 @@ static int ld_make_data_in_code(ld_context_t *ctx, ld_bytes_t *stream) {
             memcpy(&input, object->data_in_code + entry_index * sizeof(input),
                    sizeof(input));
             ld_input_section_t *owner = NULL;
+            bool dead = false;
             for (size_t section_index = 0; section_index < object->section_count; section_index++) {
                 ld_input_section_t *section = &object->sections[section_index];
-                if (section->ignored || !section->output || section->header.offset > input.offset) continue;
+                if (section->header.offset > input.offset) continue;
                 uint64_t relative = (uint64_t) input.offset - section->header.offset;
                 if (relative <= section->header.size && input.length <= section->header.size - relative) {
+                    if (section->ignored || !section->output) {
+                        dead = section->data != NULL && ctx->options->dead_strip;
+                        continue;
+                    }
                     owner = section;
                     break;
                 }
             }
+            if (!owner && dead) continue;
             if (!owner) {
                 free(entries);
                 return ld_fail(ctx, LD_INVALID_INPUT, "data-in-code entry is outside sections in '%s'", object->file->path);
@@ -2928,11 +2935,11 @@ static bool ld_output_local_symbol(const ld_input_symbol_t *input,
         if (output_section) *output_section = NULL;
         return true;
     }
-    if (type != LD_N_SECT || input->entry.n_sect == 0 ||
-        input->entry.n_sect > input->object->section_count) {
+    if (type != LD_N_SECT || input->section == 0 ||
+        input->section > input->object->section_count) {
         return false;
     }
-    const ld_input_section_t *section = &input->object->sections[input->entry.n_sect - 1U];
+    const ld_input_section_t *section = &input->object->sections[input->section - 1U];
     if (section->ignored || !section->output || section->output->section_index == 0 ||
         section->output->section_index > UINT8_MAX) {
         return false;
@@ -3013,7 +3020,7 @@ static int ld_make_symbol_tables(ld_context_t *ctx, ld_linkedit_t *linkedit) {
     }
     for (size_t object_index = 0; object_index < ctx->objects.count; object_index++) {
         ld_object_t *object = ctx->objects.items[object_index];
-        if (!object->selected) continue;
+        if (!object->selected || ctx->options->strip) continue;
         for (size_t symbol_index = 0; symbol_index < object->symbol_count; symbol_index++) {
             if (ld_output_local_symbol(&object->symbols[symbol_index], NULL)) {
                 if (local_count == UINT32_MAX) goto too_many;
@@ -3029,6 +3036,8 @@ static int ld_make_symbol_tables(ld_context_t *ctx, ld_linkedit_t *linkedit) {
         ld_assign_linker_symbol_output(ctx, symbol);
         if (symbol->kind == LD_SYMBOL_DEFINED || symbol->kind == LD_SYMBOL_ABSOLUTE ||
             symbol->kind == LD_SYMBOL_COMMON) {
+            /* strip(1) keeps these two as well. */
+            if (ctx->options->strip && !symbol->execute_header && !symbol->referenced_dynamically) continue;
             ld_symbol_list_t *list =
                     symbol->visibility == LD_VISIBILITY_GLOBAL
                             ? &defined
@@ -3049,7 +3058,7 @@ static int ld_make_symbol_tables(ld_context_t *ctx, ld_linkedit_t *linkedit) {
 
     for (size_t object_index = 0; object_index < ctx->objects.count; object_index++) {
         ld_object_t *object = ctx->objects.items[object_index];
-        if (!object->selected) continue;
+        if (!object->selected || ctx->options->strip) continue;
         for (size_t symbol_index = 0; symbol_index < object->symbol_count; symbol_index++) {
             ld_input_symbol_t *input = &object->symbols[symbol_index];
             const ld_output_section_t *output = NULL;
@@ -3169,7 +3178,7 @@ static int ld_make_symbol_tables(ld_context_t *ctx, ld_linkedit_t *linkedit) {
                 for (ld_symbol_t *symbol = ctx->symbols; symbol;
                      symbol = symbol->hh.next) {
                     if (symbol->stub_index == stub) {
-                        uint32_t value = symbol->symtab_index;
+                        uint32_t value = symbol->symtab_index == UINT32_MAX ? 0x80000000U : symbol->symtab_index;
                         if (ld_bytes_put(&linkedit->indirect, &value, sizeof(value)) != LD_OK) goto oom;
                         found = true;
                         break;
@@ -3773,6 +3782,13 @@ cleanup:
     return result;
 }
 
+int ld_macho_undefined_symbol(ld_context_t *ctx, const ld_symbol_t *symbol) {
+    return ld_fail(ctx, LD_SYMBOL_ERROR, "undefined symbol '%s' referenced by '%s'%s%s",
+                   symbol->name, symbol->object ? symbol->object->file->path : "<linker>",
+                   symbol->object && symbol->object->member_name ? " member " : "",
+                   symbol->object && symbol->object->member_name ? symbol->object->member_name : "");
+}
+
 static int ld_finalize_symbols(ld_context_t *ctx) {
     int objc_result = ld_prepare_objc_selector_symbols(ctx);
     if (objc_result != LD_OK) {
@@ -3788,10 +3804,9 @@ static int ld_finalize_symbols(ld_context_t *ctx) {
         }
         if (symbol->kind == LD_SYMBOL_UNDEFINED) {
             if (!symbol->weak_ref) {
-                return ld_fail(ctx, LD_SYMBOL_ERROR, "undefined symbol '%s' referenced by '%s'%s%s",
-                               symbol->name, symbol->object ? symbol->object->file->path : "<linker>",
-                               symbol->object && symbol->object->member_name ? " member " : "",
-                               symbol->object && symbol->object->member_name ? symbol->object->member_name : "");
+                /* ld_macho_dead_strip finds out whether something that stays refers to it */
+                if (ctx->options->dead_strip) continue;
+                return ld_macho_undefined_symbol(ctx, symbol);
             }
             symbol->kind = LD_SYMBOL_IMPORT;
             symbol->dynamic = true;
@@ -3815,6 +3830,13 @@ static int ld_finalize_symbols(ld_context_t *ctx) {
             if (ld_symbol_push(&ctx->dynamic_symbols, symbol) != LD_OK) {
                 return ld_fail(ctx, LD_IO_ERROR, "out of memory collecting dynamic symbols");
             }
+        }
+    }
+    for (ld_symbol_t *symbol = ctx->symbols; symbol && ctx->options->no_exported_symbols; symbol = symbol->hh.next) {
+        if (symbol->visibility == LD_VISIBILITY_GLOBAL && !symbol->execute_header &&
+            (symbol->kind == LD_SYMBOL_DEFINED || symbol->kind == LD_SYMBOL_ABSOLUTE ||
+             symbol->kind == LD_SYMBOL_COMMON)) {
+            symbol->visibility = LD_VISIBILITY_HIDDEN;
         }
     }
     return LD_OK;
@@ -3841,10 +3863,10 @@ static uint64_t ld_local_symbol_address(const ld_input_symbol_t *input) {
     if (type == LD_N_ABS) {
         return input->entry.n_value;
     }
-    if (type != LD_N_SECT || input->entry.n_sect == 0 || input->entry.n_sect > input->object->section_count) {
+    if (type != LD_N_SECT || input->section == 0 || input->section > input->object->section_count) {
         return 0;
     }
-    ld_input_section_t *section = &input->object->sections[input->entry.n_sect - 1U];
+    ld_input_section_t *section = &input->object->sections[input->section - 1U];
     if (!section->output) {
         return 0;
     }
@@ -4078,6 +4100,9 @@ int ld_link_macho(ld_context_t *ctx) {
     }
 
     result = ld_require_symbol(ctx, ctx->entry_name);
+    for (size_t i = 0; result == LD_OK && i < ctx->options->required_symbols.count; i++) {
+        result = ld_require_symbol(ctx, ctx->options->required_symbols.items[i]);
+    }
     if (result != LD_OK) {
         return result;
     }
@@ -4116,6 +4141,12 @@ int ld_link_macho(ld_context_t *ctx) {
     result = ld_finalize_symbols(ctx);
     if (result != LD_OK) {
         return result;
+    }
+    if (ctx->options->dead_strip) {
+        result = ld_macho_dead_strip(ctx);
+        if (result != LD_OK) {
+            return result;
+        }
     }
     result = ld_collect_sections(ctx);
     if (result != LD_OK) {

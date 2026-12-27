@@ -1297,6 +1297,12 @@ static ast_expr_t parser_binary(module_t *m, ast_expr_t left) {
     return result;
 }
 
+// at the '>' of <...>: what comes after type arguments, <...>{ or <...>( or <...>.
+static bool parser_type_args_follow(module_t *m) {
+    return parser_next_is(m, 1, TOKEN_LEFT_CURLY) || parser_next_is(m, 1, TOKEN_LEFT_PAREN) ||
+           parser_next_is(m, 1, TOKEN_DOT);
+}
+
 static bool parser_left_angle_is_type_args(module_t *m, ast_expr_t left) {
     linked_node *temp = m->p_cursor.current;
     linked_node *current = temp;
@@ -1340,7 +1346,7 @@ static bool parser_left_angle_is_type_args(module_t *m, ast_expr_t left) {
     // a < T,
     // a < T>
     if (parser_is(m, TOKEN_RIGHT_ANGLE)) {
-        result = true;
+        result = parser_type_args_follow(m); // not a < b >> 2
         goto RET;
     }
 
@@ -1361,14 +1367,7 @@ static bool parser_left_angle_is_type_args(module_t *m, ast_expr_t left) {
             goto RET;
         }
 
-        if (!parser_next_is(m, 1, TOKEN_LEFT_CURLY) && !parser_next_is(m, 1, TOKEN_LEFT_PAREN) && !parser_next_is(
-                m, 1, TOKEN_DOT)) {
-            result = false;
-            goto RET;
-        }
-
-        // <...>{ or <...>( or <...>.
-        result = true;
+        result = parser_type_args_follow(m);
         goto RET;
     }
 
@@ -1945,39 +1944,38 @@ static bool prev_token_is_type(token_t *prev) {
            prev->type == TOKEN_COMMA;
 }
 
-// for {{}};{};{{}}. {for ; ; }
+// for init; cond; update { }: two ';' outside of brackets on the line of the for, and the body after the second. What
+// comes after the body on that line counts for no second ';' in `for x.next() { n += 1 }`, which has the one of the line end
+// there; two more statements and a block behind it on that line do
 static bool is_for_tradition_stmt(module_t *m) {
     int semicolon_count = 0;
     int close = 0;
     linked_node *current = m->p_cursor.current;
     int current_line = ((token_t *) current->value)->line;
-    while (current->value) {
+    for (; current->value; current = current->succ) {
         token_t *t = current->value;
-
         PARSER_ASSERTF(t->type != TOKEN_EOF, "unexpected EOF")
-
-        if (close == 0 && t->type == TOKEN_STMT_EOF) {
-            semicolon_count++;
-        }
-
-        if (t->type == TOKEN_LEFT_CURLY) {
-            close++;
-        }
-
-        if (t->type == TOKEN_RIGHT_CURLY) {
-            close--;
-        }
-
         if (t->line != current_line) {
             break;
         }
 
-        current = current->succ;
+        if (close == 0 && t->type == TOKEN_STMT_EOF && ++semicolon_count > 2) {
+            break;
+        }
+
+        if (t->type == TOKEN_LEFT_CURLY) {
+            if (close == 0 && semicolon_count == 2) {
+                return true;
+            }
+            close++;
+        }
+
+        if (t->type == TOKEN_RIGHT_CURLY && --close < 0) {
+            break;
+        }
     }
 
-    PARSER_ASSERTF(semicolon_count == 0 || semicolon_count == 2, "for stmt exception");
-
-    return semicolon_count == 2;
+    return false;
 }
 
 /**

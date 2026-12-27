@@ -130,6 +130,10 @@ static uint32_t asm_3r(arm64_asm_inst_t *inst) {
             break;
         case UDIV:
             return W_UDIV(sz, opr1->reg.index, opr2->reg.index, opr3->reg.index);
+        case UMULH:
+            return W_UMULH(opr1->reg.index, opr2->reg.index, opr3->reg.index);
+        case SMULH:
+            return W_SMULH(opr1->reg.index, opr2->reg.index, opr3->reg.index);
             break;
         case AND:
         case ORR:
@@ -947,6 +951,8 @@ arm64_opr_flags_list arm64_opcode_map[] = {
         [R_MUL] = {3, (arm64_opr_flags *[]) {&(arm64_opr_flags) {MUL, {R32, R32, R32}}, &(arm64_opr_flags) {MUL, {R64, R64, R64}}, &(arm64_opr_flags) {MUL_V, {V128, V128, V128}}}},
         [R_SDIV] = {2, (arm64_opr_flags *[]) {&(arm64_opr_flags) {SDIV, {R32, R32, R32}}, &(arm64_opr_flags) {SDIV, {R64, R64, R64}}}},
         [R_UDIV] = {2, (arm64_opr_flags *[]) {&(arm64_opr_flags) {UDIV, {R32, R32, R32}}, &(arm64_opr_flags) {UDIV, {R64, R64, R64}}}},
+        [R_UMULH] = {1, (arm64_opr_flags *[]) {&(arm64_opr_flags) {UMULH, {R64, R64, R64}}}},
+        [R_SMULH] = {1, (arm64_opr_flags *[]) {&(arm64_opr_flags) {SMULH, {R64, R64, R64}}}},
         [R_MADD] = {2, (arm64_opr_flags *[]) {&(arm64_opr_flags) {MADD, {R32, R32, R32, R32}}, &(arm64_opr_flags) {MADD, {R64, R64, R64, R64}}}},
         [R_MSUB] = {2, (arm64_opr_flags *[]) {&(arm64_opr_flags) {MSUB, {R32, R32, R32, R32}}, &(arm64_opr_flags) {MSUB, {R64, R64, R64, R64}}}},
         [R_AND] = {5, (arm64_opr_flags *[]) {&(arm64_opr_flags) {AND, {R32, R32, R32}}, &(arm64_opr_flags) {AND, {R64, R64, R64}}, &(arm64_opr_flags) {AND, {R32, R32, R32, EXT}}, &(arm64_opr_flags) {AND, {R64, R64, R64, EXT}}, &(arm64_opr_flags) {AND_V, {V128, V128, V128}}}},
@@ -1270,6 +1276,8 @@ static arm64_opcode_handle_fn arm64_opcode_handle_table[] = {
         [MUL] = asm_3r,
         [SDIV] = asm_3r,
         [UDIV] = asm_3r,
+        [UMULH] = asm_3r,
+        [SMULH] = asm_3r,
         [MADD] = asm_4r,
         [MSUB] = asm_4r,
         [AND] = asm_3r,

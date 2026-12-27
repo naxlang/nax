@@ -276,9 +276,18 @@ static ct_value_t *ct_eval_unary(ct_ctx_t *ctx, ast_expr_t *expr) {
 
 /**
  * A value stored in a variable, a parameter or a return of type t: an untyped integer takes the width when
- * it fits, two different widths do not mix
+ * it fits, two different widths do not mix. The items of an array of integers take the type of its elements,
+ * and so does what is pushed to it later
  */
 static ct_value_t *ct_convert(ct_ctx_t *ctx, ct_value_t *value, type_t t, int line, int column) {
+    if (value->kind == CT_ARRAY && t.kind == TYPE_VEC && is_integer(t.vec->element_type.kind)) {
+        value->element = t.vec->element_type.kind;
+        for (int i = 0; i < value->items->count; ++i) {
+            value->items->take[i] = ct_convert(ctx, value->items->take[i], t.vec->element_type, line, column);
+        }
+        return value;
+    }
+
     if (value->kind != CT_INT || !is_integer(t.kind)) {
         return value;
     }
@@ -293,6 +302,10 @@ static ct_value_t *ct_convert(ct_ctx_t *ctx, ct_value_t *value, type_t t, int li
     CT_ASSERTF(ct_fits(ct_math(value), width), line, column, "literal %ld out of range for type '%s' in macro code",
                value->int_value, type_kind_str[width]);
     return ct_int_of(value->int_value, width);
+}
+
+static ct_value_t *ct_convert_item(ct_ctx_t *ctx, ct_value_t *array, ct_value_t *value, int line, int column) {
+    return array->element ? ct_convert(ctx, value, type_kind_new(array->element), line, column) : value;
 }
 
 /**
@@ -612,7 +625,8 @@ static ct_value_t *ct_eval_call(ct_ctx_t *ctx, ast_expr_t *expr) {
     if (str_equal(select->key, "push")) {
         CT_ASSERTF(target->kind == CT_ARRAY && arg_count == 1, expr->line, expr->column,
                    "push takes one value and only works on arrays in macro code");
-        slice_push(target->items, ct_eval_expr(ctx, ct_list_value(call->args, 0)));
+        ast_expr_t *arg = ct_list_value(call->args, 0);
+        slice_push(target->items, ct_convert_item(ctx, target, ct_eval_expr(ctx, arg), arg->line, arg->column));
         return ct_value_new(CT_VOID);
     }
 
@@ -709,7 +723,7 @@ static void ct_assign(ct_ctx_t *ctx, ast_expr_t *left, ct_value_t *value) {
         int64_t index = ct_must_int(ctx, ct_eval_expr(ctx, &access->key), &access->key);
         CT_ASSERTF(index >= 0 && index < array->items->count, left->line, left->column,
                    "index %ld out of range [0, %d) in macro code", index, array->items->count);
-        array->items->take[index] = value;
+        array->items->take[index] = ct_convert_item(ctx, array, value, left->line, left->column);
         return;
     }
 

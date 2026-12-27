@@ -1,0 +1,92 @@
+=== test_types_reached_from_others
+--- main.n
+// The program carries the types its code names and those they are made of. inner_t and what it holds are named nowhere
+// but in outer_t
+import reflect
+import runtime
+
+type animal_t = interface{
+    fn name():string
+}
+
+type inner_t = struct{
+    vec<map<string,int>> many
+    [i32;3] three
+    set<i64>? maybe
+}
+
+type outer_t:animal_t = struct{
+    string n
+    ref<inner_t> inner
+    (u8, f32) pair
+}
+
+fn outer_t.name(*self):string {
+    return self.n
+}
+
+fn show(int hash, int depth) {
+    var t = reflect.typeof_hash(hash) catch e {
+        println('no such type')
+        return
+    }
+    for f in t.fields {
+        var inner = reflect.typeof_hash(f.hash) catch e {
+            println(depth, f.name, 'no such type')
+            continue
+        }
+        println(depth, f.name, inner.kind, inner.size, inner.hashes.len(), inner.fields.len())
+        for h in inner.hashes {
+            show(h, depth + 1)
+        }
+    }
+}
+
+fn main() {
+    show(@reflect_hash(outer_t), 0)
+
+    var o = new outer_t(n = 'outer', inner = new inner_t())
+    o.inner.many.push({'k': 41})
+    animal_t a = o
+    runtime.gc()
+    println(a.name(), a is ref<outer_t>, a is outer_t, o.inner.many[0]['k'])
+    any v = o.inner.many
+    println((v as vec<map<string,int>>).len())
+}
+
+--- output.txt
+0 n 13 56 0 0
+0 inner 23 8 1 0
+1 many 14 56 1 0
+1 three 15 12 3 0
+1 maybe 27 48 2 0
+0 pair 18 8 2 0
+outer true false 41
+1
+
+=== test_types_of_globals
+--- main.n
+// Types only a global has: the gc looks each of them up
+import runtime
+
+type config_t = struct{
+    map<string,vec<f32>> weights
+    set<string> names
+    any last
+}
+
+config_t config = config_t{}
+vec<(int, string)> points = []
+
+fn main() {
+    config.weights['a'] = [1.5, 2.5]
+    config.names.add('x')
+    points.push((7, 'seven'))
+    config.last = points
+    runtime.gc()
+    var (n, s) = points[0]
+    println(config.weights['a'][1], config.names.contains('x'), n, s, (config.last as vec<(int, string)>).len())
+}
+
+--- output.txt
+2.500000 true 7 seven 1

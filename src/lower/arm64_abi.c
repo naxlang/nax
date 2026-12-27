@@ -263,12 +263,11 @@ static linked_t *arm64_lower_params(closure_t *c, slice_t *param_vars) {
             int64_t sp_offset = (arg_pos & ~1) - 32 + 16; // 16是为保存的fp和lr预留的空间
             lir_operand_t *src = lir_stack_operand(c->module, sp_offset, param_type.storage_size, param_type.map_imm_kind);
 
-            if ((arg_pos & 1) || (param_type.storage_size <= 8)) {
+            if ((arg_pos & 1) || !is_abi_struct_like(param_type)) {
                 linked_push(result, lir_op_move(dst_param, src)); // dst_param def
             } else {
-                assert(param_type.storage_kind == STORAGE_KIND_IND);
-                assert(param_type.storage_size <= 16 && param_type.storage_size > 8);
-
+                // a struct lies there itself, over 16 bytes only as the 3 or 4 doubles of an HFA past v7, all else of
+                // that size goes by pointer
                 lir_operand_t *src_ref = lower_temp_var_operand(c, result, type_kind_new(TYPE_ANYPTR));
                 linked_push(result, lir_op_lea(src_ref, src));
 
@@ -443,13 +442,10 @@ linked_t *arm64_lower_call(closure_t *c, lir_op_t *op) {
         // sp operand
         lir_operand_t *dst = indirect_addr_operand(c->module, arg_type, sp_operand, sp_offset);
 
-        uint64_t size = arg_type.storage_size;
-
-        if ((arg_item_pos & 1) || (size <= 8)) {
+        if ((arg_item_pos & 1) || !is_abi_struct_like(arg_type)) {
             linked_push(result, lir_op_move(dst, arg_operand));
         } else {
-            // struct or arr 但是数据小于 8
-            assert(size <= 16 && size > 8);
+            // the struct itself, over 16 bytes only as the 3 or 4 doubles of an HFA past v7
             lir_operand_t *dst_ref = lower_temp_var_operand(c, result, type_kind_new(TYPE_ANYPTR));
             linked_push(result, lir_op_lea(dst_ref, dst));
 

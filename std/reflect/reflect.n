@@ -133,11 +133,15 @@ pub fn typeof_hash(i64 hash):ref<type_t>! {
         }
     } else {
         if r.length > 0 {
-            t.hashes = vec<int>.new(0, r.length as int)
-
-            var temp_hashes = unsafe.vec_new(find_data(r.hashes_offset) as ptr<i64>, r.length as int)
-            var len = t.hashes.copy(temp_hashes)
-            assert(len == t.hashes.len())
+            var data = find_data(r.hashes_offset) as ptr<i64>
+            if r.kind == ARR {
+                // there is one type in the table, and hashes is as long as the array
+                t.hashes = vec<int>.new(unsafe.vec_new(data, 1)[0], r.length as int)
+            } else {
+                t.hashes = vec<int>.new(0, r.length as int)
+                var len = t.hashes.copy(unsafe.vec_new(data, r.length as int))
+                assert(len == t.hashes.len())
+            }
         }
     }
 

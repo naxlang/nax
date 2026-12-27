@@ -773,7 +773,7 @@ static token_type_t scanner_ident(char *word, int length) {
                 case 'r':
                     return scanner_rest(word, length, 2, 4, "rdef", TOKEN_ERRDEF);
             }
-
+            break;
         case 'f': {
             switch (word[1]) {
                 case 'n':

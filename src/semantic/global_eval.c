@@ -170,27 +170,27 @@ static void global_eval_write_default(type_t t, uint8_t *dst) {
     if (t.kind == TYPE_STRING) {
         n_string_t *str = (n_string_t *) dst;
         str->element_size = type_kind_sizeof(TYPE_UINT8);
-        str->hash = type_hash(t);
+        str->hash = type_hash_use(t);
         return;
     }
 
     if (t.kind == TYPE_VEC) {
         n_vec_t *vec = (n_vec_t *) dst;
         vec->element_size = t.vec->element_type.storage_size;
-        vec->hash = type_hash(t);
+        vec->hash = type_hash_use(t);
         return;
     }
 
     if (t.kind == TYPE_MAP) {
         n_map_t *map = (n_map_t *) dst;
-        map->key_rtype_hash = (uint64_t) type_hash(t.map->key_type);
-        map->value_rtype_hash = (uint64_t) type_hash(t.map->value_type);
+        map->key_rtype_hash = (uint64_t) type_hash_use(t.map->key_type);
+        map->value_rtype_hash = (uint64_t) type_hash_use(t.map->value_type);
         return;
     }
 
     if (t.kind == TYPE_SET) {
         n_set_t *set = (n_set_t *) dst;
-        set->key_rtype_hash = (uint64_t) type_hash(t.set->element_type);
+        set->key_rtype_hash = (uint64_t) type_hash_use(t.set->element_type);
         return;
     }
 
@@ -436,7 +436,7 @@ static void global_eval_write_expr(module_t *m, type_t target_type, ast_expr_t *
             ast_macro_reflect_hash_expr_t *reflect_expr = expr->value;
             ast_literal_t literal = {
                 .kind = TYPE_INT,
-                .value = itoa(type_hash(reflect_expr->target_type)),
+                .value = itoa(type_hash_use(reflect_expr->target_type)),
                 .len = 0,
             };
             global_eval_write_literal(m, target_type, &literal, dst);

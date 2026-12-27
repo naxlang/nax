@@ -727,7 +727,7 @@ static inline rtype_t rtype_struct(type_t t) {
         offset = align_up(offset, field_align);
 
         rtype_field_t field = {
-                .name_offset = strtable_put(p->name),
+                .name_offset = (int64_t) p->name, // ct_rtypes_collect puts it into the strtable
                 .offset = offset,
                 .hash = type_hash(p->type),
         };
@@ -858,7 +858,7 @@ static inline rtype_t reflect_type(type_t t) {
             rtype = rtype_origin(t);
     }
     if (t.ident) {
-        rtype.ident_offset = strtable_put(t.ident);
+        rtype.ident_offset = (uint64_t) t.ident; // ct_rtypes_collect puts it into the strtable
     }
 
     rtype.storage_kind = type_storage_kind(t);
@@ -872,6 +872,8 @@ static inline void ct_rtype_init() {
     ct_rtype_list = ct_list_new(sizeof(rtype_t));
     ct_rtype_slots_cap = 1024;
     ct_rtype_slots = mallocz(ct_rtype_slots_cap * sizeof(uint32_t));
+    ct_rtype_used = mallocz(ct_rtype_slots_cap * sizeof(atomic_bool));
+    ct_rtype_used_early = slice_new();
 }
 
 // the index of the registered type with this hash in ct_rtype_list, -1 when there is none
@@ -904,6 +906,9 @@ static inline void ct_rtype_index_last() {
     }
     ct_rtype_slots_cap *= 2;
     ct_rtype_slots = mallocz(ct_rtype_slots_cap * sizeof(uint32_t));
+    atomic_bool *used = mallocz(ct_rtype_slots_cap * sizeof(atomic_bool));
+    memcpy(used, ct_rtype_used, length * sizeof(atomic_bool));
+    ct_rtype_used = used;
     for (int64_t index = 0; index < length; ++index) {
         ct_rtype_slot_put(index);
     }
@@ -926,7 +931,7 @@ static inline void ct_register_rtype(type_t t) {
     }
 }
 
-// the index of a registered rtype in rt_rtype_data, which is ct_rtype_list in registration order
+// the index of a registered rtype in ct_rtype_list
 static inline int64_t ct_rtype_index(int64_t hash) {
     int64_t index = ct_rtype_find(hash);
     assertf(index >= 0, "rtype %ld is not registered", hash);
@@ -937,6 +942,115 @@ static inline int64_t ct_rtype_index(int64_t hash) {
 static inline bool ct_rtype_has_ptr(type_t t) {
     rtype_t *rtype = ct_list_value(ct_rtype_list, ct_rtype_index(type_hash(t)));
     return rtype->last_ptr > 0;
+}
+
+// The checker registers every type it meets, ten thousand in a large program and most of them fn types. The program can
+// only ask for those whose hash or place in rt_rtype_data its code and data hold, and for what they are made of: only
+// these are written. Every hash that goes into the program passes here, from any thread.
+static inline void ct_rtype_use(int64_t hash) {
+    int64_t index = ct_rtype_find(hash);
+    if (index >= 0) {
+        atomic_store_explicit(&ct_rtype_used[index], true, memory_order_relaxed);
+        return;
+    }
+    pthread_mutex_lock(&ct_rtype_used_early_lock);
+    slice_push(ct_rtype_used_early, (void *) hash);
+    pthread_mutex_unlock(&ct_rtype_used_early_lock);
+}
+
+// the hash of a type for the program to look up
+static inline int64_t type_hash_use(type_t t) {
+    int64_t hash = type_hash(t);
+    ct_rtype_use(hash);
+    return hash;
+}
+
+// the bytes at hashes_offset: the fields of a struct, the hashes of the types within any other
+static inline int64_t rtype_hashes_size(rtype_t *rtype) {
+    if (rtype->hashes_offset < 0) return 0;
+    if (rtype->kind == TYPE_STRUCT) return rtype->length * (int64_t) sizeof(rtype_field_t);
+    if (rtype->kind == TYPE_ARR) return sizeof(int64_t); // length counts the elements
+    return rtype->length * (int64_t) sizeof(int64_t);
+}
+
+// a type the program carries, todo gets its index when it was not known as one
+static inline void ct_rtype_collect(slice_t *todo, int64_t hash) {
+    int64_t index = ct_rtype_find(hash);
+    if (index < 0 || atomic_load_explicit(&ct_rtype_used[index], memory_order_relaxed)) {
+        return;
+    }
+    atomic_store_explicit(&ct_rtype_used[index], true, memory_order_relaxed);
+    slice_push(todo, (void *) index);
+}
+
+/**
+ * Once the program is compiled: ct_rtype_list keeps the rtypes in use, in the order they were registered in, and ct_data
+ * and the strtable get what they refer to, in a program with .n code: the gc bits are for its gc and the types within
+ * for its reflection, ct_has_fn. Until here ct_data holds what every registered rtype refers to and nothing else.
+ * Returns the place in the new list for each index of the old one.
+ */
+static inline int64_t *ct_rtypes_collect() {
+    slice_t *todo = slice_new();
+    for (int64_t i = 0; i < ct_rtype_list->length; ++i) {
+        rtype_t *rtype = ct_list_value(ct_rtype_list, i);
+        bool made_of_others = rtype->kind > TYPE_STRING && rtype->kind <= TYPE_ENUM && rtype->kind != TYPE_ANYPTR;
+        if (!made_of_others || atomic_load_explicit(&ct_rtype_used[i], memory_order_relaxed)) {
+            atomic_store_explicit(&ct_rtype_used[i], true, memory_order_relaxed); // the runtime picks some by their kind
+            slice_push(todo, (void *) i);
+        }
+    }
+    SLICE_FOR(ct_rtype_used_early) {
+        ct_rtype_collect(todo, (int64_t) SLICE_VALUE(ct_rtype_used_early));
+    }
+    for (int i = 0; ct_has_fn && i < todo->count; ++i) { // it grows by the types within
+        rtype_t *rtype = ct_list_value(ct_rtype_list, (int64_t) todo->take[i]);
+        int64_t size = rtype_hashes_size(rtype);
+        uint8_t *hashes = ct_data + rtype->hashes_offset;
+        for (int64_t j = 0; rtype->kind == TYPE_STRUCT && j < rtype->length; ++j) {
+            ct_rtype_collect(todo, ((rtype_field_t *) hashes)[j].hash);
+        }
+        for (int64_t j = 0; rtype->kind != TYPE_STRUCT && j < size / (int64_t) sizeof(int64_t); ++j) {
+            ct_rtype_collect(todo, ((int64_t *) hashes)[j]);
+        }
+    }
+
+    uint8_t *registered = ct_data;
+    ct_data = NULL;
+    list_t *list = ct_list_new(sizeof(rtype_t));
+    int64_t *places = mallocz((ct_rtype_list->length + 1) * sizeof(int64_t));
+    for (int64_t i = 0; i < ct_rtype_list->length; ++i) {
+        if (!atomic_load_explicit(&ct_rtype_used[i], memory_order_relaxed)) {
+            places[i] = -1;
+            continue;
+        }
+        rtype_t rtype = *(rtype_t *) ct_list_value(ct_rtype_list, i);
+        if (!ct_has_fn) {
+            rtype.malloc_gc_bits_offset = -1;
+            rtype.hashes_offset = -1;
+            rtype.ident_offset = 0;
+        }
+        if (rtype.ident_offset) rtype.ident_offset = strtable_put((char *) rtype.ident_offset);
+        if (rtype.malloc_gc_bits_offset >= 0) {
+            rtype.malloc_gc_bits_offset = data_put(registered + rtype.malloc_gc_bits_offset,
+                                                   calc_gc_bits_size(rtype.gc_heap_size, POINTER_SIZE));
+        }
+        int64_t size = rtype_hashes_size(&rtype);
+        if (size > 0) {
+            uint8_t *from = registered + rtype.hashes_offset;
+            rtype.hashes_offset = data_put(from, size);
+            for (int64_t j = 0; rtype.kind == TYPE_STRUCT && j < rtype.length; ++j) {
+                char *name = (char *) ((rtype_field_t *) from)[j].name_offset;
+                ((rtype_field_t *) CTDATA(rtype.hashes_offset))[j].name_offset = strtable_put(name);
+            }
+        }
+        places[i] = list->length;
+        ct_list_push(list, &rtype);
+    }
+
+    ct_rtype_list = list;
+    ct_rtype_count = ct_rtype_list->length;
+    ct_rtype_size = ct_rtype_count * sizeof(rtype_t);
+    return places;
 }
 
 #endif //NAX_SRC_RTYPE_H_

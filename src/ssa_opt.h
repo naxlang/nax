@@ -10,7 +10,9 @@
  * - immediates: a var made by moving an integer immediate is the immediate in the ops that take one; a 64 bit
  *   multiply by a power of two is a shift
  * - address folding: a memory operand whose base was made by `LEA [b + k]` or `ADD b, k` addresses `[b + k + off]`
- * - store forwarding: a load of bytes a store or a load of the same base came before takes that value
+ * - values: an op that computes what one before it did takes that value, so does a load of what a load or a store
+ *   before it says the memory holds, and a compare the branches before it decided goes
+ * - loops: what every round computes or loads the same is made once, before the loop
  * - `&&` / `||` joins: a pred that brings a known value goes straight to the target it decides
  * - compare and branch: a bool made by a compare and only tested by a branch becomes a compare branch
  * - dead code: a pure op whose output nothing reads is removed

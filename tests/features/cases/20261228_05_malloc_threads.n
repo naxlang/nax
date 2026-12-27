@@ -1,0 +1,55 @@
+import libc
+import co
+
+const ROUNDS = 20000
+
+// Blocks go through a channel to another coroutine, mostly one on another thread, which checks and frees them
+fn give(chan<int> to, int seed) {
+    int s = seed
+    for int i = 0; i < ROUNDS; i += 1 {
+        s = (s * 1103515245 + 12345) & 0x7fffffff
+        int size = 16 + (s >> 8) % 600
+        if i % 1000 == 0 {
+            size = 300000
+        }
+        var p = libc.malloc(size as u64)
+        *(p as ptr<int>) = size
+        *((p as int + size - 1) as anyptr as ptr<u8>) = (size & 255) as u8
+        to.send(p as int) catch err {
+            println('send failed', err.msg())
+            return
+        }
+    }
+}
+
+fn take(chan<int> from, chan<int> done) {
+    int bad = 0
+    for int i = 0; i < ROUNDS; i += 1 {
+        var p = (from.recv() catch err {
+            println('recv failed', err.msg())
+            break
+        }) as anyptr
+        int size = *(p as ptr<int>)
+        if *((p as int + size - 1) as anyptr as ptr<u8>) != (size & 255) as u8 {
+            bad += 1
+        }
+        libc.free(p)
+    }
+    done.send(bad) catch err {
+        println('done failed', err.msg())
+    }
+}
+
+fn main():void! {
+    var done = chan<int>.new(16)
+    for int i = 0; i < 8; i += 1 {
+        var pipe = chan<int>.new(64)
+        go give(pipe, i + 1)
+        go take(pipe, done)
+    }
+    int bad = 0
+    for int i = 0; i < 8; i += 1 {
+        bad += done.recv()
+    }
+    println('wrong blocks:', bad)
+}

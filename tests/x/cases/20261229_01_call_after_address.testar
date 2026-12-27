@@ -1,0 +1,54 @@
+=== test_fn_of_another_file
+--- other.x
+#inline never
+pub fn once(int n):int { return n }
+
+#inline never
+pub fn twice(int n):int { return n * 2 }
+--- main.x
+import 'other.x' as other
+
+// the first fn of the text: calls came here
+#inline never
+fn begin():int { return 77 }
+
+#inline never
+fn apply(fn(int):int f, int n):int { return f(n) }
+
+#inline never
+fn both(int n):int {
+    var a = apply(other.twice, n)
+    return a + other.twice(n + 1)
+}
+
+#inline never
+fn again(int n):int { return other.twice(n) + other.once(n) }
+
+fn main() {
+    println(both(3), again(10), begin())
+}
+--- output.txt
+14 30 77
+
+=== test_fn_defined_later
+--- main.x
+#inline never
+fn begin():int { return 77 }
+
+#inline never
+fn apply(fn(int):int f, int n):int { return f(n) }
+
+#inline never
+fn both(int n):int {
+    var a = apply(thrice, n)
+    return a + thrice(n + 1)
+}
+
+fn main() {
+    println(both(3), begin())
+}
+
+#inline never
+fn thrice(int n):int { return n * 3 }
+--- output.txt
+21 77

@@ -522,6 +522,28 @@ bool type_generics(type_t dst, type_t src, table_t *generics_param_table) {
         return false;
     }
 
+    // 具名类型的内部只能引用自身的 args，所以没有 args 时没有任何可以推导的参数，ident 相同时推导 args 即可。
+    // 不能展开内部结构，例如 type node_t = struct{ptr<node_t> next}，其 reduction 后的类型是一个环。
+    // dst 与 src 是否匹配由后续对实参的类型检查负责。
+    if (dst.ident_kind == TYPE_IDENT_DEF) {
+        if (!dst.args || dst.args->length == 0) {
+            return true;
+        }
+
+        if (src.ident_kind == TYPE_IDENT_DEF && str_equal(dst.ident, src.ident)) {
+            assert(src.args && src.args->length == dst.args->length);
+            for (int i = 0; i < dst.args->length; ++i) {
+                type_t *dst_arg = ct_list_value(dst.args, i);
+                type_t *src_arg = ct_list_value(src.args, i);
+                if (!type_generics(*dst_arg, *src_arg, generics_param_table)) {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+    }
+
     if (dst.kind == TYPE_UNION) {
         type_union_t *dst_union = dst.union_;
         type_union_t *src_union = src.union_;
@@ -3305,6 +3327,15 @@ static type_t infer_call(module_t *m, ast_call_t *call, type_t target_type, bool
                       type_fn->fn_name ? type_fn->fn_name : "lambda", m->current_fn->fn_name);
     }
 
+    // it is declared in a .x module for .n to call. the module itself only calls it from the receiver wrapper. m may be a
+    // copy of the module, so the names are compared
+    if (m->current_fn && m->current_fn->is_x && call->left.assert_type == AST_EXPR_IDENT) {
+        symbol_t *s = symbol_table_get(((ast_ident *) call->left.value)->literal);
+        ast_fndef_t *callee = s && s->type == SYMBOL_FN ? s->ast_value : NULL;
+        INFER_ASSERTF(!callee || callee->module->ident == m->ident || !callee->linkid || !str_equal(callee->linkid, "rt_string_new"),
+                      "cstr.to_string is not supported in .x, use cstr.to_string_alloc with an allocator");
+    }
+
     // the error propagates into the current fn, which must fail with the same type
     if (type_fn->is_errable && check_errable) {
         INFER_ASSERTF(m->current_fn->is_errable,
@@ -3920,7 +3951,16 @@ static void infer_stmt(module_t *m, ast_stmt_t *stmt) {
             return infer_defer(m, stmt->value);
         }
         case AST_STMT_RET: {
-            return infer_ret(m, stmt->value);
+            infer_ret(m, stmt->value);
+            // `4 -> { match b { ... } }`: the last statement of a case is its value, but a match none of whose cases
+            // gives one is a statement like any other
+            ast_ret_stmt_t *ret = stmt->value;
+            if (ret->expr.assert_type == AST_MATCH && ret->expr.type.kind == TYPE_UNKNOWN) {
+                ret->expr.type = type_kind_new(TYPE_VOID);
+                ret->expr.target_type = type_kind_new(TYPE_VOID);
+                stmt->assert_type = AST_STMT_EXPR_FAKE;
+            }
+            return;
         }
         case AST_STMT_TYPEDEF: {
             return infer_typedef_stmt(m, stmt->value);

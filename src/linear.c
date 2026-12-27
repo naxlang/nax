@@ -353,6 +353,14 @@ linear_inline_arr_element_addr(module_t *m, lir_operand_t *arr_target, lir_opera
     return linear_element(m, arr_target, index_target, arr_type.array->element_type.storage_size, mem_type);
 }
 
+// the memory operand o is to this part of a vec
+static lir_operand_t *vec_part_operand(lir_operand_t *o, lir_vec_part part) {
+    if (o->assert_type == LIR_OPERAND_INDIRECT_ADDR) {
+        ((lir_indirect_addr_t *) o->value)->vec_part = part;
+    }
+    return o;
+}
+
 static lir_operand_t *
 linear_inline_vec_element_addr_no_check(module_t *m, lir_operand_t *vec_target, lir_operand_t *index_target,
                                         type_t vec_element_type, type_t *mem_type) {
@@ -375,14 +383,16 @@ linear_inline_vec_element_addr_no_check(module_t *m, lir_operand_t *vec_target, 
 
     // get vec length
     lir_operand_t *length_target = temp_var_operand(m, type_kind_new(TYPE_INT));
-    lir_operand_t *length_src = indirect_addr_operand(m, type_kind_new(TYPE_INT), vec_target,
-                                                      offsetof(n_vec_t, length));
+    lir_operand_t *length_src = vec_part_operand(
+            indirect_addr_operand(m, type_kind_new(TYPE_INT), vec_target, offsetof(n_vec_t, length)), LIR_VEC_LENGTH);
     OP_PUSH(lir_op_move(length_target, length_src));
 
     lir_operand_t *data_ptr = temp_var_operand(m, type_kind_new(TYPE_ANYPTR));
-    lir_operand_t *data_src = indirect_addr_operand(m, type_kind_new(TYPE_ANYPTR), vec_target, offsetof(n_vec_t, data));
+    lir_operand_t *data_src = vec_part_operand(
+            indirect_addr_operand(m, type_kind_new(TYPE_ANYPTR), vec_target, offsetof(n_vec_t, data)), LIR_VEC_DATA);
     OP_PUSH(lir_op_move(data_ptr, data_src));
-    return linear_element(m, data_ptr, index_target, vec_element_type.storage_size, mem_type);
+    lir_operand_t *element = linear_element(m, data_ptr, index_target, vec_element_type.storage_size, mem_type);
+    return mem_type ? vec_part_operand(element, LIR_VEC_ELEMENT) : element;
 }
 
 
@@ -408,8 +418,8 @@ linear_inline_vec_element_addr(module_t *m, lir_operand_t *vec_target, lir_opera
 
     // get vec length
     lir_operand_t *length_target = temp_var_operand(m, type_kind_new(TYPE_INT));
-    lir_operand_t *length_src = indirect_addr_operand(m, type_kind_new(TYPE_INT), vec_target,
-                                                      offsetof(n_vec_t, length));
+    lir_operand_t *length_src = vec_part_operand(
+            indirect_addr_operand(m, type_kind_new(TYPE_INT), vec_target, offsetof(n_vec_t, length)), LIR_VEC_LENGTH);
     OP_PUSH(lir_op_move(length_target, length_src));
 
     // index < length (unsigned, a negative index is out too) goes on
@@ -421,9 +431,11 @@ linear_inline_vec_element_addr(module_t *m, lir_operand_t *vec_target, lir_opera
     OP_PUSH(lir_op_label(end_label_ident, true));
 
     lir_operand_t *data_ptr = temp_var_operand(m, type_kind_new(TYPE_ANYPTR));
-    lir_operand_t *data_src = indirect_addr_operand(m, type_kind_new(TYPE_ANYPTR), vec_target, offsetof(n_vec_t, data));
+    lir_operand_t *data_src = vec_part_operand(
+            indirect_addr_operand(m, type_kind_new(TYPE_ANYPTR), vec_target, offsetof(n_vec_t, data)), LIR_VEC_DATA);
     OP_PUSH(lir_op_move(data_ptr, data_src));
-    return linear_element(m, data_ptr, index_target, vec_element_type.storage_size, mem_type);
+    lir_operand_t *element = linear_element(m, data_ptr, index_target, vec_element_type.storage_size, mem_type);
+    return mem_type ? vec_part_operand(element, LIR_VEC_ELEMENT) : element;
 }
 
 static lir_operand_t *linear_unary(module_t *m, ast_expr_t expr, lir_operand_t *target);
@@ -491,7 +503,7 @@ static lir_operand_t *linear_default_string(module_t *m, type_t t, lir_operand_t
     OP_PUSH(lir_op_move(len_dst, int_operand(0)));
     OP_PUSH(lir_op_move(cap_dst, int_operand(0)));
     OP_PUSH(lir_op_move(elem_size_dst, int_operand(type_kind_sizeof(TYPE_UINT8))));
-    OP_PUSH(lir_op_move(hash_dst, int_operand(type_hash(t))));
+    OP_PUSH(lir_op_move(hash_dst, int_operand(type_hash_use(t))));
     OP_PUSH(lir_op_move(allocator_dst, int_operand(0)));
     OP_PUSH(lir_op_move(allocator_vtable_dst, int_operand(0)));
 
@@ -521,7 +533,7 @@ static lir_operand_t *linear_string(module_t *m, type_t t, lir_operand_t *raw_st
     OP_PUSH(lir_op_move(len_dst, int_operand(length)));
     OP_PUSH(lir_op_move(cap_dst, int_operand(length + 1)));
     OP_PUSH(lir_op_move(elem_size_dst, int_operand(type_kind_sizeof(TYPE_UINT8))));
-    OP_PUSH(lir_op_move(hash_dst, int_operand(type_hash(t))));
+    OP_PUSH(lir_op_move(hash_dst, int_operand(type_hash_use(t))));
     // a literal owns no memory, string.deinit leaves it alone
     OP_PUSH(lir_op_move(allocator_dst, int_operand(0)));
     OP_PUSH(lir_op_move(allocator_vtable_dst, int_operand(0)));
@@ -531,7 +543,7 @@ static lir_operand_t *linear_string(module_t *m, type_t t, lir_operand_t *raw_st
 
 static lir_operand_t *linear_default_nullable(module_t *m, type_t t, lir_operand_t *target) {
     type_t null_type = type_kind_new(TYPE_NULL);
-    uint64_t rtype_hash = type_hash(null_type);
+    uint64_t rtype_hash = type_hash_use(null_type);
     lir_operand_t *null_operand = temp_var_operand(m, null_type);
     null_operand = linear_default_operand(m, null_type, null_operand);
 
@@ -554,7 +566,7 @@ static lir_operand_t *linear_default_nullable(module_t *m, type_t t, lir_operand
 
 static lir_operand_t *linear_default_any(module_t *m, type_t t, lir_operand_t *target) {
     type_t null_type = type_kind_new(TYPE_NULL);
-    uint64_t rtype_hash = type_hash(null_type);
+    uint64_t rtype_hash = type_hash_use(null_type);
     lir_operand_t *null_operand = temp_var_operand(m, null_type);
     null_operand = linear_default_operand(m, null_type, null_operand);
 
@@ -596,7 +608,7 @@ linear_default_vec(module_t *m, type_t t, lir_operand_t *target) {
     OP_PUSH(lir_op_move(len_dst, int_operand(0)));
     OP_PUSH(lir_op_move(cap_dst, int_operand(0)));
     OP_PUSH(lir_op_move(elem_size_dst, int_operand(t.vec->element_type.storage_size)));
-    OP_PUSH(lir_op_move(hash_dst, int_operand(type_hash(t))));
+    OP_PUSH(lir_op_move(hash_dst, int_operand(type_hash_use(t))));
     OP_PUSH(lir_op_move(allocator_dst, int_operand(0)));
     OP_PUSH(lir_op_move(allocator_vtable_dst, int_operand(0)));
     return target;
@@ -641,7 +653,7 @@ linear_unsafe_vec_new(module_t *m, type_t t, uint64_t len, lir_operand_t *target
     OP_PUSH(lir_op_move(len_dst, int_operand(len)));
     OP_PUSH(lir_op_move(cap_dst, int_operand(len)));
     OP_PUSH(lir_op_move(elem_size_dst, int_operand(t.vec->element_type.storage_size)));
-    OP_PUSH(lir_op_move(hash_dst, int_operand(type_hash(t))));
+    OP_PUSH(lir_op_move(hash_dst, int_operand(type_hash_use(t))));
     OP_PUSH(lir_op_move(allocator_dst, int_operand(0)));
     OP_PUSH(lir_op_move(allocator_vtable_dst, int_operand(0)));
 
@@ -649,7 +661,7 @@ linear_unsafe_vec_new(module_t *m, type_t t, uint64_t len, lir_operand_t *target
         OP_PUSH(lir_op_move(data_dst, int_operand(0)));
     } else {
         lir_operand_t *data_ptr = temp_var_operand_with_alloc(m, type_kind_new(TYPE_ANYPTR));
-        lir_operand_t *element_hash = int_operand(type_hash(t.vec->element_type));
+        lir_operand_t *element_hash = int_operand(type_hash_use(t.vec->element_type));
         lir_operand_t *len_operand = int_operand(len);
         push_rt_call(m, RT_CALL_ARRAY_NEW, data_ptr, 2, element_hash, len_operand);
         OP_PUSH(lir_op_move(data_dst, data_ptr));
@@ -679,7 +691,7 @@ linear_stack_vec_new(module_t *m, type_t t, uint64_t len, lir_operand_t *target)
     OP_PUSH(lir_op_move(len_dst, int_operand(len)));
     OP_PUSH(lir_op_move(cap_dst, int_operand(len)));
     OP_PUSH(lir_op_move(elem_size_dst, int_operand(t.vec->element_type.storage_size)));
-    OP_PUSH(lir_op_move(hash_dst, int_operand(type_hash(t))));
+    OP_PUSH(lir_op_move(hash_dst, int_operand(type_hash_use(t))));
     OP_PUSH(lir_op_move(allocator_dst, int_operand(0)));
     OP_PUSH(lir_op_move(allocator_vtable_dst, int_operand(0)));
 
@@ -783,8 +795,8 @@ static lir_operand_t *linear_default_map(module_t *m, type_t t, lir_operand_t *t
     OP_PUSH(lir_op_move(hash_table_dst, int_operand(0)));
     OP_PUSH(lir_op_move(key_data_dst, int_operand(0)));
     OP_PUSH(lir_op_move(value_data_dst, int_operand(0)));
-    OP_PUSH(lir_op_move(key_hash_dst, integer_operand((uint64_t) type_hash(t.map->key_type), TYPE_UINT64)));
-    OP_PUSH(lir_op_move(value_hash_dst, integer_operand((uint64_t) type_hash(t.map->value_type), TYPE_UINT64)));
+    OP_PUSH(lir_op_move(key_hash_dst, integer_operand((uint64_t) type_hash_use(t.map->key_type), TYPE_UINT64)));
+    OP_PUSH(lir_op_move(value_hash_dst, integer_operand((uint64_t) type_hash_use(t.map->value_type), TYPE_UINT64)));
     OP_PUSH(lir_op_move(len_dst, integer_operand(0, TYPE_UINT64)));
     OP_PUSH(lir_op_move(cap_dst, integer_operand(0, TYPE_UINT64)));
 
@@ -807,7 +819,7 @@ static lir_operand_t *linear_default_set(module_t *m, type_t t, lir_operand_t *t
 
     OP_PUSH(lir_op_move(hash_table_dst, int_operand(0)));
     OP_PUSH(lir_op_move(key_data_dst, int_operand(0)));
-    OP_PUSH(lir_op_move(key_hash_dst, integer_operand((uint64_t) type_hash(t.set->element_type), TYPE_UINT64)));
+    OP_PUSH(lir_op_move(key_hash_dst, integer_operand((uint64_t) type_hash_use(t.set->element_type), TYPE_UINT64)));
     OP_PUSH(lir_op_move(len_dst, integer_operand(0, TYPE_UINT64)));
     OP_PUSH(lir_op_move(cap_dst, integer_operand(0, TYPE_UINT64)));
     return target;
@@ -1161,7 +1173,7 @@ static void linear_bind_local_storage(module_t *m, ast_var_decl_t *var_decl, boo
     lir_operand_t *temp_operand = temp_var_operand(m, type_kind_new(TYPE_ANYPTR));
 
     // - 基于原始类型申请堆空间,此时 temp_operand 时一个指针类型
-    uint64_t rtype_hash = type_hash(symbol_var->type);
+    uint64_t rtype_hash = type_hash_use(symbol_var->type);
     push_rt_call(m, RT_CALL_GC_MALLOC, temp_operand, 1, int_operand(rtype_hash));
     OP_PUSH(lir_op_move(heap_operand, temp_operand));
 
@@ -1196,7 +1208,7 @@ static lir_operand_t *linear_var_decl(module_t *m, ast_var_decl_t *var_decl) {
 
     if (var_decl->type.storage_kind == STORAGE_KIND_IND) {
         if (symbol_var->type.in_heap) {
-            uint64_t rtype_hash = type_hash(var->type);
+            uint64_t rtype_hash = type_hash_use(var->type);
             // 更新类型避免在 lower 被识别成 struct 进行 amd64 下的特殊值传递
             type_t temp_type = var->type;
             var->type = type_kind_new(TYPE_ANYPTR);
@@ -1317,7 +1329,7 @@ static lir_operand_t *linear_value_ref(module_t *module, lir_operand_t *operand)
 static void linear_write_barrier_rtype(module_t *m, type_t t, lir_operand_t *dst_ref, lir_operand_t *src) {
     lir_operand_t *src_ref = linear_value_ref(m, src);
     push_rt_call(m, RT_CALL_WRITE_BARRIER_RTYPE, NULL, 4, dst_ref, src_ref, int_operand(t.storage_size),
-                 int_operand(type_hash(t)));
+                 int_operand(type_hash_use(t)));
 }
 
 static void linear_store(module_t *module, type_t type, lir_operand_t *dst, lir_operand_t *src) {
@@ -1431,6 +1443,21 @@ static ast_expr_t *linear_list_part(void *of, int i, type_t *t) {
 }
 
 /**
+ * The header of the vec an access indexes. `(*p)[i]` takes the address p holds: *p by itself is a copy of the header,
+ * and one made before the index and the value are, which may push to the vec
+ */
+static lir_operand_t *linear_vec_place(module_t *m, ast_expr_t left) {
+    if (left.assert_type != AST_EXPR_UNARY || ((ast_unary_expr_t *) left.value)->op != AST_OP_IA ||
+        left.type.storage_kind != STORAGE_KIND_IND) {
+        return linear_expr(m, left, NULL);
+    }
+    lir_operand_t *ptr = linear_expr(m, ((ast_unary_expr_t *) left.value)->operand, NULL);
+    lir_operand_t *vec = temp_var_operand(m, left.type);
+    OP_PUSH(lir_op_move(vec, ptr));
+    return vec;
+}
+
+/**
  * - 一旦将 addr 地址暴露出来，如果在 linear_expr 中存在 list push 操作就会造成 list.data 整体迁移，导致 addr 地址失效
  * - 应该总是优先编译右值，然后将右值 move 到左值中，避免出现 addr grow 的问题
  * @param m
@@ -1438,7 +1465,7 @@ static ast_expr_t *linear_list_part(void *of, int i, type_t *t) {
  */
 static void linear_vec_assign(module_t *m, ast_assign_stmt_t *stmt) {
     ast_vec_access_t *vec_access = stmt->left.value;
-    lir_operand_t *vec_target = linear_expr(m, vec_access->left, NULL);
+    lir_operand_t *vec_target = linear_vec_place(m, vec_access->left);
     lir_operand_t *index_target = linear_expr(m, vec_access->index, NULL);
     type_t vec_element_type = vec_access->element_type;
     lir_operand_t *src = linear_expr(m, stmt->right, NULL);
@@ -1447,7 +1474,7 @@ static void linear_vec_assign(module_t *m, ast_assign_stmt_t *stmt) {
     bool barrier = !linear_barrier_free(m) &&
                    (vec_element_type.storage_kind == STORAGE_KIND_PTR || vec_element_type.kind == TYPE_ANYPTR);
     bool direct = !barrier && !linear_need_barrier_rtype(m, vec_element_type) &&
-                  vec_element_type.storage_kind == STORAGE_KIND_DIR;
+                  vec_element_type.storage_kind != STORAGE_KIND_IND;
     lir_operand_t *target = linear_inline_vec_element_addr(m, vec_target, index_target, vec_element_type, NULL,
                                                            direct ? &vec_element_type : NULL);
 
@@ -1560,6 +1587,23 @@ static void linear_map_assign(module_t *m, ast_assign_stmt_t *stmt) {
     }
 }
 
+// an element of a vec, or a struct field inside one
+static bool expr_in_vec(ast_expr_t *e) {
+    while (e->assert_type == AST_EXPR_STRUCT_SELECT && e->type.kind == TYPE_STRUCT) {
+        e = &((ast_struct_select_t *) e->value)->instance;
+    }
+    return e->assert_type == AST_EXPR_VEC_ACCESS && e->type.kind == TYPE_STRUCT;
+}
+
+// what of a vec the scalar field key of instance is. `v.len()` and `v.push(x)` of std/builtin read the header as a reflect.vec_t
+static lir_vec_part field_vec_part(type_t type_struct, char *key, ast_expr_t *instance) {
+    if (type_struct.ident && str_equal(type_struct.ident, "reflect.vec_t")) {
+        if (str_equal(key, "length")) return LIR_VEC_LENGTH;
+        if (str_equal(key, "data")) return LIR_VEC_DATA;
+    }
+    return expr_in_vec(instance) ? LIR_VEC_ELEMENT : LIR_VEC_NONE;
+}
+
 static void linear_struct_assign(module_t *m, ast_assign_stmt_t *stmt) {
     ast_struct_select_t *struct_access = stmt->left.value;
     type_t type_struct;
@@ -1586,6 +1630,9 @@ static void linear_struct_assign(module_t *m, ast_assign_stmt_t *stmt) {
     // 当然没 lea 的另外一个原因是，其会产生一个新的变量指向 struct instance 对应的内存区域, 在编译 stmt->right 时
     // 如果 stmt->right 是一个 arr/struct 这样的在内存中分配的区域，那么 linear 的返回值
     lir_operand_t *dst_slot = indirect_addr_operand(m, stmt->left.type, struct_target, offset);
+    if (stmt->left.type.storage_kind == STORAGE_KIND_DIR) {
+        vec_part_operand(dst_slot, field_vec_part(type_struct, struct_access->key, &struct_access->instance));
+    }
 
     // TODO stmt->right.type.in_heap? handle
     if (linear_need_barrier_ptr(m, stmt->left.type)) {
@@ -1997,7 +2044,7 @@ static void linear_for_iterator(module_t *m, ast_for_iterator_stmt_t *ast) {
     // map or list
     lir_operand_t *iterator_target = linear_expr(m, ast->iterate, NULL);
 
-    uint64_t rtype_hash = type_hash(ast->iterate.type);
+    uint64_t rtype_hash = type_hash_use(ast->iterate.type);
 
     // cursor 初始值
     lir_operand_t *cursor_operand = unique_var_operand(m, type_kind_new(TYPE_INT), ITERATOR_CURSOR);
@@ -2807,8 +2854,8 @@ static lir_operand_t *linear_unary(module_t *m, ast_expr_t expr, lir_operand_t *
     if (unary_expr->op == AST_OP_NEG && first->assert_type == LIR_OPERAND_IMM) {
         lir_imm_t *imm = first->value;
         assertf(is_number(imm->kind), "only number can neg operate");
-        if (imm->kind == TYPE_INT) {
-            imm->int_value = 0 - imm->int_value;
+        if (is_integer(imm->kind)) {
+            lir_fold_normalize(imm->kind, (int64_t) (0 - imm->uint_value), &imm->int_value);
         } else {
             imm->f64_value = 0 - imm->f64_value;
         }
@@ -2936,7 +2983,7 @@ static lir_operand_t *linear_vec_access(module_t *m, ast_expr_t expr, lir_operan
     ast_vec_access_t *ast = expr.value;
     char *catch_label = linear_take_catch_panic(m);
 
-    lir_operand_t *vec_target = linear_expr(m, ast->left, NULL);
+    lir_operand_t *vec_target = linear_vec_place(m, ast->left);
     lir_operand_t *index_target = linear_expr(m, ast->index, NULL);
 
     bool direct = expr.type.storage_kind != STORAGE_KIND_IND;
@@ -3273,6 +3320,9 @@ static lir_operand_t *linear_struct_select(module_t *m, ast_expr_t expr, lir_ope
     // 先找到存放地址(可以用 indirect addr 算出来, 也可以直接用加法算出来？)
     // 总之先找到存放数据的 addr(这里直接计算出了)
     lir_operand_t *src = indirect_addr_operand(m, expr.type, struct_target, offset);
+    if (expr.type.storage_kind == STORAGE_KIND_DIR) {
+        vec_part_operand(src, field_vec_part(type_struct, ast->key, &ast->instance));
+    }
 
     if (expr.type.storage_kind == STORAGE_KIND_IND) {
         src = lea_operand_pointer(m, src);
@@ -3455,7 +3505,7 @@ static lir_operand_t *linear_tagged_union_new(module_t *m, ast_expr_t expr, lir_
             payload_ptr = lea_operand_pointer(m, payload_operand);
         }
 
-        payload_type_hash = type_hash(payload_type);
+        payload_type_hash = type_hash_use(payload_type);
     }
 
     if (!target) {
@@ -3484,7 +3534,7 @@ static lir_operand_t *linear_new_expr(module_t *m, ast_expr_t expr, lir_operand_
 
     if (new_expr->type.kind == TYPE_FN) {
         // new T(f) of a fn type: the heap {entry, captures}, a call passes the captures as the env
-        push_rt_call(m, RT_CALL_GC_MALLOC, target, 1, int_operand(type_hash(new_expr->box_type)));
+        push_rt_call(m, RT_CALL_GC_MALLOC, target, 1, int_operand(type_hash_use(new_expr->box_type)));
         type_t ptr = type_kind_new(TYPE_ANYPTR);
         type_t fn = new_expr->default_expr->type;
         lir_operand_t *src = linear_expr(m, *new_expr->default_expr, NULL);
@@ -3500,7 +3550,7 @@ static lir_operand_t *linear_new_expr(module_t *m, ast_expr_t expr, lir_operand_
         return target;
     }
 
-    uint64_t rtype_hash = type_hash(new_expr->type);
+    uint64_t rtype_hash = type_hash_use(new_expr->type);
     push_rt_call(m, RT_CALL_GC_MALLOC, target, 1, int_operand(rtype_hash));
 
     if (new_expr->type.kind == TYPE_STRUCT) {
@@ -3596,7 +3646,7 @@ static lir_operand_t *linear_reflect_hash_expr(module_t *m, ast_expr_t expr, lir
         target = temp_var_operand_with_alloc(m, expr.type);
     }
 
-    OP_PUSH(lir_op_move(target, int_operand(type_hash(ast->target_type))));
+    OP_PUSH(lir_op_move(target, int_operand(type_hash_use(ast->target_type))));
     return target;
 }
 
@@ -3721,11 +3771,11 @@ static char *linear_interface_vtable(module_t *m, ast_typedef_stmt_t *typedef_st
     vtable->value = mallocz(vtable->size);
     vtable->relocs = slice_new();
 
-    // rt_rtype_data holds the rtypes in registration order
     asm_global_reloc_t *rtype_reloc = NEW(asm_global_reloc_t);
     rtype_reloc->offset = offsetof(n_vtable_t, rtype);
     rtype_reloc->name = SYMBOL_RTYPE_DATA;
-    rtype_reloc->addend = ct_rtype_index(rtype_hash) * (int64_t) sizeof(rtype_t);
+    rtype_reloc->addend = ct_rtype_index(rtype_hash);
+    ct_rtype_use(rtype_hash);
     slice_push(vtable->relocs, rtype_reloc);
 
     for (int i = 0; i < fn_idents->count; ++i) {
@@ -3779,6 +3829,9 @@ static lir_operand_t *linear_as_expr(module_t *m, ast_expr_t expr, lir_operand_t
             }
         } else if (target_size < src_size) {
             OP_PUSH(lir_op_trunc(target, src_operand));
+        } else if (!lir_same_extension(as_expr->src.type.kind, as_expr->target_type.kind)) {
+            OP_PUSH(is_unsigned(as_expr->target_type.kind) ? lir_op_uext(target, src_operand)
+                                                           : lir_op_sext(target, src_operand));
         } else {
             OP_PUSH(lir_op_move(target, src_operand));
         }
@@ -3858,7 +3911,7 @@ static lir_operand_t *linear_as_expr(module_t *m, ast_expr_t expr, lir_operand_t
         }
         OP_PUSH(lir_op_move(out_ptr, out_src));
         bool is_x = m->is_x;
-        push_rt_call(m, RT_CALL_ANY_CASTING, NULL, 4, out_ptr, int_operand(src_rtype_hash), any_value,
+        push_rt_call(m, RT_CALL_ANY_CASTING, NULL, 4, out_ptr, int_operand(type_hash_use(as_expr->src.type)), any_value,
                      bool_operand(is_x));
 
         return target;
@@ -3885,7 +3938,7 @@ static lir_operand_t *linear_as_expr(module_t *m, ast_expr_t expr, lir_operand_t
             out_src = lea_operand_pointer(m, target);
         }
         OP_PUSH(lir_op_move(out_ptr, out_src));
-        push_rt_call(m, RT_CALL_UNION_CASTING, NULL, 3, out_ptr, int_operand(src_rtype_hash), union_value);
+        push_rt_call(m, RT_CALL_UNION_CASTING, NULL, 3, out_ptr, int_operand(type_hash_use(as_expr->src.type)), union_value);
 
         return target;
     }
@@ -3898,7 +3951,7 @@ static lir_operand_t *linear_as_expr(module_t *m, ast_expr_t expr, lir_operand_t
             lir_operand_t *temp = temp_var_operand(m, as_expr->target_type);
             OP_PUSH(lir_op_nop_def(temp));
             lir_operand_t *output_ref = lea_operand_pointer(m, temp);
-            uint64_t target_rtype_hash = type_hash(as_expr->target_type);
+            uint64_t target_rtype_hash = type_hash_use(as_expr->target_type);
             lir_operand_t *any_ptr = temp_var_operand(m, type_kind_new(TYPE_ANYPTR));
             OP_PUSH(lir_op_move(any_ptr, src_operand));
             lir_operand_t *ok = temp_var_operand(m, type_kind_new(TYPE_BOOL));
@@ -3916,7 +3969,7 @@ static lir_operand_t *linear_as_expr(module_t *m, ast_expr_t expr, lir_operand_t
                 out_src = lea_operand_pointer(m, target);
             }
             OP_PUSH(lir_op_move(output_ref, out_src));
-            uint64_t target_rtype_hash = type_hash(as_expr->target_type);
+            uint64_t target_rtype_hash = type_hash_use(as_expr->target_type);
             lir_operand_t *any_ptr = temp_var_operand(m, type_kind_new(TYPE_ANYPTR));
             OP_PUSH(lir_op_move(any_ptr, src_operand));
             lir_operand_t *ok = temp_var_operand(m, type_kind_new(TYPE_BOOL));
@@ -3935,7 +3988,7 @@ static lir_operand_t *linear_as_expr(module_t *m, ast_expr_t expr, lir_operand_t
             lir_operand_t *temp = temp_var_operand(m, as_expr->target_type);
             OP_PUSH(lir_op_nop_def(temp));
             lir_operand_t *output_ref = lea_operand_pointer(m, temp);
-            uint64_t target_rtype_hash = type_hash(as_expr->target_type);
+            uint64_t target_rtype_hash = type_hash_use(as_expr->target_type);
             lir_operand_t *union_ptr = temp_var_operand(m, type_kind_new(TYPE_ANYPTR));
             OP_PUSH(lir_op_move(union_ptr, src_operand));
             lir_operand_t *ok = temp_var_operand(m, type_kind_new(TYPE_BOOL));
@@ -3952,7 +4005,7 @@ static lir_operand_t *linear_as_expr(module_t *m, ast_expr_t expr, lir_operand_t
                 out_src = lea_operand_pointer(m, target);
             }
             OP_PUSH(lir_op_move(output_ref, out_src));
-            uint64_t target_rtype_hash = type_hash(as_expr->target_type);
+            uint64_t target_rtype_hash = type_hash_use(as_expr->target_type);
             lir_operand_t *union_ptr = temp_var_operand(m, type_kind_new(TYPE_ANYPTR));
             OP_PUSH(lir_op_move(union_ptr, src_operand));
             lir_operand_t *ok = temp_var_operand(m, type_kind_new(TYPE_BOOL));
@@ -3990,7 +4043,7 @@ static lir_operand_t *linear_as_expr(module_t *m, ast_expr_t expr, lir_operand_t
             OP_PUSH(lir_op_move(output_ref, out_src));
         }
 
-        uint64_t target_rtype_hash = type_hash(as_expr->target_type);
+        uint64_t target_rtype_hash = type_hash_use(as_expr->target_type);
         lir_operand_t *interface_ptr = temp_var_operand(m, type_kind_new(TYPE_ANYPTR));
         OP_PUSH(lir_op_move(interface_ptr, src_operand));
         lir_operand_t *ok = temp_var_operand(m, type_kind_new(TYPE_BOOL));
@@ -4130,6 +4183,140 @@ static lir_operand_t *linear_as_expr(module_t *m, ast_expr_t expr, lir_operand_t
     exit(1);
 }
 
+// Values of an integer subject that lead to one case, as the kind of the subject holds them.
+typedef struct {
+    int64_t lo;
+    int64_t hi;
+    int order; // among the conditions of the match
+    lir_operand_t *handle; // the label of the case
+} linear_match_range_t;
+
+// Up to this many ranges are tested one after the other
+#define MATCH_SEARCH_LEAF 4
+
+// The value of a condition that is an integer literal, which enum members and constants are by now
+static bool linear_match_const(ast_expr_t *cond, type_kind kind, int64_t *value) {
+    bool neg = false;
+    if (cond->assert_type == AST_EXPR_UNARY) {
+        ast_unary_expr_t *unary_expr = cond->value;
+        if (unary_expr->op != AST_OP_NEG) {
+            return false;
+        }
+        neg = true;
+        cond = &unary_expr->operand;
+    }
+    if (cond->assert_type != AST_EXPR_LITERAL) {
+        return false;
+    }
+    ast_literal_t *literal = cond->value;
+    if (!is_integer(literal->kind)) {
+        return false;
+    }
+    char *end;
+    uint64_t v = is_unsigned(literal->kind) ? strtoull(literal->value, &end, 0) : (uint64_t) strtoll(literal->value, &end, 0);
+    if (*end != '\0') {
+        return false;
+    }
+    return lir_fold_normalize(kind, (int64_t) (neg ? 0 - v : v), value);
+}
+
+static int linear_match_range_cmp(const void *a, const void *b, bool is_uint) {
+    const linear_match_range_t *x = a, *y = b;
+    if (x->lo != y->lo) {
+        return (is_uint ? (uint64_t) x->lo < (uint64_t) y->lo : x->lo < y->lo) ? -1 : 1;
+    }
+    return x->order - y->order;
+}
+
+static int linear_match_range_cmp_int(const void *a, const void *b) {
+    return linear_match_range_cmp(a, b, false);
+}
+
+static int linear_match_range_cmp_uint(const void *a, const void *b) {
+    return linear_match_range_cmp(a, b, true);
+}
+
+/**
+ * The values the cases of a match over an integer of kind list, in ascending order, with those next to each other that
+ * lead to the same case as one range. Returns how many there are, 0 when a condition is not a constant.
+ */
+static int linear_match_ranges(ast_match_t *match_expr, type_kind kind, slice_t *handles, linear_match_range_t **ranges) {
+    int count = 0;
+    // the last case is where all other values go
+    int tested = match_expr->cases->count - 1;
+    for (int i = 0; i < tested; ++i) {
+        count += ((ast_match_case_t *) match_expr->cases->take[i])->cond_list->length;
+    }
+    if (count == 0) {
+        return 0;
+    }
+
+    linear_match_range_t *list = mallocz(count * sizeof(linear_match_range_t));
+    int n = 0;
+    for (int i = 0; i < tested; ++i) {
+        ast_match_case_t *match_case = match_expr->cases->take[i];
+        for (int j = 0; j < match_case->cond_list->length; ++j) {
+            if (!linear_match_const(ct_list_value(match_case->cond_list, j), kind, &list[n].lo)) {
+                free(list);
+                return 0;
+            }
+            list[n].hi = list[n].lo;
+            list[n].order = n;
+            list[n].handle = handles->take[i];
+            ++n;
+        }
+    }
+
+    qsort(list, n, sizeof(linear_match_range_t), is_unsigned(kind) ? linear_match_range_cmp_uint : linear_match_range_cmp_int);
+    int kept = 1;
+    for (int i = 1; i < n; ++i) {
+        linear_match_range_t *last = &list[kept - 1];
+        if (list[i].lo == last->hi) {
+            continue; // the case that comes first has the value
+        }
+        if (list[i].handle == last->handle && (uint64_t) list[i].lo == (uint64_t) last->hi + 1) {
+            last->hi = list[i].hi;
+            continue;
+        }
+        list[kept++] = list[i];
+    }
+    *ranges = list;
+    return kept;
+}
+
+/**
+ * Jumps to the case subject belongs to, and to miss when it belongs to none: a binary search, as Go does it, with a few
+ * tests one after the other at its ends.
+ */
+static void linear_match_search(module_t *m, lir_operand_t *subject, type_kind kind, linear_match_range_t *ranges, int count,
+                                lir_operand_t *miss) {
+    bool is_uint = is_unsigned(kind);
+    lir_opcode_t lt = is_uint ? LIR_OPCODE_BULT : LIR_OPCODE_BLT;
+    lir_opcode_t le = is_uint ? LIR_OPCODE_BULE : LIR_OPCODE_BLE;
+    if (count > MATCH_SEARCH_LEAF) {
+        int half = count / 2;
+        lir_op_t *upper = lir_op_local_label(m->current_closure);
+        lir_operand_t *first = integer_operand(ranges[half].lo, kind);
+        OP_PUSH(lir_op_new(is_uint ? LIR_OPCODE_BUGE : LIR_OPCODE_BGE, subject, first, upper->output));
+        linear_match_search(m, subject, kind, ranges, half, miss);
+        OP_PUSH(upper);
+        linear_match_search(m, subject, kind, ranges + half, count - half, miss);
+        return;
+    }
+
+    for (int i = 0; i < count; ++i) {
+        linear_match_range_t *range = &ranges[i];
+        if (range->lo == range->hi) {
+            OP_PUSH(lir_op_new(LIR_OPCODE_BEE, subject, integer_operand(range->lo, kind), range->handle));
+            continue;
+        }
+        // the ranges ascend: what is below this one is in none of those behind it
+        OP_PUSH(lir_op_new(lt, subject, integer_operand(range->lo, kind), miss));
+        OP_PUSH(lir_op_new(le, subject, integer_operand(range->hi, kind), range->handle));
+    }
+    OP_PUSH(lir_op_bal(miss));
+}
+
 static lir_operand_t *linear_match_expr(module_t *m, ast_expr_t expr, lir_operand_t *target) {
     ast_match_t *match_expr = expr.value;
 
@@ -4159,19 +4346,40 @@ static lir_operand_t *linear_match_expr(module_t *m, ast_expr_t expr, lir_operan
         assert(subject_operand);
     }
 
+    // The tests of all cases come first, then what the cases do. A test that fails goes on to the next op.
+    slice_t *handles = slice_new(); // lir_operand_t*, the label of each case
     SLICE_FOR(match_expr->cases) {
-        // .@MATCH_79.case_handle_end
-        char *handle_start_ident = lir_label_ident(m->current_closure, str_connect(match_start_ident, CASE_HANDLE));
-        lir_op_t *handle_start = lir_op_label(handle_start_ident, true);
-        lir_op_t *handle_end = lir_op_label(str_connect(handle_start_ident, LABEL_END_SUFFIX), true);
+        char *handle_ident = lir_label_ident(m->current_closure, str_connect(match_start_ident, CASE_HANDLE));
+        slice_push(handles, lir_op_label(handle_ident, true)->output);
+    }
+    lir_operand_t *last_handle = handles->count > 0 ? handles->take[handles->count - 1] : match_end->output;
 
+    linear_match_range_t *ranges = NULL;
+    int range_count = 0;
+    if (match_expr->subject && handles->count > 1) {
+        type_t subject_type = match_expr->subject->type;
+        if (subject_type.kind == TYPE_ENUM) {
+            subject_type = subject_type.enum_->element_type;
+        }
+        if (is_integer(subject_type.kind)) {
+            range_count = linear_match_ranges(match_expr, subject_type.kind, handles, &ranges);
+        }
+        if (range_count > 0) {
+            lir_operand_t *value = subject_operand;
+            if (match_expr->subject->type.kind == TYPE_ENUM) {
+                value = temp_var_operand_with_alloc(m, subject_type);
+                OP_PUSH(lir_op_move(value, subject_operand));
+            }
+            linear_match_search(m, value, subject_type.kind, ranges, range_count, last_handle);
+            free(ranges);
+        }
+    }
+
+    SLICE_FOR(match_expr->cases) {
         ast_match_case_t *match_case = SLICE_VALUE(match_expr->cases);
-
-        slice_t *body = match_case->handle_body;
-
         // 最后一条分支不需要进行 check, 直接进入 handle body
-        if (match_case->is_default || _i == match_expr->cases->count - 1) {
-            goto LINEAR_HANDLE_BODY;
+        if (range_count > 0 || match_case->is_default || _i == match_expr->cases->count - 1) {
+            break;
         }
 
         for (int i = 0; i < match_case->cond_list->length; ++i) {
@@ -4204,12 +4412,18 @@ static lir_operand_t *linear_match_expr(module_t *m, ast_expr_t expr, lir_operan
             }
 
             lir_operand_t *cond_target = linear_expr(m, cond_expr, NULL);
-            OP_PUSH(lir_op_new(LIR_OPCODE_BEE, bool_operand(true), cond_target, handle_start->output));
+            OP_PUSH(lir_op_new(LIR_OPCODE_BEE, bool_operand(true), cond_target, handles->take[_i]));
         }
+    }
+    if (range_count == 0) {
+        OP_PUSH(lir_op_bal(last_handle));
+    }
 
-        OP_PUSH(lir_op_bal(handle_end->output));
-    LINEAR_HANDLE_BODY:
-        OP_PUSH(handle_start);
+    SLICE_FOR(match_expr->cases) {
+        ast_match_case_t *match_case = SLICE_VALUE(match_expr->cases);
+        lir_symbol_label_t *handle = ((lir_operand_t *) handles->take[_i])->value;
+        OP_PUSH(lir_op_label(handle->ident, true));
+        slice_t *body = match_case->handle_body;
 
         if (match_expr->subject && match_expr->subject->assert_type == AST_CALL && match_case->insert_auto_as) {
             assert(match_case->handle_body->count > 0);
@@ -4245,8 +4459,6 @@ static lir_operand_t *linear_match_expr(module_t *m, ast_expr_t expr, lir_operan
         linear_body(m, body);
         // 只要运行了 exec， 就直接结束 case 而不是继续执行。
         OP_PUSH(lir_op_bal(match_end->output));
-        // default 逻辑, 不需要添加 handle end, 其必定会进入 handle_expr, 然后退出 match
-        OP_PUSH(handle_end); // case_end
     }
 
     match_end->line = m->current_line + 1;
@@ -4396,7 +4608,7 @@ static lir_operand_t *linear_literal(module_t *m, ast_expr_t expr, lir_operand_t
 
     // 面对像 1.tostr() 这样的表达式的时候，需要创建一个堆分配的 target, expr.type 是 int/bool 等等类型
     if (!m->is_x && expr.type.in_heap && !target) {
-        uint64_t rtype_hash = type_hash(expr.type);
+        uint64_t rtype_hash = type_hash_use(expr.type);
         lir_operand_t *temp_operand = temp_var_operand(m, type_refof(expr.type));
         push_rt_call(m, RT_CALL_GC_MALLOC, temp_operand, 1, int_operand(rtype_hash));
 
@@ -4475,7 +4687,7 @@ static lir_operand_t *linear_fn_value(module_t *m, ast_fndef_t *fn, lir_operand_
         if (m->is_x) {
             push_rt_call(m, RT_CALL_MALLOC, target, 1, int_operand(fn->type.storage_size));
         } else {
-            push_rt_call(m, RT_CALL_GC_MALLOC, target, 1, int_operand(type_hash(fn->type)));
+            push_rt_call(m, RT_CALL_GC_MALLOC, target, 1, int_operand(type_hash_use(fn->type)));
         }
     } else if (!target) {
         target = temp_var_operand_with_alloc(m, fn->type);

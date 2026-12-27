@@ -119,8 +119,9 @@ static void arm64_gen_cmp(closure_t *c, lir_op_t *op, slice_t *operations, arm64
             (int32_t) source->immediate >= -4095) {
             source->immediate = (int32_t) source->immediate;
         }
-        // INT64_MIN has no negation: it is compared as it is, through the scratch register below
-        if (source->type == ARM64_ASM_OPERAND_IMMEDIATE && source->immediate < 0 && source->immediate != INT64_MIN) {
+        // the least integer has no negation: it is compared as it is, through the scratch register below
+        int64_t least = dest->size == 4 ? INT32_MIN : INT64_MIN;
+        if (source->type == ARM64_ASM_OPERAND_IMMEDIATE && source->immediate < 0 && source->immediate != least) {
             source->immediate = -source->immediate;
             opcode = R_CMN;
         } else {
@@ -467,6 +468,10 @@ static slice_t *arm64_native_sext(closure_t *c, lir_op_t *op) {
         slice_push(operations, ARM64_INST(R_SXTW, result, source));
     } else {
         slice_push(operations, ARM64_INST(R_MOV, result, source));
+    }
+    // the sign lies above the width of a narrow unsigned result
+    if (result_size < DWORD && is_unsigned(lir_operand_type(op->output).map_imm_kind)) {
+        arm64_extend_narrow(op, operations, result);
     }
 
     return operations;
@@ -1045,6 +1050,15 @@ static slice_t *arm64_native_mul(closure_t *c, lir_op_t *op) {
     return operations;
 }
 
+static slice_t *arm64_native_mulh(closure_t *c, lir_op_t *op) {
+    slice_t *operations = slice_new();
+    arm64_asm_operand_t *first = lir_operand_trans_arm64(c, op, op->first, operations);
+    arm64_asm_operand_t *second = lir_operand_trans_arm64(c, op, op->second, operations);
+    arm64_asm_operand_t *result = lir_operand_trans_arm64(c, op, op->output, operations);
+    slice_push(operations, ARM64_INST(op->code == LIR_OPCODE_UMULH ? R_UMULH : R_SMULH, result, first, second));
+    return operations;
+}
+
 static slice_t *arm64_native_rem(closure_t *c, lir_op_t *op) {
     slice_t *operations = slice_new();
 
@@ -1571,6 +1585,7 @@ static slice_t *arm64_native_fma(closure_t *c, lir_op_t *op) {
     // 生成 FMA 指令: rd = ra +/- rn * rm
     // ARM64 格式: MADD Rd, Rn, Rm, Ra
     slice_push(operations, ARM64_INST(raw_opcode, rd, rn, rm, ra));
+    arm64_extend_narrow(op, operations, rd);
 
     return operations;
 }
@@ -1797,6 +1812,8 @@ arm64_native_fn arm64_native_table[] = {
     [LIR_OPCODE_UDIV] = arm64_native_div,
     [LIR_OPCODE_SDIV] = arm64_native_div,
     [LIR_OPCODE_MUL] = arm64_native_mul,
+    [LIR_OPCODE_UMULH] = arm64_native_mulh,
+    [LIR_OPCODE_SMULH] = arm64_native_mulh,
     [LIR_OPCODE_UREM] = arm64_native_rem,
     [LIR_OPCODE_SREM] = arm64_native_rem,
 

@@ -172,14 +172,17 @@ static linked_t *riscv64_lower_ternary(closure_t *c, lir_op_t *op) {
     }
 
     // RISC-V对这些指令要求两个操作数都在寄存器中
-    if (op->code == LIR_OPCODE_MUL ||
-        op->code == LIR_OPCODE_UDIV ||
-        op->code == LIR_OPCODE_UREM ||
-        op->code == LIR_OPCODE_SDIV ||
-        op->code == LIR_OPCODE_SREM ||
-        op->code == LIR_OPCODE_XOR ||
-        op->code == LIR_OPCODE_OR ||
-        op->code == LIR_OPCODE_AND) {
+    if ((op->code == LIR_OPCODE_MUL ||
+         op->code == LIR_OPCODE_UMULH ||
+         op->code == LIR_OPCODE_SMULH ||
+         op->code == LIR_OPCODE_UDIV ||
+         op->code == LIR_OPCODE_UREM ||
+         op->code == LIR_OPCODE_SDIV ||
+         op->code == LIR_OPCODE_SREM ||
+         op->code == LIR_OPCODE_XOR ||
+         op->code == LIR_OPCODE_OR ||
+         op->code == LIR_OPCODE_AND) &&
+        !lir_operand_in_reg(op->second)) {
         op->second = riscv64_convert_use_var(c, list, op->second);
     }
 
@@ -259,6 +262,10 @@ static void riscv64_lower_block(closure_t *c, basic_block_t *block) {
 
             // maybe empty
             linked_node *insert_head = insert_operations->front->succ->succ; // safepoint
+            // a .x function has none: when its body is a loop, this is the jump to it
+            if (insert_head && insert_head->value && lir_op_branch(insert_head->value)) {
+                insert_head = insert_head->prev;
+            }
 
             for (linked_node *sym_node = symbol_operations->front; sym_node != symbol_operations->rear; sym_node = sym_node->succ) {
                 lir_op_t *sym_op = sym_node->value;

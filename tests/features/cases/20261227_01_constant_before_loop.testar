@@ -1,0 +1,33 @@
+=== test_constant_before_loop
+--- main.x
+f64 level = 0.0
+int left = 0
+
+fn add(f64 by) { level += by }
+fn done():bool {
+    left -= 1
+    return left < 0
+}
+
+// The body is a loop: nothing stands before the jump to it, where the constants are loaded.
+fn run() {
+    for true {
+        if done() { return }
+        add(0.25)
+        add(1.5)
+    }
+}
+
+fn main() {
+    var f = run
+    left = 4
+    f()
+    println(level)
+    left = 2
+    f()
+    println(level)
+}
+
+--- output.txt
+7.000000
+10.500000

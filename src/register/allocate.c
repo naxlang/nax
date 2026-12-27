@@ -264,6 +264,11 @@ static bool is_callee_saved(int reg_id) {
     return alloc_regs[reg_id]->flag & FLAG(LIR_FLAG_CALLEE_SAVED);
 }
 
+// #naked asm has no prologue to save a callee-saved register in, the values the compiler adds take none of them
+static bool takes_reg(closure_t *c, interval_t *current, int reg_id) {
+    return (FLAG(current->alloc_type) & alloc_regs[reg_id]->flag) && !(c->fndef->is_naked && is_callee_saved(reg_id));
+}
+
 static uint8_t find_free_reg(allocate_t *a, interval_t *current, int *free_pos) {
     uint8_t full_reg_id = 0; // 能够用于整个 current lifetime 的寄存器中空闲时间最长的
     uint8_t max_part_reg_id = 0; // 需要 split current to unhandled
@@ -300,8 +305,11 @@ static uint8_t find_free_reg(allocate_t *a, interval_t *current, int *free_pos) 
             if (free_pos[i] > free_pos[full_reg_id]) {
                 full_reg_id = i;
             }
-        } else if (free_pos[i] >= current->first_range->from + 1) {
+        } else if (free_pos[i] > current->first_range->from + 1 ||
+                   (free_pos[i] == current->first_range->from + 1 && (free_pos[i] & 1))) {
             // 寄存器部分时间空闲，需要后续 split
+            // not one that the instruction after the gap current starts in writes: current would move away in that
+            // same gap, and a move behind the instruction reads what it wrote
             // 优先选择 hint 寄存器，其次选择空闲时间最长的
             if (max_part_reg_id == 0 || i == hint_reg_id ||
                 (max_part_reg_id != hint_reg_id && free_pos[i] > free_pos[max_part_reg_id])) {
@@ -459,6 +467,16 @@ static void assign_interval(closure_t *c, allocate_t *a, interval_t *i, uint8_t 
     spill_interval(c, a, i, stack_pos->value);
 }
 
+/**
+ * Where current ends when its register is taken again at limit. An odd limit is a gap between instructions and the
+ * transfer uses the gap itself: were current to end at the instruction before it, the output of that instruction could
+ * take the register and overwrite it before the transfer reads it
+ */
+static int split_pos_before(closure_t *c, interval_t *current, int limit) {
+    int pos = interval_find_optimal_split_pos(c, current, limit);
+    return (limit & 1) && pos == limit - 1 ? limit : pos;
+}
+
 static bool allocate_whole_free_reg(closure_t *c, allocate_t *a);
 
 void allocate_walk(closure_t *c) {
@@ -607,8 +625,7 @@ static void free_positions(closure_t *c, allocate_t *a, int *free_pos) {
     memset(free_pos, -1, sizeof(int) * alloc_reg_count());
 
     for (int i = 1; i < alloc_reg_count(); ++i) {
-        reg_t *reg = alloc_regs[i];
-        if (!(FLAG(a->current->alloc_type) & reg->flag)) {
+        if (!takes_reg(c, a->current, i)) {
             // already set 0
             continue;
         }
@@ -689,7 +706,7 @@ static bool allocate_whole_free_reg(closure_t *c, allocate_t *a) {
             return false;
         }
         // up to where the register is taken again; the rest goes on as a new part
-        int split = interval_find_optimal_split_pos(c, a->current, free_pos[reg_id]);
+        int split = split_pos_before(c, a->current, free_pos[reg_id]);
         if (split <= from) {
             return false;
         }
@@ -745,15 +762,11 @@ bool allocate_free_reg(closure_t *c, allocate_t *a) {
     // 有空闲的寄存器，但是空闲时间小于当前 current 的生命周期,需要 split current
     if (free_pos[reg_id] < a->current->last_range->to) {
         int limit = free_pos[reg_id];
-        int optimal_position = interval_find_optimal_split_pos(c, a->current, limit);
-        // At a gap between instructions, the transfer can use the gap itself.
-        // Ending the interval at the preceding instruction can let its output
-        // overwrite the register before the transfer reads it.
-        if ((limit & 1) && optimal_position == limit - 1) {
-            optimal_position = limit;
-        }
+        int optimal_position = split_pos_before(c, a->current, limit);
         if (optimal_position == a->current->first_range->from) {
-            optimal_position = limit; // 使用点进行切割
+            // 使用点进行切割, in the gap before an instruction that takes the register: a move at it goes behind it and
+            // reads what it wrote
+            optimal_position = limit & 1 ? limit : limit - 1;
         }
 
         // 从最佳位置切割 interval 得到 child, child 并不是一定会溢出，而是可能会再次被分配到寄存器(加入到 unhandled 中)
@@ -781,8 +794,7 @@ bool allocate_block_reg(closure_t *c, allocate_t *a) {
     memset(block_pos, -1, sizeof(block_pos)); // 用于记录寄存器从什么时候开始 block
 
     for (int reg_id = 1; reg_id < alloc_reg_count(); ++reg_id) {
-        reg_t *reg = alloc_regs[reg_id];
-        if (!(FLAG(a->current->alloc_type) & reg->flag)) {
+        if (!takes_reg(c, a->current, reg_id)) {
             continue;
         }
         // 这里包含了 use_pos 的设置
@@ -859,6 +871,10 @@ bool allocate_block_reg(closure_t *c, allocate_t *a) {
             // 但是一旦到了 pos 位置，current 必须 split at and spill child
             SET_BLOCK_POS(select->assigned, pos);
         } else {
+            // one that current never meets leaves its register to all of current, whatever it is used for later
+            if (pos >= a->current->last_range->to) {
+                continue;
+            }
             pos = interval_next_use_position(select, first_from);
             SET_USE_POS(select->assigned, pos);
         }
@@ -882,6 +898,32 @@ bool allocate_block_reg(closure_t *c, allocate_t *a) {
                 use_pos[i] = INT32_MAX;
                 break;
             }
+        }
+    }
+
+    // the values a call clobbered come back together right after it and can take every register: the one used last of
+    // those the next instruction does not use gives its register up and stays in its slot, where it still is
+    if (!reg_id && first_use->kind == ALLOC_KIND_MUST && first_use->value <= first_from + 1) {
+        live_t *back = NULL;
+        int back_use = 0;
+        for (int i = 0; i < a->active.count; ++i) {
+            interval_t *select = a->active.items[i].interval;
+            if (select->alloc_type != a->current->alloc_type || !select->after_call ||
+                first_from - select->first_range->from > 1 || block_pos[select->assigned] <= first_from + 1) {
+                continue;
+            }
+            int use = interval_next_use_position(select, first_from - 1);
+            use = use ? use : INT32_MAX;
+            if (use > first_use->value && use > back_use) {
+                back = &a->active.items[i];
+                back_use = use;
+            }
+        }
+        if (back) {
+            reg_id = back->interval->assigned;
+            use_pos[reg_id] = back_use;
+            spill_interval(c, a, back->interval, 0);
+            *back = live_of(back->interval);
         }
     }
 
@@ -977,7 +1019,7 @@ bool allocate_block_reg(closure_t *c, allocate_t *a) {
         }
 
         // split current at block_pos(block pos 必须强制溢出)
-        int split_current_pos = interval_find_optimal_split_pos(c, a->current, block_pos[reg_id]);
+        int split_current_pos = split_pos_before(c, a->current, block_pos[reg_id]);
         interval_t *child = interval_split_at(c, a->current, split_current_pos);
         sort_to_unhandled(a->unhandled, child);
 

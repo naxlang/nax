@@ -596,7 +596,7 @@ static inline void elf_riscv64_operation_encodings(elf_context_t *ctx, module_t 
                         break;
                     }
 
-                    closure_call_site(c, fn_offset, operation->line, operation->column, call_target);
+                    closure_call_site(c, fn_offset, operation->line, operation->column);
                 } while (0);
             }
         }

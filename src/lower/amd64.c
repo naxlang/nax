@@ -265,6 +265,34 @@ static linked_t *amd64_lower_factor(closure_t *c, lir_op_t *op) {
         op->second = amd64_convert_first_to_temp(c, list, op->second);
     }
 
+    // the 8 bit divide leaves its remainder in ah, which the allocator does not know as a register: it may give rax away
+    // before ah is read. Bytes are divided as 32 bits
+    if (output_type.map_imm_kind == TYPE_UINT8 || output_type.map_imm_kind == TYPE_INT8) {
+        if (op->first->assert_type != LIR_OPERAND_VAR) {
+            op->first = amd64_convert_first_to_temp(c, list, op->first);
+        }
+        bool sign = output_type.map_imm_kind == TYPE_INT8;
+        type_t wide = type_kind_new(sign ? TYPE_INT32 : TYPE_UINT32);
+        lir_operand_t *first = temp_var_operand_with_alloc(c->module, wide);
+        lir_operand_t *second = temp_var_operand_with_alloc(c->module, wide);
+        lir_operand_t *result = temp_var_operand_with_alloc(c->module, wide);
+        linked_push(list, sign ? lir_op_sext(first, op->first) : lir_op_uext(first, op->first));
+        linked_push(list, sign ? lir_op_sext(second, op->second) : lir_op_uext(second, op->second));
+        linked_concat(list, amd64_lower_factor(c, lir_op_new(op->code, first, second, result)));
+        linked_push(list, lir_op_trunc(op->output, result));
+        return list;
+    }
+
+    // rax * second -> rdx:rax
+    if (op->code == LIR_OPCODE_UMULH || op->code == LIR_OPCODE_SMULH) {
+        lir_operand_t *low = lir_reg_operand(rax->index, output_type);
+        lir_operand_t *high = lir_reg_operand(rdx->index, output_type);
+        linked_push(list, lir_op_move(low, op->first));
+        linked_push(list, lir_op_new(op->code, low, op->second, high));
+        linked_push(list, lir_op_move(op->output, high));
+        return list;
+    }
+
     lir_opcode_t op_code = op->code;
     if (op->code == LIR_OPCODE_UREM) {
         op_code = LIR_OPCODE_UDIV; // rem 也是基于 div 计算得到的
@@ -275,65 +303,33 @@ static linked_t *amd64_lower_factor(closure_t *c, lir_op_t *op) {
 
     assert(op_code == LIR_OPCODE_UDIV || op_code == LIR_OPCODE_SDIV);
 
-    // 根据操作数类型选择合适的寄存器处理方式
-    if (output_type.map_imm_kind == TYPE_UINT8 || output_type.map_imm_kind == TYPE_INT8) {
-        // 8位除法特殊处理
-        // 被除数需要在AX(16位)，商在AL，余数在AH
+    lir_operand_t *ax_operand = lir_reg_operand(rax->index, output_type);
+    lir_operand_t *dx_operand = lir_reg_operand(rdx->index, output_type);
 
-        // 清零AX寄存器
-        linked_push(list, lir_op_new(LIR_OPCODE_CLR, NULL, NULL, operand_new(LIR_OPERAND_REG, ax)));
-
-        // 将被除数加载到AL
-        lir_operand_t *al_operand = operand_new(LIR_OPERAND_REG, al);
-        lir_operand_t *ah_operand = operand_new(LIR_OPERAND_REG, ah);
-        linked_push(list, lir_op_move(al_operand, op->first));
-
-        lir_operand_t *dividend_operand = lir_regs_operand(2, al_operand->value, ah_operand->value);
-
-        // 根据操作类型选择结果寄存器
-        lir_operand_t *result_operand;
-        if (op->code == LIR_OPCODE_UREM || op->code == LIR_OPCODE_SREM) {
-            // 余数在 AH
-            result_operand = ah_operand; // ah 寄存器不太能用
-        } else {
-            // 商在 AL
-            result_operand = al_operand;
-        }
-
-        // 执行8位除法，被除数在AX，除数是8位操作数
-        // output 必须是实际结果所在的寄存器，否则寄存器分配器会认为 RAX 空闲而提前覆盖
-        linked_push(list, lir_op_new(op_code, dividend_operand, op->second, result_operand));
-        linked_push(list, lir_op_move(op->output, result_operand));
+    // 清零高位寄存器
+    if (output_type.map_imm_kind == TYPE_UINT16 || output_type.map_imm_kind == TYPE_INT16) {
+        // 16位除法：清零DX
+        linked_push(list, lir_op_new(LIR_OPCODE_CLR, NULL, NULL, lir_reg_operand(rdx->index, type_kind_new(TYPE_UINT16))));
     } else {
-        // 16位及以上的除法处理（原有逻辑）
-        lir_operand_t *ax_operand = lir_reg_operand(rax->index, output_type);
-        lir_operand_t *dx_operand = lir_reg_operand(rdx->index, output_type);
-
-        // 清零高位寄存器
-        if (output_type.map_imm_kind == TYPE_UINT16 || output_type.map_imm_kind == TYPE_INT16) {
-            // 16位除法：清零DX
-            linked_push(list, lir_op_new(LIR_OPCODE_CLR, NULL, NULL, lir_reg_operand(rdx->index, type_kind_new(TYPE_UINT16))));
-        } else {
-            // 32位及以上：清零EDX/RDX
-            linked_push(list, lir_op_new(LIR_OPCODE_CLR, NULL, NULL, dx_operand));
-        }
-
-        // 将被除数加载到AX/EAX/RAX
-        linked_push(list, lir_op_move(ax_operand, op->first));
-
-        // 选择结果寄存器
-        lir_operand_t *result_operand = ax_operand; // 商
-        if (op->code == LIR_OPCODE_UREM || op->code == LIR_OPCODE_SREM) {
-            result_operand = dx_operand; // 余数
-        }
-
-
-        lir_operand_t *dividend_operand = lir_regs_operand(2, ax_operand->value, dx_operand->value);
-
-        // 执行除法
-        linked_push(list, lir_op_new(op_code, dividend_operand, op->second, result_operand));
-        linked_push(list, lir_op_move(op->output, result_operand));
+        // 32位及以上：清零EDX/RDX
+        linked_push(list, lir_op_new(LIR_OPCODE_CLR, NULL, NULL, dx_operand));
     }
+
+    // 将被除数加载到AX/EAX/RAX
+    linked_push(list, lir_op_move(ax_operand, op->first));
+
+    // 选择结果寄存器
+    lir_operand_t *result_operand = ax_operand; // 商
+    if (op->code == LIR_OPCODE_UREM || op->code == LIR_OPCODE_SREM) {
+        result_operand = dx_operand; // 余数
+    }
+
+
+    lir_operand_t *dividend_operand = lir_regs_operand(2, ax_operand->value, dx_operand->value);
+
+    // 执行除法
+    linked_push(list, lir_op_new(op_code, dividend_operand, op->second, result_operand));
+    linked_push(list, lir_op_move(op->output, result_operand));
 
     return list;
 }
@@ -464,6 +460,40 @@ static void amd64_lower_fmath(closure_t *c, lir_op_t *op) {
     }
 }
 
+/**
+ * A float to an u64. cvttsd2si gives a signed number, and the least one for all that do not fit it, those from 2^63 on.
+ * They are converted less 2^63, and the top bit is put back:
+ *
+ * low = x as i64;  high = (x - 2^63) as i64;  output = low | (high & (low >> 63))
+ *
+ * The ops go behind node, each is lowered in its turn.
+ */
+static void amd64_lower_ftou64(closure_t *c, linked_t *operations, linked_node *node, lir_op_t *op) {
+    type_t float_type = lir_operand_type(op->first);
+    type_t int_type = type_kind_new(TYPE_INT64);
+    bool is_f32 = float_type.map_imm_kind == TYPE_FLOAT32;
+    double top = 9223372036854775808.0; // 2^63
+    lir_operand_t *x = temp_var_operand_with_alloc(c->module, float_type);
+    lir_operand_t *rest = temp_var_operand_with_alloc(c->module, float_type);
+    lir_operand_t *low = temp_var_operand_with_alloc(c->module, int_type);
+    lir_operand_t *high = temp_var_operand_with_alloc(c->module, int_type);
+    lir_operand_t *mask = temp_var_operand_with_alloc(c->module, int_type);
+    lir_operand_t *part = temp_var_operand_with_alloc(c->module, int_type);
+
+    lir_op_t *ops[] = {
+            lir_op_move(x, op->first),
+            lir_op_new(LIR_OPCODE_FTOSI, x, NULL, low),
+            lir_op_new(LIR_OPCODE_SUB, x, is_f32 ? float32_operand((float) top) : float_operand(top), rest),
+            lir_op_new(LIR_OPCODE_FTOSI, rest, NULL, high),
+            lir_op_new(LIR_OPCODE_SSHR, low, integer_operand(63, TYPE_INT64), mask),
+            lir_op_new(LIR_OPCODE_AND, high, mask, part),
+            lir_op_new(LIR_OPCODE_OR, low, part, op->output),
+    };
+    for (int i = 0; i < sizeof(ops) / sizeof(ops[0]); ++i) {
+        node = linked_insert_after(operations, node, ops[i]);
+    }
+}
+
 static void amd64_lower_block(closure_t *c, basic_block_t *block) {
     linked_t *operations = linked_new();
     LINKED_FOR(block->operations) {
@@ -472,6 +502,11 @@ static void amd64_lower_block(closure_t *c, basic_block_t *block) {
         // an inst call takes its operands as they are
         if (op->code == LIR_OPCODE_RAW_ASM) {
             linked_push(operations, op);
+            continue;
+        }
+
+        if (op->code == LIR_OPCODE_FTOUI && type_kind_sizeof(lir_operand_type(op->output).map_imm_kind) == QWORD) {
+            amd64_lower_ftou64(c, block->operations, LINKED_NODE(), op);
             continue;
         }
 
@@ -489,6 +524,10 @@ static void amd64_lower_block(closure_t *c, basic_block_t *block) {
 
             // maybe empty
             linked_node *insert_head = insert_operations->front->succ->succ; // safepoint
+            // a .x function has none: when its body is a loop, this is the jump to it
+            if (insert_head && insert_head->value && lir_op_branch(insert_head->value)) {
+                insert_head = insert_head->prev;
+            }
 
             for (linked_node *sym_node = symbol_operations->front;
                  sym_node != symbol_operations->rear; sym_node = sym_node->succ) {

@@ -59,6 +59,8 @@ fn vec_bytes_zero(anyptr p, int n):bool {
     return true
 }
 
+// apart from push, which then is small enough to go into its callers
+#inline never
 pub fn vec<T>.grow(*self) {
     ptr<vec_t> rv = self as anyptr as ptr<vec_t>
     assert(rv.allocator > 0)

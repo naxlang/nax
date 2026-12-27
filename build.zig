@@ -79,17 +79,21 @@ pub fn build(b: *std.Build) !void {
     setCMacros(lib, target);
     lib.root_module.addIncludePath(.{ .cwd_relative = "./" });
     lib.root_module.addIncludePath(.{ .cwd_relative = "./include/" });
+    lib.root_module.addIncludePath(.{ .cwd_relative = "./runtime/mimalloc/include/" });
+    lib.root_module.addIncludePath(.{ .cwd_relative = "./runtime/mimalloc/src/" });
     lib.root_module.addAssemblyFile(.{ .cwd_relative = "./runtime/aco/acosw.S" });
 
     const runtime_file = try findCFiles(b.allocator, "runtime");
+    // the linker leaves out the sections that a program does not reach
+    const lib_flags = &.{ "-ffunction-sections", "-fdata-sections" };
     lib.root_module.addCSourceFiles(.{
         .files = runtime_file.items,
-        .flags = &.{},
+        .flags = lib_flags,
     });
 
     lib.root_module.addCSourceFiles(.{
         .files = nax_utils.items,
-        .flags = &.{},
+        .flags = lib_flags,
     });
 
     const run_lib_cmd = b.addRunArtifact(lib);
@@ -127,6 +131,9 @@ fn recursiveFindCFiles(
     while (try iter.next(io)) |entry| {
         const full_path = try std.fs.path.join(allocator, &.{ base_dir, entry.name });
         defer allocator.free(full_path);
+
+        // runtime/malloc.c includes what it needs of it
+        if (std.mem.eql(u8, entry.name, "mimalloc")) continue;
 
         switch (entry.kind) {
             .file => if (std.mem.endsWith(u8, entry.name, ".c")) {

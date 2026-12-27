@@ -134,6 +134,10 @@ void test_ld_macho_unit(void) {
     assert(ld_parse_flags(&options, "-ObjC") == LD_OK);
     assert(options.objc_load);
 
+    assert(!options.strip && !options.no_exported_symbols);
+    assert(ld_parse_flags(&options, "-s -no_exported_symbols") == LD_OK);
+    assert(options.strip && options.no_exported_symbols);
+
     assert(ld_parse_flags(&options, "-L '/tmp/a\\b' -L\"/tmp/c\\q\"") == LD_OK);
     assert(options.library_paths.count == 4);
     assert(strcmp(options.library_paths.items[2], "/tmp/a\\b") == 0);

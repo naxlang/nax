@@ -1547,3 +1547,49 @@ fn main() {
 }
 --- output.txt
 591750913 18446744073709551613 2
+
+=== test_inst_push_takes_the_element_type[arch=amd64]
+--- main.x
+#target amd64
+inst COPY(reg64 p):(reg64 d) -> {
+    // mov d, p
+    [u8] code = [(0x48 | ((p.id >> 3) << 2) | (d.id >> 3)) as u8]
+    code.push(0x89)
+    code.push((0xc0 | ((p.id & 7) << 3) | (d.id & 7)) as u8)
+    return code
+}
+
+#target amd64
+asm copied(u64 a): u64 {
+    u64 r = COPY a
+    RET r
+}
+
+fn main() {
+    println(copied(5))
+}
+--- output.txt
+5
+
+=== test_inst_push_of_another_width[arch=amd64]
+--- main.x
+#target amd64
+inst COPY(reg64 p):(reg64 d) -> {
+    // mov d, p
+    [u8] code = [(0x48 | ((p.id >> 3) << 2) | (d.id >> 3)) as u8]
+    code.push(0x89)
+    code.push(0xc0 | ((p.id & 7) << 3) | (d.id & 7))
+    return code
+}
+
+#target amd64
+asm copied(u64 a): u64 {
+    u64 r = COPY a
+    RET r
+}
+
+fn main() {
+    println(copied(5))
+}
+--- output.txt
+nax-test/main.x:6:38: type inconsistency in macro code, expect=u8, actual=u32

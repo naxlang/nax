@@ -3,6 +3,7 @@ include(CTest)
 # runtime test
 ENABLE_LANGUAGE(ASM)
 FILE(GLOB_RECURSE RUNTIMES ../runtime/*c ../runtime/aco/acosw.S)
+list(FILTER RUNTIMES EXCLUDE REGEX "/runtime/(mimalloc/|malloc\\.c$)")
 
 if (CMAKE_SYSTEM_NAME STREQUAL "darwin")
     set(LIBC_STATIC "")
@@ -106,7 +107,8 @@ add_executable(test_ld
     test_ld_macho_unwind.c
     test_ld_macho_synthetic.c
     test_ld_macho.c
-    test_ld_elf.c)
+    test_ld_elf.c
+    test_ld_dead_strip.c)
 target_link_libraries(test_ld nax_common_test m)
 add_test(test_ld test_ld)
 

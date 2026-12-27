@@ -62,7 +62,7 @@ fn main() {
 -1.500000 -1.500000 -0.500000 0.500000 1.500000 2.500000 3.500000 4.500000 7.500000 7.000000
 222 79
 
-=== test_x_vector_across_call
+=== test_x_vector_across_call[exclude_arch=riscv64]
 --- main.x
 // a call keeps the low 64 bits of v8-v15 only: a vector across a call is not kept there. inner is recursive, so the
 // calls stay calls

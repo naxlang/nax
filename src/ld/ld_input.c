@@ -503,6 +503,7 @@ static int ld_parse_object(ld_context_t *ctx, ld_file_t *file, const uint8_t *by
         memcpy(&source_symbol, bytes + symtab.symoff + (size_t) i * sizeof(source_symbol),
                sizeof(source_symbol));
         object->symbols[i].entry = source_symbol;
+        object->symbols[i].section = source_symbol.n_sect;
         object->symbols[i].object = object;
         object->symbols[i].index = i;
         object->symbols[i].output_symtab_index = UINT32_MAX;

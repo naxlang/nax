@@ -233,25 +233,24 @@ static int ld_unwind_decode_relocation(ld_context_t *ctx, ld_object_t *object,
     return LD_OK;
 }
 
-static int ld_unwind_collect_section(ld_context_t *ctx, ld_object_t *object,
-                                     const ld_input_section_t *section) {
-    if (section->header.size % sizeof(ld_compact_unwind_entry_t) != 0 ||
-        (section->header.size && !section->data) ||
-        (section->header.nreloc && !section->relocations)) {
-        return ld_fail(ctx, LD_INVALID_INPUT,
-                       "malformed __LD,__compact_unwind section in '%s'%s%s",
-                       object->file->path, object->member_name ? " member " : "",
-                       object->member_name ? object->member_name : "");
+/* A reference by the number of a section, to the piece of it that the input address is in. */
+static ld_relocation_t ld_unwind_piece_relocation(const ld_object_t *object, ld_relocation_t relocation,
+                                                  uint64_t address) {
+    if (!relocation.external && relocation.symbolnum != 0 && relocation.symbolnum <= object->section_count) {
+        relocation.symbolnum = ld_macho_piece_at(object, relocation.symbolnum - 1U, address) + 1U;
     }
-    uint64_t input_count = section->header.size / sizeof(ld_compact_unwind_entry_t);
-    if (input_count > SIZE_MAX - ctx->unwind.count) {
-        return ld_fail(ctx, LD_INVALID_INPUT,
-                       "too many compact unwind records in '%s'%s%s", object->file->path,
-                       object->member_name ? " member " : "",
-                       object->member_name ? object->member_name : "");
-    }
+    return relocation;
+}
+
+/* places: where each input record goes in ctx->unwind.records, SIZE_MAX for one of a function that is left out */
+static int ld_unwind_collect_records(ld_context_t *ctx, ld_object_t *object,
+                                     const ld_input_section_t *section,
+                                     size_t *places) {
     size_t first_record = ctx->unwind.count;
-    for (uint64_t i = 0; i < input_count; i++) {
+    size_t input_count = (size_t) (section->header.size / sizeof(ld_compact_unwind_entry_t));
+    for (size_t i = 0; i < input_count; i++) {
+        if (places[i] == SIZE_MAX) continue;
+        places[i] = ctx->unwind.count;
         const uint8_t *raw = section->data + i * sizeof(ld_compact_unwind_entry_t);
         ld_unwind_record_t record = {0};
         record.object = object;
@@ -279,10 +278,11 @@ static int ld_unwind_collect_section(ld_context_t *ctx, ld_object_t *object,
                            object->member_name ? " member " : "",
                            object->member_name ? object->member_name : "");
         }
-        size_t record_index = first_record +
-                              relocation.address / sizeof(ld_compact_unwind_entry_t);
+        size_t input_index = relocation.address / sizeof(ld_compact_unwind_entry_t);
+        if (places[input_index] == SIZE_MAX) continue;
         uint32_t field_offset = relocation.address % sizeof(ld_compact_unwind_entry_t);
-        ld_unwind_record_t *record = &ctx->unwind.records[record_index];
+        ld_unwind_record_t *record = &ctx->unwind.records[places[input_index]];
+        const uint8_t *record_raw = section->data + input_index * sizeof(ld_compact_unwind_entry_t);
         if (field_offset == 0U) {
             if (record->has_start_relocation) {
                 return ld_fail(ctx, LD_RELOCATION_ERROR,
@@ -291,7 +291,7 @@ static int ld_unwind_collect_section(ld_context_t *ctx, ld_object_t *object,
                                object->member_name ? " member " : "",
                                object->member_name ? object->member_name : "");
             }
-            record->start_relocation = relocation;
+            record->start_relocation = ld_unwind_piece_relocation(object, relocation, record->start_addend);
             record->has_start_relocation = true;
         } else if (field_offset == 16U) {
             if (record->personality_index != 0) {
@@ -301,10 +301,6 @@ static int ld_unwind_collect_section(ld_context_t *ctx, ld_object_t *object,
                                object->member_name ? " member " : "",
                                object->member_name ? object->member_name : "");
             }
-            const uint8_t *record_raw =
-                    section->data +
-                    (record_index - first_record) *
-                            sizeof(ld_compact_unwind_entry_t);
             /* For a local personality relocation this raw field is the
                input nlist address used to identify the personality.  Apple
                clang does not require it to be zero. */
@@ -323,7 +319,7 @@ static int ld_unwind_collect_section(ld_context_t *ctx, ld_object_t *object,
                                object->member_name ? " member " : "",
                                object->member_name ? object->member_name : "");
             }
-            record->lsda_relocation = relocation;
+            record->lsda_relocation = ld_unwind_piece_relocation(object, relocation, record->lsda_addend);
             record->has_lsda_relocation = true;
         } else {
             return ld_fail(ctx, LD_RELOCATION_ERROR,
@@ -347,6 +343,40 @@ static int ld_unwind_collect_section(ld_context_t *ctx, ld_object_t *object,
            finalized after __eh_frame/compact-unwind superposition. */
     }
     return LD_OK;
+}
+
+static int ld_unwind_collect_section(ld_context_t *ctx, ld_object_t *object,
+                                     const ld_input_section_t *section) {
+    if (section->header.size % sizeof(ld_compact_unwind_entry_t) != 0 ||
+        (section->header.size && !section->data) ||
+        (section->header.nreloc && !section->relocations)) {
+        return ld_fail(ctx, LD_INVALID_INPUT,
+                       "malformed __LD,__compact_unwind section in '%s'%s%s",
+                       object->file->path, object->member_name ? " member " : "",
+                       object->member_name ? object->member_name : "");
+    }
+    uint64_t input_count = section->header.size / sizeof(ld_compact_unwind_entry_t);
+    if (input_count > SIZE_MAX - ctx->unwind.count) {
+        return ld_fail(ctx, LD_INVALID_INPUT,
+                       "too many compact unwind records in '%s'%s%s", object->file->path,
+                       object->member_name ? " member " : "",
+                       object->member_name ? object->member_name : "");
+    }
+    size_t *places = calloc((size_t) input_count + 1U, sizeof(*places));
+    if (!places) {
+        return ld_fail(ctx, LD_IO_ERROR, "out of memory reading compact unwind records of '%s'", object->file->path);
+    }
+    for (uint32_t i = 0; i < section->header.nreloc; i++) {
+        uint32_t address = ld_unwind_read_u32(section->relocations + (size_t) i * 8U);
+        if (address >= section->header.size || address % sizeof(ld_compact_unwind_entry_t) != 0) continue;
+        uint32_t piece = ld_macho_unwound_piece(object, section, i);
+        if (piece != UINT32_MAX && object->sections[piece].ignored) {
+            places[address / sizeof(ld_compact_unwind_entry_t)] = SIZE_MAX;
+        }
+    }
+    int result = ld_unwind_collect_records(ctx, object, section, places);
+    free(places);
+    return result;
 }
 
 typedef struct {
@@ -476,8 +506,8 @@ static int ld_unwind_record_input_address(ld_context_t *ctx,
         const ld_input_symbol_t *input =
                 &object->symbols[relocation->symbolnum];
         if ((input->entry.n_type & LD_N_TYPE) != LD_N_SECT ||
-            input->entry.n_sect == 0 ||
-            input->entry.n_sect > object->section_count ||
+            input->section == 0 ||
+            input->section > object->section_count ||
             record->start_addend > UINT64_MAX - input->entry.n_value) {
             return ld_fail(ctx, LD_RELOCATION_ERROR,
                            "compact unwind function references invalid symbol '%s' in '%s'%s%s",
@@ -486,7 +516,7 @@ static int ld_unwind_record_input_address(ld_context_t *ctx,
                            object->member_name ? " member " : "",
                            object->member_name ? object->member_name : "");
         }
-        *section_index = input->entry.n_sect - 1U;
+        *section_index = input->section - 1U;
         *address = input->entry.n_value + record->start_addend;
     }
     const ld_input_section_t *section = &object->sections[*section_index];
@@ -523,11 +553,11 @@ static int ld_unwind_collect_functions(ld_context_t *ctx,
             const ld_input_symbol_t *symbol = &object->symbols[symbol_index];
             if ((symbol->entry.n_type & LD_N_STAB) != 0 ||
                 (symbol->entry.n_type & LD_N_TYPE) != LD_N_SECT ||
-                symbol->entry.n_sect == 0 ||
-                symbol->entry.n_sect > object->section_count) {
+                symbol->section == 0 ||
+                symbol->section > object->section_count) {
                 continue;
             }
-            uint32_t section_index = symbol->entry.n_sect - 1U;
+            uint32_t section_index = symbol->section - 1U;
             const ld_input_section_t *section =
                     &object->sections[section_index];
             if (!ld_unwind_section_is_code(section) ||
@@ -1003,9 +1033,9 @@ static int ld_unwind_relocation_target(ld_context_t *ctx, ld_unwind_record_t *re
         }
         const ld_input_symbol_t *input = &object->symbols[relocation->symbolnum];
         uint8_t type = input->entry.n_type & LD_N_TYPE;
-        if (type == LD_N_SECT && input->entry.n_sect != 0 &&
-            input->entry.n_sect <= object->section_count) {
-            const ld_input_section_t *section = &object->sections[input->entry.n_sect - 1U];
+        if (type == LD_N_SECT && input->section != 0 &&
+            input->section <= object->section_count) {
+            const ld_input_section_t *section = &object->sections[input->section - 1U];
             if (!section->output) {
                 return ld_fail(ctx, LD_RELOCATION_ERROR,
                                "compact unwind relocation targets discarded symbol '%s' in '%s'%s%s",

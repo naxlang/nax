@@ -228,7 +228,7 @@ static inline mach_section_t *mach_section_new(mach_context_t *ctx, char *sectna
     strncpy(mc->section.segname, segname, 16);
 
     // 设置默认值
-    mc->section.align = 2; // 默认对齐 2*2 = 4byte
+    mc->section.align = 3; // 默认对齐 2^3 = 8byte
     mc->section.flags = flag; // 默认标志
     mc->sh_index = ctx->sections->count + 1; // 从 1 开始计数
 
@@ -317,6 +317,18 @@ mach_put_rel_data(mach_context_t *ctx, mach_section_t *apply_section, int32_t re
                                       name);
 
     return mach_put_relocate(ctx, apply_section, rel_offset, X86_64_RELOC_UNSIGNED, sym_index);
+}
+
+// the four bytes at rel_offset become the distance from the symbol with index from_sym to the symbol name
+static inline void mach_put_rel_distance(mach_context_t *ctx, mach_section_t *apply_section, int32_t rel_offset, char *name,
+                                         int64_t from_sym) {
+    int64_t sym_index = mach_put_sym(ctx->symtab_command, &(struct nlist_64) {.n_type = N_UNDF | N_EXT}, name);
+    bool amd64 = BUILD_ARCH == ARCH_AMD64;
+    mach_put_relocate(ctx, apply_section, rel_offset, amd64 ? X86_64_RELOC_SUBTRACTOR : ARM64_RELOC_SUBTRACTOR,
+                      (int32_t) from_sym);
+    struct relocation_info *rel = mach_put_relocate(ctx, apply_section, rel_offset,
+                                                    amd64 ? X86_64_RELOC_UNSIGNED : ARM64_RELOC_UNSIGNED, (int32_t) sym_index);
+    rel->r_length = 2; // 4 bytes, as the relocation before it that it goes with
 }
 
 static inline void reorder_symtab(mach_context_t *ctx) {
