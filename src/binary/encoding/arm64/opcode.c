@@ -460,7 +460,7 @@ static uint32_t asm_ldpstp(arm64_asm_inst_t *inst) {
     arm64_asm_operand_t *opr3 = inst->operands[2];
     assert(opr3->indirect.reg->size == QWORD);
     int64_t offset = opr3->indirect.offset;
-    assert(offset < (1 << (6 + 3)) && offset >= -(1 << (6 + 3)));
+    assert(offset < (64 << (2 + sz)) && offset >= -(64 << (2 + sz)));
     uint32_t base = opr3->indirect.reg->index;
     uint32_t prepost = pre_post_map[opr3->indirect.prepost];
     switch (inst->opcode) {
@@ -706,7 +706,7 @@ static uint32_t asm_f_ldpstp(arm64_asm_inst_t *inst) {
     arm64_asm_operand_t *opr3 = inst->operands[2];
     assert(opr3->indirect.reg->size == QWORD);
     int64_t offset = opr3->indirect.offset;
-    assert(offset < (1 << (6 + 3)) && offset >= -(1 << (6 + 3)));
+    assert(offset < (64 << (2 + sz)) && offset >= -(64 << (2 + sz)));
     uint32_t base = opr3->indirect.reg->index;
     uint32_t prepost = pre_post_map[opr3->indirect.prepost];
     switch (inst->opcode) {

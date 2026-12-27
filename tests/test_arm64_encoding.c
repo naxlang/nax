@@ -277,10 +277,41 @@ static void test_q_ldrstr() {
 
 }
 
+static void test_pairs() {
+    lir_op_t *op = NEW(lir_op_t);
+    arm64_asm_inst_t *inst;
+
+    // the offset counts registers: 4 bytes of w and s, 8 of x and d
+    // ldp w0, w1, [x2, #4] / stp w3, w4, [sp, #-8] / ldp x0, x1, [x2, #504] / stp x3, x4, [sp, #-512]
+    inst = ARM64_INST(R_LDP, ARM64_REG(w0), ARM64_REG(w1), ARM64_INDIRECT(x2, 4, 0, QWORD));
+    TEST_EQ(inst, 0x40, 0x84, 0x40, 0x29);
+    inst = ARM64_INST(R_STP, ARM64_REG(w3), ARM64_REG(w4), ARM64_INDIRECT(sp, -8, 0, QWORD));
+    TEST_EQ(inst, 0xE3, 0x13, 0x3F, 0x29);
+    inst = ARM64_INST(R_LDP, ARM64_REG(x0), ARM64_REG(x1), ARM64_INDIRECT(x2, 504, 0, OWORD));
+    TEST_EQ(inst, 0x40, 0x84, 0x5F, 0xA9);
+    inst = ARM64_INST(R_STP, ARM64_REG(x3), ARM64_REG(x4), ARM64_INDIRECT(sp, -512, 0, OWORD));
+    TEST_EQ(inst, 0xE3, 0x13, 0x20, 0xA9);
+
+    // ldp x29, x30, [sp], #16
+    inst = ARM64_INST(R_LDP, ARM64_REG(fp), ARM64_REG(lr), ARM64_INDIRECT(sp, 16, 2, OWORD));
+    TEST_EQ(inst, 0xFD, 0x7B, 0xC1, 0xA8);
+
+    // ldp s0, s1, [x2, #252] / stp s2, s3, [x0, #-256] / ldp d0, d1, [x2, #8] / stp d2, d3, [x0, #-16]
+    inst = ARM64_INST(R_LDP, ARM64_REG(s0), ARM64_REG(s1), ARM64_INDIRECT(x2, 252, 0, QWORD));
+    TEST_EQ(inst, 0x40, 0x84, 0x5F, 0x2D);
+    inst = ARM64_INST(R_STP, ARM64_REG(s2), ARM64_REG(s3), ARM64_INDIRECT(x0, -256, 0, QWORD));
+    TEST_EQ(inst, 0x02, 0x0C, 0x20, 0x2D);
+    inst = ARM64_INST(R_LDP, ARM64_REG(d0), ARM64_REG(d1), ARM64_INDIRECT(x2, 8, 0, OWORD));
+    TEST_EQ(inst, 0x40, 0x84, 0x40, 0x6D);
+    inst = ARM64_INST(R_STP, ARM64_REG(d2), ARM64_REG(d3), ARM64_INDIRECT(x0, -16, 0, OWORD));
+    TEST_EQ(inst, 0x02, 0x0C, 0x3F, 0x6D);
+}
+
 int main(void) {
     setup();
     test_basic();
     test_q_ldrstr();
+    test_pairs();
     test_fmov_to_imm8();
     test_branch_disp_range();
 }
