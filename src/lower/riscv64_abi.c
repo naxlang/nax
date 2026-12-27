@@ -43,7 +43,7 @@ static void reg_pass_rec(type_t *type, int *rc, int *field_offset, int offset) {
             // 如果 rc[0] > 2 表示单个数组元素需要超过 2 个寄存器， 表示无法通过寄存器传递
             // 如果 rc[0] == 2 && type->array->length > 1 表示数组元素需要超过 2 个寄存器，则无法通过寄存器传递
             // RISC-V最多只能用2个寄存器传递一个参数
-            if (rc[0] > 2 || (rc[0] == 2 && type->array->length > 1)) {
+            if (rc[0] < 0 || rc[0] > 2 || (rc[0] == 2 && type->array->length > 1)) {
                 rc[0] = -1; // 标记为无法通过寄存器传递
             } else if (type->array->length == 2 && rc[0] && rc[1] == TYPE_FLOAT) {
                 // 元素可以通过浮点寄存器传递, 并且数组中有两个元素
