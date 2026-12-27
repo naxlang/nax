@@ -495,6 +495,9 @@ static void amd64_lower_ftou64(closure_t *c, linked_t *operations, linked_node *
 }
 
 static void amd64_lower_block(closure_t *c, basic_block_t *block) {
+    if (!c->fndef->is_asm) {
+        lir_merge_zero_stores(c, block);
+    }
     linked_t *operations = linked_new();
     LINKED_FOR(block->operations) {
         lir_op_t *op = LINKED_VALUE();

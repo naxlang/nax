@@ -2058,4 +2058,10 @@ lir_op_t **lir_op_array(linked_t *operations, int *n);
  */
 bool *lir_loop_spans(lir_op_t **ops, bool *dead, int n);
 
+/**
+ * Stores of constants next to each other in a block that go to one address: the zeros among them that lie side by side are
+ * written 16 bytes at a time. For an architecture that has unaligned 16 byte stores, before its lowering.
+ */
+void lir_merge_zero_stores(closure_t *c, basic_block_t *block);
+
 #endif // NAX_SRC_LIR_H_

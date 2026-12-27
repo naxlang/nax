@@ -403,6 +403,130 @@ lir_op_t **lir_op_array(linked_t *operations, int *n) {
     return ops;
 }
 
+// so many stores are looked at together at most, and so many bytes around them
+#define ZERO_MERGE_OPS 512
+#define ZERO_MERGE_BYTES 32768
+
+// where op stores an integer constant, NULL for any other op
+static lir_indirect_addr_t *const_store(lir_op_t *op, bool *zero) {
+    if ((op->code != LIR_OPCODE_CLV && op->code != LIR_OPCODE_MOVE) || op->output->assert_type != LIR_OPERAND_INDIRECT_ADDR) {
+        return NULL;
+    }
+    lir_indirect_addr_t *addr = op->output->value;
+    if (addr->index || addr->base->assert_type != LIR_OPERAND_VAR || addr->type.storage_size > QWORD) {
+        return NULL;
+    }
+    *zero = op->code == LIR_OPCODE_CLV;
+    if (op->code == LIR_OPCODE_MOVE) {
+        lir_imm_t *imm = op->first->value;
+        if (op->first->assert_type != LIR_OPERAND_IMM || !(is_integer_or_anyptr(imm->kind) || imm->kind == TYPE_BOOL)) {
+            return NULL;
+        }
+        *zero = imm->kind == TYPE_BOOL ? !imm->bool_value : imm->uint_value == 0;
+    }
+    return addr;
+}
+
+// ops[from, to) are stores of constants to one base, [low, high) the bytes they write. Pushes them with the zeros that lie
+// 16 bytes or more side by side written first, 16 bytes at a time, and returns where it stopped: before a zero that goes
+// where one of the stores before it wrote something else.
+static int merge_zero_window(closure_t *c, linked_t *operations, lir_op_t **ops, int from, int to, int64_t low, int64_t high) {
+    enum { ZERO = 1, OTHER = 2 }; // what was written to a byte so far
+    uint8_t *bytes = calloc(high - low, 1);
+    int end = from;
+    for (; end < to; ++end) {
+        bool zero;
+        lir_indirect_addr_t *addr = const_store(ops[end], &zero);
+        uint8_t *at = bytes + (addr->offset - low);
+        bool over = false;
+        for (int64_t k = 0; k < (int64_t) addr->type.storage_size; ++k) {
+            over = over || (at[k] & OTHER);
+        }
+        if (zero && over) {
+            break;
+        }
+        for (int64_t k = 0; k < (int64_t) addr->type.storage_size; ++k) {
+            at[k] |= zero ? ZERO : OTHER;
+        }
+    }
+
+    lir_operand_t *base = ((lir_indirect_addr_t *) ops[from]->output->value)->base;
+    lir_operand_t *none = NULL; // a vector register with nothing in it
+    for (int64_t i = 0; i < high - low; ++i) {
+        int64_t start = i;
+        while (i < high - low && (bytes[i] & ZERO)) {
+            i++;
+        }
+        if (i - start < OWORD) {
+            continue;
+        }
+        if (!none) {
+            none = temp_var_operand(c->module, type_kind_new(TYPE_V128));
+            linked_push(operations, lir_op_with_pos(LIR_OPCODE_CLR, NULL, NULL, none, ops[from]->line, ops[from]->column));
+        }
+        for (int64_t o = start; o < i; o += OWORD) {
+            // the last one ends where the zeros do
+            int64_t offset = low + (o + OWORD <= i ? o : i - OWORD);
+            lir_operand_t *dst = indirect_addr_operand(c->module, type_kind_new(TYPE_V128), base, offset);
+            linked_push(operations,
+                        lir_op_with_pos(LIR_OPCODE_VSTORE, none, NULL, dst, ops[from]->line, ops[from]->column));
+        }
+        memset(bytes + start, 0, i - start);
+    }
+
+    for (int k = from; k < end; ++k) {
+        bool zero;
+        lir_indirect_addr_t *addr = const_store(ops[k], &zero);
+        if (!zero || (bytes[addr->offset - low] & ZERO)) {
+            linked_push(operations, ops[k]);
+        }
+    }
+    free(bytes);
+    return end;
+}
+
+void lir_merge_zero_stores(closure_t *c, basic_block_t *block) {
+    int n;
+    lir_op_t **ops = lir_op_array(block->operations, &n);
+    linked_t *operations = linked_new();
+    int i = 0;
+    while (i < n) {
+        bool zero;
+        lir_indirect_addr_t *first = const_store(ops[i], &zero);
+        if (!first) {
+            linked_push(operations, ops[i++]);
+            continue;
+        }
+
+        int64_t low = first->offset, high = low, zeros = 0;
+        int end = i;
+        for (; end < n && end - i < ZERO_MERGE_OPS; ++end) {
+            lir_indirect_addr_t *addr = const_store(ops[end], &zero);
+            if (!addr || !lir_operand_equal(addr->base, first->base)) {
+                break;
+            }
+            int64_t from = addr->offset < low ? addr->offset : low;
+            int64_t to = addr->offset + (int64_t) addr->type.storage_size;
+            to = to > high ? to : high;
+            if (to - from > ZERO_MERGE_BYTES) {
+                break;
+            }
+            low = from;
+            high = to;
+            zeros += zero ? (int64_t) addr->type.storage_size : 0;
+        }
+        if (zeros >= OWORD) {
+            i = merge_zero_window(c, operations, ops, i, end, low, high);
+            continue;
+        }
+        while (i < end) {
+            linked_push(operations, ops[i++]);
+        }
+    }
+    free(ops);
+    block->operations = operations;
+}
+
 bool *lir_loop_spans(lir_op_t **ops, bool *dead, int n) {
     bool *marks = calloc(n + 1, sizeof(bool));
     table_t *pos = table_new();
