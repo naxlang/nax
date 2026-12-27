@@ -10,6 +10,8 @@
 #define MI_PROFILE 0
 #define MI_STATS 0
 #define MI_USDT 0
+// its start is malloc_init, below, and no constructor of its own, which would come before that or not at all, as the compiler likes
+#define MI_PRIM_HAS_PROCESS_ATTACH 1
 #include "mimalloc/src/static.c"
 
 #include <sys/mman.h>
@@ -55,7 +57,7 @@ static void malloc_init(void) {
 }
 
 // Put where musl looks for constructors: a gcc made without init_array support puts them in .ctors, where nothing in a musl program
-// calls them, mimalloc's own too. The name keeps it when the linker drops what nothing reaches
+// calls them. The name keeps it when the linker drops what nothing reaches
 __attribute__((section(".init_array.00101"))) void (*malloc_start)(void) = malloc_init;
 
 #endif
