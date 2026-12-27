@@ -114,4 +114,6 @@ jobs:
         uses: threeal/ctest-action@v1.1.0
         with:
           test-dir: build-release/tests
-          args: -E "20250424_00_parker" --timeout 80
+          # both jobs share the Mac mini. With 10 tests at a time macOS is slower than with 4, and single
+          # tests come close to the timeout
+          args: -E "20250424_00_parker" --timeout 80 -j4
