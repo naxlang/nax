@@ -4466,6 +4466,8 @@ typedef struct {
     bool *has; // by block
     int *blocks; // in reverse postorder
     writes_t writes;
+    bool *always; // by block: runs in every round of the loop that is started, NULL before loop_rounds
+    vec_t reads; // place_t: what these blocks load, without an index
 } loop_info_t;
 
 static int loop_smaller(const void *a, const void *b) {
@@ -4543,19 +4545,38 @@ static vec_t loops_find(values_t *v) {
     return loops;
 }
 
-// block runs in every round of the loop that is started
-static bool runs_always(values_t *v, loop_info_t *loop, int block) {
+// what runs in every round of a loop: the blocks that dominate all it is left or repeated from, which are their nearest common
+// dominator and those above it
+static void loop_rounds(values_t *v, loop_info_t *loop) {
+    if (loop->always) {
+        return;
+    }
+    int common = -1;
     for (int i = 0; i < loop->nblocks; ++i) {
         int b = loop->blocks[i];
         slice_t *succs = block_of(v->c, b)->succs;
         for (int k = 0; k < succs->count; ++k) {
             int s = (int) ((basic_block_t *) succs->take[k])->id;
-            if ((!loop->has[s] || s == loop->header) && !dominates(v, block, b)) {
-                return false;
+            if (loop->has[s] && s != loop->header) {
+                continue;
+            }
+            common = common < 0 ? b : common;
+            while (!dominates(v, common, b)) {
+                common = idom_of(v, common);
             }
         }
     }
-    return true;
+    loop->always = calloc(v->nblocks + 1, sizeof(bool));
+    for (int b = common; b >= 0 && loop->has[b]; b = idom_of(v, b)) {
+        loop->always[b] = true;
+        LINKED_FOR(block_of(v->c, b)->operations) {
+            lir_op_t *op = LINKED_VALUE();
+            place_t p;
+            if (op->code == LIR_OPCODE_MOVE && place_of(v, op->first, &p) && p.index < 0) {
+                *(place_t *) vec_add(&loop->reads, sizeof(place_t)) = p;
+            }
+        }
+    }
 }
 
 static bool stays(values_t *v, loop_info_t *loop, lir_operand_t *o) {
@@ -4606,7 +4627,8 @@ static bool loads_before(values_t *v, loop_info_t *loop, lir_operand_t *o, place
             return false;
         }
     }
-    if ((p->slot && p->index < 0) || runs_always(v, loop, block)) {
+    loop_rounds(v, loop);
+    if ((p->slot && p->index < 0) || loop->always[block]) {
         return true;
     }
     lir_indirect_addr_t *addr = o->value;
@@ -4614,19 +4636,9 @@ static bool loads_before(values_t *v, loop_info_t *loop, lir_operand_t *o, place
         return false;
     }
     int64_t start = header_start(p, addr);
-    for (int i = 0; i < loop->nblocks; ++i) {
-        bool asked = false;
-        LINKED_FOR(block_of(v->c, loop->blocks[i])->operations) {
-            lir_op_t *op = LINKED_VALUE();
-            place_t q;
-            if (op->code != LIR_OPCODE_MOVE || !place_of(v, op->first, &q) || q.base != p->base || q.index >= 0 ||
-                q.offset < start || q.offset >= start + (int64_t) sizeof(n_vec_t)) {
-                continue;
-            }
-            if (!asked && !runs_always(v, loop, loop->blocks[i])) {
-                break;
-            }
-            asked = true;
+    for (int i = 0; i < loop->reads.count; ++i) {
+        place_t *q = (place_t *) loop->reads.items + i;
+        if (q->base == p->base && q->offset >= start && q->offset < start + (int64_t) sizeof(n_vec_t)) {
             return true;
         }
     }
@@ -4685,8 +4697,10 @@ static bool hoist_values(info_t *info, bool *loads) {
     for (int l = 0; l < loops.count; ++l) {
         loop_info_t *loop = (loop_info_t *) loops.items + l;
         free(loop->has);
+        free(loop->always);
         free(loop->blocks);
         free(loop->writes.stores.items);
+        free(loop->reads.items);
     }
     free(loops.items);
     values_free(&v);
