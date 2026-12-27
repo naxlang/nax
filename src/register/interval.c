@@ -433,8 +433,17 @@ static bool remat_value(interval_t *i) {
     return root->is_const_float && root->remat_ops;
 }
 
-static bool resolve_blocked(int8_t *block_regs, interval_t *from, interval_t *to) {
+// another of the moves still reads what move i writes
+static bool resolve_blocked(resolver_t *r, int8_t *block_regs, int i) {
+    interval_t *from = r->from_list->take[i];
+    interval_t *to = r->to_list->take[i];
     if (to->spilled) {
+        for (int j = 0; j < r->from_list->count; ++j) {
+            interval_t *other = r->from_list->take[j];
+            if (j != i && other->spilled && other->stack_slot == to->stack_slot && !remat_value(other)) {
+                return true;
+            }
+        }
         return false;
     }
 
@@ -2006,9 +2015,8 @@ void resolve_mappings(closure_t *c, resolver_t *r) {
             interval_t *from = r->from_list->take[i];
             interval_t *to = r->to_list->take[i];
 
-            if (resolve_blocked(block_regs, from, to)) {
+            if (resolve_blocked(r, block_regs, i)) {
                 // this interval cannot be processed now because target is not free
-                // it starts in a register, so it is a possible candidate for spilling
                 if (!remat_value(from)) {
                     spill_candidate = i;
                 }
@@ -2050,6 +2058,10 @@ void resolve_mappings(closure_t *c, resolver_t *r) {
             interval_t *from = r->from_list->take[spill_candidate];
             interval_t *spill_child = interval_new_child(c, from);
             interval_add_range(c, spill_child, 1, 2);
+            if (from->spilled) { // the slot it is in is the one another move waits for
+                spill_child->stack_slot = NEW(int64_t);
+                *spill_child->stack_slot = 0;
+            }
             interval_spill_slot(c, spill_child);
 
             // insert mov
@@ -2059,7 +2071,9 @@ void resolve_mappings(closure_t *c, resolver_t *r) {
             r->from_list->take[spill_candidate] = spill_child;
 
             // unlock interval reg
-            block_regs[from->assigned] -= 1;
+            if (from->assigned) {
+                block_regs[from->assigned] -= 1;
+            }
         }
     }
 }
