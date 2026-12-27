@@ -293,6 +293,30 @@ fn main() {
 11 12 13 21 41 61 99
 11 12 -1 -2 99
 
+=== test_x_match_least
+--- main.x
+// the least integer has no negation of its width to compare with
+#inline never
+fn of(i32 v):int {
+    match v {
+        -1 | 0 -> { return 1 }
+        101 | -2147483647 | -2147483648 -> { return 2 }
+        _ -> { return 3 }
+    }
+    return 4
+}
+
+#inline never
+fn below(i32 v):bool { return v < -2147483648 }
+
+fn main() {
+    println(of(-1), of(0), of(101), of(5), of(-2), of(-2147483647), of(-2147483648), of(-2147483646))
+    println(below(7), below(-2147483648))
+}
+--- output.txt
+1 1 2 3 3 2 2 3
+false false
+
 === test_x_match_inner_misses_value
 --- main.x
 // it gives no value to a match that needs one

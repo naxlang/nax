@@ -119,8 +119,9 @@ static void arm64_gen_cmp(closure_t *c, lir_op_t *op, slice_t *operations, arm64
             (int32_t) source->immediate >= -4095) {
             source->immediate = (int32_t) source->immediate;
         }
-        // INT64_MIN has no negation: it is compared as it is, through the scratch register below
-        if (source->type == ARM64_ASM_OPERAND_IMMEDIATE && source->immediate < 0 && source->immediate != INT64_MIN) {
+        // the least integer has no negation: it is compared as it is, through the scratch register below
+        int64_t least = dest->size == 4 ? INT32_MIN : INT64_MIN;
+        if (source->type == ARM64_ASM_OPERAND_IMMEDIATE && source->immediate < 0 && source->immediate != least) {
             source->immediate = -source->immediate;
             opcode = R_CMN;
         } else {
@@ -1584,6 +1585,7 @@ static slice_t *arm64_native_fma(closure_t *c, lir_op_t *op) {
     // 生成 FMA 指令: rd = ra +/- rn * rm
     // ARM64 格式: MADD Rd, Rn, Rm, Ra
     slice_push(operations, ARM64_INST(raw_opcode, rd, rn, rm, ra));
+    arm64_extend_narrow(op, operations, rd);
 
     return operations;
 }

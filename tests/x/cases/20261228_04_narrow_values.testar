@@ -50,6 +50,29 @@ fn main() {
 3601 1402
 1 2 3
 
+=== test_x_narrow_multiply_and_add
+--- main.x
+// arm64 has one instruction for both, of 32 bits: its result is brought back to the width of the integers
+#inline never
+fn less(i8 a, i8 b, i8 c):i8 { return a - b * c }
+
+#inline never
+fn more(u16 a, u16 b, u16 c):u16 { return a + b * c }
+
+#inline never
+fn is_28(i8 a, i8 b, i8 c):bool {
+    var v = a - b * c
+    return v == 28
+}
+
+fn main() {
+    var a = less(28, 8, -128)
+    var b = more(60000 as u16, 1000 as u16, 10 as u16)
+    println(a, a == 28, is_28(28, 8, -128), b, b == 4464)
+}
+--- output.txt
+28 true true 4464 true
+
 === test_x_memory_by_the_other_sign
 --- main.x
 // a value stored as one type and read as the other of the same width
