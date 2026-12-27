@@ -4,7 +4,7 @@
 #include "runtime/runtime.h"
 #include "utils/helper.h"
 
-static void rti_vec_grow(n_vec_t *vec, rtype_t *element_rtype, int custom_capacity) {
+static void rti_vec_grow(n_vec_t *vec, rtype_t *element_rtype, int64_t custom_capacity) {
     void *old_data = vec->data;
 
     if (custom_capacity) {
@@ -219,7 +219,7 @@ void *rt_vec_ref(n_vec_t *l) {
     return l->data;
 }
 
-void rt_vec_grow(n_vec_t *vec, int64_t element_hash, int custom_capacity) {
+void rt_vec_grow(n_vec_t *vec, int64_t element_hash, int64_t custom_capacity) {
     assert(element_hash);
     rtype_t *element_rtype = rt_find_rtype(element_hash);
     assert(element_rtype);
@@ -323,8 +323,11 @@ void rt_vec_append(n_vec_t *dst, n_vec_t *src, int64_t element_hash) {
     assert(element_rtype);
 
     // assert(dst->ele_rhash == src->ele_rhash && "The types of the two vecs are different");
-    if (dst->length + src->length > dst->capacity) {
-        rti_vec_grow(dst, element_rtype, dst->length + src->length + 1);
+    int64_t length = dst->length + src->length;
+    if (length > dst->capacity) {
+        // at least double as push does, a capacity that only just fits makes repeated appends quadratic
+        int64_t capacity = dst->capacity * 2;
+        rti_vec_grow(dst, element_rtype, capacity > length ? capacity : length + 1);
     }
 
     rti_write_barrier_array(dst->data + dst->length * dst->element_size, src->data, element_rtype, src->length);

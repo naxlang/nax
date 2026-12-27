@@ -1010,7 +1010,7 @@ n_anyptr_t rt_array_new(int64_t element_hash, int64_t length) {
 
 n_vec_t unsafe_vec_new(int64_t hash, int64_t element_hash, int64_t len, void *data_ptr) {
     DEBUGF("[unsafe_vec_new] hash=%lu, element_hash=%lu, len=%lu, rhash, ele_rhash, length, capacity")
-    assert(len > 0);
+    assert(len >= 0);
 
     int64_t cap = len;
 
