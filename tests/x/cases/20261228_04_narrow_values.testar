@@ -353,3 +353,97 @@ false
 true
 1011
 -71
+
+=== test_x_narrow_remainder
+--- main.x
+// amd64: the remainder of a byte was in ah, and a constant went into rax before it was read
+#inline never
+fn div_i64(i64 x, i64 y):i64 {
+    if y == 1 || y == 1 { return x }
+    return x / y
+}
+fn calc9(u16 q0, i32 q1, u32 q2, i32 q3, u8 q4):u16 {
+    var p0 = q0
+    var p1 = q1
+    var p2 = q2
+    var p3 = q3
+    var p4 = q4
+    var v0 = 3 as i16
+    var v1 = 5 as i16
+    var v2 = 76 as u8
+    var v3 = 127 as u8
+    var v4 = 3 as u8
+    var v5 = 7 as u64
+    var w3 = 16.25
+    match v0 {
+        9 | -3434 | -1 -> {
+            match v2 {
+                248 | 0 -> {
+                    v4 = v3
+                }
+                _ -> {
+                }
+            }
+            p0 = p0
+        }
+        _ -> {
+        }
+    }
+    if 0 == 1 {
+            match v5 {
+                18446744073709551615 -> {
+                    v5 = 1
+                    p3 = 1
+                }
+                _ -> {
+                    v3 = 1
+                }
+            }
+    } else {
+        p2 = (p2 % (4294967288 as u32))
+        for int k52 = 0; k52 < 2; k52 += 2 {
+                v2 = 0
+            match v1 {
+                8 | 143 | 228 -> {
+                }
+                _ -> {
+                    v4 = (v2 - (((3 as u8) >> 7) + ((128 as u8) << 6)))
+                }
+            }
+        }
+    }
+        if -v4 > 1 {
+            match p1 {
+                257 -> {
+                }
+                _ -> {
+                }
+            }
+        } else {
+            match v0 {
+                22004 -> {
+                    v3 = (p4 + ((p0 as u8) & ((7 as u8) | v3)))
+                }
+                _ -> {
+                    v3 = 1
+                    v4 = (((v4 & (8 as u8)) + (p4 % (3 as u8))) % (1 as u8))
+                }
+            }
+        }
+        w3 = ((((1 as i64) << 42) * div_i64((7 as i64), (256 as i64))) as f64)
+    u64 h = 7
+    h = h * 1000003 + p0 as i64 as u64
+    h = h * 1000003 + p2 as i64 as u64
+    h = h * 1000003 + p3 as i64 as u64
+    h = h * 1000003 + v1 as i64 as u64
+    h = h * 1000003 + v2 as i64 as u64
+    h = h * 1000003 + v3 as i64 as u64
+    h = h * 1000003 + v4 as i64 as u64
+    h = h * 1000003 + v5
+    return h as u16
+}
+fn main() {
+    println(calc9((128 as u16), ((-8) as i32), (10 as u32), (127 as i32), (9 as u8)))
+}
+--- output.txt
+52179

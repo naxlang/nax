@@ -265,6 +265,24 @@ static linked_t *amd64_lower_factor(closure_t *c, lir_op_t *op) {
         op->second = amd64_convert_first_to_temp(c, list, op->second);
     }
 
+    // the 8 bit divide leaves its remainder in ah, which the allocator does not know as a register: it may give rax away
+    // before ah is read. Bytes are divided as 32 bits
+    if (output_type.map_imm_kind == TYPE_UINT8 || output_type.map_imm_kind == TYPE_INT8) {
+        if (op->first->assert_type != LIR_OPERAND_VAR) {
+            op->first = amd64_convert_first_to_temp(c, list, op->first);
+        }
+        bool sign = output_type.map_imm_kind == TYPE_INT8;
+        type_t wide = type_kind_new(sign ? TYPE_INT32 : TYPE_UINT32);
+        lir_operand_t *first = temp_var_operand_with_alloc(c->module, wide);
+        lir_operand_t *second = temp_var_operand_with_alloc(c->module, wide);
+        lir_operand_t *result = temp_var_operand_with_alloc(c->module, wide);
+        linked_push(list, sign ? lir_op_sext(first, op->first) : lir_op_uext(first, op->first));
+        linked_push(list, sign ? lir_op_sext(second, op->second) : lir_op_uext(second, op->second));
+        linked_concat(list, amd64_lower_factor(c, lir_op_new(op->code, first, second, result)));
+        linked_push(list, lir_op_trunc(op->output, result));
+        return list;
+    }
+
     // rax * second -> rdx:rax
     if (op->code == LIR_OPCODE_UMULH || op->code == LIR_OPCODE_SMULH) {
         lir_operand_t *low = lir_reg_operand(rax->index, output_type);
@@ -285,70 +303,33 @@ static linked_t *amd64_lower_factor(closure_t *c, lir_op_t *op) {
 
     assert(op_code == LIR_OPCODE_UDIV || op_code == LIR_OPCODE_SDIV);
 
-    // 根据操作数类型选择合适的寄存器处理方式
-    if (output_type.map_imm_kind == TYPE_UINT8 || output_type.map_imm_kind == TYPE_INT8) {
-        // 8位除法特殊处理
-        // 被除数需要在AX(16位)，商在AL，余数在AH
+    lir_operand_t *ax_operand = lir_reg_operand(rax->index, output_type);
+    lir_operand_t *dx_operand = lir_reg_operand(rdx->index, output_type);
 
-        // 清零AX寄存器
-        linked_push(list, lir_op_new(LIR_OPCODE_CLR, NULL, NULL, operand_new(LIR_OPERAND_REG, ax)));
-
-        // 将被除数加载到AL
-        lir_operand_t *al_operand = operand_new(LIR_OPERAND_REG, al);
-        lir_operand_t *ah_operand = operand_new(LIR_OPERAND_REG, ah);
-        // div 的被除数是整个 AX: 寄存器中 8 位值的高位不确定, 所以需要零扩展(idiv 使用 cbw 扩展)
-        if (op_code == LIR_OPCODE_UDIV && op->first->assert_type == LIR_OPERAND_VAR) {
-            linked_push(list, lir_op_uext(lir_reg_operand(rax->index, type_kind_new(TYPE_UINT32)), op->first));
-        } else {
-            linked_push(list, lir_op_move(al_operand, op->first));
-        }
-
-        lir_operand_t *dividend_operand = lir_regs_operand(2, al_operand->value, ah_operand->value);
-
-        // 根据操作类型选择结果寄存器
-        lir_operand_t *result_operand;
-        if (op->code == LIR_OPCODE_UREM || op->code == LIR_OPCODE_SREM) {
-            // 余数在 AH
-            result_operand = ah_operand; // ah 寄存器不太能用
-        } else {
-            // 商在 AL
-            result_operand = al_operand;
-        }
-
-        // 执行8位除法，被除数在AX，除数是8位操作数
-        // output 必须是实际结果所在的寄存器，否则寄存器分配器会认为 RAX 空闲而提前覆盖
-        linked_push(list, lir_op_new(op_code, dividend_operand, op->second, result_operand));
-        linked_push(list, lir_op_move(op->output, result_operand));
+    // 清零高位寄存器
+    if (output_type.map_imm_kind == TYPE_UINT16 || output_type.map_imm_kind == TYPE_INT16) {
+        // 16位除法：清零DX
+        linked_push(list, lir_op_new(LIR_OPCODE_CLR, NULL, NULL, lir_reg_operand(rdx->index, type_kind_new(TYPE_UINT16))));
     } else {
-        // 16位及以上的除法处理（原有逻辑）
-        lir_operand_t *ax_operand = lir_reg_operand(rax->index, output_type);
-        lir_operand_t *dx_operand = lir_reg_operand(rdx->index, output_type);
-
-        // 清零高位寄存器
-        if (output_type.map_imm_kind == TYPE_UINT16 || output_type.map_imm_kind == TYPE_INT16) {
-            // 16位除法：清零DX
-            linked_push(list, lir_op_new(LIR_OPCODE_CLR, NULL, NULL, lir_reg_operand(rdx->index, type_kind_new(TYPE_UINT16))));
-        } else {
-            // 32位及以上：清零EDX/RDX
-            linked_push(list, lir_op_new(LIR_OPCODE_CLR, NULL, NULL, dx_operand));
-        }
-
-        // 将被除数加载到AX/EAX/RAX
-        linked_push(list, lir_op_move(ax_operand, op->first));
-
-        // 选择结果寄存器
-        lir_operand_t *result_operand = ax_operand; // 商
-        if (op->code == LIR_OPCODE_UREM || op->code == LIR_OPCODE_SREM) {
-            result_operand = dx_operand; // 余数
-        }
-
-
-        lir_operand_t *dividend_operand = lir_regs_operand(2, ax_operand->value, dx_operand->value);
-
-        // 执行除法
-        linked_push(list, lir_op_new(op_code, dividend_operand, op->second, result_operand));
-        linked_push(list, lir_op_move(op->output, result_operand));
+        // 32位及以上：清零EDX/RDX
+        linked_push(list, lir_op_new(LIR_OPCODE_CLR, NULL, NULL, dx_operand));
     }
+
+    // 将被除数加载到AX/EAX/RAX
+    linked_push(list, lir_op_move(ax_operand, op->first));
+
+    // 选择结果寄存器
+    lir_operand_t *result_operand = ax_operand; // 商
+    if (op->code == LIR_OPCODE_UREM || op->code == LIR_OPCODE_SREM) {
+        result_operand = dx_operand; // 余数
+    }
+
+
+    lir_operand_t *dividend_operand = lir_regs_operand(2, ax_operand->value, dx_operand->value);
+
+    // 执行除法
+    linked_push(list, lir_op_new(op_code, dividend_operand, op->second, result_operand));
+    linked_push(list, lir_op_move(op->output, result_operand));
 
     return list;
 }

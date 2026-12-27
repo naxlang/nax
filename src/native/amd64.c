@@ -111,20 +111,6 @@ static void asm_mov(slice_t *operations, lir_op_t *op, amd64_asm_operand_t *dst,
         return;
     }
 
-    // the remainder of an 8 bit division is in ah, and no instruction reads ah together with a register that needs a
-    // rex prefix (r8b..r15b, spl, bpl, sil, dil), the register field 4 would mean spl. rax is dead after the
-    // remainder is read, so it goes through al
-    if (src->type == AMD64_ASM_OPERAND_TYPE_REG && dst->type == AMD64_ASM_OPERAND_TYPE_REG) {
-        reg_t *src_reg = src->value;
-        reg_t *dst_reg = dst->value;
-        if (src_reg->index == ah->index && str_equal(src_reg->name, "ah") && dst_reg->size == BYTE &&
-            dst_reg->index >= 4 && !str_equal(dst_reg->name, "ah")) {
-            slice_push(operations, AMD64_INST("mov", AMD64_REG(al), AMD64_REG(ah)));
-            slice_push(operations, AMD64_INST("mov", dst, AMD64_REG(al)));
-            return;
-        }
-    }
-
     amd64_asm_inst_t *operation = AMD64_INST("mov", dst, src);
     slice_push(operations, operation);
 }
@@ -357,7 +343,7 @@ static slice_t *amd64_native_mov(closure_t *c, lir_op_t *op) {
 
     // a byte or a word goes into the whole register: a write of its low part waits for what the register held before
     if (!c->fndef->is_asm && op->output->assert_type == LIR_OPERAND_REG && output->size < DWORD &&
-        !str_equal(((reg_t *) output->value)->name, "ah") && !asm_operand_equal(output, first)) {
+        !asm_operand_equal(output, first)) {
         amd64_asm_operand_t *whole = AMD64_REG(reg_select(((reg_t *) output->value)->index, TYPE_UINT32));
         if (op->first->assert_type == LIR_OPERAND_IMM) {
             uint64_t mask = output->size == BYTE ? UINT8_MAX : UINT16_MAX;
@@ -369,11 +355,8 @@ static slice_t *amd64_native_mov(closure_t *c, lir_op_t *op) {
             slice_push(operations, AMD64_INST("movzx", whole, first));
             return operations;
         }
-        if (!str_equal(((reg_t *) first->value)->name, "ah")) {
-            slice_push(operations, AMD64_INST("mov", whole, AMD64_REG(reg_select(((reg_t *) first->value)->index,
-                                                                                 TYPE_UINT32))));
-            return operations;
-        }
+        slice_push(operations, AMD64_INST("mov", whole, AMD64_REG(reg_select(((reg_t *) first->value)->index, TYPE_UINT32))));
+        return operations;
     }
 
     asm_mov(operations, op, output, first);
@@ -536,14 +519,14 @@ static slice_t *amd64_native_div(closure_t *c, lir_op_t *op) {
         assertf(op->second->assert_type != LIR_OPERAND_IMM, "div op second cannot imm");
 
         reg_t *output_reg = op->output->value;
-        assertf(output_reg->index == rax->index || output_reg->index == rdx->index || output_reg->index == ah->index,
+        assertf(output_reg->index == rax->index || output_reg->index == rdx->index,
                 "div op output reg must rax/rdx");
 
         amd64_asm_operand_t *second = lir_operand_trans_amd64(c, op, op->second);
 
         if (op->code == LIR_OPCODE_SDIV) {
             // the lower cleared the high half, idiv needs the sign of the dividend there
-            static char *sign_extends[] = {[BYTE] = "cbw", [WORD] = "cwd", [DWORD] = "cdq", [QWORD] = "cqo"};
+            static char *sign_extends[] = {[WORD] = "cwd", [DWORD] = "cdq", [QWORD] = "cqo"};
             slice_push(operations, AMD64_INST(sign_extends[output_reg->size]));
             slice_push(operations, AMD64_INST("idiv", second));
         } else {
