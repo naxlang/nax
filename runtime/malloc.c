@@ -17,26 +17,16 @@
 #include <sys/mman.h>
 #include <sys/prctl.h>
 
-#define ARENA_SIZE ((size_t) 64 << 20)
-#define ARENA_ALIGN ((size_t) 256 << 20) // MI_PAGE_META_ALIGNMENT
-
 /**
- * The first arena has no huge pages: mimalloc asks for them, and a program of a few hundred KB then takes 2 to 8 MB. One that needs
- * more than this goes on in arenas mimalloc makes itself, with huge pages. Only the memory that is used counts for the program
+ * The first arena, 64 MB, has no huge pages: mimalloc asks for them, and a program of a few hundred KB then takes 2 to 8 MB. One that
+ * needs more goes on in arenas mimalloc makes itself, with huge pages. Only the memory that is used counts for the program
  */
 static void malloc_first_arena(void) {
-    char *mem = mmap(NULL, ARENA_SIZE + ARENA_ALIGN, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
-    if (mem == MAP_FAILED) {
-        return;
-    }
-    char *arena = (char *) (((uintptr_t) mem + ARENA_ALIGN - 1) & ~(uintptr_t) (ARENA_ALIGN - 1));
-    if (arena > mem) {
-        munmap(mem, arena - mem);
-    }
-    munmap(arena + ARENA_SIZE, mem + ARENA_ALIGN - arena);
-    madvise(arena, ARENA_SIZE, MADV_NOHUGEPAGE);
-    if (!mi_manage_os_memory(arena, ARENA_SIZE, true, false, true, -1)) {
-        munmap(arena, ARENA_SIZE);
+    mi_arena_id_t id;
+    if (mi_reserve_os_memory_ex((size_t) 64 << 20, _mi_os_has_overcommit(), false, false, &id) == 0) {
+        size_t size;
+        void *arena = mi_arena_area(id, &size);
+        madvise(arena, size, MADV_NOHUGEPAGE);
     }
 }
 
@@ -52,12 +42,13 @@ static void malloc_init(void) {
     if (thp) {
         mi_page_map_t *map = mi_page_map();
         madvise(map, map->reserved_size, MADV_NOHUGEPAGE);
-        prctl(PR_SET_THP_DISABLE, 0, 0, 0, 0);
+        // not where MIMALLOC_ALLOW_THP=0 asks for none, which mimalloc has done the same way
+        if (mi_option_is_enabled(mi_option_allow_thp)) prctl(PR_SET_THP_DISABLE, 0, 0, 0, 0);
     }
 }
 
-// Put where musl looks for constructors: a gcc made without init_array support puts them in .ctors, where nothing in a musl program
-// calls them. The name keeps it when the linker drops what nothing reaches
+// Put where musl looks for constructors: a gcc made without init_array support puts them in .ctors, which nax's linker makes a part of
+// .init_array but others do not. The name keeps it when the linker drops what nothing reaches
 __attribute__((section(".init_array.00101"))) void (*malloc_start)(void) = malloc_init;
 
 #endif
