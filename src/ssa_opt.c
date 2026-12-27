@@ -3593,15 +3593,13 @@ static writes_kind op_writes(values_t *v, lir_op_t *op, place_t *p) {
             }
     }
     lir_operand_t *out = op->output;
-    if (!out || out->assert_type == LIR_OPERAND_VAR || out->assert_type == LIR_OPERAND_PARAMS ||
-        out->assert_type == LIR_OPERAND_SYMBOL_LABEL) {
+    if (out && out->assert_type == LIR_OPERAND_VAR) {
+        return info_of(v->info, out->value)->addressed ? WRITES_ANYTHING : WRITES_NOTHING;
+    }
+    if (!out || out->assert_type == LIR_OPERAND_PARAMS || out->assert_type == LIR_OPERAND_SYMBOL_LABEL) {
         return WRITES_NOTHING;
     }
     return place_of(v, out, p) ? WRITES_PLACE : WRITES_ANYTHING;
-}
-
-static uint64_t header_key(closure_t *c, lir_indirect_addr_t *addr) {
-    return (uint64_t) lir_var_id(c, addr->base->value) << 32 | (uint32_t) addr->offset;
 }
 
 static values_t values_build(info_t *info) {
@@ -3618,10 +3616,6 @@ static values_t values_build(info_t *info) {
         }
     }
     v.vars = calloc(v.vars_cap, sizeof(var_note_t));
-    // var id and offset -> the part of a vec header an access there names
-    struct sc_map_64 headers;
-    sc_map_init_64(&headers, 0, 0);
-    slice_t *others = slice_new(); // the accesses to a word that name none
     slice_t *vars = slice_new();
     for (int i = 0; i < c->blocks->count; ++i) {
         LINKED_FOR(block_of(c, i)->operations) {
@@ -3638,35 +3632,9 @@ static values_t values_build(info_t *info) {
                     note->block = i;
                 }
             }
-            lir_operand_t *ins[] = {op->output, op->first, op->second};
-            for (int k = 0; k < 3; ++k) {
-                if (!ins[k] || ins[k]->assert_type != LIR_OPERAND_INDIRECT_ADDR) {
-                    continue;
-                }
-                lir_indirect_addr_t *addr = ins[k]->value;
-                if (addr->index || access_size(addr) != POINTER_SIZE || !addr->base ||
-                    addr->base->assert_type != LIR_OPERAND_VAR) {
-                    continue;
-                }
-                if (header_part(addr)) {
-                    sc_map_put_64(&headers, header_key(c, addr), addr->vec_part);
-                } else if (addr->vec_part == LIR_VEC_NONE) {
-                    slice_push(others, addr);
-                }
-            }
         }
     }
     slice_free(vars);
-    // `v.len()` reads what the access v[i] knows to be the length of a vec
-    for (int i = 0; i < others->count; ++i) {
-        lir_indirect_addr_t *addr = others->take[i];
-        uint64_t part = sc_map_get_64(&headers, header_key(c, addr));
-        if (sc_map_found(&headers)) {
-            addr->vec_part = part;
-        }
-    }
-    slice_free(others);
-    sc_map_term_64(&headers);
     slots_t slots = slots_build(c);
     for (uint32_t i = 0; i < slots.vars; ++i) {
         note_of(&v, (int) i)->slot = slots.slot_of[i];
@@ -4059,8 +4027,8 @@ static bool nonneg(values_t *v, term_t *t, int block, int depth, asked_t *asked)
                 return true;
             }
             break;
-        case LIR_OPCODE_USHR:
-            if (term_of(v, def->second, &b) && b.value < 0 && b.k > 0) {
+        case LIR_OPCODE_USHR: // a count of the width or more shifts by less, as the machine does it
+            if (term_of(v, def->second, &b) && b.value < 0 && b.k > 0 && b.k < t->size * 8) {
                 return true;
             }
             break;

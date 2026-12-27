@@ -1595,6 +1595,15 @@ static bool expr_in_vec(ast_expr_t *e) {
     return e->assert_type == AST_EXPR_VEC_ACCESS && e->type.kind == TYPE_STRUCT;
 }
 
+// what of a vec the scalar field key of instance is. `v.len()` and `v.push(x)` of std/builtin read the header as a reflect.vec_t
+static lir_vec_part field_vec_part(type_t type_struct, char *key, ast_expr_t *instance) {
+    if (type_struct.ident && str_equal(type_struct.ident, "reflect.vec_t")) {
+        if (str_equal(key, "length")) return LIR_VEC_LENGTH;
+        if (str_equal(key, "data")) return LIR_VEC_DATA;
+    }
+    return expr_in_vec(instance) ? LIR_VEC_ELEMENT : LIR_VEC_NONE;
+}
+
 static void linear_struct_assign(module_t *m, ast_assign_stmt_t *stmt) {
     ast_struct_select_t *struct_access = stmt->left.value;
     type_t type_struct;
@@ -1621,8 +1630,8 @@ static void linear_struct_assign(module_t *m, ast_assign_stmt_t *stmt) {
     // 当然没 lea 的另外一个原因是，其会产生一个新的变量指向 struct instance 对应的内存区域, 在编译 stmt->right 时
     // 如果 stmt->right 是一个 arr/struct 这样的在内存中分配的区域，那么 linear 的返回值
     lir_operand_t *dst_slot = indirect_addr_operand(m, stmt->left.type, struct_target, offset);
-    if (stmt->left.type.storage_kind == STORAGE_KIND_DIR && expr_in_vec(&struct_access->instance)) {
-        vec_part_operand(dst_slot, LIR_VEC_ELEMENT);
+    if (stmt->left.type.storage_kind == STORAGE_KIND_DIR) {
+        vec_part_operand(dst_slot, field_vec_part(type_struct, struct_access->key, &struct_access->instance));
     }
 
     // TODO stmt->right.type.in_heap? handle
@@ -3311,8 +3320,8 @@ static lir_operand_t *linear_struct_select(module_t *m, ast_expr_t expr, lir_ope
     // 先找到存放地址(可以用 indirect addr 算出来, 也可以直接用加法算出来？)
     // 总之先找到存放数据的 addr(这里直接计算出了)
     lir_operand_t *src = indirect_addr_operand(m, expr.type, struct_target, offset);
-    if (expr.type.storage_kind == STORAGE_KIND_DIR && expr_in_vec(&ast->instance)) {
-        vec_part_operand(src, LIR_VEC_ELEMENT);
+    if (expr.type.storage_kind == STORAGE_KIND_DIR) {
+        vec_part_operand(src, field_vec_part(type_struct, ast->key, &ast->instance));
     }
 
     if (expr.type.storage_kind == STORAGE_KIND_IND) {

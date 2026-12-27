@@ -29,7 +29,8 @@ static void test_basic() {
             "980 0 240\n"
             "3\n"
             "1011 11 0 5 7 1011\n"
-            "82 2420 -227\n";
+            "82 2420 -227\n"
+            "405 40\n";
     assert_string_equal(exec_output(), all);
 
     // an index out of range still ends the program, and where it did
@@ -41,8 +42,10 @@ static void test_basic() {
             "panic: 'index out of range [-1] with length 5' at ",
             "panic: 'index out of range [3] with length 3' at ",
             "panic: 'index out of range [4] with length 4' at ",
+            "panic: 'index out of range [-1] with length 5' at ",
+            "panic: 'index out of range [-256] with length 5' at ",
     };
-    for (int i = 0; i < 7; ++i) {
+    for (int i = 0; i < 9; ++i) {
         char which[2] = {(char) ('1' + i), 0};
         set_case(which);
         char *raw = exec_output();

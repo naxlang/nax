@@ -254,6 +254,46 @@ fn bytes(u8 a, u8 b, i8 c):int {
     return r * 2 + (same ? 1 : 0)
 }
 
+type range_t = struct {
+    int from
+    int to
+}
+
+// a node is a vec or a range: the word that is the length of the one is a field of the other, which may be negative and
+// which a store to an element changes
+#inline never
+fn node_stored(bool list, anyptr node, vec<range_t> ranges):int {
+    if list {
+        return (node as ptr<box_t>).list[0]
+    }
+    var r = node as ptr<range_t>
+    var before = r.to
+    ranges[0].to = before + 1
+    return before * 100 + r.to
+}
+
+#inline never
+fn node_last(bool list, anyptr node, vec<int> v):int {
+    if list {
+        return (node as ptr<box_t>).list[0]
+    }
+    var r = node as ptr<range_t>
+    if r.to < v.len() {
+        return v[r.to]
+    }
+    return -1
+}
+
+// a shift by the width of the value or more is none by zero bits less
+#inline never
+fn shifted_far(vec<int> v, u64 x):int {
+    var i = (x >> 64) as int
+    if i < v.len() {
+        return v[i]
+    }
+    return -1
+}
+
 fn main() {
     var b = box_t{
         list: numbers(8), items: vec<item_t>.alloc(&ac.heap, item_t{a: 3, x: 1.5, b: 2, t: [1, 2, 3]}, 4), n: 6,
@@ -286,6 +326,9 @@ fn main() {
     println(compares(1, 2), compares(-1, 2), compares(2, -1), compares(2, 1), compares(3, 3), compares(-5, -4))
     println(bytes(200, 100, -3), bytes(120, 90, 3), bytes(7, 7, -128))
 
+    var ranges = vec<range_t>.alloc(&ac.heap, range_t{from: 1, to: 4}, 2)
+    println(node_stored(false, &ranges[0] as anyptr, ranges), node_last(false, &ranges[1] as anyptr, v))
+
     int which = libc.atoi(libc.getenv('CASE'.to_cstr())) as int
     if which == 1 {
         println(one_past(v))
@@ -301,5 +344,10 @@ fn main() {
         println(thirds(&b, 1, 3))
     } else if which == 7 {
         println(thirds(&b, 4, 0))
+    } else if which == 8 {
+        ranges[1].to = -1
+        println(node_last(false, &ranges[1] as anyptr, v))
+    } else if which == 9 {
+        println(shifted_far(v, 0xffffffffffffff00))
     }
 }
