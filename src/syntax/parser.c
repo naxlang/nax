@@ -1944,39 +1944,37 @@ static bool prev_token_is_type(token_t *prev) {
            prev->type == TOKEN_COMMA;
 }
 
-// for {{}};{};{{}}. {for ; ; }
+// for init; cond; update { }: two ';' outside of brackets on the line of the for, and the body after the second. What
+// comes after the body on that line does not count: `for x.next() { n += 1 }` has the ';' of the line end there
 static bool is_for_tradition_stmt(module_t *m) {
     int semicolon_count = 0;
     int close = 0;
     linked_node *current = m->p_cursor.current;
     int current_line = ((token_t *) current->value)->line;
-    while (current->value) {
+    for (; current->value; current = current->succ) {
         token_t *t = current->value;
-
         PARSER_ASSERTF(t->type != TOKEN_EOF, "unexpected EOF")
-
-        if (close == 0 && t->type == TOKEN_STMT_EOF) {
-            semicolon_count++;
-        }
-
-        if (t->type == TOKEN_LEFT_CURLY) {
-            close++;
-        }
-
-        if (t->type == TOKEN_RIGHT_CURLY) {
-            close--;
-        }
-
         if (t->line != current_line) {
             break;
         }
 
-        current = current->succ;
+        if (close == 0 && t->type == TOKEN_STMT_EOF && ++semicolon_count > 2) {
+            break;
+        }
+
+        if (t->type == TOKEN_LEFT_CURLY) {
+            if (close == 0 && semicolon_count == 2) {
+                return true;
+            }
+            close++;
+        }
+
+        if (t->type == TOKEN_RIGHT_CURLY && --close < 0) {
+            break;
+        }
     }
 
-    PARSER_ASSERTF(semicolon_count == 0 || semicolon_count == 2, "for stmt exception");
-
-    return semicolon_count == 2;
+    return false;
 }
 
 /**
