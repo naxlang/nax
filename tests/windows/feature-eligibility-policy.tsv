@@ -6,7 +6,6 @@
 20241230_00_signal	skip	requires POSIX signals and a case-specific process harness
 20250404_00_tetris	skip	requires an interactive raylib window
 20250405_02_compress	skip	requires package synchronization and archive fixtures
-20250424_00_parker	skip	requires external runner and packaging resources
 20250616_01_libc_unistd	skip	asserts POSIX unistd APIs
 20250616_02_libc_fcntl	skip	all scenarios are explicitly linux-only
 20260102_00_tank	skip	requires an interactive raylib window
