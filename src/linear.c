@@ -866,6 +866,21 @@ static void linear_default_bytes(module_t *m, type_t t, lir_operand_t *target, i
         return;
     }
 
+    if (t.kind == TYPE_STRING || t.kind == TYPE_VEC) {
+        // an empty one is zero but for the size and the hash of its elements
+        bool is_string = t.kind == TYPE_STRING;
+        int64_t size_at = base + (is_string ? offsetof(n_string_t, element_size) : offsetof(n_vec_t, element_size));
+        int64_t hash_at = base + (is_string ? offsetof(n_string_t, hash) : offsetof(n_vec_t, hash));
+        int64_t element_size = is_string ? type_kind_sizeof(TYPE_UINT8) : t.vec->element_type.storage_size;
+        memset(bytes + base, ZERO_BYTE_ZERO, t.storage_size);
+        memset(bytes + size_at, ZERO_BYTE_KEEP, QWORD);
+        memset(bytes + hash_at, ZERO_BYTE_KEEP, QWORD);
+        type_t kind = type_kind_new(TYPE_INT64);
+        OP_PUSH(lir_op_move(indirect_addr_operand(m, kind, target, size_at), int_operand(element_size)));
+        OP_PUSH(lir_op_move(indirect_addr_operand(m, kind, target, hash_at), int_operand(type_hash_use(t))));
+        return;
+    }
+
     memset(bytes + base, ZERO_BYTE_KEEP, t.storage_size);
     lir_operand_t *dst = indirect_addr_operand(m, t, target, base);
     if (t.storage_kind == STORAGE_KIND_IND) {

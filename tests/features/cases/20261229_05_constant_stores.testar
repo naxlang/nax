@@ -1,0 +1,158 @@
+=== test_constant_stores
+--- main.n
+// constants stored side by side, zeros above all: what a struct starts as is written over memory that held something else
+type small_t = struct {
+    u8 a
+    u8 b
+    u16 c
+    u32 d
+    i64 e
+    bool f = true
+    bool g
+    i16 h = -2
+    f32 i
+    f64 j
+    f64 k = 1.5
+    i32 l
+    i32 m
+    i32 n
+    i32 o = 9
+    i64 p
+    i64 q
+}
+
+type part_t = struct {
+    string name
+    vec<int> list
+    f32 x
+    f32 y = 0.5
+    int a
+    int b
+    anyptr at
+}
+
+type all_t = struct {
+    part_t p0 = part_t{}
+    small_t s0 = small_t{}
+    part_t p1 = part_t{}
+    part_t p2 = part_t{}
+    small_t s1 = small_t{}
+    part_t p3 = part_t{}
+    part_t p4 = part_t{}
+    part_t p5 = part_t{}
+    part_t p6 = part_t{}
+}
+
+type quad_t = struct {
+    f32 x
+    f32 y
+    f32 w
+    f32 h
+}
+
+#inline never
+fn dirty<T>(ptr<T> p) {
+    var bytes = p as anyptr as uint
+    for uint i = 0; i < @sizeof(T) as uint; i += 1 {
+        *((bytes + i) as anyptr as ptr<u8>) = 0xab
+    }
+}
+
+#inline never
+fn write<T>(ptr<T> p) {
+    *p = T{}
+}
+
+#inline never
+fn small(ptr<small_t> p):int {
+    var zeros = p.a as int + p.b as int + p.c as int + p.d as int + p.e as int + p.i as int + p.j as int + p.l as int + p.m as int + p.n as int + p.p as int + p.q as int
+    if !p.f || p.g {
+        zeros += 1
+    }
+    return zeros * 1000000 + (p.k * 100.0) as int + p.h as int + p.o as int
+}
+
+#inline never
+fn part(ptr<part_t> p):int {
+    var zeros = p.name.len() + p.list.len() + p.x as int + p.a + p.b + (p.at as uint) as int
+    p.name = p.name + 'ab'
+    p.list.push(4)
+    p.list.push(5)
+    return zeros * 1000000 + p.name.len() * 1000 + p.list[1] * 100 + (p.y * 10.0) as int
+}
+
+// a zero that goes over a constant, and a constant that goes over a zero
+#inline never
+fn over(ptr<small_t> p) {
+    p.d = 7
+    p.e = 8
+    p.l = 5
+    p.m = 6
+    p.n = 7
+    p.o = 8
+    *p = small_t{}
+    p.p = 3
+    p.q = 4
+    p.p = 0
+    p.l = 1
+    p.m = 2
+    p.l = 0
+}
+
+// fields of four bytes read and written in pairs
+#inline never
+fn shifted(ptr<quad_t> p, f32 by):quad_t {
+    var q = *p
+    p.x = q.x + by
+    p.y = q.y + by
+    p.w = q.h
+    p.h = q.w
+    return quad_t{x: p.y, y: p.x, w: p.h - p.w, h: by}
+}
+
+#inline never
+fn turned(ptr<[i32; 40]> p) {
+    var a = p[33]
+    var b = p[34]
+    p[36] = b
+    p[35] = a
+    p[1] = a + b
+    p[2] = a - b
+}
+
+fn main() {
+    small_t s = small_t{}
+    dirty(&s)
+    write(&s)
+    println(small(&s))
+
+    dirty(&s)
+    over(&s)
+    println(s.a, s.d, s.e, s.f, s.h, s.k, s.l, s.m, s.n, s.o, s.p, s.q)
+
+    var a = all_t{}
+    dirty(&a)
+    write(&a)
+    println(small(&a.s0), small(&a.s1))
+    println(part(&a.p0), part(&a.p1), part(&a.p2), part(&a.p3))
+    println(part(&a.p4), part(&a.p5), part(&a.p6))
+
+    var q = quad_t{x: 1.0, y: 2.0, w: 3.0, h: 5.0}
+    var r = shifted(&q, 0.5)
+    println(q.x, q.y, q.w, q.h, r.x, r.y, r.w, r.h)
+
+    [i32; 40] v = []
+    for int i = 0; i < 40; i += 1 {
+        v[i] = i as i32
+    }
+    turned(&v)
+    println(v[0], v[1], v[2], v[3], v[33], v[34], v[35], v[36], v[37])
+}
+--- output.txt
+157
+0 0 0 true -2 1.500000 0 2 0 9 0 4
+157 157
+2505 2505 2505 2505
+2505 2505 2505
+1.500000 2.500000 5.000000 3.000000 2.500000 1.500000 -2.000000 0.500000
+0 67 -1 3 33 34 33 34 37

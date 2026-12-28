@@ -224,6 +224,41 @@ fn main() {}
 --- output.txt
 nax-test/main.x:1:3: a fn returning errable<T,E> is already errable, `!` is not needed
 
+=== test_bang_after_errable_in_a_type
+--- main.x
+type s_t = struct {
+    int a
+    fn(int):errable<int,i32>! f
+}
+
+fn main() {}
+--- output.txt
+nax-test/main.x:3:27: a fn returning errable<T,E> is already errable, `!` is not needed
+
+=== test_bang_in_the_type_of_an_is
+--- main.n
+fn one():int! { return 7 }
+
+fn main():void! {
+    fn():int! f = one
+    any v = f
+    if v is fn():int! g {
+        println(g())
+    }
+    match v {
+        is fn():int! g -> println(g() + 1)
+        _ -> println('other')
+    }
+    fn():int!? w = f
+    if w is fn():int! g {
+        println(g() + 2)
+    }
+}
+--- output.txt
+7
+8
+9
+
 === test_x_error_propagates_into_n
 --- main.n
 import "util.x"

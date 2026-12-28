@@ -104,6 +104,7 @@ fn large():int {
     return bad
 }
 
+#target !windows
 fn aligned():int {
     int bad = 0
     for int by = 16; by <= 65536; by *= 2 {
@@ -117,6 +118,12 @@ fn aligned():int {
     }
     libc.free(0 as anyptr)
     return bad
+}
+
+// its C library has no aligned_alloc
+#target windows
+fn aligned():int {
+    return 0
 }
 
 fn main() {

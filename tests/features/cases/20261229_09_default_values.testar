@@ -1,0 +1,133 @@
+=== test_default_names_its_struct
+--- main.x
+// a default needs a literal of its own struct, which gives that field a value itself. The struct after it is not known yet
+fn id<T>(T v):T { return v }
+
+type b_t = struct {
+    int y = id(b_t{y: 5}).y
+    b2_t c = b2_t{z: 9}
+}
+
+type b2_t = struct {
+    int z = 1
+    ptr<b_t> up
+    fn(b_t):int g = get
+}
+
+fn get(b_t b):int { return b.y + b.c.z }
+
+fn main() {
+    var b = b_t{}
+    println(b.y, b.c.g(b), b.c.z)
+}
+--- output.txt
+5 14 9
+
+=== test_default_of_a_generic_type
+--- main.n
+type a_t<T> = struct {
+    T v
+    int x = id<int>(5)
+    fn(a_t<T>):int g = twice
+    int y = id<i64>(6) as int
+}
+
+fn twice(a_t<int> a):int { return a.v * 2 }
+
+fn id<T>(T v):T { return v }
+
+fn main() {
+    var a = a_t<int>{v: 7}
+    println(a.g(a), a.x, a.y)
+}
+--- output.txt
+14 5 6
+
+=== test_default_nobody_can_use
+--- main.x
+// no literal of s_t is made, the declaration is wrong as it is
+type s_t = struct {
+    int a = 1
+    int b = one(s_t{})
+}
+
+fn one(s_t s):int { return s.a }
+
+fn main() {
+    println(3)
+}
+--- output.txt
+nax-test/main.x:4:16: the default value of struct field 'b' needs itself
+
+=== test_wrong_default_nobody_uses
+--- main.n
+type s_t = struct {
+    int a = 'x'
+}
+
+fn main() {
+    println(3)
+}
+--- output.txt
+nax-test/main.n:2:13: type inconsistency, expect=int(i64), actual=string
+
+=== test_default_names_a_global_var
+--- main.n
+// the type of a var comes from its initializer, which may need the default values of a type itself
+var limit = 10
+var first = e_t{b: 3}
+var second = e_t{a: 5}
+
+type e_t = struct {
+    int a = 1
+    int b = 2
+}
+
+type c_t = struct {
+    int l = limit
+    int k = double(limit) + first.b
+    fn(int):int g = double
+}
+
+type d_t<T> = struct {
+    T v
+    int l = limit
+}
+
+fn double(int v):int { return v * 2 }
+
+fn sum(c_t c):int { return c.g(c.l) + c.k }
+
+fn main() {
+    var c = c_t{}
+    limit = 20
+    var d = d_t<int>{v: 1}
+    println(c.l, c.k, sum(c_t{}), d.v + d.l, first.a, second.b)
+}
+--- output.txt
+10 23 83 21 1 2
+
+=== test_default_names_the_type_argument
+--- main.n
+// the literals of the vars come before the default values of the types are inferred
+type in_t<T> = struct {
+    T v
+    int n = 4
+}
+
+type g_t<T> = struct {
+    T v = 300 as T
+    in_t<T> i = in_t<T>{v: 7}
+    int a = 5
+}
+
+type alias_t = g_t<u16>
+var x = alias_t{}
+var y = alias_t{v: 9}
+
+fn main() {
+    var z = alias_t{}
+    println(x.v, x.i.v, x.i.n, x.a, y.v, z.v, z.i.v)
+}
+--- output.txt
+300 7 4 5 9 300 7

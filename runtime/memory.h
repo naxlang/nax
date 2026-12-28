@@ -97,10 +97,6 @@ static inline uint64_t arena_index(uint64_t base) {
     return (base - ARENA_BASE_OFFSET) / ARENA_SIZE;
 }
 
-static inline bool in_heap(addr_t addr) {
-    return addr >= ARENA_HINT_BASE && addr < memory->mheap->current_arena.end;
-}
-
 /**
  * 根据内存地址找到响应的 arena
  * @param addr
@@ -114,6 +110,11 @@ static inline arena_t *take_arena(addr_t addr) {
     uint64_t index = arena_index(addr);
     arena_t *arena = memory->mheap->arenas[index];
     return arena;
+}
+
+// what lies between two arenas is not of the heap, it may be a block of malloc
+static inline bool in_heap(addr_t addr) {
+    return take_arena(addr) != NULL;
 }
 
 static inline addr_t safe_heap_addr(addr_t addr) {

@@ -1,0 +1,22 @@
+=== test_archive
+--- main.x
+#linkid test_add
+fn add(int a, int b):int { return half(a) + b }
+
+#inline never
+fn half(int v):int { return v / 2 }
+
+#linkid test_by_linkid
+#inline never
+fn by_linkid(int v):int { return v + 1 }
+
+#linkid test_by_linkid
+fn declared(int v):int
+
+fn unused(int v):int { return v }
+
+fn main() {
+    println(declared(4))
+}
+--- output.txt
+5

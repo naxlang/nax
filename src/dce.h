@@ -14,10 +14,10 @@
  * code of [links] and the asm of the runtime call those by name). A vtable is live when live code takes its address,
  * then every method in it is live.
  *
- * Archive builds keep everything: their callers are not known.
+ * is_archive: also a #linkid fn no nax code names is a root, its callers are not known.
  * final: the last pass, the asm symbols of removed closures that live code references go into the module's
  * asm_global_symbols.
  */
-void dce_modules(slice_t *modules, bool final);
+void dce_modules(slice_t *modules, bool is_archive, bool final);
 
 #endif // NAX_SRC_DCE_H_

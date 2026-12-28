@@ -559,6 +559,12 @@ static void analyzer_type(module_t *m, type_t *t) {
     if (t->kind == TYPE_FN) {
         type_fn_t *type_fn = t->fn;
         analyzer_type(m, &type_fn->return_type);
+        if (type_fn->is_errable) {
+            ANALYZER_ASSERTF(!names_errable(type_fn->return_type),
+                             "a fn returning errable<T,E> is already errable, `!` is not needed");
+            type_fn->return_type = errable_of(type_fn->return_type);
+            type_fn->is_errable = false; // the type says it now, and a copy of it may be analyzed again
+        }
         for (int i = 0; i < type_fn->param_types->length; ++i) {
             type_t *t = ct_list_value(type_fn->param_types, i);
             analyzer_type(m, t);

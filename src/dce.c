@@ -153,6 +153,7 @@ static void dce_live_data(dce_t *d, slice_t *symbols, slice_t *out) {
 // clones in the callers would trip over the missing value first
 static void dce_check(void *ctx, closure_t *c) {
     (void) ctx;
+    arena_scratch_begin();
     if (c->fndef->rel_path) {
         c->module->rel_path = c->fndef->rel_path;
     }
@@ -164,10 +165,12 @@ static void dce_check(void *ctx, closure_t *c) {
 
 static void dce_check_run(void *ctx, int i) {
     dce_t *d = ctx;
-    closure_task_run(&d->tasks[d->dead[i]], dce_check, NULL);
+    closure_task_t *task = &d->tasks[d->dead[i]];
+    closure_task_run(task, dce_check, NULL);
+    arena_scratch_end(KEEP_LIR || task->view.errors->count > 0);
 }
 
-void dce_modules(slice_t *modules, bool final) {
+void dce_modules(slice_t *modules, bool is_archive, bool final) {
     dce_t d = {0};
     d.tasks = closure_tasks_new(modules, &d.count);
     if (d.count == 0) {
@@ -198,14 +201,15 @@ void dce_modules(slice_t *modules, bool final) {
     }
     d.data_live = calloc(d.data_count + 1, sizeof(bool));
 
-    // roots: the entry, and every fn something outside the nax code may call by name. build_assembler emits a
-    // #linkid fn only when nax code names it somewhere (is_used), dead code included: such a fn stays
+    // roots: the entry, and every fn something outside the nax code may call by name. In a program that is a #linkid fn
+    // nax code names somewhere (is_used), dead code included. An archive is linked into code this build does not see,
+    // each #linkid fn of it stays
     for (int i = 0; i < d.count; ++i) {
         closure_t *c = d.tasks[i].closure;
         bool root = str_equal(c->linkident, FN_MAIN_LINKID);
         if (!root && c->fndef->linkid) {
             symbol_t *s = symbol_table_get_noref(c->fndef->symbol_name);
-            root = s && s->is_used;
+            root = is_archive || (s && s->is_used);
         }
         if (root) {
             dce_mark_fn(&d, i);
@@ -246,6 +250,9 @@ void dce_modules(slice_t *modules, bool final) {
                 continue;
             }
             m->var_unique_count += closure_task_finish(&d.tasks[k]);
+            if (!KEEP_LIR) {
+                c->fndef->closure = NULL;
+            }
             dce_live_data(&d, c->asm_symbols, symbols);
         }
         m->closures = closures;

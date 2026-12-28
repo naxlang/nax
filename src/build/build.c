@@ -1485,16 +1485,6 @@ static slice_t *build_assembler(slice_t *modules) {
 
             slice_concat(m->asm_global_symbols, c->asm_symbols);
 
-            // 基于 symbol_name 读取引用次数, 如果没有被引用过则不做编译
-            symbol_t *s = symbol_table_get_noref(c->fndef->symbol_name);
-            assert(s);
-            // the program entry has no caller, its link symbol is pinned by linkid
-            bool is_entry = str_equal(c->fndef->symbol_name, FN_MAIN_LINKID) ||
-                            (c->fndef->linkid && str_equal(c->fndef->linkid, FN_MAIN_LINKID));
-            if (!s->is_used && !is_entry) {
-                continue;
-            }
-
             debug_asm(c);
 
             if (insts > OBJECT_INSTS_MAX) {
@@ -1868,7 +1858,6 @@ static void backend(slice_t *modules) {
     }
 }
 
-// is_archive: the archive is linked into programs this build does not see, every fn of it stays
 static void build_compiler(slice_t *modules, bool is_archive) {
     // generics pass
     // module 基于广度 import 进入，倒叙遍历解决依赖问题
@@ -1890,17 +1879,13 @@ static void build_compiler(slice_t *modules, bool is_archive) {
     linear(modules);
 
     // fns nothing reachable from main calls skip inline, agg_opt and the backend
-    if (!is_archive) {
-        dce_modules(modules, false);
-    }
+    dce_modules(modules, is_archive, false);
 
     // inline: calls of small callees are replaced by their operations
     inline_modules(modules);
 
     // a callee inlined at every call site is dead now
-    if (!is_archive) {
-        dce_modules(modules, true);
-    }
+    dce_modules(modules, is_archive, true);
 
     backend(modules);
 }

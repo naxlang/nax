@@ -453,15 +453,12 @@ static void chunks_set(addr_t base, uint64_t size, uint8_t value) {
 uint64_t page_alloc_find(uint64_t pages_count, bool must_find) {
     addr_t hint_addr = memory->mheap->arena_hints->addr;
 
-    // PAGE_SUMMARY_COUNT_L1  = 8192 个 summary, 每个 summary 管理 32G 空间
     int64_t heap_used = (int64_t) hint_addr - ARENA_HINT_BASE;
     assertf(heap_used >= 0, "heap used must > 0, heap used=%lu, hint_addr=%lu, arena_hint_base=%lu", heap_used,
             hint_addr, ARENA_HINT_BASE);
 
-    // end 基于 hint_addr 计算 max end
-    //     uint64_t end = PAGE_SUMMARY_COUNT_L1;// l1 有 8192 个元素
-    // 基于 used 大小计算 end 的最大值
-    uint64_t end = (heap_used / (32LL * 1024 * 1024 * 1024)) + 1;
+    // 已经申请的 arena 都在 hint_addr 之前, 所以查找到 hint_addr 所在的 l1 summary 为止
+    uint64_t end = calc_page_summary_level_index(0, chunk_index(hint_addr)) + 1;
     // 第一个 level 需要查找所有的元素
     uint64_t start = 0;
 
@@ -630,11 +627,6 @@ static void page_alloc_grow(addr_t base, uint64_t size) {
     // grow 增长的内存相当于增长了内存的区域的内存是空闲且干净的，所以 chunks 的值不需要更新，默认就是 0
     // 只需要进行相关的 l5~l1 的 summary 更新，他们将不再是 0 了。
     page_summary_update(base, size);
-
-    // page_summary l1 test check，必须要有空间
-    page_summary_t *summaries = memory->mheap->page_alloc.summary[0]; // l1 的 first summaries 管理 32G 的内存
-    page_summary_t summary = summaries[0];
-    assert(summary.max > 0);
 }
 
 /**
@@ -669,9 +661,13 @@ void *mheap_sys_alloc(mheap_t *mheap, uint64_t *size) {
         // 释放刚刚申请的内存区域
         sys_memory_unmap(v, alloc_size);
 
-        // 进行申请重试
-        assert(!hint->last && "out of memory: arena hint use up");
+        // 进行申请重试, 失败的 hint 不再使用: page_alloc_find 按 arena_hints 的 addr 决定查找的终点
+        if (hint->last) {
+            fprintf(stderr, "runtime: out of memory: cannot reserve %lu MB\n", (unsigned long) (alloc_size / 1024 / 1024));
+            abort();
+        }
         hint = hint->next;
+        mheap->arena_hints = hint;
     }
 
     // 申请成功，申请的范围是 v ~ (v+alloc_size), 可能包含多个 arena, 需要创建相关 arena meta

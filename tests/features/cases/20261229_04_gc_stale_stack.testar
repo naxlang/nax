@@ -1,0 +1,43 @@
+=== test_gc_stale_stack
+--- main.n
+import runtime
+import co
+import fmt
+
+int sink = 0
+
+fn word(int n):string {
+    return fmt.sprintf('word-%d-%d', n, n * 7)
+}
+
+// fills the stack below the caller with one address
+fn leave(anyptr at) {
+    [int; 200] slots = []
+    for int i = 0; i < 200; i += 1 {
+        slots[i] = at as int
+    }
+    sink += slots[sink % 200] & 1
+}
+
+// a collection while the caller sleeps, then strings that take what it freed
+fn collect(anyptr at) {
+    runtime.gc()
+    leave(at)
+    co.sleep(20)
+    [string] trash = []
+    for int i = 0; i < 2000; i += 1 {
+        trash.push(word(i + 100000))
+    }
+    sink += trash.len()
+}
+
+fn main() {
+    // the walk ended at an address in the stack with zeros there
+    [int; 4] zeros = []
+    var a = word(1)
+    [string] list = [word(2), word(3)]
+    collect(&zeros as anyptr)
+    println(a == word(1), list[0] == word(2), list[1] == word(3), zeros[0] + zeros[1])
+}
+--- output.txt
+true true true 0

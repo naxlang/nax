@@ -13,38 +13,45 @@ pub const VEC_DEFAULT_CAPACITY = 8
 fn vec_gc_push(anyptr list, int element_hash, anyptr val)
 
 pub fn vec<T>.alloc(allocatable a, T default_value, int len):vec<T> {
-    if len < 0 {
-        panic('len must be greater than 0')
-    }
-
-    int cap = len
-
-    var temp = vec_header_t{
+    var header = vec_header_t{
         data: 0,
         length: len,
-        capacity: cap,
+        capacity: len,
         element_size: @sizeof(T),
         hash: @reflect_hash(T),
         allocator: a,
     }
-
-    if len == 0 {
-        return temp as anyptr as vec<T>
+    if len != 0 {
+        vec_fill(&header, &default_value as anyptr)
     }
+    return header as anyptr as vec<T>
+}
+
+// the memory of a new vec with every element as the one at `value`: apart from alloc, as it is the same for every T
+#inline never
+fn vec_fill(ptr<vec_header_t> v, anyptr value) {
+    if v.length < 0 {
+        panic('len must be greater than 0')
+    }
+    var size = v.element_size
+    var bytes = v.length * size
 
     // a default of zero bytes takes zeroed memory and writes nothing, as Rust's vec![0; n] does (alloc_zeroed)
-    if vec_bytes_zero(&default_value as anyptr, @sizeof(T)) {
-        temp.data = a.alloc_zeroed(len * @sizeof(T))
-        return temp as anyptr as vec<T>
+    if vec_bytes_zero(value, size) {
+        v.data = v.allocator.alloc_zeroed(bytes)
+        return
     }
+    v.data = v.allocator.alloc(bytes)
 
-    temp.data = a.alloc(len * @sizeof(T))
-    var result = temp as anyptr as vec<T>
-    for i in 0..len {
-        result[i] = default_value
+    // the first one, then what is there already behind itself
+    libc.memmove(v.data, value, size as u64)
+    var done = size
+    for done < bytes {
+        var more = done
+        if more > bytes - done { more = bytes - done }
+        libc.memmove((v.data as int + done) as anyptr, v.data, more as u64)
+        done += more
     }
-
-    return result
 }
 
 fn vec_bytes_zero(anyptr p, int n):bool {
@@ -59,26 +66,28 @@ fn vec_bytes_zero(anyptr p, int n):bool {
     return true
 }
 
-// apart from push, which then is small enough to go into its callers
-#inline never
 pub fn vec<T>.grow(*self) {
-    ptr<vec_t> rv = self as anyptr as ptr<vec_t>
-    assert(rv.allocator > 0)
+    vec_grow_by(self as anyptr as ptr<vec_header_t>, @sizeof(T))
+}
 
-    if rv.capacity > 0 {
-        rv.capacity *= 2
+// apart from push, which then is small enough to go into its callers, and the same for every T
+#inline never
+fn vec_grow_by(ptr<vec_header_t> v, int size) {
+    assert((v as anyptr as ptr<vec_t>).allocator > 0)
+
+    if v.capacity > 0 {
+        v.capacity *= 2
     } else {
-        rv.capacity = VEC_DEFAULT_CAPACITY
+        v.capacity = VEC_DEFAULT_CAPACITY
     }
 
-    anyptr old_data = rv.data
-    allocatable a = (self as anyptr as ptr<vec_header_t>).allocator
-    rv.data = a.alloc(rv.capacity * @sizeof(T))
+    var old_data = v.data
+    v.data = v.allocator.alloc(v.capacity * size)
 
-    if rv.length > 0 {
-        libc.memmove(rv.data, old_data, rv.length as u64 * @sizeof(T))
+    if v.length > 0 {
+        libc.memmove(v.data, old_data, (v.length * size) as u64)
     }
-    a.dealloc(old_data)
+    v.allocator.dealloc(old_data)
 }
 
 // the gc push takes the address of v, kept out of push so that v stays a value there
