@@ -13,3 +13,4 @@
 20260816_00_process_stdin	skip	requires the Unix /bin/cat executable
 20260824_01_darwin_heap_footprint	skip	requires a POSIX process harness and macOS footprint accounting
 20261229_11_c_narrow_args	skip	ships ELF or Mach-O fixture objects, not AMD64 COFF
+20261229_12_arena_taken	skip	takes the addresses with mmap
