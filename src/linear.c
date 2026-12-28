@@ -4310,7 +4310,7 @@ static void linear_match_search(module_t *m, lir_operand_t *subject, type_kind k
     lir_opcode_t le = is_uint ? LIR_OPCODE_BULE : LIR_OPCODE_BLE;
     if (count > MATCH_SEARCH_LEAF) {
         int half = count / 2;
-        lir_op_t *upper = lir_op_local_label(m->current_closure);
+        lir_op_t *upper = lir_op_label(lir_label_ident(m->current_closure, ".search.upper"), true);
         lir_operand_t *first = integer_operand(ranges[half].lo, kind);
         OP_PUSH(lir_op_new(is_uint ? LIR_OPCODE_BUGE : LIR_OPCODE_BGE, subject, first, upper->output));
         linear_match_search(m, subject, kind, ranges, half, miss);

@@ -8,6 +8,8 @@
 #include "src/types.h"
 
 
+void infer_init();
+
 // the types of the program, global_eval and infer of all modules
 void infer_modules(slice_t *modules);
 

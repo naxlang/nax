@@ -212,7 +212,7 @@ fn choose(int n, bool first):fn():int {
     if first { return fn():int { return n } }
     return fn():int { return n + 1 }
 }
-fn main() {}
+fn main() { choose(1, true) }
 --- output.txt
 nax-test/main.n:3:30: a closure has its own concrete type and cannot be used as 'fn(...):int(i64)', use a generic type parameter or an interface
 

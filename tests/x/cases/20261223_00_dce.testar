@@ -5,7 +5,7 @@ fn never():int {
 }
 
 fn main() {
-    println(1)
+    println(never())
 }
 
 --- output.txt
@@ -66,9 +66,14 @@ fn add(int a, int b):int {
     return a + b
 }
 
-// dead, and the first fn to convert square to shape: main uses the vtable it made
+// nothing calls it
 #inline never
 fn as_shape_unused(ptr<square> p):shape {
+    return p
+}
+
+// inlined at its only call site, and the first fn to convert square to shape: main uses the vtable it made
+fn as_shape(ptr<square> p):shape {
     return p
 }
 
@@ -91,7 +96,7 @@ fn twice(int a):int {
 fn main() {
     square sq = square{side: 3}
     var f = add
-    println(shown(&sq), f(1, 2), twice(4))
+    println(shown(as_shape(&sq)), f(1, 2), twice(4))
 }
 
 --- output.txt

@@ -28,4 +28,5 @@ int main(void) {
     assert_true(!emitted("main.unused_top"));
     assert_true(!emitted("main.square.unused"));
     assert_true(!emitted("main.as_shape_unused"));
+    assert_true(!emitted("main.as_shape"));
 }

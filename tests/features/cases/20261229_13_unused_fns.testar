@@ -1,0 +1,203 @@
+=== test_unused_fns_are_not_compiled
+--- main.n
+import 'util.n'
+
+type item_t = struct{ int v }
+
+fn item_t.wrong(*self):int { return 'a method' }
+
+fn wrong_type():int {
+    string s = 12
+    return s
+}
+
+fn no_return():int {}
+
+fn wrong_closure():int {
+    var f = fn():int { return 'text' }
+    return f()
+}
+
+fn wrong_call(item_t item):int { return item.missing() }
+
+// each names the other, nothing else does
+fn ping(int v):int { return pong('text') }
+fn pong(int v):int { return ping('text') }
+
+fn main() {
+    var item = item_t{v: 1}
+    println(item.v, util.right())
+}
+--- util.n
+pub fn right():int { return 2 }
+
+pub fn wrong():int { return right }
+--- output.txt
+1 2
+
+=== test_error_of_a_used_fn
+--- main.n
+import 'util.n'
+
+fn first():int { return 1 }
+
+fn main() {
+    println(first(), util.second())
+}
+--- util.n
+fn unused():int { return 'not this one' }
+
+pub fn second():int {
+    var f = third
+    return f()
+}
+
+fn third():int { return 'text' }
+--- output.txt
+nax-test/util.n:8:28: type inconsistency, expect=int(i64), actual=string
+
+=== test_error_of_a_method_in_a_vtable
+--- main.n
+type shape = interface{
+    fn area():int
+    fn name():string
+}
+
+type square:shape = struct{ int side }
+
+fn square.area(*self):int { return self.side }
+
+// nothing calls it, but any call of shape.name can reach it
+fn square.name(*self):string { return self.side }
+
+fn main() {
+    shape s = new square(side = 3)
+    println(s.area())
+}
+--- output.txt
+nax-test/main.n:11:42: type inconsistency, expect=string, actual=int(i64)
+
+=== test_unknown_name_in_an_unused_fn
+--- main.n
+fn unused():int { return missing }
+
+fn main() { println(1) }
+--- output.txt
+nax-test/main.n:1:33: identifier 'missing' undeclared
+
+=== test_signature_of_an_unused_fn
+--- main.n
+type pair_t<A, B> = struct{
+    A a
+    B b
+}
+
+fn unused(pair_t<int> p) {}
+
+fn main() { println(1) }
+--- output.txt
+nax-test/main.n:6:2: typedef 'main.pair_t' params mismatch
+
+=== test_interface_an_unused_type_lacks
+--- main.n
+type shape = interface{ fn area():int }
+
+type square:shape = struct{ int side }
+
+fn main() { println(1) }
+--- output.txt
+nax-test/main.n:3:17: type 'main.square' not impl fn 'area' for interface 'main.shape'
+
+=== test_constraint_of_an_unused_generic_fn
+--- main.n
+fn unused<T>(T v):int { return v.missing() }
+
+fn main() { println(1) }
+--- output.txt
+nax-test/main.n:1:42: generic param 'T' has no constraint declaring fn 'missing'
+
+=== test_reached
+--- main.n
+type shape = interface{
+    fn area():int
+    fn name():string
+}
+
+type square:shape = struct{ int side }
+
+// only a vtable holds these, area through a wrapper that takes the address
+fn square.area(self):int { return by_method(self.side) }
+fn square.name(*self):string { return 'square' }
+fn by_method(int v):int { return v * v }
+
+type box_t<T>:shape = struct{ T side }
+
+fn box_t<T>.area(self):int { return by_generic_method(self.side as int) }
+fn box_t<T>.name(*self):string { return 'box' }
+fn by_generic_method(int v):int { return v + 1 }
+
+type circle:shape = struct{ int r }
+
+fn circle.area(*self):int { return self.r * 3 }
+fn circle.name(*self):string { return 'circle' }
+
+fn maybe(bool has):shape? {
+    if has {
+        return new circle(r = 5)
+    }
+    return null
+}
+
+fn show(shape s) { println(s.name(), s.area()) }
+
+fn by_value():int { return 1 }
+fn in_a_vec():int { return 2 }
+fn in_a_closure():int { return 3 }
+fn in_a_generic_fn():int { return 4 }
+fn in_a_default():int { return 5 }
+fn in_a_macro():int { return 6 }
+fn in_a_catch():int { return 7 }
+fn in_a_coroutine():int { return 8 }
+fn in_a_defer() { println('deferred') }
+errdef FAILED 'failed'
+
+fn fails():int! { throw FAILED }
+
+fn same<T>(T v):T {
+    println(in_a_generic_fn())
+    return v
+}
+
+type options_t = struct{ fn():int get = in_a_default }
+
+macro call_it() -> quote { in_a_macro() }
+
+fn main() {
+    defer in_a_defer()
+
+    var f = by_value
+    [fn():int] v = [in_a_vec]
+    var c = fn():int { return in_a_closure() }
+    println(f(), v[0](), c())
+    var options = options_t{}
+    var failed = fails() catch e { in_a_catch() }
+    println(same('generic'), options.get(), @call_it(), failed)
+    var task = go in_a_coroutine()
+    println(task.await())
+
+    show(square{side: 3})
+    var b = box_t<i32>{side: 3}
+    show(b)
+    if maybe(true) is shape s {
+        show(s)
+    }
+}
+--- output.txt
+1 2 3
+4
+generic 5 6 7
+8
+square 9
+box 4
+circle 15
+deferred
