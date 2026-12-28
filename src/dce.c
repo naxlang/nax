@@ -167,7 +167,7 @@ static void dce_check_run(void *ctx, int i) {
     closure_task_run(&d->tasks[d->dead[i]], dce_check, NULL);
 }
 
-void dce_modules(slice_t *modules, bool final) {
+void dce_modules(slice_t *modules, bool is_archive, bool final) {
     dce_t d = {0};
     d.tasks = closure_tasks_new(modules, &d.count);
     if (d.count == 0) {
@@ -198,14 +198,15 @@ void dce_modules(slice_t *modules, bool final) {
     }
     d.data_live = calloc(d.data_count + 1, sizeof(bool));
 
-    // roots: the entry, and every fn something outside the nax code may call by name. build_assembler emits a
-    // #linkid fn only when nax code names it somewhere (is_used), dead code included: such a fn stays
+    // roots: the entry, and every fn something outside the nax code may call by name. In a program that is a #linkid fn
+    // nax code names somewhere (is_used), dead code included. An archive is linked into code this build does not see,
+    // each #linkid fn of it stays
     for (int i = 0; i < d.count; ++i) {
         closure_t *c = d.tasks[i].closure;
         bool root = str_equal(c->linkident, FN_MAIN_LINKID);
         if (!root && c->fndef->linkid) {
             symbol_t *s = symbol_table_get_noref(c->fndef->symbol_name);
-            root = s && s->is_used;
+            root = is_archive || (s && s->is_used);
         }
         if (root) {
             dce_mark_fn(&d, i);
@@ -242,11 +243,6 @@ void dce_modules(slice_t *modules, bool final) {
         for (int j = 0; j < m->closures->count; ++j, ++k) {
             closure_t *c = m->closures->take[j];
             if (d.live[k]) {
-                // build_assembler emits what is used: a #linkid fn may be named by its linkid alone
-                symbol_t *s = symbol_table_get_noref(c->fndef->symbol_name);
-                if (s) {
-                    s->is_used = true;
-                }
                 slice_push(closures, c);
                 continue;
             }
