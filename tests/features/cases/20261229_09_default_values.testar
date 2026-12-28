@@ -70,3 +70,39 @@ fn main() {
 }
 --- output.txt
 nax-test/main.n:2:13: type inconsistency, expect=int(i64), actual=string
+
+=== test_default_names_a_global_var
+--- main.n
+// the type of a var comes from its initializer, which may need the default values of a type itself
+var limit = 10
+var first = e_t{b: 3}
+var second = e_t{a: 5}
+
+type e_t = struct {
+    int a = 1
+    int b = 2
+}
+
+type c_t = struct {
+    int l = limit
+    int k = double(limit) + first.b
+    fn(int):int g = double
+}
+
+type d_t<T> = struct {
+    T v
+    int l = limit
+}
+
+fn double(int v):int { return v * 2 }
+
+fn sum(c_t c):int { return c.g(c.l) + c.k }
+
+fn main() {
+    var c = c_t{}
+    limit = 20
+    var d = d_t<int>{v: 1}
+    println(c.l, c.k, sum(c_t{}), d.v + d.l, first.a, second.b)
+}
+--- output.txt
+10 23 83 21 1 2

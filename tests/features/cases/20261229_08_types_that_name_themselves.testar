@@ -263,3 +263,21 @@ fn main() {
 }
 --- output.txt
 nax-test/main.x:7:20: recycle use type 'main.node_t'
+
+=== test_deep_arguments_that_do_not_grow
+--- main.n
+type swap_t<A,B> = struct {
+    A a
+    B b
+    ptr<swap_t<B,A>> other
+    int id = 4
+}
+
+fn main() {
+    var y = swap_t<int,[[[[[[[[[int]]]]]]]]]>{a: 2, id: 7}
+    var x = swap_t<[[[[[[[[[int]]]]]]]]],int>{b: 3, other: &y}
+    y.other = &x
+    println(x.other.id, x.other.other.id, x.other.other.other.a)
+}
+--- output.txt
+7 4 2

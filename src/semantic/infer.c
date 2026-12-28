@@ -97,6 +97,7 @@ typedef struct reduction_path_t {
     char *key; // the name with the type arguments
     bool inside; // it lies in the one around it, no pointer is between them
     bool is_arg; // what comes is a type argument, which lies in the one around and not in this one
+    int depth; // see reduction_grows
     struct reduction_path_t *outer;
 } reduction_path_t;
 
@@ -4660,14 +4661,15 @@ static int type_depth(type_t *t) {
 }
 
 // Whether a type names itself with longer and longer arguments, as n_t<T> with a ptr<n_t<[T]>> does. There is no end to
-// that, so from some depth on it stays a name.
-static bool reduction_grows(type_t *t, reduction_path_t *path) {
+// that, so when it is that much deeper than the outermost one of its name it stays a name.
+static bool reduction_grows(char *ident, int depth, reduction_path_t *path) {
+    int outermost = depth;
     for (reduction_path_t *p = path; p->ident; p = p->outer) {
-        if (str_equal(p->ident, t->ident)) {
-            return type_depth(t) > REDUCTION_DEPTH_MAX;
+        if (str_equal(p->ident, ident)) {
+            outermost = p->depth;
         }
     }
-    return false;
+    return depth - outermost >= REDUCTION_DEPTH_MAX;
 }
 
 // The named type t is made of `expr`. What waits in it waits behind a pointer, so its size is known.
@@ -4730,11 +4732,12 @@ static type_t reduction_typedef(module_t *m, type_t t, ast_typedef_stmt_t *typed
     if (!inside && reduction_is_around(key, path)) {
         return t;
     }
-    if (!inside && reduction_grows(&t, path)) {
+    int depth = type_depth(&t);
+    if (!inside && reduction_grows(t.ident, depth, path)) {
         t.status = REDUCTION_STATUS_DONE;
         return t;
     }
-    reduction_path_t around = {.all = path->all, .ident = t.ident, .key = key, .inside = inside, .outer = path};
+    reduction_path_t around = {.all = path->all, .ident = t.ident, .key = key, .inside = inside, .depth = depth, .outer = path};
 
     // 判断是否包含 args, 如果包含 args 则需要每一次 reduction 都进行处理
     // 此时的 type alias 相当于重新定义了一个新的类型，并进行了 type_copy, 所以不会存在 reduction 冲突问题, 可以直接返回
@@ -4904,14 +4907,14 @@ static type_t reduction_interface(module_t *m, type_t t, reduction_path_t *path)
     return t;
 }
 
-type_t reduction_type(module_t *m, type_t t) {
-    reduction_t all = {0};
-    reduction_path_t outermost = {.all = &all};
+// t without the default values in it, those are left in all->defaults
+static type_t reduction_shape(module_t *m, type_t t, reduction_t *all) {
+    reduction_path_t outermost = {.all = all};
     t = reduction_type_visited(m, t, &outermost, true);
 
     infer_log_t *log = infer_log;
-    for (int i = 0; i < all.waiting.count; ++i) {
-        reduction_late_t *late = all.waiting.take[i];
+    for (int i = 0; i < all->waiting.count; ++i) {
+        reduction_late_t *late = all->waiting.take[i];
         infer_log = late->log;
         reduction_part(m, late->part, &outermost, true);
     }
@@ -4919,14 +4922,18 @@ type_t reduction_type(module_t *m, type_t t) {
     if (t.status != REDUCTION_STATUS_DONE) {
         t = reduction_type_visited(m, t, &outermost, true);
     }
-    for (int i = 0; i < all.typedefs.count; ++i) {
-        ast_typedef_stmt_t *typedef_stmt = all.typedefs.take[i];
+    for (int i = 0; i < all->typedefs.count; ++i) {
+        ast_typedef_stmt_t *typedef_stmt = all->typedefs.take[i];
         typedef_stmt->type_expr.status = REDUCTION_STATUS_DONE;
     }
+    return t;
+}
 
+static void reduction_defaults(module_t *m, slice_t *defaults) {
+    infer_log_t *log = infer_log;
     ct_stack_t *stack = m->infer_type_args_stack;
-    for (int i = 0; i < all.defaults.count; ++i) {
-        reduction_late_t *late = all.defaults.take[i];
+    for (int i = 0; i < defaults->count; ++i) {
+        reduction_late_t *late = defaults->take[i];
         if (!late->property->right_ready) {
             m->infer_type_args_stack = stack_new();
             stack_push(m->infer_type_args_stack, late->args);
@@ -4936,6 +4943,12 @@ type_t reduction_type(module_t *m, type_t t) {
     }
     m->infer_type_args_stack = stack;
     infer_log = log;
+}
+
+type_t reduction_type(module_t *m, type_t t) {
+    reduction_t all = {0};
+    t = reduction_shape(m, t, &all);
+    reduction_defaults(m, &all.defaults);
     return t;
 }
 
@@ -6151,7 +6164,9 @@ static void infer_declare(ast_fndef_t *fn, linked_t *worklist) {
 
 typedef struct {
     module_t *module;
+    module_t *view;
     ast_typedef_stmt_t *typedef_stmt;
+    slice_t defaults; // reduction_late_t *
 } infer_typedef_t;
 
 static void infer_typedef(void *arg) {
@@ -6166,11 +6181,15 @@ static void infer_typedef(void *arg) {
     fn->type.fn->return_type = fn->return_type;
     m->current_fn = fn;
 
-    reduction_type(m, type_ident_new(work->typedef_stmt->ident, TYPE_IDENT_DEF));
+    reduction_t all = {0};
+    reduction_shape(m, type_ident_new(work->typedef_stmt->ident, TYPE_IDENT_DEF), &all);
+    work->view = m;
+    work->defaults = all.defaults;
 }
 
-// A typedef with an error is left for the fns that name it, there may be none.
-static void infer_typedefs(slice_t *modules) {
+// A typedef with an error is left for the fns that name it, there may be none. What is given back has default values.
+static slice_t *infer_typedefs(slice_t *modules) {
+    slice_t *works = slice_new();
     for (int i = modules->count - 1; i >= 0; --i) {
         module_t *m = modules->take[i];
         for (int j = 0; j < m->ast_typedefs->count; ++j) {
@@ -6180,14 +6199,37 @@ static void infer_typedefs(slice_t *modules) {
                 symbol_table_get_noref(typedef_stmt->ident)->is_local) {
                 continue;
             }
-            infer_typedef_t work = {.module = m, .typedef_stmt = typedef_stmt};
-            infer_item_t *item = NEW(infer_item_t);
-            infer_run(item, infer_typedef, &work);
-            // an error in a default value, no fn that names the type comes across it again
-            if (item->failed && typedef_stmt->type_expr.status == REDUCTION_STATUS_DONE) {
-                dump_errors_exit(item->failed);
-            }
+            infer_typedef_t *work = NEW(infer_typedef_t);
+            work->module = m;
+            work->typedef_stmt = typedef_stmt;
+            infer_run(NEW(infer_item_t), infer_typedef, work);
             typedef_stmt->is_unreduced = typedef_stmt->type_expr.status != REDUCTION_STATUS_DONE;
+            if (work->defaults.count > 0) {
+                slice_push(works, work);
+            }
+        }
+    }
+    return works;
+}
+
+static void infer_typedef_defaults_work(void *arg) {
+    infer_typedef_t *work = arg;
+    for (int i = 0; i < work->defaults.count; ++i) {
+        // the log of the typedef is in the program already when a declaration names it
+        ((reduction_late_t *) work->defaults.take[i])->log = infer_log;
+    }
+    reduction_defaults(work->view, &work->defaults);
+}
+
+// The default values in the typedefs, after the global vars: one may name a var that has the type of its initializer.
+static void infer_typedef_defaults(slice_t *works) {
+    SLICE_FOR(works) {
+        infer_typedef_t *work = SLICE_VALUE(works);
+        infer_item_t *item = NEW(infer_item_t);
+        infer_run(item, infer_typedef_defaults_work, work);
+        infer_replay(&item->log, work->module->temp_worklist);
+        if (item->failed) {
+            dump_errors_exit(item->failed);
         }
     }
 }
@@ -6353,11 +6395,12 @@ static void infer_merge(linked_t *worklist) {
  */
 void infer_modules(slice_t *modules) {
     infer_specials = slice_new();
-    infer_typedefs(modules);
+    slice_t *typedefs = infer_typedefs(modules);
     infer_declarations(modules);
 
     slice_t *items = slice_new();
     infer_item_t *globals = infer_global_vars(modules, items);
+    infer_typedef_defaults(typedefs);
 
     slice_t *fns = slice_new();
     linked_t **worklists = mallocz(sizeof(linked_t *) * modules->count);
