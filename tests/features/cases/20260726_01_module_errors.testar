@@ -649,25 +649,3 @@ fn d() {}
 
 --- output.txt
 nax-test/inactivemod/inactivemod.n:1:1: module modtest.inactivemod requires 'mod inactivemod' in 'inactivemod.n'
-
-=== test_target_in_file_name
---- package.toml
-name = "modtest"
-version = "1.0.0"
-type = "bin"
-
---- main.n
-import modtest.plat
-
-fn main() {
-    plat.f()
-}
-
---- plat.n
-pub fn f() {}
-
---- plat.linux.n
-pub fn f() {}
-
---- output.txt
-nax-test/plat.linux.n:1:1: a file name does not choose a target, rename the file and begin it with '#!target linux'

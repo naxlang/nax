@@ -170,6 +170,34 @@ pub fn os_tag(): string {
 --- output.txt
 shared active
 
+=== test_n_file_name_chooses_no_target
+--- package.toml
+name = "targetnames"
+version = "1.0.0"
+type = "bin"
+
+--- main.n
+import targetnames.plat
+
+fn main() {
+    println(plat.a(), plat.b())
+}
+
+--- plat/plat.n
+mod plat
+
+--- plat/a.linux.n
+mod plat
+
+pub fn a(): int { return 1 }
+
+--- plat/b.windows.n
+mod plat
+
+pub fn b(): int { return 2 }
+--- output.txt
+1 2
+
 === test_n_file_target_standalone_without_mod
 --- package.toml
 name = "targetstandalone"

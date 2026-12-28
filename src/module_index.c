@@ -490,14 +490,6 @@ static void package_scan_dir(package_unit_t *pu, slice_t *sources, table_t *visi
         base[strlen(base) - 2] = '\0'; // strip .n / .x, both are two chars
 
         char *diag_path = module_source_diag_path(pu->package_dir, full_path);
-        char *suffix = strrchr(base, '.');
-        bool match;
-        if (suffix && target_item_eval(suffix + 1, NULL, &match)) {
-            dump_global_errorf(diag_path, 1, 1,
-                               "a file name does not choose a target, rename the file and begin it with '#!target %s'",
-                               suffix + 1);
-        }
-
         scan_source_t *src = NEW(scan_source_t);
         src->path = full_path;
         src->rel_dir = rel_dir;

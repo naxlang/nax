@@ -445,18 +445,10 @@ fn scan_dir(
 
         let base = strip_source_ext(&name).to_string();
         let path = full_path.to_str().unwrap_or("").to_string();
-        let mut header = match overlay {
+        let header = match overlay {
             Some((overlay_path, source)) if overlay_path == path => read_source_header(source, os, arch),
             _ => read_source_header_from_file(&path, os, arch),
         };
-        if let Some((_, suffix)) = base.rsplit_once('.') {
-            if eval_target_item(suffix, os, arch).is_ok() {
-                header.errors.push(format!(
-                    "a file name does not choose a target, rename the file and begin it with '#!target {}'",
-                    suffix
-                ));
-            }
-        }
 
         sources.push(ScanSource {
             path,

@@ -330,17 +330,3 @@ fn directory_module_requires_same_named_entry() {
         pu.errors
     );
 }
-
-#[test]
-fn target_in_a_file_name_is_an_error() {
-    package_unit_reset();
-    let root = temp_package("target_in_name");
-    write(&root, "package.toml", "name = \"app\"\n");
-    write(&root, "plat.n", "fn name() {}\n");
-    write(&root, "plat.linux.n", "fn name() {}\n");
-
-    let pu = package_unit_load(root.to_str().unwrap(), "app");
-    assert_eq!(pu.errors.len(), 1, "errors: {:?}", pu.errors);
-    assert_eq!(pu.errors[0].rel_path, "plat.linux.n");
-    assert!(pu.errors[0].message.contains("begin it with '#!target linux'"));
-}
