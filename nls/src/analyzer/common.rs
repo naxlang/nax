@@ -1042,7 +1042,6 @@ pub enum AstNode {
     Defer(AstBody),                           // body
     If(Box<Expr>, AstBody, AstBody),          // (condition, consequent, alternate)
     Throw(Box<Expr>),
-    Let(Box<Expr>),                                      // (expr)
     ForIterator(Box<Expr>, Arc<Mutex<VarDeclExpr>>, Option<Arc<Mutex<VarDeclExpr>>>, AstBody), // (iterate, first, second, body)
 
     ForCond(Box<Expr>, AstBody),                            // (condition, body)

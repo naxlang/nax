@@ -124,7 +124,6 @@ typedef enum {
     TOKEN_VAR,
     TOKEN_CONST,
     TOKEN_ERRDEF,
-    TOKEN_LET,
     TOKEN_IS,
     TOKEN_SIZEOF,
     TOKEN_REFLECT_HASH,
@@ -253,7 +252,6 @@ static string token_str[] = {
         [TOKEN_SELECT] = "select",
         [TOKEN_TEST] = "test",
         [TOKEN_THROW] = "throw",
-        [TOKEN_LET] = "let",
 
         [TOKEN_IMPORT] = "import",
 

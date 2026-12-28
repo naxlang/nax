@@ -1825,21 +1825,15 @@ static void analyzer_constant_folding(module_t *m, ast_expr_t *expr) {
 
         // 处理字符串加法运算（字符串连接）
         if (left_literal->kind == TYPE_STRING && right_literal->kind == TYPE_STRING && binary_expr->op == AST_OP_ADD) {
-            // 计算连接后的字符串长度
-            size_t left_len = strlen(left_literal->value);
-            size_t right_len = strlen(right_literal->value);
-            size_t total_len = left_len + right_len + 1; // +1 for null terminator
-
-            // 分配内存并连接字符串
-            char *result_str = malloc(total_len);
-            strcpy(result_str, left_literal->value);
-            strcat(result_str, right_literal->value);
+            char *result_str = malloc(left_literal->len + right_literal->len + 1);
+            memcpy(result_str, left_literal->value, left_literal->len);
+            memcpy(result_str + left_literal->len, right_literal->value, right_literal->len + 1);
 
             // 创建结果字面量
             ast_literal_t *result_literal = NEW(ast_literal_t);
             result_literal->kind = TYPE_STRING;
             result_literal->value = result_str;
-            result_literal->len = total_len - 1; // 不包括 null terminator
+            result_literal->len = left_literal->len + right_literal->len;
 
             expr->assert_type = AST_EXPR_LITERAL;
             expr->value = result_literal;
@@ -2243,12 +2237,7 @@ static void analyzer_constant_propagation(module_t *m, ast_expr_t *expr) {
     }
     ast_literal_t *right_literal = constdef_stmt->right->value;
 
-    ast_literal_t *literal = NEW(ast_literal_t);
-    literal->kind = right_literal->kind;
-    literal->value = strdup(right_literal->value);
-    literal->len = right_literal->len;
-
-    expr->value = literal;
+    expr->value = COPY_NEW(ast_literal_t, right_literal);
     expr->assert_type = AST_EXPR_LITERAL;
 }
 

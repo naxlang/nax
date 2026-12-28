@@ -394,3 +394,50 @@ fn main() {
 --- output.txt
 42
 10 12 14
+
+=== test_fn_type_that_returns_itself
+--- main.n
+type step_t = fn(int):step_t
+
+fn stop(int v):step_t {
+    println('stop', v)
+    return stop
+}
+
+fn start(int v):step_t {
+    println('start', v)
+    return stop
+}
+
+fn main() {
+    step_t s = start
+    for int i = 0; i < 3; i += 1 {
+        s = s(i)
+    }
+}
+--- output.txt
+start 0
+stop 1
+stop 2
+
+=== test_fn_type_that_returns_itself_as_a_closure
+--- main.n
+type step_t = fn(int):step_t
+
+fn stop(int v):step_t {
+    return stop
+}
+
+fn start(int v):step_t {
+    return fn(int x):step_t {
+        println(v + x)
+        return stop
+    }
+}
+
+fn main() {
+    step_t s = start
+    s = s(1)
+}
+--- output.txt
+nax-test/main.n:16:11: a closure has its own concrete type and cannot be used as 'main.step_t(fn(...):main.step_t(main.step_t(...)))', use a generic type parameter or an interface

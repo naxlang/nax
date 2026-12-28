@@ -82,7 +82,6 @@ typedef enum {
     AST_STMT_RETURN,
     AST_STMT_IF,
     AST_STMT_THROW,
-    AST_STMT_LET,
     AST_STMT_DEFER,
     AST_STMT_FOR_ITERATOR,
     AST_STMT_FOR_COND,
@@ -532,13 +531,6 @@ typedef struct {
     ast_expr_t error;
 } ast_throw_stmt_t;
 
-/**
- * let foo as [i8]
- */
-typedef struct {
-    ast_expr_t expr; // must as expr
-} ast_let_t;
-
 typedef struct {
     ast_expr_t expr; // expr type must union type
 } ast_boom_t;
@@ -882,6 +874,7 @@ struct ast_fndef_t {
     void *closure; // closure 数据冗余
 
     ast_fndef_t *callback_template;
+    ast_fndef_t *callback_base; // the fn this one specializes for its callbacks, or that of the fn around it
     bool body_inferred;
     bool return_bound;
     infer_fn_t infer;

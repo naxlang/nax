@@ -334,7 +334,6 @@ impl<'a> CompletionProvider<'a> {
             ("else", "else {\n\t$0\n}", "Else clause"),
             ("for", "for $0 {\n\t\n}", "For loop"),
             ("var", "var $0", "Variable declaration"),
-            ("let", "let $0", "Let binding (error unwrap)"),
             ("return", "return $0", "Return statement"),
             ("defer", "defer $0", "Defer statement"),
             ("import", "import $0", "Import module"),

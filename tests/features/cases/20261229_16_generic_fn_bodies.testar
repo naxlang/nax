@@ -1,0 +1,304 @@
+=== test_match_default
+--- main.n
+fn pick<T>(T v, int k):string {
+    return match k {
+        1 -> 'one'
+        2 -> 'two'
+        _ -> 'many'
+    }
+}
+
+fn main() {
+    // the copies are inferred by several threads
+    println(pick<i8>(1, 1), pick<i16>(1, 2), pick<i32>(1, 3), pick<i64>(1, 1), pick<u8>(1, 2), pick<u16>(1, 3))
+    println(pick<u32>(1, 1), pick<u64>(1, 2), pick<f32>(1, 3), pick<f64>(1, 1), pick<string>('', 2), pick<bool>(true, 3))
+}
+--- output.txt
+one two many one two many
+one two many one two many
+
+=== test_match_union
+--- main.n
+type opt_t<T> = union {
+    T some
+    void none
+}
+
+fn or_other<T>(opt_t<T> o, T other):T {
+    return match o {
+        is opt_t.some v -> v
+        is opt_t.none -> other
+    }
+}
+
+fn first<T>(opt_t<T> o, T other):T {
+    if o is opt_t.some v {
+        return v
+    }
+    return other
+}
+
+fn main() {
+    println(or_other<int>(opt_t<int>.some(4), 5), first<int>(opt_t<int>.some(6), 7))
+    println(or_other<string>(opt_t<string>.some('a'), 'b'), first<string>(opt_t<string>.none(), 'c'))
+    println(or_other<f64>(opt_t<f64>.none(), 0.5), first<f64>(opt_t<f64>.some(1.5), 2.5))
+}
+--- output.txt
+4 6
+a c
+0.500000 1.500000
+
+=== test_select_default
+--- main.n
+fn pass<T>(T v):T! {
+    var ch = chan<T>.new(1)
+    select {
+        ch.on_recv() -> msg {
+            println('received')
+        }
+        _ -> {
+            println('empty')
+        }
+    }
+    select {
+        ch.on_send(v) -> {
+            println('sent')
+        }
+        _ -> {
+            println('full')
+        }
+    }
+    T out = v
+    select {
+        ch.on_recv() -> msg {
+            out = msg
+        }
+        _ -> {
+            println('empty')
+        }
+    }
+    return out
+}
+
+fn main():void! {
+    println(pass<int>(7))
+    println(pass<string>('a'))
+}
+--- output.txt
+empty
+sent
+7
+empty
+sent
+a
+
+=== test_local_const
+--- main.n
+fn repeat<T>(T v):[T] {
+    const TIMES = 2
+    return [v;TIMES + 1]
+}
+
+fn main() {
+    println(repeat<int>(1).len(), repeat<string>('a')[2])
+}
+--- output.txt
+3 a
+
+=== test_array_of_vec
+--- main.n
+type box_t<T> = struct {
+    T v
+}
+
+fn last<T>(T a, T b):T {
+    [[T];2] lists = [[a], [a, b]]
+    [box_t<T>;2] boxes = [box_t<T>{v: a}, box_t<T>{v: lists[1][1]}]
+    return boxes[1].v
+}
+
+fn main() {
+    println(last<int>(1, 2), last<string>('a', 'b'), last<f64>(0.5, 1.5))
+}
+--- output.txt
+2 b 1.500000
+
+=== test_local_type
+--- main.n
+import fmt
+
+type box_t<T> = struct {
+    T value
+}
+
+type of_u8_t = struct {
+    u8 x
+    u8 y
+}
+
+type of_string_t = struct {
+    string x
+    u8 y
+}
+
+fn size<T>(T v):int {
+    type two_t = struct {
+        T x
+        u8 y
+    }
+    return @sizeof(two_t)
+}
+
+fn offset<T>(T v):int {
+    type two_t = struct {
+        T x
+        u8 y
+    }
+    return @offsetof(two_t, y)
+}
+
+fn shapes<T>(T a, T b):string {
+    type color_t = enum { red, green }
+    type two_t = struct {
+        T x
+        T y
+        color_t c = color_t.green
+    }
+    type shape_t = union {
+        two_t pair
+        T one
+    }
+    [two_t] all = [two_t{x: a, y: b}]
+    var swap = fn(two_t t):two_t {
+        return two_t{x: t.y, y: t.x, c: color_t.red}
+    }
+    all.push(swap(all[0]))
+    var box = box_t<two_t>{value: all[1]}
+    [shape_t] list = [shape_t.pair(box.value), shape_t.one(a), shape_t.pair(all[0])]
+    string out = ''
+    for s in list {
+        string text = match s {
+            is shape_t.pair p -> fmt.sprintf('(%v %v %d)', p.x, p.y, p.c as int)
+            is shape_t.one v -> fmt.sprintf('%v', v)
+        }
+        out += text
+    }
+    return out
+}
+
+fn same<T>(T v):T {
+    type own_t = struct {
+        T v
+    }
+    var own = own_t{v: v}
+    return own.v
+}
+
+fn main() {
+    // it comes with the type argument, it is no type of same
+    type own_t = struct {
+        int a
+        int b
+    }
+    println(same<own_t>(own_t{a: 3, b: 4}).b)
+
+    println(shapes<int>(1, 2))
+    println(shapes<string>('a', 'b'))
+    println(shapes<f64>(0.5, 1.5))
+    assert(size<u8>(1) == @sizeof(of_u8_t) && offset<u8>(1) == @offsetof(of_u8_t, y))
+    assert(size<string>('') == @sizeof(of_string_t) && offset<string>('') == @offsetof(of_string_t, y))
+}
+--- output.txt
+4
+(2 1 0)1(1 2 1)
+(b a 0)a(a b 1)
+(1.500000 0.500000 0)0.500000(0.500000 1.500000 1)
+
+=== test_local_type_of_callback_fn
+--- main.n
+fn apply(fn(int):int f, int v):int {
+    type own_t = struct {
+        int v
+    }
+    var own = own_t{v: f(v)}
+    return own.v
+}
+
+fn outer<T>(T v):T {
+    type own_t = struct {
+        T v
+    }
+    int k = 3
+    var inner = fn(fn(int):int f, T q):T {
+        type both_t = struct {
+            own_t own
+            int n
+        }
+        var b = both_t{own: own_t{v: q}, n: f(k)}
+        println(b.n)
+        return b.own.v
+    }
+    return inner(fn(int x):int { return x + k }, v)
+}
+
+fn main() {
+    int k = 10
+    println(apply(fn(int x):int { return x + k }, 5), apply(fn(int x):int { return x * k }, 5))
+    println(outer<int>(1), outer<string>('a'))
+}
+--- output.txt
+15 50
+6
+6
+1 a
+
+=== test_string_with_a_zero
+--- main.n
+const HEAD = 'ab\0cd'
+const BOTH = 'x\0' + 'y\0z'
+const START = 'k\0'
+
+macro joined() -> {
+    @assert('p\0q' != 'p\0r', 'only equal up to the zero byte')
+    string s = 'x\0' + 'y\0z'
+    return quote { $s }
+}
+
+fn text<T>(T v):string {
+    return 'ab\0cd'
+}
+
+fn show(string s) {
+    print(s.len(), ':')
+    for c in s {
+        print(' ', c)
+    }
+    println()
+}
+
+fn main() {
+    show(text<int>(1))
+    show(HEAD)
+    show(BOTH)
+
+    // the same up to the zero byte, and one that ends there
+    var b = START + 'b'
+    var c = START + 'c'
+    var d = 'k'
+    show(b)
+    show(c)
+    show(d)
+    show('k\\0b')
+    show(@joined())
+    println(b == c, 'p\0q' == 'p\0r', 'p\0q' == 'p\0q')
+}
+--- output.txt
+5: 97 98 0 99 100
+5: 97 98 0 99 100
+5: 120 0 121 0 122
+3: 107 0 98
+3: 107 0 99
+1: 107
+4: 107 92 48 98
+5: 120 0 121 0 122
+false false true

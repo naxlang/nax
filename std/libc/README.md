@@ -187,13 +187,13 @@ fn cstr.to_string():string
 
 Convert C-style string to Nax string. For .n code only
 
-## fn cstr.to_string_alloc
+## fn string.from_cstr
 
 ```
-fn cstr.to_string_alloc(allocatable a):string
+fn string.from_cstr(allocatable a, cstr s):string
 ```
 
-Copy a C-style string into a Nax string owned by `a`, for .x code. Free it with `deinit`
+Copy a C-style string into a Nax string owned by `a`. Free it with `deinit`
 
 ## fn atoi
 

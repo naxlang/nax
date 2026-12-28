@@ -3951,8 +3951,9 @@ static ast_stmt_t *parser_label(module_t *m, char *macro) {
         PARSER_ASSERTF(is_fn, "#inline can only be applied to fn");
     }
 
-    // a macro, inst or const fn definition leaves no statement, it cannot be passed on
-    PARSER_ASSERTF(!macro || !(is_const_fn || parser_is(m, TOKEN_MACRO) || parser_is(m, TOKEN_INST)),
+    // a macro, inst or const fn definition leaves no statement, it cannot be passed on, nor can a test
+    PARSER_ASSERTF(!macro || !(is_const_fn || parser_is(m, TOKEN_MACRO) || parser_is(m, TOKEN_INST) ||
+                               parser_is(m, TOKEN_TEST)),
                    "'#%s' can only be applied to fn, type, const or var", macro);
 
     bool target_only = has_target && !declaration_label;
@@ -4021,9 +4022,10 @@ static ast_stmt_t *parser_label_macro(module_t *m, token_t *label) {
         parser_must(m, TOKEN_STMT_EOF);
     }
 
-    // a macro, inst or const fn definition leaves no statement, it cannot be passed on
+    // a macro, inst or const fn definition leaves no statement, it cannot be passed on, nor can a test
     int at = parser_is(m, TOKEN_PUB) ? 1 : 0;
     PARSER_ASSERTF(!parser_next_is(m, at, TOKEN_MACRO) && !parser_next_is(m, at, TOKEN_INST) &&
+                   !parser_next_is(m, at, TOKEN_TEST) &&
                    !(parser_next_is(m, at, TOKEN_CONST) && parser_next_is(m, at + 1, TOKEN_FN)),
                    "'#%s' can only be applied to fn, type, const or var", name->literal);
 
@@ -4077,19 +4079,6 @@ static ast_stmt_t *parser_top_macro_call(module_t *m) {
     call->stmt = stmt;
     call->top_level = true;
     return stmt;
-}
-
-static ast_stmt_t *parser_let_stmt(module_t *m) {
-    parser_must(m, TOKEN_LET);
-    ast_stmt_t *result = stmt_new(m);
-
-    ast_let_t *stmt = NEW(ast_let_t);
-    ast_expr_t expr = parser_expr(m);
-    PARSER_ASSERTF(expr.assert_type == AST_EXPR_AS, "let stmt must be 'as' expr");
-    stmt->expr = expr;
-    result->assert_type = AST_STMT_LET;
-    result->value = stmt;
-    return result;
 }
 
 static ast_stmt_t *parser_throw_stmt(module_t *m) {
@@ -4177,8 +4166,6 @@ static ast_stmt_t *parser_local_stmt(module_t *m) {
         return parser_left_param_begin_stmt(m);
     } else if (parser_is(m, TOKEN_THROW)) {
         return parser_throw_stmt(m);
-    } else if (parser_is(m, TOKEN_LET)) {
-        return parser_let_stmt(m);
     } else if (parser_is(m, TOKEN_IF)) {
         return parser_if_stmt(m);
     } else if (parser_is(m, TOKEN_FOR)) {
@@ -4190,7 +4177,10 @@ static ast_stmt_t *parser_local_stmt(module_t *m) {
     } else if (parser_is(m, TOKEN_IMPORT)) {
         return parser_import_stmt(m);
     } else if (parser_is(m, TOKEN_TYPE)) {
-        return parser_typedef_stmt(m, false);
+        table_t *fn_params = m->parser_type_params_table; // parser_typedef_stmt clears them
+        ast_stmt_t *stmt = parser_typedef_stmt(m, false);
+        m->parser_type_params_table = fn_params;
+        return stmt;
     } else if (parser_is(m, TOKEN_CONTINUE)) {
         return parser_continue_stmt(m);
     } else if (parser_is(m, TOKEN_BREAK)) {

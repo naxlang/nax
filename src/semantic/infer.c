@@ -276,16 +276,32 @@ static type_t fn_box_type(module_t *m, type_t fn) {
     return reduction_type(m, type_new(TYPE_STRUCT, s));
 }
 
-// A signature constrains a new binding. Once bound, its concrete type is fixed.
-static type_t bind_callback(type_t expected, type_t actual) {
+// the signatures around the one being bound, each with the fn it is bound to
+typedef struct bind_path_t {
+    type_fn_t *expected;
+    type_fn_t *actual;
+    struct bind_path_t *outer;
+} bind_path_t;
+
+static type_t bind_callback_in(type_t expected, type_t actual, bind_path_t *outer) {
     if (expected.kind == TYPE_PTR && actual.kind == TYPE_PTR) {
-        return type_ptrof(bind_callback(expected.ptr->value_type, actual.ptr->value_type));
+        return type_ptrof(bind_callback_in(expected.ptr->value_type, actual.ptr->value_type, outer));
     }
     if (expected.kind != TYPE_FN || actual.kind != TYPE_FN || expected.fn->env) return expected;
+    // type step_t = fn():step_t returns itself, from where the same two come again nothing is left to bind
+    for (bind_path_t *p = outer; p; p = p->outer) {
+        if (p->expected == expected.fn && p->actual == actual.fn) return expected;
+    }
+    bind_path_t path = {.expected = expected.fn, .actual = actual.fn, .outer = outer};
     expected.fn = COPY_NEW(type_fn_t, expected.fn);
     expected.fn->env = actual.fn->env;
-    expected.fn->return_type = bind_callback(expected.fn->return_type, actual.fn->return_type);
+    expected.fn->return_type = bind_callback_in(expected.fn->return_type, actual.fn->return_type, &path);
     return expected;
+}
+
+// A signature constrains a new binding. Once bound, its concrete type is fixed.
+static type_t bind_callback(type_t expected, type_t actual) {
+    return bind_callback_in(expected, actual, NULL);
 }
 
 // A fn returning errable<T,E> is errable with error type E. `T!` is shorthand for errable<T,errset_t>.
@@ -1221,6 +1237,26 @@ static void rewrite_typedef(module_t *m, ast_typedef_stmt_t *stmt) {
     symbol_table_set(stmt->ident, SYMBOL_TYPE, stmt, true);
 }
 
+// A type declared in a generic fn is a type of its own in each specialized one, named by its hash. A type that comes with
+// a type argument belongs to another fn and keeps its name.
+static char *rewrite_type_use(module_t *m, char *ident) {
+    ast_fndef_t *fn = m->current_fn;
+    if (!fn || !fn->generics_args_hash) {
+        return ident;
+    }
+    symbol_t *symbol = symbol_table_get_noref(ident);
+    if (!symbol || !symbol->is_local) {
+        return ident;
+    }
+    for (; fn && fn->generics_args_hash; fn = fn->callback_base) {
+        char *own = str_connect_by(ident, fn->generics_args_hash, GEN_REWRITE_SEPARATOR);
+        if (symbol_table_get_noref(own)) {
+            return own;
+        }
+    }
+    return ident;
+}
+
 static void rewrite_var_decl(module_t *m, ast_var_decl_t *var_decl) {
     assert(m->current_fn);
     if (!m->current_fn->generics_args_hash) {
@@ -1409,6 +1445,7 @@ static type_t infer_as_expr(module_t *m, ast_expr_t *expr) {
     // as union tag
     if (as_expr->union_tag) {
         INFER_ASSERTF(as_expr->src.type.kind == TYPE_TAGGED_UNION, "unexpected as expr");
+        infer_tagged_union_element(m, as_expr->union_tag, as_expr->src.type);
         ast_tagged_union_t *tag = as_expr->union_tag->value;
         reduction_at(m, &tag->element->type);
         as_expr->target_type = tag->element->type;
@@ -2648,7 +2685,7 @@ static type_t infer_select_expr(module_t *m, ast_expr_t *expr) {
     // 此时 select->left 是一个 ident，指向一个 enum 类型
     if (select->left.assert_type == AST_EXPR_IDENT) {
         ast_ident *left_ident = select->left.value;
-        symbol_t *symbol = symbol_table_get(left_ident->literal);
+        symbol_t *symbol = symbol_table_get(rewrite_type_use(m, left_ident->literal));
 
         if (symbol && symbol->type == SYMBOL_TYPE) {
             ast_typedef_stmt_t *typedef_stmt = symbol->ast_value;
@@ -2893,6 +2930,7 @@ static ast_fndef_t *specialize_fn(module_t *m, ast_fndef_t *tpl_fn, char *symbol
     // 分配泛型参数，此时泛型函数中的 type_param 还没有进行特化处理
     special_fn->generics_args_hash = args_hash;
     special_fn->generics_args_table = args_table;
+    special_fn->callback_base = callback_base;
     for (int i = 0; i < special_fn->params->length; ++i) {
         ast_var_decl_t *param = ct_list_value(special_fn->params, i);
         if (!declares_callback(param->type)) continue;
@@ -2935,6 +2973,7 @@ static ast_fndef_t *specialize_fn(module_t *m, ast_fndef_t *tpl_fn, char *symbol
         // Each specialized body owns its local function symbols.
         child->generics_args_table = args_table;
         child->generics_args_hash = args_hash;
+        child->callback_base = callback_base;
         child->symbol_name = str_connect_by(child->symbol_name, args_hash, GEN_REWRITE_SEPARATOR);
         infer_add_symbol(symbol_table_put(child->symbol_name, SYMBOL_FN, child, true, NULL, true));
     }
@@ -3392,7 +3431,7 @@ static type_t infer_call(module_t *m, ast_call_t *call, type_t target_type, bool
         symbol_t *s = symbol_table_get(((ast_ident *) call->left.value)->literal);
         ast_fndef_t *callee = s && s->type == SYMBOL_FN ? s->ast_value : NULL;
         INFER_ASSERTF(!callee || !callee->linkid || !str_equal(callee->linkid, "rt_string_new"),
-                      "cstr.to_string is not supported in .x, use cstr.to_string_alloc with an allocator");
+                      "cstr.to_string is not supported in .x, use string.from_cstr with an allocator");
     }
 
     // the error propagates into the current fn, which must fail with the same type
@@ -4970,6 +5009,10 @@ type_t reduction_type(module_t *m, type_t t) {
 
 static type_t reduction_type_visited(module_t *m, type_t t, reduction_path_t *path, bool inside) {
     assert(t.kind > 0);
+
+    if (t.status != REDUCTION_STATUS_DONE && type_is_ident(&t)) {
+        t.ident = rewrite_type_use(m, t.ident);
+    }
 
     char *ident = t.ident;
     type_ident_kind ident_kind = t.ident_kind;

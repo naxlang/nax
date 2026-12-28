@@ -286,8 +286,6 @@ pub enum TokenType {
     #[strum(serialize = "test")]
     Test,
 
-    #[strum(serialize = "let")]
-    Let,
     #[strum(serialize = "is")]
     Is,
     #[strum(serialize = "sizeof")]
@@ -425,7 +423,6 @@ impl Token {
             | TokenType::Continue
             | TokenType::Return
             | TokenType::Defer
-            | TokenType::Let
             | TokenType::Var
             | TokenType::Pub
             | TokenType::Const
@@ -577,7 +574,6 @@ impl Lexer {
             "in" => TokenType::In,
             "int" => TokenType::Int,
             "is" => TokenType::Is,
-            "let" => TokenType::Let,
             "pub" => TokenType::Pub,
             // "map" => TokenType::Map,
             "match" => TokenType::Match,
