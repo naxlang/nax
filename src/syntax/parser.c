@@ -3951,8 +3951,9 @@ static ast_stmt_t *parser_label(module_t *m, char *macro) {
         PARSER_ASSERTF(is_fn, "#inline can only be applied to fn");
     }
 
-    // a macro, inst or const fn definition leaves no statement, it cannot be passed on
-    PARSER_ASSERTF(!macro || !(is_const_fn || parser_is(m, TOKEN_MACRO) || parser_is(m, TOKEN_INST)),
+    // a macro, inst or const fn definition leaves no statement, it cannot be passed on, nor can a test
+    PARSER_ASSERTF(!macro || !(is_const_fn || parser_is(m, TOKEN_MACRO) || parser_is(m, TOKEN_INST) ||
+                               parser_is(m, TOKEN_TEST)),
                    "'#%s' can only be applied to fn, type, const or var", macro);
 
     bool target_only = has_target && !declaration_label;
@@ -4024,6 +4025,7 @@ static ast_stmt_t *parser_label_macro(module_t *m, token_t *label) {
     // a macro, inst or const fn definition leaves no statement, it cannot be passed on
     int at = parser_is(m, TOKEN_PUB) ? 1 : 0;
     PARSER_ASSERTF(!parser_next_is(m, at, TOKEN_MACRO) && !parser_next_is(m, at, TOKEN_INST) &&
+                   !parser_next_is(m, at, TOKEN_TEST) &&
                    !(parser_next_is(m, at, TOKEN_CONST) && parser_next_is(m, at + 1, TOKEN_FN)),
                    "'#%s' can only be applied to fn, type, const or var", name->literal);
 

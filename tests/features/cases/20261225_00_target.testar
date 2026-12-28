@@ -367,3 +367,30 @@ const fn one(): u64 {
 fn main() {}
 --- output.txt
 nax-test/main.n:5:5: '#keep' can only be applied to fn, type, const or var
+
+=== test_n_label_macro_above_test
+--- main.n
+macro keep(item f) -> quote { $f }
+
+#keep
+test 'adds' {
+    assert(1 + 1 == 2)
+}
+
+fn main() {}
+--- output.txt
+nax-test/main.n:4:4: '#keep' can only be applied to fn, type, const or var
+
+=== test_n_label_macro_above_target_test
+--- main.n
+macro keep(item f) -> quote { $f }
+
+#keep
+#target linux, darwin, windows
+test 'adds' {
+    assert(1 + 1 == 2)
+}
+
+fn main() {}
+--- output.txt
+nax-test/main.n:5:4: '#keep' can only be applied to fn, type, const or var
