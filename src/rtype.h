@@ -928,9 +928,10 @@ static inline int64_t *ct_rtypes_collect() {
     slice_t *todo = slice_new();
     for (int64_t i = 0; i < ct_rtype_list->length; ++i) {
         rtype_t *rtype = ct_list_value(ct_rtype_list, i);
-        bool made_of_others = rtype->kind > TYPE_STRING && rtype->kind <= TYPE_ENUM && rtype->kind != TYPE_ANYPTR;
-        if (!made_of_others || atomic_load_explicit(&ct_rtype_used[i], memory_order_relaxed)) {
-            atomic_store_explicit(&ct_rtype_used[i], true, memory_order_relaxed); // the runtime picks some by their kind
+        // the runtime picks int, string and the like by their kind, whether or not the program names them
+        bool is_builtin = rtype->hash == hash_string(type_kind_str[rtype->kind]);
+        if (is_builtin || atomic_load_explicit(&ct_rtype_used[i], memory_order_relaxed)) {
+            atomic_store_explicit(&ct_rtype_used[i], true, memory_order_relaxed);
             slice_push(todo, (void *) i);
         }
     }
