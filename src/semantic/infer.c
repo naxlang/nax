@@ -13,9 +13,9 @@
 #include "src/parallel.h"
 
 /**
- * infer works on all fns of the program at a time, on all cores, see infer_modules: on their declarations first, then on
- * their bodies. A fn reads the types, the symbols and the declared fns made before, and writes its own ast. What is
- * shared beyond that:
+ * infer works on many fns at a time, on all cores, see infer_modules: on all declarations first, then on the bodies of the
+ * fns the program can reach. A fn reads the types, the symbols and the declared fns made before, and writes its own ast.
+ * What is shared beyond that:
  *
  * - What a fn adds to the program as a whole, the rtypes, the symbols of specialized fns and these fns themselves, goes
  *   into the log of its item. When all are done the logs are replayed in the order one thread would have worked in, so
@@ -69,7 +69,7 @@ static _Thread_local infer_item_t *infer_item;
 
 static pthread_mutex_t infer_mutex = PTHREAD_MUTEX_INITIALIZER;
 static _Thread_local int infer_locked; // how many times this thread holds it
-static slice_t *infer_specials; // under infer_mutex: the specialized fns nobody has inferred yet
+static slice_t *infer_waiting; // under infer_mutex: the fns of the program whose bodies nobody has inferred yet
 
 #define REDUCTION_DEPTH_MAX 8 // see reduction_grows
 
@@ -157,13 +157,26 @@ static void infer_add_symbol(symbol_t *symbol) {
 }
 
 static void infer_add_fn(module_t *m, ast_fndef_t *fn) {
+    slice_push(infer_waiting, fn);
     if (!infer_log) {
         assert(m->temp_worklist);
         linked_push(m->temp_worklist, fn);
         return;
     }
     infer_log_push(INFER_FN, fn, 0);
-    slice_push(infer_specials, fn);
+}
+
+// Code that is in the program names fn, a fn of the source: its body is in the program too
+static void infer_reach(ast_fndef_t *fn) {
+    if (atomic_load_explicit(&fn->infer.reached, memory_order_relaxed)) {
+        return;
+    }
+    infer_lock();
+    if (!fn->infer.reached) {
+        fn->infer.reached = true;
+        slice_push(infer_waiting, fn);
+    }
+    infer_unlock();
 }
 
 // the item needs what log has the additions of
@@ -2107,6 +2120,7 @@ static type_t infer_ident(module_t *m, ast_ident *ident) {
             infer_fn_decl(m, fndef, type_kind_new(TYPE_UNKNOWN));
         } else {
             infer_declare(fndef, m->temp_worklist);
+            infer_reach(fndef);
         }
         infer_factory(m, fndef);
         return fndef->type;
@@ -3373,12 +3387,11 @@ static type_t infer_call(module_t *m, ast_call_t *call, type_t target_type, bool
                       type_fn->fn_name ? type_fn->fn_name : "lambda", m->current_fn->fn_name);
     }
 
-    // it is declared in a .x module for .n to call. the module itself only calls it from the receiver wrapper. m may be a
-    // copy of the module, so the names are compared
+    // it is declared in a .x module for .n to call
     if (m->current_fn && m->current_fn->is_x && call->left.assert_type == AST_EXPR_IDENT) {
         symbol_t *s = symbol_table_get(((ast_ident *) call->left.value)->literal);
         ast_fndef_t *callee = s && s->type == SYMBOL_FN ? s->ast_value : NULL;
-        INFER_ASSERTF(!callee || callee->module->ident == m->ident || !callee->linkid || !str_equal(callee->linkid, "rt_string_new"),
+        INFER_ASSERTF(!callee || !callee->linkid || !str_equal(callee->linkid, "rt_string_new"),
                       "cstr.to_string is not supported in .x, use cstr.to_string_alloc with an allocator");
     }
 
@@ -4294,20 +4307,22 @@ static ast_expr_t as_to_interface(module_t *m, ast_expr_t *expr, type_t interfac
                   "converting a value to an interface is not supported in .x, use a pointer such as &value");
 
     ast_expr_t cast = ast_type_as(*expr, interface_type);
-    // A generic receiver (e.g. a route holding a concrete callback) needs its
-    // specialized methods before the linker can populate the interface vtable.
-    if (src_type.args && src_type.args->length) {
-        ast_as_expr_t *as = cast.value;
-        ast_call_t call = {.generics_args = src_type.args};
-        struct sc_map_sv methods = typedef_stmt->method_table; // a lookup writes to the map
-        for (int i = 0; i < iface->elements->length; ++i) {
-            type_t *element = ct_list_value(iface->elements, i);
-            char *name = impl_symbol_name_new(src_type.ident, element->fn->fn_name);
-            ast_fndef_t *method = sc_map_get_sv(&methods, name);
-            assert(method);
-            if (!method->is_generics) continue;
-            ast_fndef_t *impl = generics_special_fn(m, &call, type_kind_new(TYPE_UNKNOWN), method);
-            as->impl_args_hash = impl->generics_args_hash;
+    // The vtable of the conversion holds every method the interface declares, a call through it can reach any of them. A
+    // generic receiver (e.g. a route holding a concrete callback) needs them specialized.
+    ast_as_expr_t *as = cast.value;
+    ast_call_t call = {.generics_args = src_type.args};
+    struct sc_map_sv methods = typedef_stmt->method_table; // a lookup writes to the map
+    for (int i = 0; i < iface->elements->length; ++i) {
+        type_t *element = ct_list_value(iface->elements, i);
+        ast_fndef_t *method = sc_map_get_sv(&methods, impl_symbol_name_new(src_type.ident, element->fn->fn_name));
+        assert(method);
+        if (method->receiver_wrapper_ident) {
+            method = symbol_table_get(method->receiver_wrapper_ident)->ast_value;
+        }
+        if (method->is_generics) {
+            as->impl_args_hash = generics_special_fn(m, &call, type_kind_new(TYPE_UNKNOWN), method)->generics_args_hash;
+        } else {
+            infer_reach(method);
         }
     }
     return cast;
@@ -6343,7 +6358,7 @@ static infer_item_t *infer_global_vars(slice_t *modules, slice_t *items) {
     return globals;
 }
 
-// the fns whose bodies are to be inferred: those specialized so far and the ones of the source
+// the fns of a module that are in the program: those specialized for its declarations and the ones of the source
 static linked_t *infer_worklist(module_t *m) {
     // - 跳过来自其他 module infer 产生的泛型特化函数(已经完成 infer，直接保留)
     slice_t *inferred = slice_new();
@@ -6360,7 +6375,9 @@ static linked_t *infer_worklist(module_t *m) {
 
         // 已经进行了 pre infer 了
         assert(fn->type.kind == TYPE_FN);
-        linked_push(m->temp_worklist, fn);
+        if (fn->infer.reached) {
+            linked_push(m->temp_worklist, fn);
+        }
     }
     m->ast_fndefs = inferred;
     return m->temp_worklist;
@@ -6390,12 +6407,18 @@ static void infer_merge(linked_t *worklist) {
     }
 }
 
+void infer_init() {
+    infer_waiting = slice_new();
+}
+
 /**
  * 还原 typedef 和 fn 的声明, 对全局变量做编译期求值与内存布局初始化, 遍历所有 fndef 进行处理, 包含 global 和 local fn
  * module 基于广度 import 进入，倒叙遍历解决依赖问题
+ *
+ * The bodies are inferred from the roots on: main and the #linkid fns, which code outside of nax may call. What a body
+ * names is next, see infer_reach. The body of a fn nothing names is not looked at, and the fn leaves ast_fndefs.
  */
 void infer_modules(slice_t *modules) {
-    infer_specials = slice_new();
     slice_t *typedefs = infer_typedefs(modules);
     infer_declarations(modules);
 
@@ -6403,43 +6426,37 @@ void infer_modules(slice_t *modules) {
     infer_item_t *globals = infer_global_vars(modules, items);
     infer_typedef_defaults(typedefs);
 
-    slice_t *fns = slice_new();
-    linked_t **worklists = mallocz(sizeof(linked_t *) * modules->count);
-    for (int i = modules->count - 1; i >= 0; --i) {
-        worklists[i] = infer_worklist(modules->take[i]);
-        LINKED_FOR(worklists[i]) {
-            slice_push(fns, LINKED_VALUE());
+    SLICE_FOR(modules) {
+        module_t *m = SLICE_VALUE(modules);
+        for (int j = 0; j < m->ast_fndefs->count; ++j) {
+            ast_fndef_t *fn = m->ast_fndefs->take[j];
+            if (fn->linkid && fn->body && !fn->is_generics) {
+                infer_reach(fn);
+            }
         }
     }
-    slice_concat(fns, infer_specials);
 
-    // the fns that are specialized on the way are next
-    while (fns->count > 0 || items->count > 0) {
-        SLICE_FOR(fns) {
-            ast_fndef_t *fn = SLICE_VALUE(fns);
-            // a fn that was specialized for a declaration is in a worklist and in infer_specials
-            if (fn->infer.item) {
-                continue;
-            }
+    while (infer_waiting->count > 0 || items->count > 0) {
+        SLICE_FOR(infer_waiting) {
             infer_item_t *item = NEW(infer_item_t);
-            item->fn = fn;
-            fn->infer.item = item;
+            item->fn = SLICE_VALUE(infer_waiting);
+            item->fn->infer.item = item;
             slice_push(items, item);
         }
-        infer_specials = slice_new();
+        infer_waiting = slice_new();
         parallel_for(items->count, infer_item_run, items->take);
         items = slice_new();
-        fns = infer_specials;
     }
 
     for (int i = modules->count - 1; i >= 0; --i) {
         module_t *m = modules->take[i];
+        linked_t *worklist = infer_worklist(m);
         for (int j = 0; j < m->global_vardef->count; ++j, ++globals) {
-            infer_replay(&globals->log, worklists[i]);
+            infer_replay(&globals->log, worklist);
             if (globals->failed) {
                 dump_errors_exit(globals->failed);
             }
         }
-        infer_merge(worklists[i]);
+        infer_merge(worklist);
     }
 }

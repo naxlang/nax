@@ -1361,6 +1361,7 @@ static void build_init(char *build_entry) {
     env_init();
     config_init();
     symbol_init();
+    infer_init();
     reg_init();
     package_unit_reset();
     global_var_unique_count = 0;
@@ -1878,14 +1879,11 @@ static void build_compiler(slice_t *modules, bool is_archive) {
     // linear: 先把所有 module 编译为 lir，inline 需要在 caller 处看到 callee 的 lir
     linear(modules);
 
-    // fns nothing reachable from main calls skip inline, agg_opt and the backend
-    dce_modules(modules, is_archive, false);
-
     // inline: calls of small callees are replaced by their operations
     inline_modules(modules);
 
     // a callee inlined at every call site is dead now
-    dce_modules(modules, is_archive, true);
+    dce_modules(modules, is_archive);
 
     backend(modules);
 }

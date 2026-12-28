@@ -856,8 +856,9 @@ typedef enum {
     AST_INLINE_NEVER, // #inline never: every call stays a call
 } ast_inline_kind_t;
 
-// Where infer is with a fn. It works on all fns at a time, see src/semantic/infer.c
+// Where infer is with a fn. It works on many fns at a time, see src/semantic/infer.c
 typedef struct {
+    atomic_bool reached; // a fn of the source: something in the program names it, see infer_reach
     struct infer_log_t *decl_log; // a fn of the source: what reducing its types adds to the program
     struct infer_item_t *item; // infers the body and those of the local fns
     bool returns_fn; // the return type is the fn the body returns, so whoever calls it needs the body inferred

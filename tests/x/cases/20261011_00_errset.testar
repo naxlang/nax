@@ -429,6 +429,6 @@ fn fail():int! {
     throw 5
 }
 
-fn main() {}
+fn main() { fail() catch e {} }
 --- output.txt
 nax-test/main.x:2:11: type inconsistency, expect=errset_t(u32), actual=i64

@@ -490,7 +490,7 @@ fn never():int {
 }
 
 fn main() {
-    println(1)
+    println(never())
 }
 
 --- output.txt
