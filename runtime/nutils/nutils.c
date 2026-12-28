@@ -35,7 +35,7 @@ static fndef_t *rt_windows_find_crash_fn(DWORD64 pc) {
     if (!rt_fndef_ptr || !rt_strtable_ptr) return NULL;
     for (uint64_t i = 0; i < rt_fndef_count; ++i) {
         fndef_t *fn = &rt_fndef_ptr[i];
-        if (fn->base <= pc && pc < fn->base + fn->size) return fn;
+        if (pc - FNDEF_BASE(fn) < fn->size) return fn;
     }
     return NULL;
 }
@@ -49,7 +49,7 @@ static void rt_windows_write_crash_frame(unsigned frame_index, DWORD64 pc) {
         snprintf(line, sizeof(line),
                  "  #%u %s+0x%llx [0x%llx, image+0x%llx]\n",
                  frame_index, STRTABLE(fn->name_offset),
-                 (unsigned long long) (pc - fn->base),
+                 (unsigned long long) (pc - FNDEF_BASE(fn)),
                  (unsigned long long) pc, (unsigned long long) rva);
     } else {
         snprintf(line, sizeof(line),
@@ -158,13 +158,14 @@ void rt_dump_stack_backtrace(void) {
         addr_t pc = (addr_t) frames[i];
         fndef_t *fn = processor ? find_fn(pc, processor) : NULL;
         if (fn) {
+            fnframe_t *frame = FNDEF_FRAME(fn);
             line = tlsprintf(
                     "%u:\t%s+0x%llx [0x%llx]\n\t\tat %s:%llu:%llu\n",
                     (unsigned) i, STRTABLE(fn->name_offset),
-                    (unsigned long long) (pc - fn->base),
+                    (unsigned long long) (pc - FNDEF_BASE(fn)),
                     (unsigned long long) pc, STRTABLE(fn->relpath_offset),
-                    (unsigned long long) fn->line,
-                    (unsigned long long) fn->column);
+                    (unsigned long long) frame->line,
+                    (unsigned long long) frame->column);
         } else {
             line = tlsprintf("%u:\t<native> [0x%llx]\n", (unsigned) i,
                              (unsigned long long) pc);
@@ -174,13 +175,22 @@ void rt_dump_stack_backtrace(void) {
 #endif
 }
 
+// Only a panic asks, once, so the callers are looked through from the first on and nothing is made of them when the
+// program starts.
 static caller_t *caller_from_return_address(addr_t ret_addr) {
-    caller_t *caller = sc_map_get_64v(&rt_caller_map, ret_addr);
-    if (caller) return caller;
-    if (!rt_caller_ptr) return NULL;
-
+    static __thread caller_t found;
+    caller_reader_t r = {.at = (const uint8_t *) &rt_caller_data};
     for (uint64_t i = 0; i < rt_caller_count; ++i) {
-        if (rt_caller_ptr[i].offset == ret_addr) return &rt_caller_ptr[i];
+        caller_next(&r);
+        if (FNDEF_BASE(&rt_fndef_ptr[r.fn]) + r.offset == ret_addr) {
+            found = (caller_t) {
+                    .offset = ret_addr,
+                    .line = r.line,
+                    .column = r.path << 32 | r.column,
+                    .data = &rt_fndef_ptr[r.fn],
+            };
+            return &found;
+        }
     }
     return NULL;
 }
@@ -1010,7 +1020,7 @@ n_anyptr_t rt_array_new(int64_t element_hash, int64_t length) {
 
 n_vec_t unsafe_vec_new(int64_t hash, int64_t element_hash, int64_t len, void *data_ptr) {
     DEBUGF("[unsafe_vec_new] hash=%lu, element_hash=%lu, len=%lu, rhash, ele_rhash, length, capacity")
-    assert(len > 0);
+    assert(len >= 0);
 
     int64_t cap = len;
 

@@ -500,6 +500,29 @@ static void test_elf_minimal_link(void) {
     assert(memcmp(repeated, image, image_size) == 0);
     free(repeated);
 
+    /* -s leaves the null symbol only. */
+    ld_options_t bare;
+    ld_options_init(&bare);
+    bare.os = LD_OS_LINUX;
+    bare.arch = LD_ARCH_ARM64;
+    bare.output_path = output_path;
+    bare.entry_symbol = "_start";
+    bare.pie = false;
+    bare.adhoc_codesign = false;
+    assert(ld_parse_flags(&bare, "-s") == LD_OK);
+    assert(ld_parse_flags(&bare, "-no_exported_symbols") == LD_UNSUPPORTED);
+    assert(ld_add_input(&bare, object_path) == LD_OK);
+    assert(ld_link(&bare) == LD_OK);
+    ld_options_deinit(&bare);
+    size_t bare_size;
+    uint8_t *bare_image = read_test_fixture(output_path, &bare_size, NULL);
+    assert(bare_size < image_size);
+    const uint8_t *bare_symtab = bare_image + (size_t) test_elf_read_u64(bare_image + 40U) +
+                                 2U * LD_ELF64_SHDR_SIZE;
+    assert(test_elf_read_u32(bare_symtab + 4U) == LD_ELF_SHT_SYMTAB);
+    assert(test_elf_read_u64(bare_symtab + 32U) == LD_ELF64_SYM_SIZE);
+    free(bare_image);
+
     free(image);
     unlink(object_path);
     unlink(output_path);

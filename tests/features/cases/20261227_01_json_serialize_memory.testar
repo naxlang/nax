@@ -1,0 +1,126 @@
+=== test_append_grows_by_doubling
+--- main.n
+fn main() {
+    [u8] data = []
+    var grows = 0
+    var cap = data.cap()
+    for int i = 0; i < 10000; i += 1 {
+        data.append([1, 2, 3])
+        if data.cap() != cap {
+            cap = data.cap()
+            grows += 1
+        }
+    }
+    println(data.len(), grows < 32)
+}
+
+--- output.txt
+30000 true
+
+=== test_serialize_kinds
+--- main.n
+import json
+
+type inner_t = struct {
+    string name
+    [int] nums
+}
+
+type all_t = struct {
+    bool t
+    bool f
+    i8 a
+    i16 b
+    i32 c
+    i64 d
+    u8 e
+    u16 g
+    u32 h
+    u64 i
+    f32 j
+    f64 k
+    string s
+    string empty
+    [inner_t] list
+    [int] none
+    {string:int} m
+    {string:[inner_t]} mm
+    inner_t? nullable
+    inner_t? present
+    any x
+    any y
+    any num
+}
+
+type empty_t = struct {
+}
+
+type bad_t = struct {
+    int a
+    [fn():void] fs
+}
+
+fn f() {
+}
+
+fn main() {
+    var inner = inner_t{name: 'n', nums: [1, 2, 3]}
+    json.number num = '12345678901234567890'
+    var v = all_t{
+        t: true, f: false, a: -8, b: -16, c: -32, d: -64, e: 8, g: 16, h: 32, i: 64,
+        j: 1.5, k: -2.25, s: "q\" b\\ n\n r\r t\t \x01 é 漢字", empty: '',
+        list: [inner, inner], none: [],
+        m: {'k1': 1, 'k2': 2}, mm: {'k': [inner]},
+        nullable: null, present: inner,
+        x: 'any', y: inner, num: num,
+    }
+    println(json.serialize(v))
+    println(json.serialize([v.list, []]))
+    println(json.serialize('top'))
+    println(json.serialize(42))
+    println(json.serialize(true))
+    println(json.serialize(empty_t{}))
+    [u8] raw = [97, 255, 98]
+    println(json.serialize(raw as string))
+    println(json.serialize(bad_t{a: 1, fs: [f]}) catch e {
+        println(e)
+        return
+    })
+}
+
+--- output.txt
+{"t":true,"f":false,"a":-8,"b":-16,"c":-32,"d":-64,"e":8,"g":16,"h":32,"i":64,"j":1.500000,"k":-2.250000,"s":"q\\" b\\\\ n\\n r\\r t\\t \\u0001 é 漢字","empty":"","list":[{"name":"n","nums":[1,2,3]},{"name":"n","nums":[1,2,3]}],"none":[],"m":{"k1":1,"k2":2},"mm":{"k":[{"name":"n","nums":[1,2,3]}]},"nullable":null,"present":{"name":"n","nums":[1,2,3]},"x":"any","y":{"name":"n","nums":[1,2,3]},"num":12345678901234567890}
+[[{"name":"n","nums":[1,2,3]},{"name":"n","nums":[1,2,3]}],[]]
+"top"
+42
+true
+{}
+"a\\ufffdb"
+json.UNSUPPORTED_TYPE
+
+=== test_serialize_large
+--- main.n
+import json
+import fmt
+
+type item_t = struct {
+    string id
+    string title
+    [string] tags
+}
+
+fn main() {
+    [item_t] items = []
+    for int i = 0; i < 5000; i += 1 {
+        items.push(item_t {
+            id: 'id',
+            title: 'title',
+            tags: ['a', 'b', 'c', 'd'],
+        })
+    }
+    var s = json.serialize(items)
+    fmt.printf('len=%d\n', s.len())
+}
+
+--- output.txt
+len=265001

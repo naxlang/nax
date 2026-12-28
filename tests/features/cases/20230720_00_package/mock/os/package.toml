@@ -6,7 +6,6 @@ description = "Your package description"
 license = "MIT"
 type = "lib" # lib or bin
 
-# path is resolved against the directory where npkg sync runs
 [dependencies]
-rand = { type = "local", version = "v1.0.1", path = "./mock/rand" }
-syscall = { type = "local", version = "v1.0.1", path = "./mock/syscall" }
+rand = { type = "local", version = "v1.0.1", path = "../rand" }
+syscall = { type = "local", version = "v1.0.1", path = "../syscall" }

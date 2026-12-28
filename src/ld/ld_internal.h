@@ -55,10 +55,16 @@ typedef struct {
     ld_output_section_t *output;
     uint64_t output_offset;
     bool ignored;
+    /* ld_macho_dead_strip: whether something refers to it, and the sections that were cut off its end */
+    bool live;
+    uint32_t first_piece;
+    uint32_t piece_count;
 } ld_input_section_t;
 
 typedef struct {
     ld_nlist_64_t entry;
+    /* The section of an N_SECT symbol, 1 is the first. n_sect until ld_macho_dead_strip splits the sections. */
+    uint32_t section;
     const char *name;
     /* N_INDR stores the target symbol's string-table offset in n_value. */
     const char *alias_name;
@@ -87,6 +93,9 @@ struct ld_object {
     uint32_t flags;
     ld_input_section_t *sections;
     size_t section_count;
+    /* The sections in the order of the input when some are split, NULL when they are in it anyway. */
+    uint32_t *section_order;
+    uint8_t *piece_relocations;
     ld_input_symbol_t *symbols;
     size_t symbol_count;
     const char *strtab;
@@ -136,6 +145,7 @@ struct ld_symbol {
     bool alias;
     ld_symbol_t *alias_target;
     bool dynamic;
+    bool live; /* ld_macho_dead_strip */
     bool referenced_dynamically;
     bool tlv;
     bool dylib_absolute;
@@ -382,6 +392,11 @@ int ld_resolve_ordered_inputs(ld_context_t *ctx);
 int ld_resolve_reexport_libraries(ld_context_t *ctx);
 int ld_link_macho(ld_context_t *ctx);
 int ld_link_elf(const ld_options_t *options);
+int ld_macho_dead_strip(ld_context_t *ctx);
+int ld_macho_undefined_symbol(ld_context_t *ctx, const ld_symbol_t *symbol);
+uint32_t ld_macho_piece_at(const ld_object_t *object, uint32_t section_index, uint64_t address);
+uint32_t ld_macho_unwound_piece(const ld_object_t *object, const ld_input_section_t *section, uint32_t relocation_index);
+ld_symbol_t *ld_symbol_find(ld_context_t *ctx, const char *name);
 int ld_unwind_prepare(ld_context_t *ctx);
 int ld_unwind_emit(ld_context_t *ctx);
 

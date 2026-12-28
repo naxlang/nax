@@ -515,7 +515,7 @@ char *_type_format(type_t t) {
 
 static char *_type_format_visited(type_t t, struct sc_map_s64 *visited) {
     if (t.ident) {
-        // 递归类型(如 {int:node_t} 形式的 map)格式化时防止无限递归, 参照 type_recycle_check
+        // 递归类型(如 {int:node_t} 形式的 map)格式化时防止无限递归
         if (sc_map_get_s64(visited, t.ident)) {
             return dsprintf("%s(...)", t.ident);
         }

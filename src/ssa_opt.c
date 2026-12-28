@@ -231,7 +231,7 @@ static bool reg_kind_ok(type_kind k) {
     return is_number(k) || is_vector(k) || k == TYPE_ANYPTR;
 }
 
-// one var can stand in for the other: the same register class and width
+// one var can stand in for the other: the same register class, width and extension
 static bool same_reg_class(lir_var_t *a, lir_var_t *b) {
     type_kind ka = a->type.map_imm_kind;
     type_kind kb = b->type.map_imm_kind;
@@ -241,7 +241,8 @@ static bool same_reg_class(lir_var_t *a, lir_var_t *b) {
     if (is_vector(ka) || is_vector(kb)) {
         return ka == kb;
     }
-    return type_kind_sizeof(ka) == type_kind_sizeof(kb) && type_kind_trans_alloc(ka) == type_kind_trans_alloc(kb);
+    return type_kind_sizeof(ka) == type_kind_sizeof(kb) && type_kind_trans_alloc(ka) == type_kind_trans_alloc(kb) &&
+           lir_same_extension(ka, kb);
 }
 
 static bool pinned(info_t *info, lir_var_t *v) {
@@ -942,18 +943,18 @@ static bool known_int(info_t *info, lir_operand_t *o, int64_t *value) {
     return def && def->code == LIR_OPCODE_MOVE && int_imm(def->first, value);
 }
 
-static bool int64_var(lir_operand_t *o) {
+static bool word_var(lir_operand_t *o, int size) {
     if (!o || o->assert_type != LIR_OPERAND_VAR) {
         return false;
     }
     type_kind k = ((lir_var_t *) o->value)->type.map_imm_kind;
-    return is_integer(k) && type_kind_sizeof(k) == 8;
+    return is_integer(k) && type_kind_sizeof(k) == size;
 }
 
 /**
- * A multiply of a 64 bit integer by a power of two is a shift left, by one a move, as compilers make it: the
+ * A multiply of an integer of 4 or 8 bytes by a power of two is a shift left, by one a move, as compilers make it: the
  * `len * @sizeof(T)` of a vec's push and the like would take a register for the constant and the multiplier's three
- * cycles in front of the store. Only 64 bit, where the shift and the multiply leave the same bits on every arch.
+ * cycles in front of the store.
  */
 static bool reduce_muls(info_t *info) {
     bool changed = false;
@@ -962,19 +963,20 @@ static bool reduce_muls(info_t *info) {
         basic_block_t *block = c->blocks->take[i];
         LINKED_FOR(block->operations) {
             lir_op_t *op = LINKED_VALUE();
-            if (op->code != LIR_OPCODE_MUL || !int64_var(op->output)) {
+            int size = op->code == LIR_OPCODE_MUL && word_var(op->output, 4) ? 4 : 8;
+            if (op->code != LIR_OPCODE_MUL || !word_var(op->output, size)) {
                 continue;
             }
             lir_operand_t *x = NULL;
             int64_t v = 0;
-            if (int64_var(op->first) && known_int(info, op->second, &v)) {
+            if (word_var(op->first, size) && known_int(info, op->second, &v)) {
                 x = op->first;
-            } else if (int64_var(op->second) && known_int(info, op->first, &v)) {
+            } else if (word_var(op->second, size) && known_int(info, op->first, &v)) {
                 x = op->second;
             } else {
                 continue;
             }
-            if (v <= 0 || (v & (v - 1)) != 0) {
+            if (v <= 0 || (v & (v - 1)) != 0 || (size == 4 && v > INT32_MAX)) {
                 continue;
             }
             int shift = __builtin_ctzll((uint64_t) v);
@@ -1015,10 +1017,103 @@ static bool div_var(lir_operand_t *o) {
     return size == 8 || (size == 4 && BUILD_ARCH != ARCH_RISCV64);
 }
 
+static lir_operand_t *insert_as(info_t *info, basic_block_t *block, linked_node *node, lir_opcode_t code,
+                                lir_operand_t *first, lir_operand_t *second, type_kind k) {
+    lir_operand_t *out = temp_var_operand_with_alloc(info->c->module, type_kind_new(k));
+    lir_op_t *op = lir_op_new(code, first, second, out);
+    linked_insert_before(block->operations, node, op);
+    info_op(info, op, 1);
+    return lir_reset_operand(out, LIR_FLAG_FIRST);
+}
+
 /**
- * A divide or a remainder of a 64 or 32 bit integer by a power of two k is shifts and masks, as compilers make it: an
- * x86 idiv takes tens of cycles. Unsigned, the quotient is a shift and the remainder the low bits. Signed, the quotient
+ * The least m = floor(2^p / d) + 1 of 64 bits with floor(n * m / 2^p) = floor(n / d) for every n of `bits` bits, p from
+ * `from` on, 0 when there is none. That holds when m * d is at most 2^(p - bits) over 2^p (Hacker's Delight, 10-9)
+ */
+static uint64_t div_magic(uint64_t d, int bits, int from, int *p) {
+    for (int s = 0; s < 64 && from + s < 128; ++s) {
+        unsigned __int128 q = (~(unsigned __int128) 0 >> (128 - (from + s))) / d + 1; // d is no power of two
+        if (q >> 64) {
+            return 0;
+        }
+        // m * d - 2^p, in 1..d
+        uint64_t over = (uint64_t) (q * d - ((unsigned __int128) 1 << (from + s)));
+        int room = from + s - bits;
+        if (room >= 64 || (room >= 0 && over <= (uint64_t) 1 << room)) {
+            *p = from + s;
+            return (uint64_t) q;
+        }
+    }
+    return 0;
+}
+
+// n / d in front of node, n a var of 64 bits that holds an integer of `bits` bits
+static lir_operand_t *insert_div(info_t *info, basic_block_t *block, linked_node *node, lir_operand_t *n, uint64_t d,
+                                 int bits, bool sign) {
+#define INSERT(code, a, b) insert_op(info, block, node, code, a, b)
+    type_kind k = lir_operand_type(n).map_imm_kind;
+    int p = 0;
+    if ((d & (d - 1)) == 0) {
+        int shift = __builtin_ctzll(d);
+        if (sign) {
+            // d - 1 when n < 0, else 0: the sign spread over the word, its low bits
+            lir_operand_t *bias = INSERT(LIR_OPCODE_USHR, INSERT(LIR_OPCODE_SSHR, n, int_operand(63)), int_operand(64 - shift));
+            return INSERT(LIR_OPCODE_SSHR, INSERT(LIR_OPCODE_ADD, n, bias), int_operand(shift));
+        }
+        return INSERT(LIR_OPCODE_USHR, n, int_operand(shift));
+    }
+    if (sign) {
+        // |n| has a bit less; the quotient of n < 0 is rounded down, one more is the one rounded to zero
+        lir_operand_t *q;
+        uint64_t m = bits < 64 ? div_magic(d, bits - 1, bits, &p) : 0;
+        if (m && !(m >> bits)) {
+            q = INSERT(LIR_OPCODE_MUL, n, integer_operand((int64_t) m, k));
+            q = INSERT(LIR_OPCODE_SSHR, q, int_operand(p));
+        } else {
+            m = div_magic(d, bits - 1, 64, &p);
+            assert(m);
+            q = insert_as(info, block, node, LIR_OPCODE_SMULH, integer_operand((int64_t) m, k), n, k);
+            if (m >> 63) {
+                q = INSERT(LIR_OPCODE_ADD, q, n); // m was taken as m - 2^64
+            }
+            if (p > 64) {
+                q = INSERT(LIR_OPCODE_SSHR, q, int_operand(p - 64));
+            }
+        }
+        return INSERT(LIR_OPCODE_ADD, q, INSERT(LIR_OPCODE_USHR, n, int_operand(63)));
+    }
+    if (bits < 64) {
+        uint64_t m = div_magic(d, bits, bits, &p);
+        if (m && bits + 64 - __builtin_clzll(m) <= 64) {
+            return INSERT(LIR_OPCODE_USHR, INSERT(LIR_OPCODE_MUL, n, integer_operand((int64_t) m, k)), int_operand(p));
+        }
+    }
+    uint64_t m = div_magic(d, bits, 64, &p);
+    if (!m && (d & 1) == 0) {
+        int even = __builtin_ctzll(d);
+        n = INSERT(LIR_OPCODE_USHR, n, int_operand(even));
+        m = div_magic(d >> even, bits - even, 64, &p);
+        assert(m);
+    }
+    if (m) {
+        lir_operand_t *q = insert_as(info, block, node, LIR_OPCODE_UMULH, integer_operand((int64_t) m, k), n, k);
+        return p > 64 ? INSERT(LIR_OPCODE_USHR, q, int_operand(p - 64)) : q;
+    }
+    // m has 65 bits: with q = n * (m - 2^64) / 2^64, n * m / 2^p is (q + n) / 2^(p - 64), a sum of 65 bits
+    int s = 64 - __builtin_clzll(d);
+    m = (uint64_t) ((((unsigned __int128) 1 << 64) << s) / d) + 1;
+    lir_operand_t *q = insert_as(info, block, node, LIR_OPCODE_UMULH, integer_operand((int64_t) m, k), n, k);
+    lir_operand_t *half = INSERT(LIR_OPCODE_USHR, INSERT(LIR_OPCODE_SUB, n, q), int_operand(1));
+    return INSERT(LIR_OPCODE_USHR, INSERT(LIR_OPCODE_ADD, half, q), int_operand(s - 1));
+#undef INSERT
+}
+
+/**
+ * A divide or a remainder of an integer by a constant, as compilers make it: an x86 idiv takes tens of cycles. By a power
+ * of two it is shifts and masks. Unsigned, the quotient is a shift and the remainder the low bits. Signed, the quotient
  * rounds toward zero: x + (k - 1 when x < 0) shifted right; the remainder is x less that sum with its low bits cleared.
+ * By another constant it is a multiply by 2^p / d and a shift (Granlund and Montgomery), and the remainder x less the
+ * quotient times d; both of one x take one multiply. Integers of less than 64 bits are computed in words.
  */
 static bool reduce_divs(info_t *info) {
     bool changed = false;
@@ -1032,19 +1127,45 @@ static bool reduce_divs(info_t *info) {
                 continue;
             }
             int64_t v = 0;
-            // the masks are 32 bit immediates
-            if (!div_var(op->output) || !div_var(op->first) || !known_int(info, op->second, &v) || v < 2 ||
-                (v & (v - 1)) != 0) {
+            type_kind k = op->output ? lir_operand_type(op->output).map_imm_kind : TYPE_UNKNOWN;
+            int bits = is_integer(k) ? (int) type_kind_sizeof(k) * 8 : 0;
+            if (bits == 0 || !word_var(op->output, bits / 8) || !word_var(op->first, bits / 8) ||
+                !known_int(info, op->second, &v) || v < 2) {
                 continue;
             }
-            type_kind k = lir_operand_type(op->output).map_imm_kind;
-            int bits = type_kind_sizeof(k) * 8;
-            if (v > ((int64_t) 1 << 31)) {
+            bool sign = op->code == LIR_OPCODE_SDIV || op->code == LIR_OPCODE_SREM;
+            bool rem = op->code == LIR_OPCODE_UREM || op->code == LIR_OPCODE_SREM;
+            if (bits < 64 && v >> (sign ? bits - 1 : bits)) {
+                continue;
+            }
+            lir_operand_t *x = op->first;
+            info_op(info, op, -1);
+            // the masks are 32 bit immediates
+            if ((v & (v - 1)) != 0 || v > ((int64_t) 1 << 31) || !div_var(op->first)) {
+                type_kind word = sign ? TYPE_INT64 : TYPE_UINT64;
+                if (bits < 64) {
+                    x = insert_as(info, block, node, sign ? LIR_OPCODE_SEXT : LIR_OPCODE_UEXT, x, NULL, word);
+                }
+                lir_operand_t *q = insert_div(info, block, node, x, (uint64_t) v, bits, sign);
+                if (rem) {
+                    lir_operand_t *whole = insert_op(info, block, node, LIR_OPCODE_MUL, q, integer_operand(v, word));
+                    op->code = LIR_OPCODE_SUB;
+                    op->first = lir_reset_operand(x, LIR_FLAG_FIRST);
+                    op->second = lir_reset_operand(whole, LIR_FLAG_SECOND);
+                    if (bits < 64) {
+                        q = insert_op(info, block, node, LIR_OPCODE_SUB, op->first, op->second);
+                    }
+                }
+                if (bits < 64 || !rem) {
+                    op->code = bits < 64 ? LIR_OPCODE_TRUNC : LIR_OPCODE_MOVE;
+                    op->first = lir_reset_operand(q, LIR_FLAG_FIRST);
+                    op->second = NULL;
+                }
+                info_op(info, op, 1);
+                changed = true;
                 continue;
             }
             int shift = __builtin_ctzll((uint64_t) v);
-            lir_operand_t *x = op->first;
-            info_op(info, op, -1);
             if (op->code == LIR_OPCODE_UDIV) {
                 op->code = LIR_OPCODE_USHR;
                 op->second = lir_reset_operand(int_operand(shift), LIR_FLAG_SECOND);
@@ -1136,6 +1257,8 @@ static bool computes(lir_opcode_t code) {
         case LIR_OPCODE_ADD:
         case LIR_OPCODE_SUB:
         case LIR_OPCODE_MUL:
+        case LIR_OPCODE_UMULH:
+        case LIR_OPCODE_SMULH:
         case LIR_OPCODE_AND:
         case LIR_OPCODE_OR:
         case LIR_OPCODE_XOR:
@@ -1236,6 +1359,30 @@ typedef struct dead_op {
 } dead_op_t;
 
 /**
+ * Whether op is a load at a var that an op before it in the block got to memory at already, and notes the vars op
+ * does so at itself: the address is good then, and nobody sees the load go. The copy of a struct loads every field of
+ * it, `var r = v[i]; r.x` wants one
+ */
+static bool reached_before(info_t *info, lir_op_t *op, int *reached, int block) {
+    if (op->code == LIR_OPCODE_LEA || op->code == LIR_OPCODE_PHI) {
+        return false;
+    }
+    bool before = false;
+    lir_operand_t *all[] = {op->output, op->first, op->second};
+    for (int i = 0; i < 3; ++i) {
+        lir_indirect_addr_t *addr = all[i] && all[i]->assert_type == LIR_OPERAND_INDIRECT_ADDR ? all[i]->value : NULL;
+        if (!addr || addr->index || !addr->base || addr->base->assert_type != LIR_OPERAND_VAR ||
+            !ssa_value(info, addr->base->value) || access_size(addr) <= 0) {
+            continue;
+        }
+        uint32_t base = lir_var_id(info->c, addr->base->value);
+        before = reached[base] == block;
+        reached[base] = block;
+    }
+    return before && op->code == LIR_OPCODE_MOVE && op->output->assert_type == LIR_OPERAND_VAR;
+}
+
+/**
  * A pure op nothing reads goes, then the ops that only it read, from a worklist. A pinned var keeps its def before
  * lower (the address of a stack aggregate went to code the compiler does not follow); after it only one made
  * straight from a stack slot does, a def nothing reads gives its address to no one
@@ -1248,12 +1395,13 @@ static bool remove_dead_ops(info_t *info, bool after_lower) {
     }
     dead_op_t *ops = calloc(nops + 1, sizeof(dead_op_t));
     int n = 0;
+    int *reached = calloc(c->var_count + 1, sizeof(int)); // by lir_var_id: 1 + the last block that got to memory at it
     slice_t *work = slice_new();
     for (int i = 0; i < c->blocks->count; ++i) {
         basic_block_t *block = c->blocks->take[i];
         for (linked_node *node = block->operations->front; node != block->operations->rear; node = node->succ) {
             lir_op_t *op = node->value;
-            if (!op || !pure_op(info, op)) {
+            if (!op || (!reached_before(info, op, reached, i + 1) && !pure_op(info, op))) {
                 continue;
             }
             lir_var_t *out = op->output->value;
@@ -1294,6 +1442,7 @@ static bool remove_dead_ops(info_t *info, bool after_lower) {
     }
     slice_free(vars);
     slice_free(work);
+    free(reached);
     free(ops);
     return any;
 }
@@ -1779,17 +1928,21 @@ static bool nrvo_candidate(ref_index_t *x, lir_var_t *r) {
         return false;
     }
     lir_op_t *def = x->ops[ops.def - 1];
+    // `return s.first`, the first field of a larger s: r is the address of all of s, which the buffer has no room for
+    int64_t room = c->fndef->return_type.storage_size;
     // `return f()`: the result f writes where the caller's pointer points goes to the caller's buffer at once. Only
     // .x: in .n the collector may read the buffer while f runs, before f has written it (as for call_result_in_place)
     if (def->code == LIR_OPCODE_CALL) {
-        return c->fndef->is_x && !def->raw_call && !def->result_ref && result_by_ref(lir_operand_type(def->output));
+        type_t rt = lir_operand_type(def->output);
+        return c->fndef->is_x && !def->raw_call && !def->result_ref && result_by_ref(rt) && rt.storage_size <= room;
     }
     if (def->code != LIR_OPCODE_LEA || def->first->assert_type != LIR_OPERAND_STACK) {
         return false;
     }
     lir_stack_t *stack = def->first->value;
-    if (!stack->agg || (c->errable_storage && c->errable_storage->assert_type == LIR_OPERAND_STACK &&
-                        ((lir_stack_t *) c->errable_storage->value)->slot == stack->slot)) {
+    if (!stack->agg || stack->agg->type.storage_size > room ||
+        (c->errable_storage && c->errable_storage->assert_type == LIR_OPERAND_STACK &&
+         ((lir_stack_t *) c->errable_storage->value)->slot == stack->slot)) {
         return false;
     }
     return sc_map_get_64(&x->slot_refs, (uint64_t) stack->slot) == 1;
@@ -2358,29 +2511,17 @@ static bool call_result_in_place(ref_index_t *x) {
     return changed;
 }
 
-#define FORWARD_MAX 32
-
-typedef struct {
-    uint32_t base; // lir_var_id of the base
-    int64_t offset;
-    int64_t size;
-    type_kind kind;
-    lir_operand_t *value; // VAR or IMM
-    int slot; // the slot the base is the LEA of, 0 for another base
-    bool private;         // that slot is only ever reached through its LEA vars as the base of a scalar access
-} known_t;
-
 /**
  * The aggregate slots whose address never leaves the vars their LEA defines, each used only as the base of a scalar
  * load or store: no other pointer reaches them, so a store through another base, or a call, cannot write them, and a
- * store through them writes nothing else.
+ * store through them writes nothing else. An aggregate param is one: the var is the address of memory the callee owns.
  */
 typedef struct {
     closure_t *c;
-    int *slot_of; // lir_var_id of a LEA var -> its slot, 0 for another var
+    int *slot_of; // lir_var_id of a LEA var or param -> its slot, 0 for another var
     uint32_t vars; // how many vars slot_of has, one made after it is no LEA var
     // by slot. The aggregate a slot was made for names it, stack_agg_t.id + 1: another stack operand into the same
-    // aggregate is the same slot
+    // aggregate is the same slot. Those of the params come after the ones of the aggregates
     bool *escaped;
 } slots_t;
 
@@ -2434,6 +2575,7 @@ static void slots_note(slots_t *s, lir_operand_t *o, bool address) {
             }
             break;
         }
+        case LIR_OPERAND_PHI_BODY:
         case LIR_OPERAND_VARS: {
             slice_t *vars = o->value;
             for (int i = 0; i < vars->count; ++i) {
@@ -2449,7 +2591,7 @@ static void slots_note(slots_t *s, lir_operand_t *o, bool address) {
 static slots_t slots_build(closure_t *c) {
     slots_t s = {.c = c, .vars = c->var_count + 1};
     s.slot_of = calloc(s.vars, sizeof(int));
-    s.escaped = calloc(c->stack_aggs->count + 1, sizeof(bool));
+    int nslots = c->stack_aggs->count + 1;
     int64_t errable = INT64_MIN;
     if (c->errable_storage && c->errable_storage->assert_type == LIR_OPERAND_STACK) {
         errable = ((lir_stack_t *) c->errable_storage->value)->slot;
@@ -2465,8 +2607,19 @@ static slots_t slots_build(closure_t *c) {
                     s.slot_of[lir_var_id(c, op->output->value)] = slot_of_agg(&s, stack->agg);
                 }
             }
+            slice_t *params = op->code == LIR_OPCODE_FN_BEGIN && op->output &&
+                                      op->output->assert_type == LIR_OPERAND_PARAMS
+                                      ? op->output->value
+                                      : NULL;
+            for (int k = 0; params && k < params->count; ++k) {
+                lir_var_t *param = params->take[k];
+                if (param->type.storage_kind == STORAGE_KIND_IND) {
+                    s.slot_of[lir_var_id(c, param)] = nslots++;
+                }
+            }
         }
     }
+    s.escaped = calloc(nslots, sizeof(bool));
     for (int i = 0; i < c->blocks->count; ++i) {
         basic_block_t *block = c->blocks->take[i];
         LINKED_FOR(block->operations) {
@@ -2488,278 +2641,10 @@ static slots_t slots_build(closure_t *c) {
     return s;
 }
 
-// known[n] is what [base + offset] holds, when there is room: the new count
-static int forward_add(slots_t *s, known_t *known, int n, uint32_t base, int64_t offset, int64_t size, type_kind kind,
-                       lir_operand_t *value) {
-    if (n == FORWARD_MAX) {
-        return n;
-    }
-    int slot = slots_find(s, base);
-    known[n] = (known_t) {base, offset, size, kind, value, slot, slot && !s->escaped[slot]};
-    return n + 1;
-}
-
-// the value a later load of [base + offset] may take without reading: of the kind of the access, same width
-static bool forward_ok(info_t *info, lir_operand_t *value, type_kind kind) {
-    if (value->assert_type == LIR_OPERAND_VAR) {
-        lir_var_t *v = value->value;
-        return v->type.map_imm_kind == kind && ssa_value(info, v) && !pinned(info, v);
-    }
-    if (value->assert_type == LIR_OPERAND_IMM) {
-        lir_imm_t *imm = value->value;
-        return is_integer(kind) ? (is_integer(imm->kind) || imm->kind == TYPE_BOOL) &&
-                                      type_kind_sizeof(imm->kind) == type_kind_sizeof(kind)
-                                : imm->kind == kind;
-    }
-    return false;
-}
-
-// an op that reads its first and second as values and writes its output as one (or jumps): what forward_stores may
-// hand a known value, or split a memory operand of into a load
-static bool forward_value_op(lir_op_t *op) {
+// an op that reads its first and second as values and writes its output as one (or jumps)
+static bool op_of_values(lir_op_t *op) {
     return lir_op_ternary(op) || op->code == LIR_OPCODE_NOT || op->code == LIR_OPCODE_NEG || lir_op_scc(op) ||
            lir_op_convert(op) || lir_op_branch_cmp(op);
-}
-
-static int forward_find(known_t *known, int n, uint32_t base, int64_t offset, int64_t size, type_kind kind) {
-    for (int k = 0; k < n; ++k) {
-        if (known[k].base == base && known[k].offset == offset && known[k].size == size &&
-            known[k].kind == kind) {
-            return k;
-        }
-    }
-    return -1;
-}
-
-// [b + k] with b a var and no index, of a scalar: the lir_var_id of its base, or 0
-static uint32_t forward_addr(closure_t *c, lir_operand_t *o, int64_t *size) {
-    if (!o || o->assert_type != LIR_OPERAND_INDIRECT_ADDR) {
-        return 0;
-    }
-    lir_indirect_addr_t *addr = o->value;
-    *size = access_size(addr);
-    if (*size <= 0 || addr->index || !addr->base || addr->base->assert_type != LIR_OPERAND_VAR) {
-        return 0;
-    }
-    return lir_var_id(c, addr->base->value);
-}
-
-// a store of size bytes through [base + offset] (size < 0: any bytes of base): these bytes may be gone, and what
-// another base holds unless one of the two is a slot no other pointer reaches (slots_t)
-static int forward_kill(slots_t *s, known_t *known, int n, uint32_t base, int64_t offset, int64_t size) {
-    int slot = slots_find(s, base);
-    bool private = slot && !s->escaped[slot];
-    int kept = 0;
-    for (int k = 0; k < n; ++k) {
-        bool apart = size >= 0 && (known[k].offset + known[k].size <= offset || offset + size <= known[k].offset);
-        bool same = known[k].base == base || (slot && known[k].slot == slot);
-        if (same ? apart : (private || known[k].private)) {
-            known[kept++] = known[k];
-        }
-    }
-    return kept;
-}
-
-// a call or an op that may write any memory but the private slots
-static int forward_kill_all(known_t *known, int n) {
-    int kept = 0;
-    for (int k = 0; k < n; ++k) {
-        if (known[k].private) {
-            known[kept++] = known[k];
-        }
-    }
-    return kept;
-}
-
-static void forward_insert(info_t *info, basic_block_t *block, linked_node *before, lir_op_t *op) {
-    linked_insert_before(block->operations, before, op);
-    info_op(info, op, 1);
-}
-
-/**
- * A load of [b + k] that a store or a load of the same bytes of the same base came before, with nothing between
- * that may write them (a store through another base, a call, a copy, a safepoint), takes the value:
- * `MOVE v -> [r+27]:u8; MOVE [r+27]:u8 -> w` is `MOVE v -> [r+27]:u8; MOVE v -> w`. What is known at the end of a
- * block holds at the start of a block it is the only pred of, as its values are defined where they dominate it.
- *
- * An op of values (an add, a compare, a branch on one) reads a memory operand from what is known; where nothing is,
- * the operand becomes a load of its own the next reads take, and a memory output a store of a temp, as lowering
- * would make them for arm64 and riscv64 (amd64 keeps them in the op): `if self.n == 0 {..}; self.n -= 1;
- * x = v[self.n]` reads self.n once.
- */
-static bool forward_stores(info_t *info) {
-    closure_t *c = info->c;
-    bool changed = false;
-    bool split = BUILD_ARCH != ARCH_AMD64;
-    int nblocks = c->blocks->count;
-    known_t **outs = calloc(nblocks + 1, sizeof(known_t *));
-    int *outn = calloc(nblocks + 1, sizeof(int));
-    bool *done = calloc(nblocks + 1, sizeof(bool));
-    slots_t slots = slots_build(c);
-    known_t known[FORWARD_MAX];
-    for (int i = 0; i < nblocks; ++i) {
-        basic_block_t *block = c->blocks->take[i];
-        int n = 0;
-        if (block->preds->count == 1) {
-            int p = block_index(c, block->preds->take[0]);
-            if (p != i && done[p]) {
-                n = outn[p];
-                memcpy(known, outs[p], n * sizeof(known_t));
-            }
-        }
-        LINKED_FOR(block->operations) {
-            lir_op_t *op = LINKED_VALUE();
-            if (op->code == LIR_OPCODE_PHI || op->code == LIR_OPCODE_LABEL) {
-                continue;
-            }
-            // a load
-            if (op->code == LIR_OPCODE_MOVE && op->first && op->first->assert_type == LIR_OPERAND_INDIRECT_ADDR &&
-                op->output && op->output->assert_type == LIR_OPERAND_VAR) {
-                int64_t size;
-                uint32_t base = forward_addr(c, op->first, &size);
-                if (!base) {
-                    continue;
-                }
-                lir_indirect_addr_t *addr = op->first->value;
-                type_kind kind = addr->type.map_imm_kind;
-                lir_var_t *out = op->output->value;
-                if (out->type.map_imm_kind != kind) {
-                    continue;
-                }
-                int found = forward_find(known, n, base, addr->offset, size, kind);
-                if (found >= 0 && forward_ok(info, known[found].value, kind)) {
-                    info_operand(info, op->first, op, -1);
-                    op->first = lir_reset_operand(known[found].value, LIR_FLAG_FIRST);
-                    info_operand(info, op->first, op, 1);
-                    changed = true;
-                } else if (found < 0 && forward_ok(info, op->output, kind)) {
-                    n = forward_add(&slots, known, n, base, addr->offset, size, kind, op->output);
-                }
-                continue;
-            }
-
-            // the memory operands an op of values reads: from what is known, or a load of their own
-            if (forward_value_op(op)) {
-                lir_operand_t **reads[2] = {&op->first, &op->second};
-                uint8_t pos[2] = {LIR_FLAG_FIRST, LIR_FLAG_SECOND};
-                for (int k = 0; k < 2; ++k) {
-                    int64_t size;
-                    uint32_t base = forward_addr(c, *reads[k], &size);
-                    if (!base) {
-                        continue;
-                    }
-                    lir_indirect_addr_t *addr = (*reads[k])->value;
-                    type_kind kind = addr->type.map_imm_kind;
-                    int found = forward_find(known, n, base, addr->offset, size, kind);
-                    if (found >= 0 && forward_ok(info, known[found].value, kind)) {
-                        lir_operand_t *value = known[found].value;
-                        if (value->assert_type == LIR_OPERAND_IMM) {
-                            lir_operand_t *temp = temp_var_operand_with_alloc(c->module, addr->type);
-                            forward_insert(info, block, LINKED_NODE(), lir_op_move(temp, value));
-                            value = temp;
-                        }
-                        info_operand(info, *reads[k], op, -1);
-                        *reads[k] = lir_reset_operand(value, pos[k]);
-                        info_operand(info, *reads[k], op, 1);
-                        changed = true;
-                    } else if (found < 0 && split) {
-                        lir_operand_t *temp = temp_var_operand_with_alloc(c->module, addr->type);
-                        forward_insert(info, block, LINKED_NODE(), lir_op_move(temp, *reads[k]));
-                        info_operand(info, *reads[k], op, -1);
-                        *reads[k] = lir_reset_operand(temp, pos[k]);
-                        info_operand(info, *reads[k], op, 1);
-                        n = forward_add(&slots, known, n, base, addr->offset, size, kind, temp);
-                        changed = true;
-                    }
-                }
-                int64_t size;
-                uint32_t base = forward_addr(c, op->output, &size);
-                if (base && split) {
-                    // `op -> [b + k]` is `op -> t; MOVE t -> [b + k]`, and t what [b + k] holds
-                    lir_indirect_addr_t *addr = op->output->value;
-                    lir_operand_t *store = op->output;
-                    lir_operand_t *temp = temp_var_operand_with_alloc(c->module, addr->type);
-                    info_operand(info, store, op, -1);
-                    op->output = lir_reset_operand(temp, LIR_FLAG_OUTPUT);
-                    info_operand(info, op->output, op, 1);
-                    lir_op_t *move = lir_op_move(store, temp);
-                    linked_insert_after(block->operations, LINKED_NODE(), move);
-                    info_op(info, move, 1);
-                    changed = true;
-                    // the store that follows records it
-                    continue;
-                }
-            }
-
-            // the values a call reads before it runs
-            if ((op->code == LIR_OPCODE_CALL || op->code == LIR_OPCODE_RT_CALL) && op->second &&
-                op->second->assert_type == LIR_OPERAND_ARGS) {
-                slice_t *args = op->second->value;
-                for (int k = 0; k < args->count; ++k) {
-                    int64_t size;
-                    uint32_t base = forward_addr(c, args->take[k], &size);
-                    if (!base) {
-                        continue;
-                    }
-                    lir_indirect_addr_t *addr = ((lir_operand_t *) args->take[k])->value;
-                    type_kind kind = addr->type.map_imm_kind;
-                    int found = forward_find(known, n, base, addr->offset, size, kind);
-                    if (found >= 0 && known[found].value->assert_type == LIR_OPERAND_VAR &&
-                        forward_ok(info, known[found].value, kind)) {
-                        info_operand(info, args->take[k], op, -1);
-                        args->take[k] = lir_reset_operand(known[found].value, ((lir_operand_t *) args->take[k])->pos);
-                        info_operand(info, args->take[k], op, 1);
-                        changed = true;
-                    }
-                }
-            }
-
-            // a store through [b + k]: what another base holds may be the same bytes
-            if (op->output && op->output->assert_type == LIR_OPERAND_INDIRECT_ADDR) {
-                int64_t size;
-                uint32_t base = forward_addr(c, op->output, &size);
-                if (!base || (op->code != LIR_OPCODE_MOVE && op->code != LIR_OPCODE_CLV && !forward_value_op(op))) {
-                    lir_indirect_addr_t *addr = op->output->value;
-                    if (addr->base && addr->base->assert_type == LIR_OPERAND_VAR && op->code != LIR_OPCODE_CALL &&
-                        op->code != LIR_OPCODE_RT_CALL) {
-                        n = forward_kill(&slots, known, n, lir_var_id(c, addr->base->value), 0, -1);
-                    } else {
-                        n = forward_kill_all(known, n);
-                    }
-                    continue;
-                }
-                lir_indirect_addr_t *addr = op->output->value;
-                n = forward_kill(&slots, known, n, base, addr->offset, size);
-                type_kind kind = addr->type.map_imm_kind;
-                if (op->code == LIR_OPCODE_MOVE && op->first && forward_ok(info, op->first, kind)) {
-                    n = forward_add(&slots, known, n, base, addr->offset, size, kind, op->first);
-                }
-                continue;
-            }
-            // a store to a slot or a global by name
-            if (op->output && (op->output->assert_type == LIR_OPERAND_STACK ||
-                               op->output->assert_type == LIR_OPERAND_SYMBOL_VAR)) {
-                n = forward_kill_all(known, n);
-                continue;
-            }
-            if (op->code == LIR_OPCODE_CALL || op->code == LIR_OPCODE_RT_CALL || op->code == LIR_OPCODE_MEMCPY ||
-                op->code == LIR_OPCODE_SAFEPOINT || op->code == LIR_OPCODE_RET || op->code == LIR_OPCODE_RETURN ||
-                op->code == LIR_OPCODE_VSTORE) {
-                // a value kept past a call costs a callee-saved register; the slot is read again instead
-                n = 0;
-            }
-        }
-        if (n > 0) {
-            outs[i] = malloc(n * sizeof(known_t));
-            memcpy(outs[i], known, n * sizeof(known_t));
-        }
-        outn[i] = n;
-        done[i] = true;
-    }
-    free(outs);
-    free(outn);
-    free(done);
-    return changed;
 }
 
 // the ops the arms of a select may run before the branch would have chosen one, LLVM's
@@ -3462,6 +3347,1434 @@ static bool fold_constant_branches(info_t *info) {
     return true;
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// values computed or loaded before, compares a branch before them decided, and what a loop computes the same each round
+
+static basic_block_t *block_of(closure_t *c, int i) {
+    return c->blocks->take[i];
+}
+
+/**
+ * A scalar in memory, [base + index * scale + offset], base and index by the values they hold
+ */
+typedef struct {
+    int base;
+    int index; // -1 for none
+    int scale;
+    int64_t offset;
+    int64_t size;
+    int cls; // reg_cls of its kind
+    int slot; // the frame slot base is the address of, 0 for another base
+    bool private; // that slot is only reached through its address vars (slots_t)
+    bool header; // a field of a vec header
+    bool apart; // an access that cannot be to a field of a vec header
+} place_t;
+
+// a memory operand of an op of values, which stays one unless the value is wanted again
+typedef struct {
+    linked_t *ops;
+    linked_node *node;
+    lir_operand_t **operand;
+    lir_flag_t pos;
+    int block;
+    lir_operand_t *value; // the var a load of its own put it in, NULL before
+} read_t;
+
+// a place whose value a var or an immediate holds
+typedef struct {
+    place_t at;
+    lir_operand_t *value; // NULL for what read holds
+    read_t *read;
+} loaded_t;
+
+typedef struct {
+    int count;
+    int cap;
+    void *items;
+} vec_t;
+
+static void *vec_add(vec_t *v, size_t size) {
+    if (v->count == v->cap) {
+        v->cap = v->cap ? v->cap * 2 : 8;
+        v->items = realloc(v->items, v->cap * size);
+    }
+    return (char *) v->items + size * v->count++;
+}
+
+// the memory a block writes: the scalars it stores, or anything
+typedef struct {
+    vec_t stores; // place_t
+    bool any;
+} writes_t;
+
+#define EXPR_WORDS 16
+
+// an op by what it computes: the opcode, the class of the output, the operands
+typedef struct {
+    int n;
+    int64_t words[EXPR_WORDS];
+    uint64_t hash;
+    int value; // the var that holds it
+    int block; // where that is made
+    int next;
+} expr_t;
+
+typedef struct {
+    info_t *info;
+    closure_t *c;
+    int nblocks;
+    int nrpo; // the blocks a path from the entry reaches
+    int *rpo; // these in reverse postorder: a block after the blocks that dominate it
+    struct var_note *vars; // by lir_var_id
+    uint32_t vars_cap;
+    writes_t *writes; // by block
+    int budget; // the blocks loads_enter may still look at
+    // expressions by hash
+    int nbuckets;
+    int *buckets;
+    vec_t exprs;
+} values_t;
+
+typedef struct var_note {
+    lir_var_t *var; // an occurrence
+    lir_op_t *def; // the op that makes its value, NULL when it is no ssa_value
+    int block; // where that is
+    int same; // the id of the var that holds the same value and was made before, its own id for the first
+    int slot; // slots_t
+    bool private;
+} var_note_t;
+
+static bool reached(values_t *v, int block) {
+    return block_of(v->c, block)->rpo > 0;
+}
+
+// a block dominates itself, one no path reaches dominates none and none dominates it
+static bool dominates(values_t *v, int a, int b) {
+    return reached(v, a) && reached(v, b) && lir_block_dominates(block_of(v->c, a), block_of(v->c, b));
+}
+
+// the block that dominates block at once, -1 for the entry and for a block no path reaches
+static int idom_of(values_t *v, int block) {
+    basic_block_t *domer = block_of(v->c, block)->imm_domer;
+    return domer ? (int) domer->id : -1;
+}
+
+static var_note_t *note_of(values_t *v, int id) {
+    return &v->vars[id];
+}
+
+static int var_id(values_t *v, lir_var_t *var) {
+    uint32_t id = lir_var_id(v->c, var);
+    if (id >= v->vars_cap) {
+        uint32_t cap = id + id / 2;
+        v->vars = realloc(v->vars, cap * sizeof(var_note_t));
+        memset(v->vars + v->vars_cap, 0, (cap - v->vars_cap) * sizeof(var_note_t));
+        v->vars_cap = cap;
+    }
+    var_note_t *note = &v->vars[id];
+    if (!note->var) {
+        *note = (var_note_t) {.var = var, .block = -1, .same = (int) id};
+    }
+    return (int) id;
+}
+
+// the var that holds what var does, -1 when var is no ssa_value
+static int value_id(values_t *v, lir_var_t *var) {
+    int id = var_id(v, var);
+    return note_of(v, id)->def ? note_of(v, id)->same : -1;
+}
+
+// the width, register file and extension of a kind, 0 for one no register holds
+static int reg_cls(type_kind k) {
+    if (!reg_kind_ok(k)) {
+        return 0;
+    }
+    bool sign = !lir_same_extension(k, TYPE_UINT64);
+    return (int) type_kind_sizeof(k) * 4 + (is_vector(k) ? 2 : is_float(k) ? 1 : sign ? 3 : 0);
+}
+
+static bool header_part(lir_indirect_addr_t *addr) {
+    return addr->vec_part == LIR_VEC_DATA || addr->vec_part == LIR_VEC_LENGTH;
+}
+
+/**
+ * The place a memory operand names, false for one that is no scalar at a var and a constant or scaled index. By the C
+ * rule of effective types, a float or an integer of 2 or 4 bytes is never a field of a vec header, which are words; a
+ * byte is one only in a copy of raw memory, never as the element of a vec (LIR_VEC_ELEMENT)
+ */
+static bool place_of(values_t *v, lir_operand_t *o, place_t *p) {
+    if (!o || o->assert_type != LIR_OPERAND_INDIRECT_ADDR) {
+        return false;
+    }
+    lir_indirect_addr_t *addr = o->value;
+    int64_t size = access_size(addr);
+    if (size <= 0 || !addr->base || addr->base->assert_type != LIR_OPERAND_VAR ||
+        (addr->index && addr->index->assert_type != LIR_OPERAND_VAR)) {
+        return false;
+    }
+    int base = value_id(v, addr->base->value);
+    int index = addr->index ? value_id(v, addr->index->value) : -1;
+    if (base < 0 || (addr->index && index < 0)) {
+        return false;
+    }
+    type_kind k = addr->type.map_imm_kind;
+    *p = (place_t) {
+            .base = base,
+            .index = index,
+            .scale = addr->index ? addr->scale : 0,
+            .offset = addr->offset,
+            .size = size,
+            .cls = reg_cls(k),
+            .slot = note_of(v, base)->slot,
+            .private = note_of(v, base)->private,
+    };
+    p->header = header_part(addr);
+    p->apart = !p->header && (addr->vec_part == LIR_VEC_ELEMENT || is_float(k) || size == 2 || size == 4);
+    return true;
+}
+
+static bool same_place(place_t *a, place_t *b) {
+    return a->base == b->base && a->index == b->index && a->scale == b->scale && a->offset == b->offset &&
+           a->size == b->size && a->cls == b->cls;
+}
+
+// a store to one never changes the other
+static bool places_apart(place_t *a, place_t *b) {
+    bool disjoint = a->offset + a->size <= b->offset || b->offset + b->size <= a->offset;
+    if (a->base == b->base && a->index == b->index && a->scale == b->scale) {
+        return disjoint;
+    }
+    if (a->slot && b->slot) {
+        return a->slot != b->slot || (a->index < 0 && b->index < 0 && disjoint);
+    }
+    if ((a->slot && a->private) || (b->slot && b->private)) {
+        return true;
+    }
+    return (a->header && b->apart) || (b->header && a->apart);
+}
+
+typedef enum {
+    WRITES_NOTHING,
+    WRITES_PLACE,
+    WRITES_ANYTHING,
+} writes_kind;
+
+static writes_kind op_writes(values_t *v, lir_op_t *op, place_t *p) {
+    switch (op->code) {
+        case LIR_OPCODE_UDIV:
+        case LIR_OPCODE_SDIV:
+        case LIR_OPCODE_UREM:
+        case LIR_OPCODE_SREM:
+        case LIR_OPCODE_FTOSI:
+        case LIR_OPCODE_FTOUI:
+        case LIR_OPCODE_BITCAST:
+        case LIR_OPCODE_VLOAD:
+        case LIR_OPCODE_VADD:
+        case LIR_OPCODE_VSUB:
+        case LIR_OPCODE_VMUL:
+        case LIR_OPCODE_VDIV:
+        case LIR_OPCODE_VAND:
+        case LIR_OPCODE_VOR:
+        case LIR_OPCODE_VXOR:
+        case LIR_OPCODE_LEA:
+        case LIR_OPCODE_PHI:
+        case LIR_OPCODE_MOVE:
+        case LIR_OPCODE_BAL:
+        case LIR_OPCODE_LABEL:
+        case LIR_OPCODE_NOP:
+        case LIR_OPCODE_FN_BEGIN:
+        case LIR_OPCODE_FN_END:
+        case LIR_OPCODE_RETURN:
+        case LIR_OPCODE_FSQRT:
+            break;
+        default:
+            if (!computes(op->code) && !lir_op_branch_cmp(op)) {
+                return WRITES_ANYTHING;
+            }
+    }
+    lir_operand_t *out = op->output;
+    if (out && out->assert_type == LIR_OPERAND_VAR) {
+        return info_of(v->info, out->value)->addressed ? WRITES_ANYTHING : WRITES_NOTHING;
+    }
+    if (!out || out->assert_type == LIR_OPERAND_PARAMS || out->assert_type == LIR_OPERAND_SYMBOL_LABEL) {
+        return WRITES_NOTHING;
+    }
+    return place_of(v, out, p) ? WRITES_PLACE : WRITES_ANYTHING;
+}
+
+static values_t values_build(info_t *info) {
+    closure_t *c = info->c;
+    ssa_domers(c);
+    values_t v = {.info = info, .c = c, .nblocks = c->blocks->count, .vars_cap = c->var_count + c->var_count / 4 + 16};
+    v.budget = 64 * v.nblocks + 4096;
+    v.rpo = calloc(v.nblocks + 1, sizeof(int));
+    for (int i = 0; i < v.nblocks; ++i) {
+        assert(block_of(c, i)->id == (uint64_t) i);
+        if (reached(&v, i)) {
+            v.rpo[block_of(c, i)->rpo - 1] = i;
+            v.nrpo++;
+        }
+    }
+    v.vars = calloc(v.vars_cap, sizeof(var_note_t));
+    slice_t *vars = slice_new();
+    for (int i = 0; i < c->blocks->count; ++i) {
+        LINKED_FOR(block_of(c, i)->operations) {
+            lir_op_t *op = LINKED_VALUE();
+            vars->count = 0;
+            op_vars_into(op, vars);
+            for (int k = 0; k < vars->count; ++k) {
+                lir_var_t *var = vars->take[k];
+                int id = var_id(&v, var);
+                if (is_def(var) && ssa_value(info, var)) {
+                    var_note_t *note = note_of(&v, id);
+                    note->var = var;
+                    note->def = op;
+                    note->block = i;
+                }
+            }
+        }
+    }
+    slice_free(vars);
+    slots_t slots = slots_build(c);
+    for (uint32_t i = 0; i < slots.vars; ++i) {
+        note_of(&v, (int) i)->slot = slots.slot_of[i];
+        note_of(&v, (int) i)->private = slots.slot_of[i] && !slots.escaped[slots.slot_of[i]];
+    }
+    free(slots.slot_of);
+    free(slots.escaped);
+    return v;
+}
+
+// what each block writes, by the values known now
+static void values_writes(values_t *v) {
+    v->writes = calloc(v->nblocks + 1, sizeof(writes_t));
+    for (int i = 0; i < v->nblocks; ++i) {
+        writes_t *w = &v->writes[i];
+        LINKED_FOR(block_of(v->c, i)->operations) {
+            place_t p;
+            writes_kind kind = op_writes(v, LINKED_VALUE(), &p);
+            if (kind == WRITES_ANYTHING) {
+                w->any = true;
+                break;
+            }
+            if (kind == WRITES_PLACE) {
+                *(place_t *) vec_add(&w->stores, sizeof(place_t)) = p;
+            }
+        }
+    }
+}
+
+static void values_free(values_t *v) {
+    for (int i = 0; v->writes && i < v->nblocks; ++i) {
+        free(v->writes[i].stores.items);
+    }
+    free(v->writes);
+    free(v->rpo);
+    free(v->vars);
+    free(v->exprs.items);
+    free(v->buckets);
+}
+
+// an operand by its value, two words into w: false for one that is no var with a value and no immediate
+static bool operand_words(values_t *v, lir_operand_t *o, int64_t *w) {
+    if (o->assert_type == LIR_OPERAND_VAR) {
+        int id = value_id(v, o->value);
+        int cls = reg_cls(((lir_var_t *) o->value)->type.map_imm_kind);
+        w[0] = 1 | cls << 8;
+        w[1] = id;
+        return id >= 0 && cls;
+    }
+    if (o->assert_type == LIR_OPERAND_IMM) {
+        lir_imm_t *imm = o->value;
+        if (!is_number(imm->kind) && imm->kind != TYPE_BOOL && imm->kind != TYPE_ANYPTR) {
+            return false;
+        }
+        int64_t value = (int64_t) imm->uint_value;
+        if (imm->kind == TYPE_BOOL || is_integer(imm->kind)) {
+            lir_fold_normalize(imm->kind, imm->kind == TYPE_BOOL ? imm->bool_value : imm->int_value, &value);
+        } else if (imm->kind == TYPE_FLOAT32) {
+            uint32_t bits;
+            memcpy(&bits, &imm->f32_value, sizeof(bits));
+            value = bits;
+        }
+        w[0] = 2 | imm->kind << 8;
+        w[1] = value;
+        return true;
+    }
+    return false;
+}
+
+static bool commutes(lir_opcode_t code) {
+    return code == LIR_OPCODE_ADD || code == LIR_OPCODE_MUL || code == LIR_OPCODE_AND || code == LIR_OPCODE_OR ||
+           code == LIR_OPCODE_XOR || code == LIR_OPCODE_SEE || code == LIR_OPCODE_SNE;
+}
+
+// op as an expression, false for one that is not made of its operands' values alone
+static bool expr_of(values_t *v, lir_op_t *op, expr_t *e) {
+    if (!op->output || op->output->assert_type != LIR_OPERAND_VAR || !op->first) {
+        return false;
+    }
+    int cls = reg_cls(((lir_var_t *) op->output->value)->type.map_imm_kind);
+    if (!cls) {
+        return false;
+    }
+    e->words[0] = op->code | (int64_t) cls << 16 | (int64_t) (op->code == LIR_OPCODE_SELECT ? op->cond : 0) << 32;
+    e->n = 1;
+    if (op->code == LIR_OPCODE_LEA) {
+        if (op->first->assert_type == LIR_OPERAND_STACK) {
+            lir_stack_t *stack = op->first->value;
+            e->words[e->n++] = stack->slot;
+            e->words[e->n++] = (int64_t) (intptr_t) stack->agg;
+        } else if (op->first->assert_type == LIR_OPERAND_INDIRECT_ADDR) {
+            lir_indirect_addr_t *addr = op->first->value;
+            if (!addr->base || addr->base->assert_type != LIR_OPERAND_VAR ||
+                (addr->index && addr->index->assert_type != LIR_OPERAND_VAR)) {
+                return false;
+            }
+            e->words[1] = value_id(v, addr->base->value);
+            e->words[2] = addr->index ? value_id(v, addr->index->value) : 0;
+            e->words[3] = addr->index ? addr->scale : 0;
+            e->words[4] = addr->offset;
+            e->n = 5;
+            if (e->words[1] < 0 || e->words[2] < 0) {
+                return false;
+            }
+        } else {
+            return false;
+        }
+    } else if (op->code == LIR_OPCODE_MOVE) {
+        if (op->first->assert_type != LIR_OPERAND_IMM || !operand_words(v, op->first, e->words + 1)) {
+            return false;
+        }
+        e->n = 3;
+    } else if (op->code == LIR_OPCODE_SELECT) {
+        slice_t *args = op->first->value;
+        for (int i = 0; i < args->count; ++i) {
+            if (e->n + 2 > EXPR_WORDS || !operand_words(v, args->take[i], e->words + e->n)) {
+                return false;
+            }
+            e->n += 2;
+        }
+    } else if (computes(op->code) || op->code == LIR_OPCODE_SDIV || op->code == LIR_OPCODE_UDIV ||
+               op->code == LIR_OPCODE_SREM || op->code == LIR_OPCODE_UREM || op->code == LIR_OPCODE_FTOSI ||
+               op->code == LIR_OPCODE_FTOUI || op->code == LIR_OPCODE_BITCAST || op->code == LIR_OPCODE_FSQRT) {
+        lir_operand_t *ins[] = {op->first, op->second, op->addend};
+        for (int i = 0; i < 3; ++i) {
+            if (!ins[i]) {
+                continue;
+            }
+            if (!operand_words(v, ins[i], e->words + e->n)) {
+                return false;
+            }
+            e->n += 2;
+        }
+        if (commutes(op->code) && e->n == 5 &&
+            (e->words[1] > e->words[3] || (e->words[1] == e->words[3] && e->words[2] > e->words[4]))) {
+            int64_t a = e->words[1], b = e->words[2];
+            e->words[1] = e->words[3];
+            e->words[2] = e->words[4];
+            e->words[3] = a;
+            e->words[4] = b;
+        }
+    } else {
+        return false;
+    }
+    uint64_t h = 14695981039346656037ULL;
+    for (int i = 0; i < e->n; ++i) {
+        h = (h ^ (uint64_t) e->words[i]) * 1099511628211ULL;
+        h ^= h >> 29;
+    }
+    e->hash = h;
+    return true;
+}
+
+// the var that holds e in a block that dominates block, -1 for none
+static int expr_find(values_t *v, expr_t *e, int block) {
+    expr_t *exprs = v->exprs.items;
+    for (int i = v->buckets[e->hash & (v->nbuckets - 1)]; i >= 0; i = exprs[i].next) {
+        if (exprs[i].hash == e->hash && exprs[i].n == e->n &&
+            memcmp(exprs[i].words, e->words, e->n * sizeof(int64_t)) == 0 && dominates(v, exprs[i].block, block)) {
+            return exprs[i].value;
+        }
+    }
+    return -1;
+}
+
+static void expr_add(values_t *v, expr_t *e, int value, int block) {
+    int at = v->exprs.count;
+    expr_t *slot = vec_add(&v->exprs, sizeof(expr_t));
+    *slot = *e;
+    slot->value = value;
+    slot->block = block;
+    slot->next = v->buckets[e->hash & (v->nbuckets - 1)];
+    v->buckets[e->hash & (v->nbuckets - 1)] = at;
+}
+
+// how a compares to b, as sets of these, signed and unsigned
+#define REL_LT 1
+#define REL_EQ 2
+#define REL_GT 4
+#define REL_ALL 7
+
+typedef struct {
+    int s; // signed
+    int u; // unsigned
+} rel_t;
+
+static int rel_swap(int r) {
+    return (r & REL_EQ) | (r & REL_LT ? REL_GT : 0) | (r & REL_GT ? REL_LT : 0);
+}
+
+// what holds when the compare branch is taken
+static bool rel_of(lir_opcode_t code, rel_t *r) {
+    *r = (rel_t) {REL_ALL, REL_ALL};
+    switch (code) {
+        case LIR_OPCODE_BEE:
+            *r = (rel_t) {REL_EQ, REL_EQ};
+            return true;
+        case LIR_OPCODE_BNE:
+            *r = (rel_t) {REL_LT | REL_GT, REL_LT | REL_GT};
+            return true;
+        case LIR_OPCODE_BLT:
+            r->s = REL_LT;
+            break;
+        case LIR_OPCODE_BLE:
+            r->s = REL_LT | REL_EQ;
+            break;
+        case LIR_OPCODE_BGT:
+            r->s = REL_GT;
+            break;
+        case LIR_OPCODE_BGE:
+            r->s = REL_GT | REL_EQ;
+            break;
+        case LIR_OPCODE_BULT:
+            r->u = REL_LT;
+            break;
+        case LIR_OPCODE_BULE:
+            r->u = REL_LT | REL_EQ;
+            break;
+        case LIR_OPCODE_BUGT:
+            r->u = REL_GT;
+            break;
+        case LIR_OPCODE_BUGE:
+            r->u = REL_GT | REL_EQ;
+            break;
+        default:
+            return false;
+    }
+    return true;
+}
+
+// what of it holds when the branch is not taken
+static rel_t rel_not(rel_t r) {
+    return (rel_t) {r.s == REL_ALL ? REL_ALL : REL_ALL & ~r.s, r.u == REL_ALL ? REL_ALL : REL_ALL & ~r.u};
+}
+
+// equal or not is the same signed and unsigned
+static void rel_and(rel_t *r, rel_t more) {
+    r->s &= more.s;
+    r->u &= more.u;
+    if (!(r->s & REL_EQ) || !(r->u & REL_EQ)) {
+        r->s &= ~REL_EQ;
+        r->u &= ~REL_EQ;
+    } else if (r->s == REL_EQ || r->u == REL_EQ) {
+        r->s = r->u = REL_EQ;
+    }
+}
+
+// an integer a compare looks at: a var by its value, or a constant
+typedef struct {
+    int value; // -1 for a constant
+    int64_t k;
+    int size;
+} term_t;
+
+static bool term_of(values_t *v, lir_operand_t *o, term_t *t) {
+    if (!o) {
+        return false;
+    }
+    if (imm_int(o, &t->k)) {
+        // the signed value of its bits, as the vars are taken
+        int bits = type_kind_sizeof(((lir_imm_t *) o->value)->kind) * 8;
+        if (bits < 64) {
+            t->k = (int64_t) ((uint64_t) t->k << (64 - bits)) >> (64 - bits);
+        }
+        t->value = -1;
+        t->size = 0;
+        return true;
+    }
+    if (o->assert_type != LIR_OPERAND_VAR) {
+        return false;
+    }
+    type_kind k = ((lir_var_t *) o->value)->type.map_imm_kind;
+    t->value = value_id(v, o->value);
+    t->size = type_kind_sizeof(k);
+    t->k = 0;
+    return t->value >= 0 && (is_integer(k) || k == TYPE_ANYPTR);
+}
+
+static bool same_term(term_t *a, term_t *b) {
+    return a->value == b->value && (a->value < 0 ? a->k == b->k : a->size == b->size);
+}
+
+#define FACT_STEPS 64
+
+/**
+ * The compare branch that a path to block takes last, block having one pred: what it says of its operands on the edge.
+ */
+static bool edge_fact(values_t *v, int block, term_t *a, term_t *b, rel_t *r) {
+    basic_block_t *to = block_of(v->c, block);
+    if (to->preds->count != 1) {
+        return false;
+    }
+    basic_block_t *from = to->preds->take[0];
+    linked_node *end = linked_last(from->operations);
+    if (from == to || !end || !end->value || OP(end)->code != LIR_OPCODE_BAL || !end->prev || !end->prev->value) {
+        return false;
+    }
+    lir_op_t *br = OP(end->prev);
+    if (!lir_op_branch_cmp(br) || !rel_of(br->code, r) || !term_of(v, br->first, a) || !term_of(v, br->second, b)) {
+        return false;
+    }
+    bool taken = str_equal(branch_label(br), to->name);
+    bool falls = str_equal(branch_label(OP(end)), to->name);
+    if (taken == falls) {
+        return false;
+    }
+    if (falls) {
+        *r = rel_not(*r);
+    }
+    return true;
+}
+
+#define NONNEG_DEPTH 6
+#define NONNEG_BUDGET 256
+
+typedef struct {
+    int phis[NONNEG_DEPTH * 2]; // the phis being asked about: true for them unless another value of theirs is not
+    int n;
+    int budget; // the steps left
+} asked_t;
+
+static bool nonneg(values_t *v, term_t *t, int block, int depth, asked_t *asked);
+
+// a branch before block says that t is less than another integer (at most: no overflow of t + 1), or at least one
+// that is not negative
+static bool bounded_above(values_t *v, term_t *t, int block) {
+    for (int step = 0; step < FACT_STEPS && block >= 0; ++step, block = idom_of(v, block)) {
+        term_t a, b;
+        rel_t r;
+        if (edge_fact(v, block, &a, &b, &r) &&
+            ((same_term(&a, t) && r.s == REL_LT) || (same_term(&b, t) && r.s == REL_GT))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool known_nonneg(values_t *v, term_t *t, int block, int depth, asked_t *asked) {
+    for (; asked->budget > 0 && block >= 0; block = idom_of(v, block)) {
+        term_t a, b;
+        rel_t r;
+        asked->budget--;
+        if (!edge_fact(v, block, &a, &b, &r)) {
+            continue;
+        }
+        bool least = same_term(&a, t);
+        if (!least && !same_term(&b, t)) {
+            continue;
+        }
+        int s = least ? r.s : rel_swap(r.s);
+        term_t *other = least ? &b : &a;
+        if (s & REL_LT) {
+            continue;
+        }
+        if (other->value < 0 ? other->k >= (s == REL_GT ? -1 : 0) : nonneg(v, other, block, depth + 1, asked)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * Whether t, signed, is not negative in block: a constant, a widened unsigned, what a mask or a shift of zeros in
+ * leaves, a var that starts so and only goes up by one below a bound, or what a branch before says
+ */
+static bool nonneg(values_t *v, term_t *t, int block, int depth, asked_t *asked) {
+    if (t->value < 0) {
+        return t->k >= 0;
+    }
+    if (depth > NONNEG_DEPTH || asked->budget-- <= 0) {
+        return false;
+    }
+    var_note_t *note = note_of(v, t->value);
+    lir_op_t *def = note->def;
+    term_t a, b;
+    switch (def->code) {
+        case LIR_OPCODE_MOVE:
+            if (term_of(v, def->first, &a) && (a.value < 0 || a.size == t->size) &&
+                nonneg(v, &a, note->block, depth + 1, asked)) {
+                return true;
+            }
+            if (def->first->assert_type == LIR_OPERAND_INDIRECT_ADDR &&
+                ((lir_indirect_addr_t *) def->first->value)->vec_part == LIR_VEC_LENGTH) {
+                return true;
+            }
+            break;
+        case LIR_OPCODE_UEXT:
+            if (def->first->assert_type == LIR_OPERAND_VAR &&
+                type_kind_sizeof(((lir_var_t *) def->first->value)->type.map_imm_kind) < t->size) {
+                return true;
+            }
+            break;
+        case LIR_OPCODE_USHR: // a count of the width or more shifts by less, as the machine does it
+            if (term_of(v, def->second, &b) && b.value < 0 && b.k > 0 && b.k < t->size * 8) {
+                return true;
+            }
+            break;
+        case LIR_OPCODE_AND:
+            if ((term_of(v, def->second, &b) && nonneg(v, &b, note->block, depth + 1, asked)) ||
+                (term_of(v, def->first, &a) && nonneg(v, &a, note->block, depth + 1, asked))) {
+                return true;
+            }
+            break;
+        case LIR_OPCODE_SSHR:
+        case LIR_OPCODE_SDIV:
+            if (term_of(v, def->first, &a) && term_of(v, def->second, &b) && b.value < 0 && b.k > 0 &&
+                nonneg(v, &a, note->block, depth + 1, asked)) {
+                return true;
+            }
+            break;
+        case LIR_OPCODE_ADD:
+            if (term_of(v, def->first, &a) && term_of(v, def->second, &b) && b.value < 0 && b.k == 1 && a.value >= 0 &&
+                a.size == t->size && bounded_above(v, &a, note->block) &&
+                nonneg(v, &a, note->block, depth + 1, asked)) {
+                return true;
+            }
+            break;
+        case LIR_OPCODE_PHI: {
+            for (int i = 0; i < asked->n; ++i) {
+                if (asked->phis[i] == t->value) {
+                    return true;
+                }
+            }
+            if (asked->n == NONNEG_DEPTH * 2) {
+                return false;
+            }
+            int before = asked->n;
+            asked->phis[asked->n++] = t->value;
+            slice_t *body = def->first->value;
+            slice_t *preds = block_of(v->c, note->block)->preds;
+            bool all = body->count == preds->count;
+            for (int i = 0; i < body->count && all; ++i) {
+                lir_var_t *in = body->take[i];
+                a = (term_t) {.value = value_id(v, in), .size = type_kind_sizeof(in->type.map_imm_kind)};
+                all = a.value >= 0 && a.size == t->size &&
+                      nonneg(v, &a, (int) ((basic_block_t *) preds->take[i])->id, depth + 1, asked);
+            }
+            if (all) {
+                return true;
+            }
+            asked->n = before; // what was found with it taken for true does not hold
+            break;
+        }
+        default:
+            break;
+    }
+    return known_nonneg(v, t, block, depth, asked);
+}
+
+// what the branches before block, and the values themselves, say of a compared to b
+static rel_t rel_known(values_t *v, term_t *a, term_t *b, int block) {
+    rel_t known = {REL_ALL, REL_ALL};
+    if (same_term(a, b)) {
+        return (rel_t) {REL_EQ, REL_EQ};
+    }
+    int at = block;
+    for (int step = 0; step < FACT_STEPS && at >= 0; ++step, at = idom_of(v, at)) {
+        term_t x, y;
+        rel_t r;
+        if (!edge_fact(v, at, &x, &y, &r)) {
+            continue;
+        }
+        if (same_term(&x, a) && same_term(&y, b)) {
+            rel_and(&known, r);
+        } else if (same_term(&x, b) && same_term(&y, a)) {
+            rel_and(&known, (rel_t) {rel_swap(r.s), rel_swap(r.u)});
+        }
+    }
+    return known;
+}
+
+// whether the compare branch code of a and b is taken in block: 1 it is, 0 it is not, -1 not known
+static int compare_known(values_t *v, lir_opcode_t code, term_t *a, term_t *b, int block) {
+    rel_t want;
+    if (!rel_of(code, &want) || (a->value < 0 && b->value < 0)) {
+        return -1;
+    }
+    rel_t known = rel_known(v, a, b, block);
+    for (int round = 0; round < 2; ++round) {
+        if (!(known.s & ~want.s) && !(known.u & ~want.u)) {
+            return 1;
+        }
+        if (!(known.s & want.s) || !(known.u & want.u)) {
+            return 0;
+        }
+        // below a bound and not negative is below it unsigned too
+        if (round == 0 && want.u != REL_ALL && want.s == REL_ALL && known.s != REL_ALL) {
+            asked_t asked = {.budget = NONNEG_BUDGET};
+            bool above = !(known.s & REL_LT);
+            term_t *low = above ? b : a;
+            if ((known.s & REL_LT && known.s & REL_GT) || !nonneg(v, low, block, 0, &asked)) {
+                return -1;
+            }
+            known.u &= known.s;
+        } else {
+            break;
+        }
+    }
+    return -1;
+}
+
+#define LOADED_MAX 64
+
+typedef struct {
+    int n;
+    loaded_t *items;
+} loads_t;
+
+static void loads_kill(loads_t *l, place_t *store) {
+    int kept = 0;
+    for (int i = 0; i < l->n; ++i) {
+        if (places_apart(&l->items[i].at, store)) {
+            l->items[kept++] = l->items[i];
+        }
+    }
+    l->n = kept;
+}
+
+static void loads_add(loads_t *l, place_t *at, lir_operand_t *value, read_t *read) {
+    if (l->n == LOADED_MAX) {
+        memmove(l->items, l->items + 1, (LOADED_MAX - 1) * sizeof(loaded_t));
+        l->n--;
+    }
+    l->items[l->n++] = (loaded_t) {.at = *at, .value = value, .read = read};
+}
+
+// a var for what an op before node (or node) of block has, made by the op def
+static lir_operand_t *new_value(values_t *v, type_t type, int block, lir_op_t *def) {
+    lir_operand_t *temp = temp_var_operand_with_alloc(v->c->module, type);
+    var_note_t *note = note_of(v, var_id(v, temp->value));
+    note->def = def;
+    note->block = block;
+    return temp;
+}
+
+// the memory operand read becomes a load in front of its op
+static lir_operand_t *read_split(values_t *v, read_t *read) {
+    if (!read->value) {
+        lir_operand_t *from = *read->operand;
+        lir_op_t *load = lir_op_new(LIR_OPCODE_MOVE, NULL, NULL, NULL);
+        read->value = new_value(v, ((lir_indirect_addr_t *) from->value)->type, read->block, load);
+        load->first = lir_reset_operand(from, LIR_FLAG_FIRST);
+        load->output = lir_reset_operand(read->value, LIR_FLAG_OUTPUT);
+        load->line = OP(read->node)->line;
+        load->column = OP(read->node)->column;
+        linked_insert_before(read->ops, read->node, load);
+        *read->operand = lir_reset_operand(read->value, read->pos);
+    }
+    return read->value;
+}
+
+static lir_operand_t *loads_find(values_t *v, loads_t *l, place_t *at) {
+    for (int i = l->n - 1; i >= 0; --i) {
+        if (same_place(&l->items[i].at, at)) {
+            return l->items[i].value ? l->items[i].value : read_split(v, l->items[i].read);
+        }
+    }
+    return NULL;
+}
+
+// a value a later op may take instead of memory of kind: a var with one value that is not pinned, or an immediate
+static bool loadable(values_t *v, lir_operand_t *o, type_kind kind) {
+    if (o->assert_type == LIR_OPERAND_VAR) {
+        lir_var_t *var = o->value;
+        return reg_cls(var->type.map_imm_kind) == reg_cls(kind) && value_id(v, var) >= 0 && !pinned(v->info, var);
+    }
+    if (o->assert_type == LIR_OPERAND_IMM) {
+        lir_imm_t *imm = o->value;
+        return is_integer(kind) ? (is_integer(imm->kind) || imm->kind == TYPE_BOOL) &&
+                                          type_kind_sizeof(imm->kind) == type_kind_sizeof(kind)
+                                : imm->kind == kind;
+    }
+    return false;
+}
+
+/**
+ * What the loads l, known at the end of the block that dominates block at once, still hold where block starts: the
+ * blocks of the paths from there to block, a loop back to it included, write some of them
+ */
+static void loads_enter(values_t *v, loads_t *l, int block, bool *seen, int *todo) {
+    int dom = idom_of(v, block);
+    slice_t *preds = block_of(v->c, block)->preds;
+    if (l->n == 0 || (preds->count == 1 && (int) ((basic_block_t *) preds->take[0])->id == dom)) {
+        return;
+    }
+    int n = 0;
+    int visited = 0;
+    seen[dom] = true;
+    todo[n++] = block;
+    int first = 0;
+    // todo holds every block of the paths, those from first on not looked at
+    for (; first < n && l->n > 0; ++first) {
+        int b = todo[first];
+        if (b != block || visited > 0) {
+            writes_t *w = &v->writes[b];
+            if (w->any || --v->budget < 0) {
+                l->n = 0;
+                break;
+            }
+            for (int i = 0; i < w->stores.count && l->n > 0; ++i) {
+                loads_kill(l, (place_t *) w->stores.items + i);
+            }
+        }
+        visited++;
+        slice_t *from = block_of(v->c, b)->preds;
+        for (int i = 0; i < from->count; ++i) {
+            int p = (int) ((basic_block_t *) from->take[i])->id;
+            if (!seen[p] && reached(v, p)) {
+                seen[p] = true;
+                todo[n++] = p;
+            }
+        }
+    }
+    seen[dom] = false;
+    for (int i = 0; i < n; ++i) {
+        seen[todo[i]] = false;
+    }
+}
+
+// op moves the value of var id now
+static void op_takes(values_t *v, lir_op_t *op, int id) {
+    lir_operand_t *from = operand_new(LIR_OPERAND_VAR, note_of(v, id)->var);
+    op->code = LIR_OPCODE_MOVE;
+    op->first = lir_reset_operand(from, LIR_FLAG_FIRST);
+    op->second = NULL;
+    op->addend = NULL;
+}
+
+// an op as cheap as a move: its value is known, but made again
+static bool made_again(lir_op_t *op) {
+    return (op->code == LIR_OPCODE_MOVE && op->first->assert_type == LIR_OPERAND_IMM) ||
+           (op->code == LIR_OPCODE_LEA && op->first->assert_type == LIR_OPERAND_STACK);
+}
+
+/**
+ * Down the dominator tree, as LLVM's EarlyCSE: an op that computes what one before it did takes that value, a load
+ * what the memory is known to hold, and a compare branch that the branches before it decide gets two constants that
+ * decide it (fold_constant_branches). `v[i].x += a; v[i].y += b` finds the element once and checks i once,
+ * `for i < v.len() { s += v[i] }` checks it in the condition of the loop alone.
+ *
+ * The bounds check of a vec element is a branch like any other, and its length and its data are loads: only a call or
+ * a store that may be to the header of the vec makes the next access read them again. The store of an element is none
+ * (LIR_VEC_ELEMENT).
+ */
+static bool reuse_values(info_t *info) {
+    closure_t *c = info->c;
+    values_t v = values_build(info);
+    values_writes(&v);
+    int nops = 0;
+    for (int i = 0; i < v.nblocks; ++i) {
+        nops += (int) block_of(c, i)->operations->count;
+    }
+    v.nbuckets = 64;
+    while (v.nbuckets < nops) {
+        v.nbuckets *= 2;
+    }
+    v.buckets = malloc(v.nbuckets * sizeof(int));
+    memset(v.buckets, 0xff, v.nbuckets * sizeof(int));
+
+    bool changed = false;
+    loads_t *known = calloc(v.nblocks + 1, sizeof(loads_t)); // at the end of each block
+    bool *seen = calloc(v.nblocks + 1, sizeof(bool));
+    int *todo = calloc(v.nblocks + 1, sizeof(int));
+    loaded_t items[LOADED_MAX];
+    for (int at = 0; at < v.nrpo; ++at) {
+        int b = v.rpo[at];
+        basic_block_t *block = block_of(c, b);
+        loads_t loads = {.n = 0, .items = items};
+        if (idom_of(&v, b) >= 0) {
+            loads_t *from = &known[idom_of(&v, b)];
+            loads.n = from->n;
+            memcpy(items, from->items, from->n * sizeof(loaded_t));
+            loads_enter(&v, &loads, b, seen, todo);
+        }
+        LINKED_FOR(block->operations) {
+            lir_op_t *op = LINKED_VALUE();
+            place_t p;
+
+            // the memory an op of values reads: known, or a load of its own, which amd64 does with the op as long as
+            // it is the only one
+            if (op_of_values(op)) {
+                lir_operand_t **reads[2] = {&op->first, &op->second};
+                for (int k = 0; k < 2; ++k) {
+                    if (!place_of(&v, *reads[k], &p) || !p.cls) {
+                        continue;
+                    }
+                    lir_flag_t pos = k == 0 ? LIR_FLAG_FIRST : LIR_FLAG_SECOND;
+                    lir_operand_t *value = loads_find(&v, &loads, &p);
+                    if (value && value->assert_type == LIR_OPERAND_IMM) {
+                        lir_op_t *move = lir_op_new(LIR_OPCODE_MOVE, value, NULL, NULL);
+                        value = new_value(&v, ((lir_indirect_addr_t *) (*reads[k])->value)->type, b, move);
+                        move->output = lir_reset_operand(value, LIR_FLAG_OUTPUT);
+                        linked_insert_before(block->operations, LINKED_NODE(), move);
+                    }
+                    if (value) {
+                        *reads[k] = lir_reset_operand(value, pos);
+                        changed = true;
+                        continue;
+                    }
+                    read_t *read = NEW(read_t);
+                    *read = (read_t) {.ops = block->operations, .node = LINKED_NODE(), .operand = reads[k], .pos = pos,
+                                      .block = b};
+                    if (BUILD_ARCH != ARCH_AMD64) {
+                        read_split(&v, read);
+                        changed = true;
+                    }
+                    loads_add(&loads, &p, read->value, read);
+                }
+                // `op -> [b + k]` is `op -> t; MOVE t -> [b + k]`, as lower makes it, and t what [b + k] holds
+                if (place_of(&v, op->output, &p) && p.cls) {
+                    lir_operand_t *to = op->output;
+                    lir_operand_t *temp = new_value(&v, ((lir_indirect_addr_t *) to->value)->type, b, op);
+                    op->output = lir_reset_operand(temp, LIR_FLAG_OUTPUT);
+                    lir_op_t *store = lir_op_move(to, temp);
+                    store->line = op->line;
+                    store->column = op->column;
+                    linked_insert_after(block->operations, LINKED_NODE(), store);
+                    changed = true;
+                }
+            }
+
+            // what a call takes, read before it runs
+            if (lir_op_call(op) && op->second && op->second->assert_type == LIR_OPERAND_ARGS) {
+                slice_t *args = op->second->value;
+                for (int k = 0; k < args->count; ++k) {
+                    lir_operand_t *arg = args->take[k];
+                    lir_operand_t *value = place_of(&v, arg, &p) && p.cls ? loads_find(&v, &loads, &p) : NULL;
+                    if (value && value->assert_type == LIR_OPERAND_VAR) {
+                        args->take[k] = lir_reset_operand(value, arg->pos);
+                        changed = true;
+                    }
+                }
+            }
+
+            lir_var_t *out = op->output && op->output->assert_type == LIR_OPERAND_VAR ? op->output->value : NULL;
+            int id = out ? value_id(&v, out) : -1;
+            bool kept = out && pinned(info, out);
+
+            if (op->code == LIR_OPCODE_MOVE && op->first && id >= 0) {
+                if (op->first->assert_type == LIR_OPERAND_VAR) {
+                    int src = value_id(&v, op->first->value);
+                    if (src >= 0 && same_reg_class(note_of(&v, src)->var, out)) {
+                        note_of(&v, id)->same = src;
+                    }
+                    continue;
+                }
+                if (place_of(&v, op->first, &p) && reg_cls(out->type.map_imm_kind) == p.cls) {
+                    lir_operand_t *value = loads_find(&v, &loads, &p);
+                    if (!value) {
+                        if (!kept) {
+                            loads_add(&loads, &p, op->output, NULL);
+                        }
+                        continue;
+                    }
+                    if (kept) {
+                        continue;
+                    }
+                    op->first = lir_reset_operand(value, LIR_FLAG_FIRST);
+                    changed = true;
+                    if (value->assert_type == LIR_OPERAND_VAR) {
+                        note_of(&v, id)->same = value_id(&v, value->value);
+                        continue;
+                    }
+                    // an immediate is an expression, below
+                }
+            }
+
+            expr_t e;
+            if (id >= 0 && expr_of(&v, op, &e)) {
+                int same = expr_find(&v, &e, b);
+                if (same < 0) {
+                    expr_add(&v, &e, id, b);
+                } else if (same_reg_class(note_of(&v, same)->var, out)) {
+                    note_of(&v, id)->same = same;
+                    if (!kept && !made_again(op)) {
+                        op_takes(&v, op, same);
+                        changed = true;
+                    }
+                }
+                continue;
+            }
+
+            if (lir_op_branch_cmp(op)) {
+                term_t x, y;
+                if (term_of(&v, op->first, &x) && term_of(&v, op->second, &y) && (x.value >= 0 || y.value >= 0)) {
+                    int taken = compare_known(&v, op->code, &x, &y, b);
+                    if (taken >= 0) {
+                        op->code = LIR_OPCODE_BEE;
+                        op->first = lir_reset_operand(bool_operand(taken), LIR_FLAG_FIRST);
+                        op->second = lir_reset_operand(bool_operand(true), LIR_FLAG_SECOND);
+                        changed = true;
+                    }
+                }
+                continue;
+            }
+
+            writes_kind kind = op_writes(&v, op, &p);
+            if (kind == WRITES_ANYTHING) {
+                // a value kept past a call costs a callee-saved register, or a slot to read again
+                loads.n = 0;
+            } else if (kind == WRITES_PLACE) {
+                loads_kill(&loads, &p);
+                if (op->code == LIR_OPCODE_MOVE && op->first && p.cls &&
+                    loadable(&v, op->first, ((lir_indirect_addr_t *) op->output->value)->type.map_imm_kind)) {
+                    loads_add(&loads, &p, op->first, NULL);
+                }
+            }
+        }
+        known[b].n = loads.n;
+        known[b].items = malloc(loads.n * sizeof(loaded_t) + 1);
+        memcpy(known[b].items, items, loads.n * sizeof(loaded_t));
+    }
+    for (int i = 0; i < v.nblocks; ++i) {
+        free(known[i].items);
+    }
+    free(known);
+    free(seen);
+    free(todo);
+    values_free(&v);
+    info->stale |= changed;
+    return changed;
+}
+
+// a loop: the blocks a path from its header back to it goes through
+typedef struct {
+    int header;
+    int before; // the block that goes to the header alone, -1 when there is none
+    int nblocks;
+    bool *has; // by block
+    int *blocks; // in reverse postorder
+    writes_t writes;
+    bool *always; // by block: runs in every round of the loop that is started, NULL before loop_rounds
+    vec_t reads; // place_t: what these blocks load, without an index
+} loop_info_t;
+
+static int loop_smaller(const void *a, const void *b) {
+    const loop_info_t *x = a;
+    const loop_info_t *y = b;
+    return x->nblocks != y->nblocks ? x->nblocks - y->nblocks : x->header - y->header;
+}
+
+// the loops of the closure, those inside another before it
+static vec_t loops_find(values_t *v) {
+    vec_t loops = {0};
+    int *todo = calloc(v->nblocks + 1, sizeof(int));
+    for (int at = 0; at < v->nrpo; ++at) {
+        int h = v->rpo[at];
+        slice_t *preds = block_of(v->c, h)->preds;
+        bool *has = NULL;
+        int n = 0;
+        int before = -1;
+        int outside = 0;
+        for (int i = 0; i < preds->count; ++i) {
+            int p = (int) ((basic_block_t *) preds->take[i])->id;
+            if (!reached(v, p)) {
+                continue;
+            }
+            if (!dominates(v, h, p)) {
+                before = p;
+                outside++;
+                continue;
+            }
+            if (!has) {
+                has = calloc(v->nblocks + 1, sizeof(bool));
+                has[h] = true;
+            }
+            if (!has[p]) {
+                has[p] = true;
+                todo[n++] = p;
+            }
+        }
+        if (!has) {
+            continue;
+        }
+        for (int i = 0; i < n; ++i) {
+            slice_t *from = block_of(v->c, todo[i])->preds;
+            for (int k = 0; k < from->count; ++k) {
+                int p = (int) ((basic_block_t *) from->take[k])->id;
+                if (reached(v, p) && !has[p]) {
+                    has[p] = true;
+                    todo[n++] = p;
+                }
+            }
+        }
+        if (outside != 1 || block_of(v->c, before)->succs->count != 1) {
+            before = -1;
+        }
+        loop_info_t *loop = vec_add(&loops, sizeof(loop_info_t));
+        *loop = (loop_info_t) {.header = h, .before = before, .has = has};
+        loop->blocks = calloc(n + 2, sizeof(int));
+        for (int i = at; i < v->nrpo; ++i) {
+            int b = v->rpo[i];
+            if (!has[b]) {
+                continue;
+            }
+            loop->blocks[loop->nblocks++] = b;
+            writes_t *w = &v->writes[b];
+            loop->writes.any |= w->any;
+            for (int k = 0; k < w->stores.count && !loop->writes.any; ++k) {
+                *(place_t *) vec_add(&loop->writes.stores, sizeof(place_t)) = ((place_t *) w->stores.items)[k];
+            }
+        }
+    }
+    free(todo);
+    if (loops.count > 1) {
+        qsort(loops.items, loops.count, sizeof(loop_info_t), loop_smaller);
+    }
+    return loops;
+}
+
+// what runs in every round of a loop: the blocks that dominate all it is left or repeated from, which are their nearest common
+// dominator and those above it
+static void loop_rounds(values_t *v, loop_info_t *loop) {
+    if (loop->always) {
+        return;
+    }
+    int common = -1;
+    for (int i = 0; i < loop->nblocks; ++i) {
+        int b = loop->blocks[i];
+        slice_t *succs = block_of(v->c, b)->succs;
+        for (int k = 0; k < succs->count; ++k) {
+            int s = (int) ((basic_block_t *) succs->take[k])->id;
+            if (loop->has[s] && s != loop->header) {
+                continue;
+            }
+            common = common < 0 ? b : common;
+            while (!dominates(v, common, b)) {
+                common = idom_of(v, common);
+            }
+        }
+    }
+    loop->always = calloc(v->nblocks + 1, sizeof(bool));
+    for (int b = common; b >= 0 && loop->has[b]; b = idom_of(v, b)) {
+        loop->always[b] = true;
+        LINKED_FOR(block_of(v->c, b)->operations) {
+            lir_op_t *op = LINKED_VALUE();
+            place_t p;
+            if (op->code == LIR_OPCODE_MOVE && place_of(v, op->first, &p) && p.index < 0) {
+                *(place_t *) vec_add(&loop->reads, sizeof(place_t)) = p;
+            }
+        }
+    }
+}
+
+static bool stays(values_t *v, loop_info_t *loop, lir_operand_t *o) {
+    if (!o) {
+        return true;
+    }
+    switch (o->assert_type) {
+        case LIR_OPERAND_IMM:
+            return true;
+        case LIR_OPERAND_VAR: {
+            int id = var_id(v, o->value);
+            return note_of(v, id)->def && !loop->has[note_of(v, id)->block];
+        }
+        case LIR_OPERAND_INDIRECT_ADDR: {
+            lir_indirect_addr_t *addr = o->value;
+            return addr->base && stays(v, loop, addr->base) && stays(v, loop, addr->index);
+        }
+        case LIR_OPERAND_ARGS: {
+            slice_t *args = o->value;
+            for (int i = 0; i < args->count; ++i) {
+                if (!stays(v, loop, args->take[i])) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        default:
+            return false;
+    }
+}
+
+// the first byte of the vec header p is a field of
+static int64_t header_start(place_t *p, lir_indirect_addr_t *addr) {
+    return p->offset - (addr->vec_part == LIR_VEC_LENGTH ? (int64_t) offsetof(n_vec_t, length) : 0);
+}
+
+/**
+ * Whether the load of p in block may run before the loop: nothing in the loop writes there, and the address is good
+ * even if the loop never gets to block: it does in every round, the address is of the frame, or the field of a vec
+ * header another field of which every round reads
+ */
+static bool loads_before(values_t *v, loop_info_t *loop, lir_operand_t *o, place_t *p, int block) {
+    if (loop->writes.any) {
+        return false;
+    }
+    for (int i = 0; i < loop->writes.stores.count; ++i) {
+        if (!places_apart(p, (place_t *) loop->writes.stores.items + i)) {
+            return false;
+        }
+    }
+    loop_rounds(v, loop);
+    if ((p->slot && p->index < 0) || loop->always[block]) {
+        return true;
+    }
+    lir_indirect_addr_t *addr = o->value;
+    if (!header_part(addr)) {
+        return false;
+    }
+    int64_t start = header_start(p, addr);
+    for (int i = 0; i < loop->reads.count; ++i) {
+        place_t *q = (place_t *) loop->reads.items + i;
+        if (q->base == p->base && q->offset >= start && q->offset < start + (int64_t) sizeof(n_vec_t)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * What a loop computes or loads the same each round goes before it, once: the length and the data of the vecs it
+ * reads, `y * width` of the row. Inner loops first, what leaves one may leave the loop around it too.
+ */
+static bool hoist_values(info_t *info, bool *loads) {
+    closure_t *c = info->c;
+    values_t v = values_build(info);
+    values_writes(&v);
+    vec_t loops = loops_find(&v);
+    bool changed = false;
+    for (int l = 0; l < loops.count; ++l) {
+        loop_info_t *loop = (loop_info_t *) loops.items + l;
+        if (loop->before < 0) {
+            continue;
+        }
+        basic_block_t *before = block_of(c, loop->before);
+        for (int i = 0; i < loop->nblocks; ++i) {
+            int b = loop->blocks[i];
+            basic_block_t *block = block_of(c, b);
+            linked_node *next;
+            for (linked_node *node = block->operations->front; node != block->operations->rear; node = next) {
+                next = node->succ;
+                lir_op_t *op = OP(node);
+                if (!op->output || op->output->assert_type != LIR_OPERAND_VAR) {
+                    continue;
+                }
+                lir_var_t *out = op->output->value;
+                int id = var_id(&v, out);
+                if (!note_of(&v, id)->def || pinned(info, out) || !stays(&v, loop, op->first) ||
+                    !stays(&v, loop, op->second) || !stays(&v, loop, op->addend)) {
+                    continue;
+                }
+                place_t p;
+                bool load = op->code == LIR_OPCODE_MOVE && place_of(&v, op->first, &p);
+                if (load) {
+                    if (!loads_before(&v, loop, op->first, &p, b)) {
+                        continue;
+                    }
+                } else if (op->code == LIR_OPCODE_MOVE || op->code == LIR_OPCODE_PHI || !pure_op(info, op)) {
+                    continue;
+                }
+                linked_remove(block->operations, node);
+                linked_insert_before(before->operations, linked_last(before->operations), op);
+                note_of(&v, id)->block = loop->before;
+                *loads |= load;
+                changed = true;
+            }
+        }
+    }
+    for (int l = 0; l < loops.count; ++l) {
+        loop_info_t *loop = (loop_info_t *) loops.items + l;
+        free(loop->has);
+        free(loop->always);
+        free(loop->blocks);
+        free(loop->writes.stores.items);
+        free(loop->reads.items);
+    }
+    free(loops.items);
+    values_free(&v);
+    info->stale |= changed;
+    return changed;
+}
+
+/**
+ * A block and the only one before it, which goes nowhere else and stands in front of it, are one block
+ * (cfg_merge_blocks, which ran before the checks between them went)
+ */
+static bool join_blocks(info_t *info) {
+    closure_t *c = info->c;
+    slice_t *kept = slice_new();
+    bool changed = false;
+    for (int i = 0; i < c->blocks->count; ++i) {
+        basic_block_t *next = block_of(c, i);
+        basic_block_t *b = kept->count > 0 ? kept->take[kept->count - 1] : NULL;
+        if (!b || b->succs->count != 1 || b->succs->take[0] != next || next->preds->count != 1 || next == c->entry ||
+            str_equal(next->name, c->end_label) || strstr(next->name, MATCH_IDENT) ||
+            OP(linked_last(b->operations))->code != LIR_OPCODE_BAL) {
+            slice_push(kept, next);
+            continue;
+        }
+        linked_remove(b->operations, linked_last(b->operations));
+        LINKED_FOR(next->operations) {
+            lir_op_t *op = LINKED_VALUE();
+            if (op->code == LIR_OPCODE_LABEL) {
+                continue;
+            }
+            if (op->code == LIR_OPCODE_PHI) {
+                // of the one value the block before brings
+                lir_var_t *v = ((slice_t *) op->first->value)->take[0];
+                op->code = LIR_OPCODE_MOVE;
+                op->first = lir_reset_operand(operand_new(LIR_OPERAND_VAR, v), LIR_FLAG_FIRST);
+            }
+            linked_push(b->operations, op);
+        }
+        b->succs = next->succs;
+        for (int k = 0; k < next->succs->count; ++k) {
+            basic_block_t *s = next->succs->take[k];
+            int at = pred_index(s, next);
+            if (at >= 0) {
+                s->preds->take[at] = b;
+            }
+        }
+        changed = true;
+    }
+    if (changed) {
+        info->stale = true;
+        c->blocks = kept;
+        for (int i = 0; i < c->blocks->count; ++i) {
+            block_of(c, i)->id = i;
+        }
+    } else {
+        slice_free(kept);
+    }
+    return changed;
+}
+
+// reuse_values, and what follows from it: whether it changed anything, moved is set when it changed the blocks
+static bool reuse_values_and_fold(info_t *info, bool *moved) {
+    info_sync(info);
+    if (!reuse_values(info)) {
+        return false;
+    }
+    *moved |= fold_constant_branches(info);
+    *moved |= join_blocks(info);
+    info_sync(info);
+    copy_propagate(info);
+    remove_dead_ops(info, false);
+    return true;
+}
+
 void ssa_opt(closure_t *c) {
     if (c->fndef->is_asm || c->fndef->is_naked) {
         return;
@@ -3479,15 +4792,20 @@ void ssa_opt(closure_t *c) {
     info_sync(info);
     changed |= fold_addresses(info);
 
-    info_sync(info);
-    if (forward_stores(info)) {
-        changed = true;
-        info_sync(info);
-        copy_propagate(info);
-    }
-
     // the copies copy_propagate left without a reader would stand between a join's phi and its branch
     changed |= remove_dead_ops(info, false);
+
+    changed |= reuse_values_and_fold(info, &moved);
+    info_sync(info);
+    bool loads = false;
+    if (hoist_values(info, &loads)) {
+        changed = true;
+        // two loads of one place in two arms of the loop both went before it
+        if (loads) {
+            reuse_values_and_fold(info, &moved);
+        }
+    }
+
     // a join's value goes into the next join's phi of a chain `a && b && c`: one join a round, from the last
     bool threaded = false;
     for (int round = 0; round < 16 && has_phi_join(c); ++round) {

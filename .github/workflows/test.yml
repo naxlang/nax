@@ -122,7 +122,7 @@ jobs:
         uses: threeal/ctest-action@v1.1.0
         with:
           test-dir: build-release/tests
-          args: -E "20250424_00_parker" --timeout 80 -j${{ steps.parallelism.outputs.j_flag }}
+          args: --timeout 80 -j${{ steps.parallelism.outputs.j_flag }}
 
   test-windows:
     name: Test (windows-amd64)

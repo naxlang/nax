@@ -8,10 +8,6 @@ symdef_t *rt_symdef_ptr = NULL;
 
 fndef_t *rt_fndef_ptr = NULL;
 
-caller_t *rt_caller_ptr = NULL;
-
-struct sc_map_64v rt_caller_map;
-
 // - strtable
 uint64_t ct_strtable_len = 0;
 uint64_t ct_strtable_cap = 0;
@@ -51,9 +47,12 @@ uint64_t ct_fndef_size = 0;
 uint8_t *ct_fndef_data = NULL;
 uint64_t ct_fndef_count = 0;
 fndef_t *ct_fndef_list = NULL;
+uint64_t ct_fnframe_offset = 0;
+bool ct_has_fn = true;
 
 // - caller 编译时处理, 所有的 caller 在注册到 caller list 中即可
 uint8_t *ct_caller_data = NULL;
+uint64_t ct_caller_size = 0;
 list_t *ct_caller_list = NULL;
 
 // - rtype
@@ -64,6 +63,9 @@ list_t *ct_rtype_list = NULL;
 uint32_t *ct_rtype_slots = NULL;
 uint32_t ct_rtype_slots_cap = 0;
 bool ct_rtype_frozen = false;
+atomic_bool *ct_rtype_used = NULL;
+slice_t *ct_rtype_used_early = NULL;
+pthread_mutex_t ct_rtype_used_early_lock = PTHREAD_MUTEX_INITIALIZER;
 
 // - errset
 slice_t *ct_errset_names = NULL;

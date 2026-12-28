@@ -44,9 +44,21 @@ include_directories(../)
 
 aux_source_directory(../utils UTILS)
 FILE(GLOB_RECURSE RUNTIMES ./*c aco/acosw.S)
+list(FILTER RUNTIMES EXCLUDE REGEX "^${CMAKE_CURRENT_SOURCE_DIR}/(\\./)?(mimalloc/|malloc\\.c$)")
 
 message("runtime os: ${CMAKE_SYSTEM_NAME} arch: ${CMAKE_SYSTEM_PROCESSOR}")
 add_library(runtime STATIC ${RUNTIMES} ${UTILS})
+
+if (CMAKE_SYSTEM_NAME STREQUAL linux)
+    # the linker leaves out the sections that a program does not reach
+    target_compile_options(runtime PRIVATE -ffunction-sections -fdata-sections)
+
+    # mimalloc: -Os of GCC makes calls of its short ways, which takes five times as long
+    add_library(runtime_malloc OBJECT malloc.c)
+    target_include_directories(runtime_malloc PRIVATE mimalloc/include mimalloc/src)
+    target_compile_options(runtime_malloc PRIVATE -O2 -ffunction-sections -fdata-sections -w)
+    target_sources(runtime PRIVATE $<TARGET_OBJECTS:runtime_malloc>)
+endif ()
 
 # memcmp/memcpy/memmove themselves: the compiler must not make their copy loops calls of memcpy
 set_source_files_properties(mem_amd64.c PROPERTIES COMPILE_OPTIONS

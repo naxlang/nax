@@ -1,0 +1,314 @@
+=== test_inactive_intervals
+--- main.x
+// build_segments keeps more values than amd64 has registers, several of them only in some branches. Two temporaries
+// next to each other took one register from each other until there was nothing left of one to split
+import allocator as ac
+import reflect.{vec_t}
+
+const MAX_SCORE = 32000
+const MIN_SCORE = -32000
+const DIR_NONE = 4
+const DIR_RIGHT = 1
+const DIR_LEFT = -1
+const DIR_UP = 2
+const DIR_DOWN = -2
+const TOPO_ROUND = 1
+
+fn wrap32(int v):int {
+    var w = v & 0xFFFFFFFF
+    if w >= 0x80000000 { return w - 0x100000000 }
+    return w
+}
+
+fn truncate<T>(ptr<vec<T>> values, int count):void {
+    var header = values as anyptr as ptr<vec_t>
+    if count < header.length { header.length = count }
+}
+
+type point_t = struct {
+    int flags
+    int fx
+    int fy
+    int ox
+    int oy
+    int x
+    int y
+    int in_dir
+    int out_dir
+    int u
+    int v
+    int next_ix
+    int prev_ix
+}
+
+type outline_t = struct {
+    int units_per_em
+    int orientation
+    vec<point_t> points
+    // Contour: first and last point index.
+    vec<int> contour_first
+    vec<int> contour_last
+    int advance
+}
+
+type segment_t = struct {
+    int flags
+    int dir
+    int pos
+    int delta
+    int min_coord
+    int max_coord
+    int height
+    int score
+    int len
+    int link_ix
+    int serif_ix
+    int first_ix
+    int last_ix
+    int edge_ix
+    int edge_next_ix
+}
+
+type axis_t = struct {
+    int dim
+    int major_dir
+    vec<segment_t> segments
+}
+
+type seg_state_t = struct {
+    int min_pos
+    int max_pos
+    int min_coord
+    int max_coord
+    int min_flags
+    int max_flags
+    int min_on_coord
+    int max_on_coord
+}
+
+fn dir_is_same_axis(int a, int b):bool {
+    var x = a
+    if x < 0 { x = -x }
+    var y = b
+    if y < 0 { y = -y }
+    return x == y
+}
+
+fn dir_normalize(int d):int {
+    if d == DIR_LEFT { return DIR_RIGHT }
+    if d == DIR_DOWN { return DIR_UP }
+    return d
+}
+
+fn contour_next(int first, int last, int index):int {
+    if index >= last { return first }
+    return index + 1
+}
+
+fn contour_prev(int first, int last, int index):int {
+    if index <= first { return last }
+    return index - 1
+}
+
+fn abs(int v):int {
+    if v < 0 { return -v }
+    return v
+}
+
+fn low16(int v):int { return ((v + 32768) & 0xFFFF) - 32768 }
+
+fn segment_new():segment_t {
+    return segment_t{dir: DIR_NONE, link_ix: -1, serif_ix: -1, edge_ix: -1, edge_next_ix: -1}
+}
+
+fn seg_state_default():seg_state_t {
+    return seg_state_t{min_pos: MAX_SCORE, max_pos: MIN_SCORE, min_coord: MAX_SCORE, max_coord: MIN_SCORE, min_on_coord: MAX_SCORE, max_on_coord: MIN_SCORE}
+}
+
+fn compute_mid_pos(int min, int max):int { return low16(wrap32(min + max) >> 1) }
+
+fn compute_mid_delta(int min, int max):int { return low16(wrap32(max - min) >> 1) }
+
+fn seg_state_t.apply_to_segment(*self, ptr<segment_t> segment, int flat_threshold) {
+    segment.pos = compute_mid_pos(self.min_pos, self.max_pos)
+    segment.delta = compute_mid_delta(self.min_pos, self.max_pos)
+    if ((self.min_flags & 1) == 0 || (self.max_flags & 1) == 0) && wrap32(self.max_on_coord - self.min_on_coord) < flat_threshold {
+        segment.flags = segment.flags | TOPO_ROUND
+    }
+    segment.min_coord = low16(self.min_coord)
+    segment.max_coord = low16(self.max_coord)
+    segment.height = low16(wrap32(self.max_coord - self.min_coord))
+}
+
+fn build_segments(ptr<outline_t> outline, ptr<axis_t> axis):bool {
+    var flat_threshold = outline.units_per_em / 14
+    truncate(&axis.segments, 0)
+    var major_dir = dir_normalize(axis.major_dir)
+    var segment_dir = major_dir
+    var points = outline.points
+    var c = 0
+    for c < outline.contour_first.len() {
+        var cf = outline.contour_first[c]
+        var cl = outline.contour_last[c]
+        var is_single_point_contour = cf == cl
+        var point_ix = cf
+        var last_ix = contour_prev(cf, cl, point_ix)
+        var state = seg_state_default()
+        var prev_state = state
+        var prev_segment_ix = -1
+        var segment_ix = 0
+        if dir_is_same_axis(points[point_ix].out_dir, major_dir) && dir_is_same_axis(points[last_ix].out_dir, major_dir) {
+            last_ix = point_ix
+            for true {
+                point_ix = contour_prev(cf, cl, point_ix)
+                if !dir_is_same_axis(points[point_ix].out_dir, major_dir) {
+                    point_ix = contour_next(cf, cl, point_ix)
+                    break
+                }
+                if point_ix == last_ix { break }
+            }
+        }
+        last_ix = point_ix
+        var on_edge = false
+        var passed = false
+        for true {
+            if on_edge {
+                var point = points[point_ix]
+                if point.u < state.min_pos { state.min_pos = point.u }
+                if point.u > state.max_pos { state.max_pos = point.u }
+                var v = point.v
+                if v < state.min_coord {
+                    state.min_coord = v
+                    state.min_flags = point.flags
+                }
+                if v > state.max_coord {
+                    state.max_coord = v
+                    state.max_flags = point.flags
+                }
+                if (point.flags & 1) != 0 {
+                    if point.v < state.min_on_coord { state.min_on_coord = point.v }
+                    if point.v > state.max_on_coord { state.max_on_coord = point.v }
+                }
+                if point.out_dir != segment_dir || point_ix == last_ix {
+                    var segments = axis.segments
+                    if prev_segment_ix >= 0 && segments[segment_ix].first_ix != segments[prev_segment_ix].last_ix { prev_segment_ix = -1 }
+                    if prev_segment_ix >= 0 {
+                        var prev_segment = &segments[prev_segment_ix]
+                        if points[prev_segment.last_ix].in_dir == point.in_dir {
+                            if prev_state.min_pos < state.min_pos { state.min_pos = prev_state.min_pos }
+                            if prev_state.max_pos > state.max_pos { state.max_pos = prev_state.max_pos }
+                            if prev_state.min_coord < state.min_coord {
+                                state.min_coord = prev_state.min_coord
+                                state.min_flags = prev_state.min_flags
+                            }
+                            if prev_state.max_coord > state.max_coord {
+                                state.max_coord = prev_state.max_coord
+                                state.max_flags = prev_state.max_flags
+                            }
+                            if prev_state.min_on_coord < state.min_on_coord { state.min_on_coord = prev_state.min_on_coord }
+                            if prev_state.max_on_coord > state.max_on_coord { state.max_on_coord = prev_state.max_on_coord }
+                            prev_segment.last_ix = point_ix
+                            state.apply_to_segment(prev_segment, flat_threshold)
+                        } else {
+                            if abs(prev_state.max_coord - prev_state.min_coord) > abs(state.max_coord - state.min_coord) {
+                                if state.min_pos < prev_state.min_pos { prev_state.min_pos = state.min_pos }
+                                if state.max_pos > prev_state.max_pos { prev_state.max_pos = state.max_pos }
+                                prev_segment.last_ix = point_ix
+                                prev_segment.pos = compute_mid_pos(prev_state.min_pos, prev_state.max_pos)
+                                prev_segment.delta = compute_mid_delta(prev_state.min_pos, prev_state.max_pos)
+                            } else {
+                                if prev_state.min_pos < state.min_pos { state.min_pos = prev_state.min_pos }
+                                if prev_state.max_pos > state.max_pos { state.max_pos = prev_state.max_pos }
+                                var segment = segments[segment_ix]
+                                segment.last_ix = point_ix
+                                state.apply_to_segment(&segment, flat_threshold)
+                                segments[prev_segment_ix] = segment
+                                prev_state = state
+                            }
+                        }
+                        truncate(&axis.segments, axis.segments.len() - 1)
+                    } else {
+                        var segment = &segments[segment_ix]
+                        segment.last_ix = point_ix
+                        state.apply_to_segment(segment, flat_threshold)
+                        prev_segment_ix = segment_ix
+                        prev_state = state
+                    }
+                    on_edge = false
+                }
+            }
+            if point_ix == last_ix {
+                if passed { break }
+                passed = true
+            }
+            var pt = points[point_ix]
+            if !on_edge && (dir_is_same_axis(pt.out_dir, major_dir) || is_single_point_contour) {
+                if axis.segments.len() > 1000 {
+                    truncate(&axis.segments, 0)
+                    return false
+                }
+                segment_ix = axis.segments.len()
+                segment_dir = pt.out_dir
+                var segment = segment_new()
+                segment.dir = segment_dir
+                segment.first_ix = point_ix
+                segment.last_ix = point_ix
+                segment.score = MAX_SCORE
+                state.min_pos = pt.u
+                state.max_pos = pt.u
+                state.min_coord = pt.v
+                state.max_coord = pt.v
+                state.min_flags = pt.flags
+                state.max_flags = pt.flags
+                if (pt.flags & 1) == 0 {
+                    state.min_on_coord = MAX_SCORE
+                    state.max_on_coord = MIN_SCORE
+                } else {
+                    state.min_on_coord = pt.v
+                    state.max_on_coord = pt.v
+                }
+                on_edge = true
+                if is_single_point_contour {
+                    segment.pos = low16(state.min_pos)
+                    if (pt.flags & 1) == 0 { segment.flags = segment.flags | TOPO_ROUND }
+                    segment.min_coord = low16(pt.v)
+                    segment.max_coord = low16(pt.v)
+                    segment.height = 0
+                    on_edge = false
+                }
+                axis.segments.push(segment)
+            }
+            point_ix = contour_next(cf, cl, point_ix)
+        }
+        c += 1
+    }
+    return true
+}
+
+fn main():void! {
+    var outline = outline_t{
+        units_per_em: 1000,
+        points: vec<point_t>.alloc(&ac.heap, point_t{}, 0),
+        contour_first: vec<int>.alloc(&ac.heap, 0, 0),
+        contour_last: vec<int>.alloc(&ac.heap, 0, 0),
+    }
+    var axis = axis_t{major_dir: DIR_RIGHT, segments: vec<segment_t>.alloc(&ac.heap, segment_t{}, 0)}
+    outline.points.push(point_t{flags: 1, u: 0, v: 0, in_dir: DIR_DOWN, out_dir: DIR_RIGHT})
+    outline.points.push(point_t{flags: 1, u: 100, v: 0, in_dir: DIR_RIGHT, out_dir: DIR_UP})
+    outline.points.push(point_t{flags: 1, u: 100, v: 50, in_dir: DIR_UP, out_dir: DIR_LEFT})
+    outline.points.push(point_t{flags: 1, u: 0, v: 50, in_dir: DIR_LEFT, out_dir: DIR_DOWN})
+    outline.contour_first.push(0)
+    outline.contour_last.push(3)
+    println(build_segments(&outline, &axis), axis.segments.len())
+    var i = 0
+    for i < axis.segments.len() {
+        var s = axis.segments[i]
+        println(s.first_ix, s.last_ix, s.pos, s.delta, s.min_coord, s.max_coord, s.dir)
+        i += 1
+    }
+}
+
+--- output.txt
+true 2
+0 1 50 50 0 0 1
+2 3 50 50 50 50 -1

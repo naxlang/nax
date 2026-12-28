@@ -104,6 +104,7 @@ static void test_local_personality_and_null_gap(void) {
     for (size_t index = 0; index < 3U; index++) sections[index].object = &object;
     for (size_t index = 0; index < 4U; index++) {
         symbols[index].object = &object;
+        symbols[index].section = symbols[index].entry.n_sect;
         symbols[index].index = (uint32_t) index;
         symbols[index].output_symtab_index = UINT32_MAX;
     }
@@ -284,6 +285,7 @@ static void test_eh_frame_parser_personality_and_lsda(void) {
     for (size_t index = 0; index < 3U; index++) sections[index].object = &object;
     for (size_t index = 0; index < 4U; index++) {
         symbols[index].object = &object;
+        symbols[index].section = symbols[index].entry.n_sect;
         symbols[index].index = (uint32_t) index;
     }
     ld_object_t *objects[] = {&object};
@@ -434,6 +436,7 @@ static void test_fde_and_null_superposition(void) {
     for (size_t index = 0; index < 2U; index++) sections[index].object = &object;
     for (size_t index = 0; index < 3U; index++) {
         symbols[index].object = &object;
+        symbols[index].section = symbols[index].entry.n_sect;
         symbols[index].index = (uint32_t) index;
     }
     ld_object_t *objects[] = {&object};

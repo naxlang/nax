@@ -50,11 +50,11 @@ uint32_t ld_macho_ref_section_type(const ld_macho_ref_t *ref) {
     ld_input_symbol_t *input = ld_macho_ref_input(ref);
     if (!input || !input->object ||
         (input->entry.n_type & LD_N_TYPE) != LD_N_SECT ||
-        input->entry.n_sect == 0 ||
-        input->entry.n_sect > input->object->section_count) {
+        input->section == 0 ||
+        input->section > input->object->section_count) {
         return UINT32_MAX;
     }
-    return input->object->sections[input->entry.n_sect - 1U].header.flags &
+    return input->object->sections[input->section - 1U].header.flags &
            LD_SECTION_TYPE;
 }
 
@@ -78,12 +78,12 @@ uint64_t ld_macho_ref_address(const ld_macho_ref_t *ref) {
     ld_input_symbol_t *input = ld_macho_ref_input(ref);
     uint8_t type = input->entry.n_type & LD_N_TYPE;
     if (type == LD_N_ABS) return input->entry.n_value;
-    if (type != LD_N_SECT || input->entry.n_sect == 0 ||
-        input->entry.n_sect > input->object->section_count) {
+    if (type != LD_N_SECT || input->section == 0 ||
+        input->section > input->object->section_count) {
         return 0;
     }
     ld_input_section_t *section =
-            &input->object->sections[input->entry.n_sect - 1U];
+            &input->object->sections[input->section - 1U];
     if (!section->output) return 0;
     uint64_t relative = input->entry.n_value >= section->header.addr
                                 ? input->entry.n_value - section->header.addr

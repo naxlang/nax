@@ -495,6 +495,9 @@ typedef struct {
     char *name;
     void *right; // 可选的默认右值
     int64_t align; // align 入狱
+    void *origin; // the field this one is a copy of, NULL: it is no copy
+    table_t *right_args; // the type arguments the default value may name, until it is inferred
+    bool right_ready; // the default value is inferred
 } struct_property_t;
 
 // 比如 type_struct_t 结构，如何能够将其传递到运行时，一旦运行时知道了该结构，编译时就不用费劲心机的在 lir
@@ -558,6 +561,10 @@ struct type_fn_t {
     bool is_tpl;
     int self_kind;
 };
+
+static inline bool names_errable(type_t type) {
+    return type.ident && str_equal(type.ident, ERRABLE_IDENT);
+}
 
 static inline bool is_errable_type(type_t type) {
     return type.kind == TYPE_TAGGED_UNION && str_equal(type.ident, ERRABLE_IDENT);
@@ -858,6 +865,16 @@ static inline type_t type_ident_new(char *ident, type_ident_kind kind) {
     t.ident_kind = kind;
     t.args = NULL;
     return t;
+}
+
+// what `T!` is short for: errable<T,errset_t>
+static inline type_t errable_of(type_t value) {
+    type_t errable = type_ident_new(ERRABLE_IDENT, TYPE_IDENT_DEF);
+    type_t error_type = type_ident_new(ERRSET_IDENT, TYPE_IDENT_DEF);
+    errable.args = ct_list_new(sizeof(type_t));
+    ct_list_push(errable.args, &value);
+    ct_list_push(errable.args, &error_type);
+    return errable;
 }
 
 static inline type_t type_array_new(type_kind element_type_kind, uint64_t length) {

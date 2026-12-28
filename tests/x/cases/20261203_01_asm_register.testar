@@ -784,6 +784,38 @@ fn main() {
 --- output.txt
 42 6.500000 407
 
+=== test_naked_temporary[arch=riscv64]
+--- main.x
+import arch.riscv64
+
+// the register a constant gets in #naked asm is none a caller keeps a value in: there is no prologue to save it
+#target riscv64
+#naked
+asm scale(i64 riscv64.A0, i64 riscv64.A1): i64 riscv64.A0 {
+    riscv64.T0 = MOV riscv64.A0
+    riscv64.T1 = MOV riscv64.A1
+    riscv64.T2 = ADD riscv64.T0, riscv64.T1
+    riscv64.T0 = MUL riscv64.T0, 100
+    riscv64.T1 = MUL riscv64.T1, 10
+    riscv64.A0 = ADD riscv64.T0, riscv64.T1
+    riscv64.A0 = ADD riscv64.A0, riscv64.T2
+    RET
+}
+
+#inline never
+fn around(int a, int b, int c, int d):int {
+    int x = scale(a, b)
+    int y = scale(b, c)
+    int z = scale(c, d)
+    return x * 1000000 + y * 1000 + z + a * b * c * d
+}
+
+fn main() {
+    println(around(1, 2, 3, 4), around(5, 6, 7, 8))
+}
+--- output.txt
+123235371 571685475
+
 === test_naked_call_mismatch
 --- main.x
 #naked

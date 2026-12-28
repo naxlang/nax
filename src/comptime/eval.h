@@ -22,6 +22,7 @@ typedef struct {
     char *str_value; // CT_STRING
     int64_t str_len;
     slice_t *items; // CT_ARRAY: ct_value_t*
+    type_kind element; // CT_ARRAY: the integer type of the items when the array has a declared type, 0 for any
     slice_t *tokens; // CT_SYNTAX: token_t*
 
     // an expr argument is inserted as one expression, like Rust's $x:expr, so `$x * 2` with

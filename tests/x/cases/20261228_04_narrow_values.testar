@@ -1,0 +1,463 @@
+=== test_x_cast_of_one_width
+--- main.x
+// a cast between signed and unsigned keeps the bits, the compares, shifts and divides after it are of the new type
+#inline never
+fn to_signed(u32 x, u16 y, u8 z):int {
+    var a = x as i32
+    var b = y as i16
+    var c = z as i8
+    int r = 0
+    if a < 0 { r += 1 }
+    if b < 0 { r += 2 }
+    if c < 0 { r += 4 }
+    return r * 1000 + ((a >> 4) as int) + ((b / 3) as int) + ((c % 7) as int)
+}
+
+#inline never
+fn to_unsigned(i32 x, i16 y, i8 z):int {
+    var a = x as u32
+    var b = y as u16
+    var c = z as u8
+    int r = 0
+    if a > 100 { r += 1 }
+    if b > 100 { r += 2 }
+    if c > 100 { r += 4 }
+    return r * 1000 + ((a >> 4) as int) + ((b / 3) as int) + ((c % 7) as int)
+}
+
+// the divisor of a byte is not a constant: amd64 divides the whole of ax
+#inline never
+fn div_byte(i8 x, u8 d):int {
+    return (((x as u8) / d) as int) * 100 + (((x as u8) % d) as int)
+}
+
+#inline never
+fn constants(i32 x):int {
+    if x == (4294967295 as u32) as i32 { return 1 }
+    if x > (4294967200 as u32) as i32 { return 2 }
+    return 3
+}
+
+fn main() {
+    println(to_signed(4294967200 as u32, 65000 as u16, 200 as u8), to_signed(200, 300, 100))
+    println(to_unsigned(-200, -300, -100), to_unsigned(7, 8, 9))
+    println(div_byte(-3, 7), div_byte(100, 7))
+    println(constants(-1), constants(-50), constants(-5000))
+}
+--- output.txt
+6816 114
+268464190 4
+3601 1402
+1 2 3
+
+=== test_x_narrow_multiply_and_add
+--- main.x
+// arm64 has one instruction for both, of 32 bits: its result is brought back to the width of the integers
+#inline never
+fn less(i8 a, i8 b, i8 c):i8 { return a - b * c }
+
+#inline never
+fn more(u16 a, u16 b, u16 c):u16 { return a + b * c }
+
+#inline never
+fn is_28(i8 a, i8 b, i8 c):bool {
+    var v = a - b * c
+    return v == 28
+}
+
+fn main() {
+    var a = less(28, 8, -128)
+    var b = more(60000 as u16, 1000 as u16, 10 as u16)
+    println(a, a == 28, is_28(28, 8, -128), b, b == 4464)
+}
+--- output.txt
+28 true true 4464 true
+
+=== test_x_memory_by_the_other_sign
+--- main.x
+// a value stored as one type and read as the other of the same width
+type cell_t = struct {
+    u32 a
+    i32 b
+    u8 c
+}
+
+#inline never
+fn store(ptr<cell_t> p, i32 v, i8 w):int {
+    *(&p.a as anyptr as ptr<i32>) = v
+    *(&p.c as anyptr as ptr<i8>) = w
+    int r = 0
+    if p.a > 100 { r += 1 }
+    if p.c > 100 { r += 2 }
+    return r * 1000000000 + ((p.a / 7) as int) + ((p.c / 7) as int)
+}
+
+#inline never
+fn local(u32 x):bool {
+    var a = x
+    return *(&a as anyptr as ptr<i32>) < 0
+}
+
+fn main() {
+    var c = cell_t{}
+    println(store(&c, -9, -3), local(4000000000 as u32), local(5))
+}
+--- output.txt
+3613566791 true false
+
+=== test_x_nan_compare
+--- main.x
+#inline never
+fn div(f64 a, f64 b):f64 { return a / b }
+
+// a value and a branch for each compare
+#inline never
+fn compares(f64 a, f64 b):int {
+    bool lt = a < b
+    bool le = a <= b
+    bool gt = a > b
+    bool ge = a >= b
+    int r = 0
+    if lt { r += 1 }
+    if le { r += 2 }
+    if gt { r += 4 }
+    if ge { r += 8 }
+    if a < b { r += 16 }
+    if a <= b { r += 32 }
+    if a > b { r += 64 }
+    if a >= b { r += 128 }
+    if !(a < b) { r += 256 }
+    if !(a >= b) { r += 512 }
+    return r
+}
+
+#inline never
+fn compares_f32(f32 a, f32 b):int {
+    bool le = a <= b
+    bool ge = a >= b
+    int r = 0
+    if le { r += 1 }
+    if ge { r += 2 }
+    if a <= b { r += 4 }
+    if a >= b { r += 8 }
+    return r
+}
+
+fn main() {
+    var nan = div(0.0, 0.0)
+    println(compares(1.0, 2.0), compares(2.0, 2.0), compares(3.0, 2.0))
+    println(compares(nan, 1.0), compares(1.0, nan), compares(nan, nan))
+    println(compares_f32(1.0, 1.0), compares_f32(nan as f32, 1.0), compares_f32(1.0, nan as f32))
+}
+--- output.txt
+563 426 460
+768 768 768
+15 0 0
+
+=== test_x_constants_at_the_end_of_the_range
+--- main.x
+// riscv64 adds an immediate of -2048 to 2047, and compares with one more than the immediate
+#inline never
+fn sub_min(int x):int { return x - (-2048) }
+
+#inline never
+fn below_all(u64 x):bool { return x <= (-1) as u64 }
+
+#inline never
+fn above_all(u64 x):bool { return x > (-1) as u64 }
+
+fn main() {
+    println(sub_min(5), below_all(7), above_all(7))
+    println(-(5 as i32), -((-5) as i16), -(200 as u8))
+}
+--- output.txt
+2053 true false
+-5 5 56
+
+=== test_x_copy_in_a_loop
+--- main.x
+// a copy of more than 256 bytes is a loop, at two places with different registers
+type big_t = struct {
+    [int; 40] a
+    int b
+}
+
+#inline never
+fn copy(ptr<big_t> to, ptr<big_t> from) {
+    *to = *from
+}
+
+#inline never
+fn sum(ptr<big_t> p, int k, int m, int n):int {
+    var one = *p
+    one.a[k] = m
+    var two = one
+    two.b += n
+    int r = k * m + n
+    for int i = 0; i < 40; i += 1 {
+        r = r * 3 + one.a[i] + two.a[39 - i]
+    }
+    return r + two.b
+}
+
+fn main() {
+    var x = big_t{b: 9}
+    for int i = 0; i < 40; i += 1 {
+        x.a[i] = i * i
+    }
+    var y = big_t{}
+    copy(&y, &x)
+    println(y.a[0], y.a[1], y.a[38], y.a[39], y.b, sum(&y, 3, 5, 7))
+}
+--- output.txt
+0 1 1444 1521 9 9143763102401143718
+
+=== test_x_empty_struct_argument
+--- main.x
+// an empty struct takes no register from the arguments next to it
+type none_t = struct {}
+
+#inline never
+fn digits(none_t x, int a, none_t y, int b):int { return a * 10 + b }
+
+fn main() {
+    println(digits(none_t{}, 3, none_t{}, 4))
+}
+--- output.txt
+34
+
+=== test_x_small_struct_on_the_stack
+--- main.x
+// a struct of at most 8 bytes after the registers are used up lies on the stack itself, not its address
+type s_t = struct {
+    u16 a
+}
+type t_t = struct {
+    u8 a
+    u16 b
+}
+#inline never
+fn f(int a0, int a1, int a2, int a3, int a4, int a5, int a6, int a7, s_t a):int {
+    return (a.a as int) + a7
+}
+#inline never
+fn g(int a0, int a1, int a2, int a3, int a4, int a5, int a6, int a7, t_t a, u8 b, t_t c):int {
+    return (a.a as int) + (a.b as int) * 3 + (b as int) * 5 + (c.a as int) * 7 + (c.b as int) * 11 + a7
+}
+#inline never
+fn h(int a0, int a1, int a2, int a3, int a4, int a5, int a6, int a7, u8 b, s_t c, int d):int {
+    return (b as int) * 5 + (c.a as int) * 7 + d
+}
+fn main() {
+    println(f(1, 2, 3, 4, 5, 6, 7, 8, s_t{a: 9}))
+    println(g(1, 2, 3, 4, 5, 6, 7, 8, t_t{a: 9, b: 10}, 11, t_t{a: 12, b: 13}))
+    println(h(1, 2, 3, 4, 5, 6, 7, 8, 9, s_t{a: 10}, 11))
+}
+--- output.txt
+17
+329
+126
+
+=== test_x_errable_f32
+--- main.x
+// the value and the error of a T! share their place, a float in it is not passed as one
+errdef BAD
+
+type one_t = struct {
+    f32 v
+}
+
+#inline never
+fn half(int n):f32! {
+    if n == 1 { throw BAD }
+    return (n as f32) * 0.5
+}
+
+#inline never
+fn boxed(int n):one_t! {
+    if n == 1 { throw BAD }
+    return one_t{v: (n as f32) * 0.25}
+}
+
+fn main() {
+    for int i = 0; i < 3; i += 1 {
+        var a = half(i) catch e { -1.5 }
+        var b = boxed(i) catch e { one_t{v: -2.5} }
+        println(a, b.v)
+    }
+}
+--- output.txt
+0.000000 0.000000
+-1.500000 -2.500000
+1.000000 0.500000
+
+=== test_x_u32_from_c[os=linux]
+--- main.x
+// C on riscv64 returns a u32 with its bit 31 extended
+#linkid htonl
+fn swap_bytes(u32 v):u32
+
+#inline never
+fn check(u32 v):int {
+    int r = 0
+    if swap_bytes(v) == 2147483648 as u32 { r += 1 }
+    if swap_bytes(v) > 2147483647 as u32 { r += 2 }
+    return r * 1000000000 + ((swap_bytes(v) / 3) as int)
+}
+
+fn main() {
+    println(check(0x80 as u32))
+}
+--- output.txt
+3715827882
+
+=== test_x_riscv64_calling_convention[arch=riscv64]
+--- main.x
+// what C would find in the registers and on the stack: each fn is declared a second time by the types of the registers
+// that the standard calling convention names for its parameters
+type mixed_t = struct {
+    i32 a
+    f32 b
+}
+
+#inline never
+#linkid cc_u32
+fn u32_word(int a, int b):int { return a + b * 2 }
+#linkid cc_u32
+fn u32_args(u32 a, u8 b):int
+
+#inline never
+#linkid cc_float
+fn float_word(f64 a, f64 b, f64 c, f64 d, f64 e, f64 f, f64 g, f64 h, u64 i, u64 j, u64 k):bool {
+    return i == 4609434218613702656 as u64 && j << 32 == (1075838976 as u64) << 32 && k == ((1080033280 as u64) << 32 | 7 as u64)
+}
+#linkid cc_float
+fn float_args(f64 a, f64 b, f64 c, f64 d, f64 e, f64 f, f64 g, f64 h, f64 i, f32 j, mixed_t k):bool
+
+#inline never
+#linkid cc_stack
+fn stack_word(int a, int b, int c, int d, int e, int f, int g, int h, int i, int j, int k):int { return i * 100 + j * 10 + k }
+#linkid cc_stack
+fn stack_args(int a, int b, int c, int d, int e, int f, int g, int h, i8 i, u16 j, u32 k):int
+
+fn main() {
+    println(u32_word(1, 2), u32_args(4294967295 as u32, 255 as u8))
+    println(float_word(1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 1, 2, 3))
+    println(float_args(1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 1.5, 2.5, mixed_t{a: 7, b: 3.5}))
+    println(stack_word(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11))
+    println(stack_args(1, 2, 3, 4, 5, 6, 7, 8, -1, 3 as u16, 4294967295 as u32))
+}
+--- output.txt
+5 509
+false
+true
+1011
+-71
+
+=== test_x_narrow_remainder
+--- main.x
+// amd64: the remainder of a byte was in ah, and a constant went into rax before it was read
+#inline never
+fn div_i64(i64 x, i64 y):i64 {
+    if y == 1 || y == 1 { return x }
+    return x / y
+}
+fn calc9(u16 q0, i32 q1, u32 q2, i32 q3, u8 q4):u16 {
+    var p0 = q0
+    var p1 = q1
+    var p2 = q2
+    var p3 = q3
+    var p4 = q4
+    var v0 = 3 as i16
+    var v1 = 5 as i16
+    var v2 = 76 as u8
+    var v3 = 127 as u8
+    var v4 = 3 as u8
+    var v5 = 7 as u64
+    var w3 = 16.25
+    match v0 {
+        9 | -3434 | -1 -> {
+            match v2 {
+                248 | 0 -> {
+                    v4 = v3
+                }
+                _ -> {
+                }
+            }
+            p0 = p0
+        }
+        _ -> {
+        }
+    }
+    if 0 == 1 {
+            match v5 {
+                18446744073709551615 -> {
+                    v5 = 1
+                    p3 = 1
+                }
+                _ -> {
+                    v3 = 1
+                }
+            }
+    } else {
+        p2 = (p2 % (4294967288 as u32))
+        for int k52 = 0; k52 < 2; k52 += 2 {
+                v2 = 0
+            match v1 {
+                8 | 143 | 228 -> {
+                }
+                _ -> {
+                    v4 = (v2 - (((3 as u8) >> 7) + ((128 as u8) << 6)))
+                }
+            }
+        }
+    }
+        if -v4 > 1 {
+            match p1 {
+                257 -> {
+                }
+                _ -> {
+                }
+            }
+        } else {
+            match v0 {
+                22004 -> {
+                    v3 = (p4 + ((p0 as u8) & ((7 as u8) | v3)))
+                }
+                _ -> {
+                    v3 = 1
+                    v4 = (((v4 & (8 as u8)) + (p4 % (3 as u8))) % (1 as u8))
+                }
+            }
+        }
+        w3 = ((((1 as i64) << 42) * div_i64((7 as i64), (256 as i64))) as f64)
+    u64 h = 7
+    h = h * 1000003 + p0 as i64 as u64
+    h = h * 1000003 + p2 as i64 as u64
+    h = h * 1000003 + p3 as i64 as u64
+    h = h * 1000003 + v1 as i64 as u64
+    h = h * 1000003 + v2 as i64 as u64
+    h = h * 1000003 + v3 as i64 as u64
+    h = h * 1000003 + v4 as i64 as u64
+    h = h * 1000003 + v5
+    return h as u16
+}
+fn main() {
+    println(calc9((128 as u16), ((-8) as i32), (10 as u32), (127 as i32), (9 as u8)))
+}
+--- output.txt
+52179
+
+=== test_x_arrays_in_struct[arch=riscv64]
+--- main.x
+// a struct whose first array takes both registers: how the rest is passed was written in front of the table
+type s_t = struct {
+    [f32;2] a
+    [i8;2] b
+    u16 c
+}
+#inline never
+fn sum(s_t s, int n):int { return (s.a[0] as int) + (s.a[1] as int) * 10 + (s.b[0] as int) * 100 + (s.b[1] as int) * 1000 + (s.c as int) * 10000 + n * 100000 }
+fn main() { println(sum(s_t{a: [1.0, 2.0], b: [3, 4], c: 5}, 6)) }
+--- output.txt
+654321

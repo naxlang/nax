@@ -5,11 +5,13 @@ import (
 	cp "github.com/otiai10/copy"
 	"os"
 	"os/user"
+	"path/filepath"
 	"strings"
 )
 
 var (
 	handled           = make(map[string]bool)
+	localSources      = make(map[string]string) // where a local package in the sources dir was copied from
 	packageSourcesDir = ""
 )
 
@@ -22,8 +24,7 @@ func Sync() {
 	if err != nil {
 		throw("cannot get workdir, err=%v", err)
 	}
-	configFile := fmt.Sprintf("%s/%s", workdir, PackageFile)
-	SyncByConfig(configFile)
+	SyncPackage(workdir)
 }
 
 // ~/.nax/package/sources
@@ -51,13 +52,17 @@ func initPackageDir() {
 	}
 }
 
-func SyncByConfig(configFile string) {
+// SyncPackage syncs what the package in dir depends on. The path of a local dependency starts at the dir of the package that
+// names it, so a package finds its own no matter who depends on it.
+func SyncPackage(dir string) {
 	// 已经处理过的 package 避免重复处理
-	if _, ok := handled[configFile]; ok {
+	if _, ok := handled[dir]; ok {
 		return
 	}
+	handled[dir] = true
 
 	// - 判断 package.toml 文件是否存在
+	configFile := filepath.Join(dir, PackageFile)
 	p, err := Parser(configFile)
 	if err != nil {
 		throw("file=%s parser err=%v", configFile, err)
@@ -69,21 +74,22 @@ func SyncByConfig(configFile string) {
 			throw("version cannot be empty")
 		}
 
-		depPath := ""
+		depDir := ""
 		if dep.Type == DependencyTypeGit {
-			depPath = SyncGit(dep.Url, dep.Version)
+			depDir = SyncGit(dep.Url, dep.Version)
 		} else if dep.Type == DependencyTypeLocal {
-			depPath = SyncLocal(key, dep.Path, dep.Version)
+			depDir = dep.Path
+			if depDir != "" && !filepath.IsAbs(depDir) {
+				depDir = filepath.Join(dir, depDir)
+			}
+			SyncLocal(key, depDir, dep.Version)
 		} else {
 			throw("unknown dependency type=%v", dep.Type)
 		}
 
-		// 配置文件, 递归
-		configFile := fmt.Sprintf("%s/%s", depPath, PackageFile)
-		SyncByConfig(configFile)
+		// 递归
+		SyncPackage(depDir)
 	}
-
-	handled[configFile] = true
 }
 
 func SyncLocal(packageKey, path, version string) string {
@@ -106,6 +112,16 @@ func SyncLocal(packageKey, path, version string) string {
 		return ""
 	}
 
+	// the sources dir has one place for a name and a version, a second package must not replace the first
+	source, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		throw("cannot resolve path=%v, err=%v", path, err)
+	}
+	if old, ok := localSources[dst]; ok && old != source {
+		throw("%v and %v are both named %v@%v", old, source, packageKey, version)
+	}
+	localSources[dst] = source
+
 	if dirExists(dst) {
 		err := os.RemoveAll(dst)
 		if err != nil {
@@ -119,7 +135,7 @@ func SyncLocal(packageKey, path, version string) string {
 			return strings.HasSuffix(src, ".git"), nil
 		},
 	}
-	err := cp.Copy(path, dst, opt)
+	err = cp.Copy(path, dst, opt)
 	if err != nil {
 		throw("cannot copy path=%v to dst=%v, err=%v", path, dst, err)
 	}

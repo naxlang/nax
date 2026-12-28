@@ -1,0 +1,37 @@
+=== test_arena_taken
+--- package.toml
+name = "arena"
+version = "0.1.0"
+type = "bin"
+--- flags.n
+#target linux
+pub const MAP_PRIVATE_ANON = 0x22
+
+#target darwin
+pub const MAP_PRIVATE_ANON = 0x1002
+--- main.n
+import libc
+import runtime
+import arena.flags
+
+const HEAP = 0xc000000000
+const ARENA = 64 * 1024 * 1024
+
+fn main() {
+    // an address that is in use already gives another one
+    anyptr taken = null
+    for int i = 0; i < 64; i += 1 {
+        taken = libc.mmap((HEAP + i * ARENA) as anyptr, 16384, 0, flags.MAP_PRIVATE_ANON, -1, 0)
+    }
+
+    var big = vec<u8>.new(1, ARENA * 2)
+    [string] list = []
+    for int i = 0; i < 100000; i += 1 {
+        list.push('a' + 'b')
+    }
+    println(big.len(), big[ARENA * 2 - 1], list.len(), list[99999])
+    println(runtime.in_heap(big.ref()), runtime.in_heap(taken))
+}
+--- output.txt
+134217728 1 100000 ab
+true false

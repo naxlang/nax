@@ -141,6 +141,8 @@ static int schedule_compute_latency(lir_op_t *op) {
 
         // 乘法指令
         case LIR_OPCODE_MUL:
+        case LIR_OPCODE_UMULH:
+        case LIR_OPCODE_SMULH:
         case ARM64_OPCODE_MADD:
         case ARM64_OPCODE_MSUB:
         case ARM64_OPCODE_FMADD:

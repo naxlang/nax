@@ -111,20 +111,6 @@ static void asm_mov(slice_t *operations, lir_op_t *op, amd64_asm_operand_t *dst,
         return;
     }
 
-    // the remainder of an 8 bit division is in ah, and no instruction reads ah together with a register that needs a
-    // rex prefix (r8b..r15b, spl, bpl, sil, dil), the register field 4 would mean spl. rax is dead after the
-    // remainder is read, so it goes through al
-    if (src->type == AMD64_ASM_OPERAND_TYPE_REG && dst->type == AMD64_ASM_OPERAND_TYPE_REG) {
-        reg_t *src_reg = src->value;
-        reg_t *dst_reg = dst->value;
-        if (src_reg->index == ah->index && str_equal(src_reg->name, "ah") && dst_reg->size == BYTE &&
-            dst_reg->index >= 4 && !str_equal(dst_reg->name, "ah")) {
-            slice_push(operations, AMD64_INST("mov", AMD64_REG(al), AMD64_REG(ah)));
-            slice_push(operations, AMD64_INST("mov", dst, AMD64_REG(al)));
-            return;
-        }
-    }
-
     amd64_asm_inst_t *operation = AMD64_INST("mov", dst, src);
     slice_push(operations, operation);
 }
@@ -355,6 +341,24 @@ static slice_t *amd64_native_mov(closure_t *c, lir_op_t *op) {
         return operations;
     }
 
+    // a byte or a word goes into the whole register: a write of its low part waits for what the register held before
+    if (!c->fndef->is_asm && op->output->assert_type == LIR_OPERAND_REG && output->size < DWORD &&
+        !asm_operand_equal(output, first)) {
+        amd64_asm_operand_t *whole = AMD64_REG(reg_select(((reg_t *) output->value)->index, TYPE_UINT32));
+        if (op->first->assert_type == LIR_OPERAND_IMM) {
+            uint64_t mask = output->size == BYTE ? UINT8_MAX : UINT16_MAX;
+            lir_imm_t *imm = op->first->value;
+            slice_push(operations, AMD64_INST("mov", whole, AMD64_UINT32(imm->uint_value & mask)));
+            return operations;
+        }
+        if (op->first->assert_type != LIR_OPERAND_REG) {
+            slice_push(operations, AMD64_INST("movzx", whole, first));
+            return operations;
+        }
+        slice_push(operations, AMD64_INST("mov", whole, AMD64_REG(reg_select(((reg_t *) first->value)->index, TYPE_UINT32))));
+        return operations;
+    }
+
     asm_mov(operations, op, output, first);
     return operations;
 }
@@ -515,14 +519,14 @@ static slice_t *amd64_native_div(closure_t *c, lir_op_t *op) {
         assertf(op->second->assert_type != LIR_OPERAND_IMM, "div op second cannot imm");
 
         reg_t *output_reg = op->output->value;
-        assertf(output_reg->index == rax->index || output_reg->index == rdx->index || output_reg->index == ah->index,
+        assertf(output_reg->index == rax->index || output_reg->index == rdx->index,
                 "div op output reg must rax/rdx");
 
         amd64_asm_operand_t *second = lir_operand_trans_amd64(c, op, op->second);
 
         if (op->code == LIR_OPCODE_SDIV) {
             // the lower cleared the high half, idiv needs the sign of the dividend there
-            static char *sign_extends[] = {[BYTE] = "cbw", [WORD] = "cwd", [DWORD] = "cdq", [QWORD] = "cqo"};
+            static char *sign_extends[] = {[WORD] = "cwd", [DWORD] = "cdq", [QWORD] = "cqo"};
             slice_push(operations, AMD64_INST(sign_extends[output_reg->size]));
             slice_push(operations, AMD64_INST("idiv", second));
         } else {
@@ -539,6 +543,16 @@ static slice_t *amd64_native_div(closure_t *c, lir_op_t *op) {
     // 浮点数是 amd64 常见的双操作数指令 mulss rm -> reg
     asm_mov(operations, op, result, first);
     slice_push(operations, AMD64_INST("fdiv", result, second));
+    return operations;
+}
+
+// the lower put first in rax and takes the output from rdx
+static slice_t *amd64_native_mulh(closure_t *c, lir_op_t *op) {
+    slice_t *operations = slice_new();
+    assertf(op->output->assert_type == LIR_OPERAND_REG && ((reg_t *) op->output->value)->index == rdx->index,
+            "mulh op output reg must rdx");
+    amd64_asm_operand_t *second = lir_operand_trans_amd64(c, op, op->second);
+    slice_push(operations, AMD64_INST(op->code == LIR_OPCODE_UMULH ? "mul" : "imul", second));
     return operations;
 }
 
@@ -1062,15 +1076,26 @@ static slice_t *amd64_native_uitof(closure_t *c, lir_op_t *op) {
             slice_push(operations, AMD64_INST("cvtsi2sd", output, first));
         }
     } else {
-        // 64位：统一使用右移-转换-乘2
+        // cvtsi2sd takes a signed number, so one from 2^63 on is converted as its half, and doubled. The bit that the
+        // half loses goes into its lowest one, which only the rounding sees
+        char *cvt = output->size == DWORD ? "cvtsi2ss" : "cvtsi2sd";
+        char *name = dsprintf(".uitof.%d", c->label_count++);
+        char *high_ident = local_sym_with_fn(c, dsprintf("%s.high", name));
+        char *even_ident = local_sym_with_fn(c, dsprintf("%s.even", name));
+        char *end_ident = local_sym_with_fn(c, dsprintf("%s.end", name));
+
+        slice_push(operations, AMD64_INST("test", first, first));
+        slice_push(operations, AMD64_INST("jl", AMD64_SYMBOL(high_ident, true)));
+        slice_push(operations, AMD64_INST(cvt, output, first));
+        slice_push(operations, AMD64_INST("jmp", AMD64_SYMBOL(end_ident, true)));
+        slice_push(operations, AMD64_INST("label", AMD64_SYMBOL(high_ident, true)));
         slice_push(operations, AMD64_INST("shr", first, AMD64_UINT8(1)));
-        if (output->size == DWORD) {
-            slice_push(operations, AMD64_INST("cvtsi2ss", output, first));
-            slice_push(operations, AMD64_INST("add", output, output));
-        } else {
-            slice_push(operations, AMD64_INST("cvtsi2sd", output, first));
-            slice_push(operations, AMD64_INST("add", output, output));
-        }
+        slice_push(operations, AMD64_INST("jae", AMD64_SYMBOL(even_ident, true)));
+        slice_push(operations, AMD64_INST("or", first, amd64_alu_imm(first, AMD64_UINT32(1))));
+        slice_push(operations, AMD64_INST("label", AMD64_SYMBOL(even_ident, true)));
+        slice_push(operations, AMD64_INST(cvt, output, first));
+        slice_push(operations, AMD64_INST("add", output, output));
+        slice_push(operations, AMD64_INST("label", AMD64_SYMBOL(end_ident, true)));
     }
 
     return operations;
@@ -1102,6 +1127,19 @@ static slice_t *amd64_native_zext(closure_t *c, lir_op_t *op) {
 }
 
 
+// o is the integer register reg, or memory at an address it makes
+static bool amd64_names_reg(lir_operand_t *o, reg_t *reg) {
+    if (o->assert_type == LIR_OPERAND_REG) {
+        reg_t *r = o->value;
+        return (r->flag & FLAG(LIR_FLAG_ALLOC_INT)) && r->index == reg->index;
+    }
+    if (o->assert_type == LIR_OPERAND_INDIRECT_ADDR) {
+        lir_indirect_addr_t *addr = o->value;
+        return (addr->base && amd64_names_reg(addr->base, reg)) || (addr->index && amd64_names_reg(addr->index, reg));
+    }
+    return false;
+}
+
 // result = foo > bar
 // lir GT foo,bar => result // foo GT bar // foo > bar // foo - bar > 0
 //  foo(dst) - bar(src)
@@ -1114,6 +1152,13 @@ static slice_t *amd64_native_scc(closure_t *c, lir_op_t *op) {
     amd64_asm_operand_t *second = lir_operand_trans_amd64(c, op, op->second);
     amd64_asm_operand_t *result = lir_operand_trans_amd64(c, op, op->output);
     assert(result->size == BYTE);
+
+    // setcc writes a byte: the register is cleared first, not to wait for what it held before
+    reg_t *out = op->output->assert_type == LIR_OPERAND_REG ? op->output->value : NULL;
+    if (out && !c->fndef->is_asm && !amd64_names_reg(op->first, out) && !amd64_names_reg(op->second, out)) {
+        amd64_asm_operand_t *whole = AMD64_REG(reg_select(out->index, TYPE_UINT32));
+        slice_push(operations, AMD64_INST("xor", whole, whole));
+    }
 
     // cmp dst, src 也就是 dst - src 的结果
     slice_push(operations, AMD64_INST("cmp", first, amd64_alu_imm(first, second)));
@@ -1620,6 +1665,12 @@ static slice_t *amd64_native_lea(closure_t *c, lir_op_t *op) {
     // lea 取的是 first 的地址，amd64 下一定是 8byte
     first->size = QWORD;
 
+    // a * 8 + 1 of a smaller integer is a lea too (peephole_lea_fusion). There is none to 1 or 2 bytes, whose register
+    // may hold anything above them
+    if (result->size < DWORD) {
+        result = AMD64_REG(reg_select(((reg_t *) result->value)->index, TYPE_UINT32));
+    }
+
     slice_push(operations, AMD64_INST("lea", result, first));
     return operations;
 }
@@ -1835,6 +1886,8 @@ amd64_native_fn amd64_native_table[] = {
     [LIR_OPCODE_UDIV] = amd64_native_div,
     [LIR_OPCODE_SDIV] = amd64_native_div,
     [LIR_OPCODE_MUL] = amd64_native_mul,
+    [LIR_OPCODE_UMULH] = amd64_native_mulh,
+    [LIR_OPCODE_SMULH] = amd64_native_mulh,
     // 逻辑相关运算符
     [LIR_OPCODE_SGT] = amd64_native_scc,
     [LIR_OPCODE_SGE] = amd64_native_scc,
@@ -2023,6 +2076,112 @@ static void amd64_shorten(closure_t *c) {
     }
 }
 
+static bool amd64_same_reg(amd64_asm_operand_t *a, amd64_asm_operand_t *b) {
+    return a->type == AMD64_ASM_OPERAND_TYPE_REG && b->type == AMD64_ASM_OPERAND_TYPE_REG &&
+           ((reg_t *) a->value)->index == ((reg_t *) b->value)->index;
+}
+
+/**
+ * mov a, b; add a, x -> lea a, [b + x], and so for inc, dec and a sub of a constant: one instruction and no move. The
+ * flags an add leaves are read by nothing, a compare makes its own
+ */
+static void amd64_fuse_adds(closure_t *c) {
+    slice_t *out = slice_capacity_new(c->asm_operations->count);
+    for (int i = 0; i < c->asm_operations->count; ++i) {
+        amd64_asm_inst_t *a = c->asm_operations->take[i];
+        amd64_asm_inst_t *b = i + 1 < c->asm_operations->count ? c->asm_operations->take[i + 1] : NULL;
+        slice_push(out, a);
+        if (!b || a->raw || b->raw || !str_equal(a->name, "mov") || a->count != 2 || !amd64_plain_reg(a->operands[0]) ||
+            !amd64_plain_reg(a->operands[1]) || b->count < 1 || !amd64_same_reg(a->operands[0], b->operands[0]) ||
+            b->operands[0]->size != a->operands[0]->size || amd64_same_reg(a->operands[0], a->operands[1])) {
+            continue;
+        }
+        reg_t *from = reg_select(((reg_t *) a->operands[1]->value)->index, TYPE_UINT64);
+        amd64_asm_operand_t *at = NULL;
+        int64_t disp = 0;
+        amd64_asm_operand_t *x = b->count == 2 ? b->operands[1] : NULL;
+        int64_t k = x && x->type == AMD64_ASM_OPERAND_TYPE_UINT8 ? (int8_t) ((asm_uint8_t *) x->value)->value
+                    : x && x->type == AMD64_ASM_OPERAND_TYPE_UINT32 ? (int32_t) ((asm_uint32_t *) x->value)->value
+                                                                    : 0;
+        if (str_equal(b->name, "inc") || str_equal(b->name, "dec")) {
+            disp = b->name[0] == 'i' ? 1 : -1;
+        } else if (k != 0 && k != INT32_MIN && (str_equal(b->name, "add") || str_equal(b->name, "sub"))) {
+            disp = b->name[0] == 'a' ? k : -k;
+        } else if (x && str_equal(b->name, "add") && amd64_plain_reg(x) && x->size == a->operands[0]->size &&
+                   !amd64_same_reg(x, a->operands[0]) && ((reg_t *) x->value)->index != rsp->index) {
+            at = SIB_REG(from, reg_select(((reg_t *) x->value)->index, TYPE_UINT64), 1, 0, QWORD);
+        }
+        if (disp != 0) {
+            // rsp and r12 as the base take a sib byte
+            bool sib = from->index == rsp->index || from->index == r12->index;
+            at = sib ? SIB_REG(from, NULL, 0, disp, QWORD) : DISP_REG(from, disp, QWORD);
+        }
+        if (at) {
+            amd64_asm_inst_t *lea = amd64_inst_copy(a);
+            lea->name = "lea";
+            lea->operands[1] = at;
+            out->take[out->count - 1] = lea;
+            i += 1;
+        }
+    }
+    c->asm_operations = out;
+}
+
+/**
+ * An "align" goes in front of each loop that holds no other and calls nothing: 16 bytes, as LLVM and GCC align them. The
+ * decoded instructions are kept by lines of 32 bytes, a loop of a dozen of them runs up to a half slower across one more
+ */
+static void amd64_align_loops(closure_t *c) {
+    slice_t *ops = c->asm_operations;
+    int n = ops->count;
+    table_t *labels = table_new(); // name -> 1 + index
+    bool *at = calloc(n + 1, sizeof(bool));
+    bool any = false;
+    int calls = -1; // the last call
+    int inner = -1; // the first instruction of the last loop, no loop around it is looked at
+    for (int i = 0; i < n; ++i) {
+        char *label = amd64_label(ops->take[i], NULL);
+        if (label) {
+            table_set(labels, label, (void *) (intptr_t) (i + 1));
+            continue;
+        }
+        if (str_equal(((amd64_asm_inst_t *) ops->take[i])->name, "call")) {
+            calls = i;
+            continue;
+        }
+        char *target = amd64_jump_target(ops->take[i]);
+        intptr_t start = target ? (intptr_t) table_get(labels, target) : 0;
+        if (start == 0 || start - 1 < calls || (inner > start - 1)) {
+            continue;
+        }
+        inner = (int) start - 1;
+        int first = inner;
+        while (first > 0 && amd64_label(ops->take[first - 1], NULL)) {
+            first--;
+        }
+        // the label of the function itself stays first
+        if (first > 0) {
+            at[first] = true;
+            any = true;
+        }
+    }
+    if (any) {
+        slice_t *out = slice_capacity_new(n + 4);
+        for (int i = 0; i < n; ++i) {
+            if (at[i]) {
+                amd64_asm_inst_t *align = NEW(amd64_asm_inst_t);
+                align->name = "align";
+                slice_push(out, align);
+            }
+            slice_push(out, ops->take[i]);
+        }
+        c->asm_operations = out;
+        c->aligned = true;
+    }
+    table_free(labels);
+    free(at);
+}
+
 void amd64_native(closure_t *c) {
     assert(c->module);
 
@@ -2043,7 +2202,10 @@ void amd64_native(closure_t *c) {
         // the runs the copies replace go after them
         c->asm_operations = flow_tail_dup(&amd64_flow, c->asm_operations);
         c->asm_operations = flow_drop_unreachable(&amd64_flow, c->asm_operations);
+        c->asm_operations = flow_invert_branches(&amd64_flow, c->asm_operations);
+        amd64_fuse_adds(c);
         c->asm_operations = flow_select_moves(&amd64_flow, c->asm_operations);
         amd64_shorten(c);
+        amd64_align_loops(c);
     }
 }

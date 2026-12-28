@@ -116,4 +116,4 @@ jobs:
           test-dir: build-release/tests
           # both jobs share the Mac mini. With 10 tests at a time macOS is slower than with 4, and single
           # tests come close to the timeout
-          args: -E "20250424_00_parker" --timeout 80 -j4
+          args: --timeout 80 -j4

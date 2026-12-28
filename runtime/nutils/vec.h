@@ -60,7 +60,7 @@ void rt_vec_append(n_vec_t *dst, n_vec_t *src, int64_t element_hash);
  */
 void rt_vec_push(n_vec_t *vec, int64_t element_hash, void *ref);
 
-void rt_vec_grow(n_vec_t *vec, int64_t element_hash, int custom_capacity);
+void rt_vec_grow(n_vec_t *vec, int64_t element_hash, int64_t custom_capacity);
 
 n_anyptr_t rt_vec_iterator(n_vec_t *l, int64_t element_hash);
 

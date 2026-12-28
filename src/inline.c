@@ -527,6 +527,7 @@ static lir_operand_t *clone_operand(splice_t *s, lir_operand_t *o) {
             n->offset = addr->offset;
             n->type = addr->type;
             n->scale = addr->scale;
+            n->vec_part = addr->vec_part;
             lir_operand_t *r = lir_operand_copy(o);
             r->value = n;
             r->pos = o->pos;

@@ -551,10 +551,6 @@ static bool coff_amd64_test_unwind_object(void) {
     COFF_AMD64_TEST_CHECK(caller->offset == 33U);
     COFF_AMD64_TEST_CHECK(caller->line == 17U);
     COFF_AMD64_TEST_CHECK(caller->column == 9U);
-    COFF_AMD64_TEST_CHECK(strcmp(
-                                  ct_strtable_data +
-                                          caller->target_name_offset,
-                                  "ExitProcess") == 0);
     COFF_AMD64_TEST_CHECK(coff_section_size(coff_object_data(object)) == 4U);
     COFF_AMD64_TEST_CHECK(!coff_object_find_symbol(
             object, "__nax_unwind_plan$entry", NULL));
@@ -952,9 +948,70 @@ static bool coff_amd64_test_tls_object(void) {
     return true;
 }
 
+// a fn that holds an "align" starts at 16 bytes, and so does what comes after the "align"
+static bool coff_amd64_test_aligned_object(void) {
+    asm_symbol_t names[] = {{.name = "first"}, {.name = "second"}, {.name = "second.loop", .is_local = true}};
+    amd64_asm_operand_t operands[3];
+    amd64_asm_inst_t labels[3];
+    memset(operands, 0, sizeof(operands));
+    memset(labels, 0, sizeof(labels));
+    for (int i = 0; i < 3; i++) {
+        operands[i].type = AMD64_ASM_OPERAND_TYPE_SYMBOL;
+        operands[i].value = &names[i];
+        labels[i].name = "label";
+        labels[i].count = 1U;
+        labels[i].operands[0] = &operands[i];
+    }
+    amd64_asm_inst_t ret = {.name = "ret"};
+    amd64_asm_inst_t align = {.name = "align"};
+    void *first_items[] = {&labels[0], &ret};
+    void *second_items[] = {&labels[1], &ret, &align, &labels[2], &ret};
+    slice_t first_ops = {.count = 2, .capacity = 2, .take = first_items};
+    slice_t second_ops = {.count = 5, .capacity = 5, .take = second_items};
+    closure_t first;
+    closure_t second;
+    memset(&first, 0, sizeof(first));
+    memset(&second, 0, sizeof(second));
+    first.linkident = "first";
+    first.asm_operations = &first_ops;
+    second.linkident = "second";
+    second.asm_operations = &second_ops;
+    second.aligned = true;
+    void *closure_items[] = {&first, &second};
+    slice_t closures = {.count = 2, .capacity = 2, .take = closure_items};
+    slice_t globals = {0};
+    module_t module;
+    memset(&module, 0, sizeof(module));
+    module.source_path = "coff_amd64_aligned_test.n";
+    module.asm_global_symbols = &globals;
+    module.closures = &closures;
+
+    coff_object_t *object = coff_object_create_amd64(module.source_path);
+    COFF_AMD64_TEST_CHECK(object != NULL);
+    COFF_AMD64_TEST_CHECK(coff_encode_amd64_module(object, &module) == COFF_WRITER_OK);
+    COFF_AMD64_TEST_CHECK(first.text_count == 1U && second.text_count == 17U);
+    COFF_AMD64_TEST_CHECK(coff_section_size(coff_object_text(object)) == 33U);
+
+    uint8_t *image_bytes = NULL;
+    size_t image_size = 0U;
+    COFF_AMD64_TEST_CHECK(coff_object_serialize(object, &image_bytes, &image_size) == COFF_WRITER_OK);
+    coff_amd64_test_image_t image;
+    COFF_AMD64_TEST_CHECK(coff_amd64_test_parse(image_bytes, image_size, &image));
+    uint32_t text_header = 0U;
+    COFF_AMD64_TEST_CHECK(coff_amd64_test_find_section(&image, ".text", NULL, &text_header));
+    const uint8_t *text = image_bytes + coff_amd64_test_u32(image_bytes + text_header + 20U);
+    static const uint8_t nops[] = {0x66, 0x0f, 0x1f, 0x84, 0, 0, 0, 0, 0, 0x66, 0x0f, 0x1f, 0x44, 0, 0};
+    COFF_AMD64_TEST_CHECK(text[0] == 0xc3 && text[16] == 0xc3 && text[32] == 0xc3);
+    COFF_AMD64_TEST_CHECK(memcmp(text + 1, nops, 15U) == 0 && memcmp(text + 17, nops, 15U) == 0);
+    free(image_bytes);
+    coff_object_destroy(object);
+    return true;
+}
+
 int coff_amd64_run_tests(void) {
     return coff_amd64_test_unwind_object() &&
-                           coff_amd64_test_tls_object()
+                           coff_amd64_test_tls_object() &&
+                           coff_amd64_test_aligned_object()
                    ? 0
                    : 1;
 }

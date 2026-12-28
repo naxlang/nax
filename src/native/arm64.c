@@ -119,8 +119,9 @@ static void arm64_gen_cmp(closure_t *c, lir_op_t *op, slice_t *operations, arm64
             (int32_t) source->immediate >= -4095) {
             source->immediate = (int32_t) source->immediate;
         }
-        // INT64_MIN has no negation: it is compared as it is, through the scratch register below
-        if (source->type == ARM64_ASM_OPERAND_IMMEDIATE && source->immediate < 0 && source->immediate != INT64_MIN) {
+        // the least integer has no negation: it is compared as it is, through the scratch register below
+        int64_t least = dest->size == 4 ? INT32_MIN : INT64_MIN;
+        if (source->type == ARM64_ASM_OPERAND_IMMEDIATE && source->immediate < 0 && source->immediate != least) {
             source->immediate = -source->immediate;
             opcode = R_CMN;
         } else {
@@ -468,6 +469,10 @@ static slice_t *arm64_native_sext(closure_t *c, lir_op_t *op) {
     } else {
         slice_push(operations, ARM64_INST(R_MOV, result, source));
     }
+    // the sign lies above the width of a narrow unsigned result
+    if (result_size < DWORD && is_unsigned(lir_operand_type(op->output).map_imm_kind)) {
+        arm64_extend_narrow(op, operations, result);
+    }
 
     return operations;
 }
@@ -784,6 +789,8 @@ static slice_t *arm64_native_mov(closure_t *c, lir_op_t *op) {
  * code takes it for an offset beyond the reach of an immediate
  */
 #define ARM64_FRAME_TMP x9
+// the highest offset of a stp or ldp of two 8 byte registers
+#define ARM64_PAIR_REACH 504
 
 /**
  * The slot of the i-th callee-saved register: above the outgoing stack arguments at sp, which a call
@@ -816,7 +823,7 @@ static void arm64_callee_saved_move(closure_t *c, lir_op_t *op, slice_t *operati
             reg_t *next = saved->take[i + 1];
             bool same_kind = (reg->flag & FLAG(LIR_FLAG_ALLOC_FLOAT)) == (next->flag & FLAG(LIR_FLAG_ALLOC_FLOAT));
             int64_t low = arm64_callee_saved_offset(c, i + 1);
-            if (same_kind && low <= 504) {
+            if (same_kind && low <= ARM64_PAIR_REACH) {
                 slice_push(operations, ARM64_INST(store ? R_STP : R_LDP, ARM64_REG(next), ARM64_REG(reg),
                                                   ARM64_INDIRECT(sp, low, 0, OWORD)));
                 i += 2;
@@ -853,27 +860,16 @@ static slice_t *arm64_native_return(closure_t *c, lir_op_t *op) {
     // 恢复 callee-saved 寄存器
     arm64_callee_saved_move(c, op, operations, false);
 
-    // 恢复栈帧
-    if (c->stack_offset > 4095) {
-        arm64_asm_operand_t *offset_operand = arm64_imm_through(op, operations, c->stack_offset, ARM64_FRAME_TMP);
-        slice_push(operations, ARM64_INST(R_ADD, ARM64_REG(ARM64_FRAME_TMP), ARM64_REG(sp), offset_operand));
-        slice_push(operations, ARM64_INST(R_LDR, ARM64_REG(fp), ARM64_INDIRECT(ARM64_FRAME_TMP, 0, 0, OWORD)));
-
-        offset_operand = arm64_imm_through(op, operations, c->stack_offset + 8, ARM64_FRAME_TMP);
-        slice_push(operations, ARM64_INST(R_ADD, ARM64_REG(ARM64_FRAME_TMP), ARM64_REG(sp), offset_operand));
-        slice_push(operations, ARM64_INST(R_LDR, ARM64_REG(lr), ARM64_INDIRECT(ARM64_FRAME_TMP, 0, 0, OWORD)));
-    } else if (c->stack_offset > 256) {
-        slice_push(operations, ARM64_INST(R_LDR, ARM64_REG(fp), ARM64_INDIRECT(sp, c->stack_offset, 0, OWORD)));
-        slice_push(operations, ARM64_INST(R_LDR, ARM64_REG(lr), ARM64_INDIRECT(sp, c->stack_offset + 8, 0, OWORD)));
+    // 恢复 fp(x29) 和 lr(x30)
+    if (c->stack_offset > ARM64_PAIR_REACH) {
+        // fp points at the two saved registers: ldp x29, x30, [sp], #16, whatever the size of the frame
+        slice_push(operations, ARM64_INST(R_ADD, ARM64_REG(sp), ARM64_REG(fp), ARM64_IMM(0)));
+        slice_push(operations, ARM64_INST(R_LDP, ARM64_REG(fp), ARM64_REG(lr), ARM64_INDIRECT(sp, 16, 2, OWORD)));
     } else {
-        // 恢复栈帧
-        // 恢复 fp(x29) 和 lr(x30), ARM64_INDIRECT(sp, 16, 2) 2 表示 post-index 模式
         slice_push(operations, ARM64_INST(R_LDP, ARM64_REG(fp), ARM64_REG(lr),
                                           ARM64_INDIRECT(sp, c->stack_offset, 0, OWORD)));
+        slice_push(operations, ARM64_INST(R_ADD, ARM64_REG(sp), ARM64_REG(sp), ARM64_IMM(c->stack_offset + 16)));
     }
-
-    arm64_asm_operand_t *offset_operand = arm64_imm_through(op, operations, c->stack_offset + 16, ARM64_FRAME_TMP);
-    slice_push(operations, ARM64_INST(R_ADD, ARM64_REG(sp), ARM64_REG(sp), offset_operand));
 
     // 返回
     slice_push(operations, ARM64_INST(R_RET));
@@ -1042,6 +1038,15 @@ static slice_t *arm64_native_mul(closure_t *c, lir_op_t *op) {
         slice_push(operations, ARM64_INST(R_FMUL, result, first, second));
     }
 
+    return operations;
+}
+
+static slice_t *arm64_native_mulh(closure_t *c, lir_op_t *op) {
+    slice_t *operations = slice_new();
+    arm64_asm_operand_t *first = lir_operand_trans_arm64(c, op, op->first, operations);
+    arm64_asm_operand_t *second = lir_operand_trans_arm64(c, op, op->second, operations);
+    arm64_asm_operand_t *result = lir_operand_trans_arm64(c, op, op->output, operations);
+    slice_push(operations, ARM64_INST(op->code == LIR_OPCODE_UMULH ? R_UMULH : R_SMULH, result, first, second));
     return operations;
 }
 
@@ -1421,34 +1426,21 @@ static slice_t *arm64_native_fn_begin(closure_t *c, lir_op_t *op) {
     // 进行最终的对齐, linux arm64 中栈一般都是是按 16byte 对齐的
     offset = align_up(offset, ARM64_STACK_ALIGN_SIZE);
 
-    // +16 用于存储 fp 和 lr
-    arm64_asm_operand_t *offset_operand = arm64_imm_through(op, operations, offset + 16, ARM64_FRAME_TMP);
-    slice_push(operations, ARM64_INST(R_SUB, ARM64_REG(sp), ARM64_REG(sp), offset_operand));
-
-    if (offset > 4095) {
+    if (offset > ARM64_PAIR_REACH) {
+        // stp x29, x30, [sp, #-16]!; mov x29, sp; sub sp, sp, #offset
+        slice_push(operations, ARM64_INST(R_STP, ARM64_REG(fp), ARM64_REG(lr), ARM64_INDIRECT(sp, -16, 1, OWORD)));
+        slice_push(operations, ARM64_INST(R_ADD, ARM64_REG(fp), ARM64_REG(sp), ARM64_IMM(0)));
         arm64_asm_operand_t *offset_operand = arm64_imm_through(op, operations, offset, ARM64_FRAME_TMP);
-        slice_push(operations, ARM64_INST(R_ADD, ARM64_REG(ARM64_FRAME_TMP), ARM64_REG(sp), offset_operand));
-        slice_push(operations, ARM64_INST(R_STR, ARM64_REG(fp), ARM64_INDIRECT(ARM64_FRAME_TMP, 0, 0, OWORD)));
-
-        offset_operand = arm64_imm_through(op, operations, offset + 8, ARM64_FRAME_TMP);
-        slice_push(operations, ARM64_INST(R_ADD, ARM64_REG(ARM64_FRAME_TMP), ARM64_REG(sp), offset_operand));
-        slice_push(operations, ARM64_INST(R_STR, ARM64_REG(lr), ARM64_INDIRECT(ARM64_FRAME_TMP, 0, 0, OWORD)));
-    } else if (offset > 256) {
-        slice_push(operations, ARM64_INST(R_STR, ARM64_REG(fp), ARM64_INDIRECT(sp, offset, 0, OWORD)));
-        slice_push(operations, ARM64_INST(R_STR, ARM64_REG(lr), ARM64_INDIRECT(sp, offset + 8, 0, OWORD)));
+        slice_push(operations, ARM64_INST(R_SUB, ARM64_REG(sp), ARM64_REG(sp), offset_operand));
     } else {
-        // fp = x29, lr = x30
+        // sp moves once, a call takes longer when it moves twice. +16: fp and lr
+        slice_push(operations, ARM64_INST(R_SUB, ARM64_REG(sp), ARM64_REG(sp), ARM64_IMM(offset + 16)));
         slice_push(operations, ARM64_INST(R_STP, ARM64_REG(fp), ARM64_REG(lr), ARM64_INDIRECT(sp, offset, 0, OWORD)));
-        // offset 限制 256
+        slice_push(operations, ARM64_INST(R_ADD, ARM64_REG(fp), ARM64_REG(sp), ARM64_IMM(offset)));
     }
 
     // 保存 callee-saved 寄存器
     arm64_callee_saved_move(c, op, operations, true);
-
-    // 更新帧指针  dd x29, sp, #offset
-    arm64_asm_operand_t *x29_offset_operand = arm64_imm_through(op, operations, offset, ARM64_FRAME_TMP);
-    slice_push(operations, ARM64_INST(R_ADD, ARM64_REG(x29), ARM64_REG(sp), x29_offset_operand));
-
 
     // gc_bits 补 0
     if (c->call_stack_max_offset) {
@@ -1571,6 +1563,7 @@ static slice_t *arm64_native_fma(closure_t *c, lir_op_t *op) {
     // 生成 FMA 指令: rd = ra +/- rn * rm
     // ARM64 格式: MADD Rd, Rn, Rm, Ra
     slice_push(operations, ARM64_INST(raw_opcode, rd, rn, rm, ra));
+    arm64_extend_narrow(op, operations, rd);
 
     return operations;
 }
@@ -1797,6 +1790,8 @@ arm64_native_fn arm64_native_table[] = {
     [LIR_OPCODE_UDIV] = arm64_native_div,
     [LIR_OPCODE_SDIV] = arm64_native_div,
     [LIR_OPCODE_MUL] = arm64_native_mul,
+    [LIR_OPCODE_UMULH] = arm64_native_mulh,
+    [LIR_OPCODE_SMULH] = arm64_native_mulh,
     [LIR_OPCODE_UREM] = arm64_native_rem,
     [LIR_OPCODE_SREM] = arm64_native_rem,
 
@@ -1903,18 +1898,18 @@ static void arm64_native_blocks(closure_t *c) {
     }
 }
 
-// an 8-byte LDR/STR of an x or d register at [base, #offset], no writeback: its operands, else false
+// a LDR/STR of an x, w, d or s register at [base, #offset], no writeback: its operands, else false
 static bool arm64_pairable(arm64_asm_inst_t *inst, arm64_asm_operand_t **reg, arm64_asm_operand_t **mem) {
     if ((inst->raw_opcode != R_STR && inst->raw_opcode != R_LDR) || inst->count != 2) {
         return false;
     }
     arm64_asm_operand_t *r = inst->operands[0];
     arm64_asm_operand_t *m = inst->operands[1];
-    if ((r->type != ARM64_ASM_OPERAND_REG && r->type != ARM64_ASM_OPERAND_FREG) || r->reg.size != QWORD) {
+    if ((r->type != ARM64_ASM_OPERAND_REG && r->type != ARM64_ASM_OPERAND_FREG) || (r->reg.size != QWORD && r->reg.size != DWORD)) {
         return false;
     }
     if (m->type != ARM64_ASM_OPERAND_INDIRECT || m->indirect.prepost != 0 || m->indirect.indirect_sym ||
-        !m->indirect.reg || m->indirect.reg->size != QWORD || m->size != QWORD) {
+        !m->indirect.reg || m->indirect.reg->size != QWORD || m->size != r->reg.size) {
         return false;
     }
     *reg = r;
@@ -1927,8 +1922,8 @@ static bool arm64_same_reg(arm64_asm_operand_t *a, arm64_asm_operand_t *b) {
 }
 
 /**
- * Two neighbouring 8-byte loads or stores of x or d registers at offsets 8 apart from one base become one LDP/STP:
- * the zeroing of an aggregate word by word, the copy of its fields, a struct arg's two halves.
+ * Two neighbouring loads or stores of registers of one kind and size, side by side from one base, become one LDP/STP:
+ * the zeroing of an aggregate word by word, the copy of its fields, a struct arg's two halves, the edges of a rectangle.
  */
 static void arm64_pair_access(closure_t *c) {
     slice_t *ops = c->asm_operations;
@@ -1939,17 +1934,18 @@ static void arm64_pair_access(closure_t *c) {
         if (i + 1 < ops->count && arm64_pairable(a, &ra, &ma)) {
             arm64_asm_inst_t *b = ops->take[i + 1];
             if (arm64_pairable(b, &rb, &mb) && b->raw_opcode == a->raw_opcode && ra->type == rb->type &&
+                ra->reg.size == rb->reg.size &&
                 ma->indirect.reg->index == mb->indirect.reg->index &&
                 str_equal(ma->indirect.reg->name, mb->indirect.reg->name)) {
                 int64_t oa = ma->indirect.offset;
                 int64_t ob = mb->indirect.offset;
                 int64_t low = oa < ob ? oa : ob;
-                bool ok = (oa - ob == 8 || ob - oa == 8) && low % 8 == 0 && low >= -512 && low <= 504;
+                int64_t size = ra->reg.size;
+                bool ok = (oa - ob == size || ob - oa == size) && low % size == 0 && low >= -64 * size && low <= 63 * size;
                 if (ok && a->raw_opcode == R_LDR) {
-                    // the first load must leave the base and the other register alone; never one register twice
+                    // the first load must leave the base alone, the second may take its register; never one register twice
                     bool base_a = ra->type == ARM64_ASM_OPERAND_REG && ra->reg.index == ma->indirect.reg->index;
-                    bool base_b = rb->type == ARM64_ASM_OPERAND_REG && rb->reg.index == mb->indirect.reg->index;
-                    ok = !base_a && !base_b && !arm64_same_reg(ra, rb);
+                    ok = !base_a && !arm64_same_reg(ra, rb);
                 }
                 if (ok) {
                     arm64_asm_operand_t *first = oa < ob ? ra : rb;
@@ -1961,7 +1957,7 @@ static void arm64_pair_access(closure_t *c) {
                     pair->operands[0] = first;
                     pair->operands[1] = second;
                     pair->operands[2] = oa < ob ? ma : mb;
-                    pair->operands[2]->size = OWORD;
+                    pair->operands[2]->size = 2 * size;
                     pair->operands[3] = NULL;
                     slice_push(out, pair);
                     i += 1;

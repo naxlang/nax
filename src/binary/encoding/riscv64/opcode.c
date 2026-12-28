@@ -20,6 +20,8 @@ riscv64_opr_flags_list riscv64_opcode_map[] = {
         [RV_SUBW] = {1, (riscv64_opr_flags *[]) {&(riscv64_opr_flags) {O_SUBW, {RISCV64_R64, RISCV64_R64, RISCV64_R64}}}},
         [RV_MUL] = {1, (riscv64_opr_flags *[]) {&(riscv64_opr_flags) {O_MUL, {RISCV64_R64, RISCV64_R64, RISCV64_R64}}}},
         [RV_MULW] = {1, (riscv64_opr_flags *[]) {&(riscv64_opr_flags) {O_MULW, {RISCV64_R64, RISCV64_R64, RISCV64_R64}}}},
+        [RV_MULH] = {1, (riscv64_opr_flags *[]) {&(riscv64_opr_flags) {O_MULH, {RISCV64_R64, RISCV64_R64, RISCV64_R64}}}},
+        [RV_MULHU] = {1, (riscv64_opr_flags *[]) {&(riscv64_opr_flags) {O_MULHU, {RISCV64_R64, RISCV64_R64, RISCV64_R64}}}},
         [RV_DIV] = {1, (riscv64_opr_flags *[]) {&(riscv64_opr_flags) {O_DIV, {RISCV64_R64, RISCV64_R64, RISCV64_R64}}}},
         [RV_DIVW] = {1, (riscv64_opr_flags *[]) {&(riscv64_opr_flags) {O_DIVW, {RISCV64_R64, RISCV64_R64, RISCV64_R64}}}},
         [RV_DIVU] = {1, (riscv64_opr_flags *[]) {&(riscv64_opr_flags) {O_DIVU, {RISCV64_R64, RISCV64_R64, RISCV64_R64}}}},
@@ -274,6 +276,12 @@ static unsigned char *asm_3r(riscv64_asm_inst_t *inst) {
             break;
         case O_MULW:
             W_MULW(rd, rs1, rs2);
+            break;
+        case O_MULH:
+            W_MULH(rd, rs1, rs2);
+            break;
+        case O_MULHU:
+            W_MULHU(rd, rs1, rs2);
             break;
         case O_DIV:
             W_DIV(rd, rs1, rs2);
@@ -1164,6 +1172,8 @@ static riscv64_opcode_handle_fn riscv64_opcode_handle_table[] = {
         [O_SUBW] = asm_3r,
         [O_MUL] = asm_3r,
         [O_MULW] = asm_3r,
+        [O_MULH] = asm_3r,
+        [O_MULHU] = asm_3r,
         [O_DIV] = asm_3r,
         [O_DIVU] = asm_3r,
         [O_DIVW] = asm_3r,

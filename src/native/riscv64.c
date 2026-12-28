@@ -386,8 +386,8 @@ static slice_t *riscv64_native_sub(closure_t *c, lir_op_t *op) {
     // 使用SUB指令进行减法
     if (riscv64_is_integer_operand(op->output)) {
         if (right->type == RISCV64_ASM_OPERAND_IMMEDIATE &&
-            right->immediate >= -2048 && right->immediate <= 2047) {
-            // 立即数在范围内，可以使用ADDI和负数
+            right->immediate > -2048 && right->immediate <= 2047) {
+            // 立即数在范围内，可以使用ADDI和负数, -2048 的相反数超出范围
             slice_push(operations, RISCV64_INST(RV_ADDI, result, left, RO_IMM(-right->immediate)));
         } else if (right->type == RISCV64_ASM_OPERAND_IMMEDIATE) {
             // 立即数超出范围，需要先加载到寄存器
@@ -414,6 +414,15 @@ static slice_t *riscv64_native_sub(closure_t *c, lir_op_t *op) {
 /**
  * 实现乘法指令
  */
+static slice_t *riscv64_native_mulh(closure_t *c, lir_op_t *op) {
+    slice_t *operations = slice_new();
+    riscv64_asm_operand_t *left = lir_operand_trans_riscv64(c, op, op->first, operations);
+    riscv64_asm_operand_t *right = lir_operand_trans_riscv64(c, op, op->second, operations);
+    riscv64_asm_operand_t *result = lir_operand_trans_riscv64(c, op, op->output, operations);
+    slice_push(operations, RISCV64_INST(op->code == LIR_OPCODE_UMULH ? RV_MULHU : RV_MULH, result, left, right));
+    return operations;
+}
+
 static slice_t *riscv64_native_mul(closure_t *c, lir_op_t *op) {
     slice_t *operations = slice_new();
 
@@ -703,7 +712,9 @@ static slice_t *riscv64_native_scc(closure_t *c, lir_op_t *op) {
     if (is_integer) {
         // 整数比较逻辑（处理立即数）
         if (second->type == RISCV64_ASM_OPERAND_IMMEDIATE) {
-            if (second->immediate < -2048 || second->immediate > 2046) {
+            // second + 1 below wraps to 0 for the largest unsigned value
+            bool wraps = second->immediate == -1 && (op->code == LIR_OPCODE_USLE || op->code == LIR_OPCODE_USGT);
+            if (second->immediate < -2048 || second->immediate > 2046 || wraps) {
                 riscv64_asm_operand_t *temp_reg = RO_REG(scratch_reg(c, LIR_FLAG_ALLOC_INT, 0));
                 riscv64_mov_imm(op, operations, temp_reg, second->immediate);
                 second = temp_reg;
@@ -818,13 +829,12 @@ static slice_t *riscv64_native_scc(closure_t *c, lir_op_t *op) {
                 }
                 break;
 
-            case LIR_OPCODE_SGE: // first >= second 等价于 !(first < second)
+            case LIR_OPCODE_SGE: // first >= second 等价于 second <= first, NaN 时 !(first < second) 为 true
                 if (is_double) {
-                    slice_push(operations, RISCV64_INST(RV_FLT_D, result, first, second));
+                    slice_push(operations, RISCV64_INST(RV_FLE_D, result, second, first));
                 } else {
-                    slice_push(operations, RISCV64_INST(RV_FLT_S, result, first, second));
+                    slice_push(operations, RISCV64_INST(RV_FLE_S, result, second, first));
                 }
-                slice_push(operations, RISCV64_INST(RV_XORI, result, result, RO_IMM(1)));
                 break;
 
             case LIR_OPCODE_SLT: // first < second
@@ -1284,7 +1294,10 @@ static slice_t *riscv64_native_ext(closure_t *c, lir_op_t *op) {
         extend = sign ? RV_SEXT_W : RV_ZEXT_W;
     }
     slice_push(operations, RISCV64_INST(extend, result, source));
-    riscv64_extend_narrow(op, operations, result);
+    // a signed source in a narrow unsigned result still has its sign above the width of the result
+    if (sign || op->output->size < source_size) {
+        riscv64_extend_narrow(op, operations, result);
+    }
 
     return operations;
 }
@@ -1360,6 +1373,9 @@ static slice_t *riscv64_native_ftosi(closure_t *c, lir_op_t *op) {
             slice_push(operations, RISCV64_INST(RV_FCVT_L_D, result, source, RO_RDM(RISCV64_RTZ))); // RTZ模式
         }
     }
+    if (op->output->size < DWORD) {
+        riscv64_extend_narrow(op, operations, result);
+    }
 
     return operations;
 }
@@ -1387,6 +1403,7 @@ static slice_t *riscv64_native_ftoui(closure_t *c, lir_op_t *op) {
             slice_push(operations, RISCV64_INST(RV_FCVT_LU_D, result, source, RO_RDM(RISCV64_RTZ))); // RTZ模式
         }
     }
+    riscv64_extend_narrow(op, operations, result);
 
     return operations;
 }
@@ -1422,7 +1439,8 @@ static slice_t *riscv64_native_sitof(closure_t *c, lir_op_t *op) {
 }
 
 /**
- * BITCAST: fmv.x.w, fmv.x.d, fmv.w.x or fmv.d.x between the register files, a plain move inside one
+ * BITCAST: fmv.x.w, fmv.x.d, fmv.w.x or fmv.d.x between the register files, a plain move inside one. A narrow integer
+ * result is extended by its own type: fmv.x.w always extends the sign
  */
 static slice_t *riscv64_native_bitcast(closure_t *c, lir_op_t *op) {
     slice_t *operations = slice_new();
@@ -1443,6 +1461,9 @@ static slice_t *riscv64_native_bitcast(closure_t *c, lir_op_t *op) {
         code = is_double ? RV_FMV_D_X : RV_FMV_W_X;
     }
     slice_push(operations, RISCV64_INST(code, result, source));
+    if (to_int) {
+        riscv64_extend_narrow(op, operations, result);
+    }
     return operations;
 }
 
@@ -1543,8 +1564,8 @@ static void riscv64_memcpy_word(lir_op_t *op, slice_t *operations, reg_t *data, 
  *              addi count, count, -1; bnez count, L
  *              the whole words left, then src -= done; dst -= done
  *
- * The 1..7 bytes left are one more 8 byte copy that ends at n, overlapping bytes already copied. Every instruction
- * here is 4 bytes, so the loop branches back by a fixed offset, the way the other native branches skip by one.
+ * The 1..7 bytes left are one more 8 byte copy that ends at n, overlapping bytes already copied. The loop branches to
+ * a label: the assembler picks 2 or 4 bytes for an instruction by its registers, so its length is not known here.
  */
 static slice_t *riscv64_native_memcpy(closure_t *c, lir_op_t *op) {
     slice_t *operations = slice_new();
@@ -1561,16 +1582,17 @@ static slice_t *riscv64_native_memcpy(closure_t *c, lir_op_t *op) {
 
     int64_t done = 0;
     if (size > LIR_MEMCPY_UNROLL_MAX) {
+        char *loop_ident = local_sym_with_fn(c, dsprintf(".memcpy.%d", c->memcpy_count++));
         reg_t *count = ((lir_operand_t *) inputs->take[2])->value;
         done = size & ~31;
+        slice_push(operations, RISCV64_INST(RV_LABEL, RO_SYM(loop_ident, true, 0, 0)));
         for (int64_t o = 0; o < 32; o += 8) {
             riscv64_memcpy_word(op, operations, data, dst, src, o);
         }
         slice_push(operations, RISCV64_INST(RV_ADDI, RO_REG(src), RO_REG(src), RO_IMM(32)));
         slice_push(operations, RISCV64_INST(RV_ADDI, RO_REG(dst), RO_REG(dst), RO_IMM(32)));
         slice_push(operations, RISCV64_INST(RV_ADDI, RO_REG(count), RO_REG(count), RO_IMM(-1)));
-        // back over the 11 instructions above
-        slice_push(operations, RISCV64_INST(RV_BNE, RO_REG(count), RO_REG(ZEROREG), RO_IMM(-44)));
+        slice_push(operations, RISCV64_INST(RV_BNE, RO_REG(count), RO_REG(ZEROREG), RO_SYM(loop_ident, true, 0, 0)));
     }
 
     // src and dst point done bytes further, size - done bytes are left
@@ -1634,6 +1656,8 @@ static riscv64_native_fn riscv64_native_table[] = {
         [LIR_OPCODE_UDIV] = riscv64_native_div,
         [LIR_OPCODE_SDIV] = riscv64_native_div,
         [LIR_OPCODE_MUL] = riscv64_native_mul,
+        [LIR_OPCODE_UMULH] = riscv64_native_mulh,
+        [LIR_OPCODE_SMULH] = riscv64_native_mulh,
         [LIR_OPCODE_UREM] = riscv64_native_rem,
         [LIR_OPCODE_SREM] = riscv64_native_rem,
 

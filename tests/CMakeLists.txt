@@ -3,6 +3,7 @@ include(CTest)
 # runtime test
 ENABLE_LANGUAGE(ASM)
 FILE(GLOB_RECURSE RUNTIMES ../runtime/*c ../runtime/aco/acosw.S)
+list(FILTER RUNTIMES EXCLUDE REGEX "/runtime/(mimalloc/|malloc\\.c$)")
 
 if (CMAKE_SYSTEM_NAME STREQUAL "darwin")
     set(LIBC_STATIC "")
@@ -106,7 +107,8 @@ add_executable(test_ld
     test_ld_macho_unwind.c
     test_ld_macho_synthetic.c
     test_ld_macho.c
-    test_ld_elf.c)
+    test_ld_elf.c
+    test_ld_dead_strip.c)
 target_link_libraries(test_ld nax_common_test m)
 add_test(test_ld test_ld)
 
@@ -211,6 +213,8 @@ if (WIN32)
     file(MAKE_DIRECTORY "${WINDOWS_C_ABI_FIXTURE_DIR}")
     configure_file(windows/abi_fixture/windows_c_nax_abi.n
             "${WINDOWS_C_ABI_FIXTURE_DIR}/windows_c_nax_abi.n" COPYONLY)
+    configure_file(windows/abi_fixture/callbacks.x
+            "${WINDOWS_C_ABI_FIXTURE_DIR}/callbacks.x" COPYONLY)
     configure_file(windows/abi_fixture/package.toml
             "${WINDOWS_C_ABI_FIXTURE_DIR}/package.toml" COPYONLY)
     set(WINDOWS_C_ABI_OBJECT

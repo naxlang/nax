@@ -142,6 +142,23 @@ Mach-O archives are lazy by default. Passing `-ObjC` through `--ldflags`
 additionally extracts archive members that define Objective-C classes or
 categories, or contain Swift metadata, matching the opt-in behavior of ld64.
 
+Nax links ELF and Mach-O programs with `--gc-sections` (`-dead_strip` is the
+same): code and data that nothing reaches from the entry are left out, a section
+at a time for ELF, a symbol at a time for Mach-O objects that allow it
+(`MH_SUBSECTIONS_VIA_SYMBOLS`). Constructors and destructors, Objective-C and
+Swift metadata, what is marked `__attribute__((used))` or `retain`, and the
+sections `__start_`, `__stop_` or `section$start` name stay. On Darwin a function
+that only `dlsym` looks up is not seen: `-u _name` keeps it, and
+`--no-gc-sections` keeps everything. All of `__eh_frame` of a Mach-O object
+stays with the functions it describes; compact unwind and `.eh_frame` of ELF go
+with them. For PE these flags are not there.
+
+`-s` leaves the names of definitions out of the symbol table on every target,
+and `-no_exported_symbols` leaves them out of the export trie of a Mach-O
+program, as ld64 has it. A panic does not need either: it
+finds its position in tables of the runtime. An ELF output keeps an empty
+`.symtab`.
+
 The Darwin backend currently emits arm64 `MH_EXECUTE`. The ELF backend emits
 little-endian static ELF64 for Linux x86_64, aarch64, and riscv64: `pie=false`
 selects the fixed-base `ET_EXEC` path and `pie=true` selects a base-zero,
@@ -333,7 +350,7 @@ interleaved islands for `__text` larger than the BRANCH26 range remain
 reserved. Imported function stubs currently use eager GOT binding, so the
 full lazy `__stub_helper`/`__la_symbol_ptr` path is also reserved. The current
 Nax Darwin test corpus does not require interleaved islands or lazy binding.
-Zig's literal-pool deduplication, section/atom dead stripping, dylib output,
+Zig's literal-pool deduplication, dylib output,
 relocatable Mach-O output, dSYM/STABS production, and x86_64 Mach-O backend are
 also outside Nax's current arm64 executable contract.  Literal sections are
 linked correctly but are not coalesced, so this difference affects output size

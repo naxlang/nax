@@ -16,6 +16,8 @@ typedef enum {
     R_MUL,
     R_SDIV,
     R_UDIV,
+    R_UMULH,
+    R_SMULH,
     R_MADD,
     R_MSUB,
     R_AND,
@@ -111,6 +113,8 @@ static char *arm64_raw_op_names[] = {
         [R_MUL] = "mul",
         [R_SDIV] = "sdiv",
         [R_UDIV] = "udiv",
+        [R_UMULH] = "umulh",
+        [R_SMULH] = "smulh",
         [R_MADD] = "madd",
         [R_MSUB] = "msub",
         [R_AND] = "and",
@@ -206,6 +210,8 @@ typedef enum {
     MUL,
     SDIV,
     UDIV,
+    UMULH,
+    SMULH,
     MADD,
     MSUB,
     AND,
@@ -594,6 +600,8 @@ typedef struct {
 #define W_MSUB(sz, rd, rn, rm, ra) (0x1b008000U | ((sz) << 31) | ((rm) << 16) | ((ra) << 10) | ((rn) << 5) | (rd))
 #define W_SDIV(sz, rd, rn, rm) (0x1ac00c00U | ((sz) << 31) | ((rm) << 16) | ((rn) << 5) | (rd))
 #define W_UDIV(sz, rd, rn, rm) (0x1ac00800U | ((sz) << 31) | ((rm) << 16) | ((rn) << 5) | (rd))
+#define W_UMULH(rd, rn, rm) (0x9bc07c00U | ((rm) << 16) | ((rn) << 5) | (rd))
+#define W_SMULH(rd, rn, rm) (0x9b407c00U | ((rm) << 16) | ((rn) << 5) | (rd))
 #define W_AND_S(sz, rd, rn, rm, imm) (0x0a000000U | ((sz) << 31) | ((rm) << 16) | (((imm) & ((1U << 6) - 1)) << 10) | ((rn) << 5) | (rd))
 #define W_ORR_S(sz, rd, rn, rm, imm) (0x2a000000U | ((sz) << 31) | ((rm) << 16) | (((imm) & ((1U << 6) - 1)) << 10) | ((rn) << 5) | (rd))
 #define W_EOR_S(sz, rd, rn, rm, imm) (0x4a000000U | ((sz) << 31) | ((rm) << 16) | (((imm) & ((1U << 6) - 1)) << 10) | ((rn) << 5) | (rd))
@@ -612,8 +620,8 @@ typedef struct {
 #define W_STUR(b, rt, ofs, base) (0x38000000U | ((b) << 30) | ((((ofs) & ((1U << 9) - 1))) << 12) | ((base) << 5) | (rt))
 #define W_STR_UIMM(b, rt, ofs, base) (0x39000000U | ((b) << 30) | ((((ofs) & ((1U << 12) - 1))) << 10) | ((base) << 5) | (rt))
 #define W_STR(b, rt, ofs, base, prepost) (0x38000000U | ((b) << 30) | ((((ofs) & ((1U << 9) - 1))) << 12) | ((prepost) << 10) | ((base) << 5) | (rt))
-#define W_LDP(sz, rs1, rs2, ofs, base, prepost) (0x28400000U | ((sz) << 31) | ((prepost) << 23) | (((((ofs) >> 3) & ((1U << 7) - 1))) << 15) | ((rs2) << 10) | ((base) << 5) | (rs1))
-#define W_STP(sz, rs1, rs2, ofs, base, prepost) (0x28000000U | ((sz) << 31) | ((prepost) << 23) | (((((ofs) >> 3) & ((1U << 7) - 1))) << 15) | ((rs2) << 10) | ((base) << 5) | (rs1))
+#define W_LDP(sz, rs1, rs2, ofs, base, prepost) (0x28400000U | ((sz) << 31) | ((prepost) << 23) | (((((ofs) >> (2 + (sz))) & ((1U << 7) - 1))) << 15) | ((rs2) << 10) | ((base) << 5) | (rs1))
+#define W_STP(sz, rs1, rs2, ofs, base, prepost) (0x28000000U | ((sz) << 31) | ((prepost) << 23) | (((((ofs) >> (2 + (sz))) & ((1U << 7) - 1))) << 15) | ((rs2) << 10) | ((base) << 5) | (rs1))
 
 #define W_ORN_S(sf, rd, rn, rm, imm6) (0xAA2003E0U | ((sf) << 31) | ((rd) << 0) | ((rn) << 5) | ((rm) << 16) | ((imm6) << 10))
 
@@ -675,8 +683,8 @@ static inline bool arm64_branch_disp_fits(int64_t disp, int bits) {
 #define F_STUR(b, rt, ofs, base) (0xbc000000U | ((b) << 30) | ((((ofs) & ((1U << 9) - 1))) << 12) | ((base) << 5) | (rt))
 #define F_STR_UIMM(b, rt, ofs, base) (0xbd000000U | ((b) << 30) | ((((ofs) & ((1U << 12) - 1))) << 10) | ((base) << 5) | (rt))
 #define F_STR(b, rt, ofs, base, prepost) (0xbc000000U | ((b) << 30) | ((((ofs) & ((1U << 9) - 1))) << 12) | ((prepost) << 10) | ((base) << 5) | (rt))
-#define F_LDP(b, rt, ru, base, ofs, prepost) (0x2c400000U | ((b) << 30) | ((prepost) << 23) | ((((ofs) & ((1U << 10) - (1 << 3)))) << (15 - 3)) | ((ru) << 10) | ((base) << 5) | (rt))
-#define F_STP(b, rt, ru, base, ofs, prepost) (0x2c000000U | ((b) << 30) | ((prepost) << 23) | ((((ofs) & ((1U << 10) - (1 << 3)))) << (15 - 3)) | ((ru) << 10) | ((base) << 5) | (rt))
+#define F_LDP(b, rt, ru, base, ofs, prepost) (0x2c400000U | ((b) << 30) | ((prepost) << 23) | ((((ofs) >> (2 + (b))) & ((1U << 7) - 1)) << 15) | ((ru) << 10) | ((base) << 5) | (rt))
+#define F_STP(b, rt, ru, base, ofs, prepost) (0x2c000000U | ((b) << 30) | ((prepost) << 23) | ((((ofs) >> (2 + (b))) & ((1U << 7) - 1)) << 15) | ((ru) << 10) | ((base) << 5) | (rt))
 
 #define F_LDR_R(sz, rt, base, rm, s, s2, option) (0xbc600800U | ((sz) << 30) | ((s) << 23) | ((rm) << 16) | ((option) << 13) | ((s2) << 12) | ((base) << 5) | (rt))
 #define F_STR_R(sz, rt, base, rm, s2, option) (0xbc200800U | ((sz) << 30) | ((rm) << 16) | ((option) << 13) | ((s2) << 12) | ((base) << 5) | (rt))

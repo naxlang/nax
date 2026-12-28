@@ -8,7 +8,9 @@
  * fieldofs[1], fieldofs[2]: 字段偏移和类型信息
  */
 static void reg_pass_rec(type_t *type, int *rc, int *field_offset, int offset) {
-    if (is_abi_struct_like(*type)) {
+    if (type->kind == TYPE_UNION || type->kind == TYPE_TAGGED_UNION) {
+        rc[0] = -1; // a union is never flattened, it is passed as integers whichever member it holds
+    } else if (is_abi_struct_like(*type)) {
         // 遍历 struct-like 类型的元素进行分类
         list_t *elements = type->abi_struct;
         assert(elements != NULL);
@@ -41,7 +43,7 @@ static void reg_pass_rec(type_t *type, int *rc, int *field_offset, int offset) {
             // 如果 rc[0] > 2 表示单个数组元素需要超过 2 个寄存器， 表示无法通过寄存器传递
             // 如果 rc[0] == 2 && type->array->length > 1 表示数组元素需要超过 2 个寄存器，则无法通过寄存器传递
             // RISC-V最多只能用2个寄存器传递一个参数
-            if (rc[0] > 2 || (rc[0] == 2 && type->array->length > 1)) {
+            if (rc[0] < 0 || rc[0] > 2 || (rc[0] == 2 && type->array->length > 1)) {
                 rc[0] = -1; // 标记为无法通过寄存器传递
             } else if (type->array->length == 2 && rc[0] && rc[1] == TYPE_FLOAT) {
                 // 元素可以通过浮点寄存器传递, 并且数组中有两个元素
@@ -72,10 +74,12 @@ static void reg_pass(type_t *type, int *prc, int *field_offset, int *areg) {
     prc[0] = 0;
     reg_pass_rec(type, prc, field_offset, 0);
 
-    // 浮点寄存器数量不足时也进行退化
-    bool back_int = prc[0] <= 0 ||
-                    (prc[0] == 2 && prc[1] == TYPE_FLOAT && prc[2] == TYPE_FLOAT && areg[1] >= 7);
-
+    // 寄存器数量不足时退化为整数传递: 浮点寄存器不够所有浮点字段使用, 或者混合结构体的整数字段没有整数寄存器
+    int floats = 0;
+    for (int i = 1; i <= prc[0]; ++i) {
+        floats += prc[i] == TYPE_FLOAT;
+    }
+    bool back_int = prc[0] <= 0 || areg[1] + floats > 8 || (floats && floats < prc[0] && areg[0] >= 8);
 
     // 二次计算
     if (back_int) {
@@ -122,7 +126,38 @@ typedef struct {
 } pos_item_t;
 
 /**
+ * An integer register or stack word that passes a u32 between functions holds it with bit 31 extended, as that of an
+ * i32: the calling convention wants it, and C relies on it. A var holds it extended by zeros (riscv64_extend_narrow)
+ */
+static bool riscv64_passed_signed(type_t t) {
+    return is_signed(t.map_imm_kind) || t.map_imm_kind == TYPE_UINT32;
+}
+
+// wide, a register or a stack word, takes the integer src of type t in the form it is passed in
+static lir_op_t *riscv64_pass_int(lir_operand_t *wide, lir_operand_t *src, type_t t) {
+    bool sign = riscv64_passed_signed(t);
+    if (src->assert_type == LIR_OPERAND_IMM) {
+        lir_imm_t *imm = src->value;
+        int64_t value = imm->kind == TYPE_BOOL ? imm->bool_value : imm->int_value;
+        lir_fold_normalize(t.map_imm_kind == TYPE_UINT32 ? TYPE_INT32 : t.map_imm_kind, value, &value);
+        return lir_op_move(wide, int_operand(value));
+    }
+    return sign ? lir_op_sext(wide, src) : lir_op_uext(wide, src);
+}
+
+// dst of type t takes the value that a call or a caller, maybe in C, left in reg
+static lir_op_t *riscv64_take_reg(lir_operand_t *dst, reg_t *reg, type_t t) {
+    lir_operand_t *src = operand_new(LIR_OPERAND_REG, reg);
+    if (t.map_imm_kind != TYPE_UINT32) {
+        return lir_op_move(dst, src);
+    }
+    src->size = DWORD;
+    return lir_op_uext(dst, src);
+}
+
+/**
  * 根据RISC-V 64 ABI计算参数位置
+ * An empty struct takes no place, main is -1
  */
 static int64_t riscv64_pcs_aux(int64_t n, type_t *args_types, pos_item_t *args_pos) {
     int areg[2] = {0, 0}; // areg[0]: 整数寄存器索引, areg[1]: 浮点寄存器索引
@@ -167,11 +202,11 @@ static int64_t riscv64_pcs_aux(int64_t n, type_t *args_types, pos_item_t *args_p
         }
 
         if (size == 0) {
-            args_pos[i].main = 0;
-        } else if ((prc[1] == TYPE_INT && areg[0] >= 8) ||
-                   (prc[1] == TYPE_FLOAT && areg[1] >= 8) ||
-                   (nregs == 2 && prc[1] == TYPE_FLOAT && prc[2] == TYPE_FLOAT && areg[1] >= 7) || // 可用 float 寄存器不足
-                   (nregs == 2 && prc[1] != prc[2] && (areg[1] >= 8 || areg[0] >= 8))) {
+            continue;
+        }
+
+        // reg_pass 保证浮点字段总是有可用的寄存器
+        if (prc[1] == TYPE_INT && areg[0] >= 8) {
             // 栈传递, 不考虑 offset
             if (align < 8) {
                 align = 8;
@@ -248,6 +283,11 @@ static linked_t *riscv64_lower_params(closure_t *c, slice_t *param_vars) {
         lir_operand_t *dst_param = operand_new(LIR_OPERAND_VAR, var);
 
         int64_t main_pos = args_pos[i].main;
+        if (param_type.storage_size == 0) {
+            linked_push(result, lir_stack_alloc(c, param_type, dst_param));
+            continue;
+        }
+
         // extract filed kind and offset
         type_kind main_kind = args_pos[i].main_filed_offset & 0xFF;
         int64_t main_offset = args_pos[i].main_filed_offset >> 8;
@@ -260,7 +300,7 @@ static linked_t *riscv64_lower_params(closure_t *c, slice_t *param_vars) {
 
         if (main_pos < 16) {
             uint8_t reg_index = A0->index + (main_pos >> 1);
-            reg_t *reg = reg_select(reg_index, param_type.map_imm_kind);
+            reg_t *reg = reg_select(reg_index, main_kind);
             assert(reg);
 
             // 结构体特殊处理，如果结构体通过寄存器进行传递，则 callee params 需要为结构体申请足够的栈空间并将 dst var 指向该栈空间
@@ -272,9 +312,13 @@ static linked_t *riscv64_lower_params(closure_t *c, slice_t *param_vars) {
                 lir_operand_t *dst = indirect_addr_operand(c->module, type_kind_new(main_kind), dst_param, 0);
 
                 linked_push(result, lir_op_move(dst, lo_src_reg));
+            } else if (is_float(param_type.map_imm_kind)) {
+                // 浮点寄存器已经用完，通过整数寄存器传递
+                lir_operand_t *bits = temp_var_operand(c->module, type_kind_new(main_kind));
+                linked_push(result, lir_op_move(bits, operand_new(LIR_OPERAND_REG, reg)));
+                linked_push(result, lir_op_new(LIR_OPCODE_BITCAST, bits, NULL, dst_param));
             } else {
-                lir_operand_t *src = operand_new(LIR_OPERAND_REG, reg);
-                linked_push(result, lir_op_move(dst_param, src));
+                linked_push(result, riscv64_take_reg(dst_param, reg, param_type));
             }
         } else if (main_pos < 32) { // 通过浮点寄存器传递
             int64_t reg_index = FA0->index + ((main_pos - 16) >> 1);
@@ -291,6 +335,9 @@ static linked_t *riscv64_lower_params(closure_t *c, slice_t *param_vars) {
                 linked_push(result, lir_op_move(dst_param, src));
             }
         } else {
+            if (is_float(param_type.map_imm_kind)) {
+                main_kind = param_type.map_imm_kind;
+            }
             int64_t sp_offset = ((main_pos & ~1) - 32) + 16; // src sp offset
             lir_operand_t *src = lir_stack_operand(c->module, sp_offset, type_kind_sizeof(main_kind), main_kind);
 
@@ -436,7 +483,16 @@ linked_t *riscv64_lower_call(closure_t *c, lir_op_t *op) {
         pos_item_t arg_pos = args_pos[i + 1]; // 跳过 result
         type_t arg_type = lir_operand_type(arg_operand);
 
-        if (arg_pos.main & 1) {
+        if (arg_type.storage_size == 0) {
+            continue;
+        }
+
+        if (is_float(arg_type.map_imm_kind) && arg_pos.main < 16) {
+            // 浮点寄存器已经用完，通过整数寄存器传递
+            lir_operand_t *bits = temp_var_operand(c->module, type_kind_new(arg_pos.main_filed_offset & 0xFF));
+            linked_push(result, lir_op_new(LIR_OPCODE_BITCAST, arg_operand, NULL, bits));
+            args->take[i] = bits;
+        } else if (arg_pos.main & 1) {
             // 申请临时空间存储结构体数据, callee 则不需要进行相关申请
             lir_operand_t *stack_ptr_operand = lower_temp_var_operand(c, result, arg_type);
             linked_t *temps = lir_memory_mov_type(c->module, arg_type, stack_ptr_operand, arg_operand);
@@ -452,6 +508,9 @@ linked_t *riscv64_lower_call(closure_t *c, lir_op_t *op) {
         type_t arg_type = lir_operand_type(arg_operand);
         pos_item_t arg_pos = args_pos[i + 1];
         uint16_t size = arg_type.storage_size;
+        if (size == 0) {
+            continue;
+        }
         bool is_struct_flatten = is_abi_struct_like(arg_type) && !(arg_pos.main & 1);
 
         type_kind main_kind = arg_pos.main_filed_offset & 0xFF;
@@ -470,7 +529,13 @@ linked_t *riscv64_lower_call(closure_t *c, lir_op_t *op) {
                 lir_operand_t *dst = indirect_addr_operand(c->module, type_kind_new(main_kind), sp_operand, sp_offset);
                 linked_push(result, lir_op_move(dst, src));
             } else {
-                // 普通类型参数通过栈传递
+                // 普通类型参数通过栈传递, the callee may read the whole word of a narrow integer
+                if (is_integer(arg_type.map_imm_kind) && size < QWORD) {
+                    lir_operand_t *wide = temp_var_operand(c->module, type_kind_new(TYPE_INT64));
+                    linked_push(result, riscv64_pass_int(wide, arg_operand, arg_type));
+                    arg_operand = wide;
+                    arg_type = type_kind_new(TYPE_INT64);
+                }
                 lir_operand_t *dst = indirect_addr_operand(c->module, arg_type, sp_operand, sp_offset);
                 linked_push(result, lir_op_move(dst, arg_operand));
             }
@@ -510,8 +575,10 @@ linked_t *riscv64_lower_call(closure_t *c, lir_op_t *op) {
     for (int i = 0; i < args->count; ++i) {
         lir_operand_t *arg_operand = args->take[i];
         type_t arg_type = lir_operand_type(arg_operand);
-        uint16_t size = arg_type.storage_size;
         pos_item_t arg_pos = args_pos[i + 1];
+        if (arg_type.storage_size == 0) {
+            continue;
+        }
 
         // extract filed kind and offset
         type_kind main_kind = arg_pos.main_filed_offset & 0xFF;
@@ -533,8 +600,13 @@ linked_t *riscv64_lower_call(closure_t *c, lir_op_t *op) {
             assert(main_kind > 0);
             int64_t reg_index = A0->index + (arg_pos.main >> 1);
             reg_t *hint_reg = reg_select(reg_index, main_kind);
-            lir_operand_t *lo_temp_var = lower_temp_var_with_hint(c, result, type_kind_new(main_kind), hint_reg);
-            linked_push(result, lir_op_call_arg_move(lo_temp_var, lo_src_operand));
+            bool widen = main_kind == TYPE_UINT32 && !is_abi_struct_like(arg_type);
+            type_t temp_type = type_kind_new(widen ? TYPE_INT32 : main_kind);
+            lir_operand_t *lo_temp_var = lower_temp_var_with_hint(c, result, temp_type, hint_reg);
+            lir_op_t *lo_op = widen ? riscv64_pass_int(lo_temp_var, lo_src_operand, arg_type)
+                                    : lir_op_move(lo_temp_var, lo_src_operand);
+            lo_op->resolve_char = '~';
+            linked_push(result, lo_op);
             slice_push(use_vars, lo_temp_var->value);
         } else if (arg_pos.main < 32) { // 超过 32 则通过栈进行传递
             if (is_abi_struct_like(arg_type) && !(arg_pos.main & 1)) {
@@ -590,7 +662,21 @@ linked_t *riscv64_lower_call(closure_t *c, lir_op_t *op) {
 
     // 处理返回值
     if (op->exploded) {
-        abi_lower_call_result(c, op, result, riscv64_result_regs);
+        linked_t *results = linked_new();
+        abi_lower_call_result(c, op, results, riscv64_result_regs);
+        // a register of a struct holds nothing certain above the field alone in it
+        for (linked_node *node = results->front; node != results->rear; node = node->succ) {
+            lir_op_t *move = node->value;
+            if (move->code != LIR_OPCODE_MOVE || move->first->assert_type != LIR_OPERAND_REG) {
+                continue;
+            }
+            type_t t = lir_operand_type(move->output);
+            if (is_integer(t.map_imm_kind) && t.storage_size < QWORD) {
+                move->code = is_signed(t.map_imm_kind) ? LIR_OPCODE_SEXT : LIR_OPCODE_UEXT;
+                move->first->size = (int64_t) t.storage_size;
+            }
+        }
+        linked_concat(result, results);
         return result;
     }
     if (!call_result) {
@@ -624,7 +710,7 @@ linked_t *riscv64_lower_call(closure_t *c, lir_op_t *op) {
     }
 
     linked_push(result, lir_op_with_pos(LIR_OPCODE_CALL, op->first, op->second, src, op->line, op->column));
-    linked_push(result, lir_op_move(call_result, src));
+    linked_push(result, riscv64_take_reg(call_result, src->value, call_result_type));
 
     return result;
 }
@@ -653,8 +739,9 @@ linked_t *riscv64_lower_return(closure_t *c, lir_op_t *op) {
         // an aggregate returned in registers is exploded (abi_coerce); 非结构体基础类型，直接通过 a0/f0 寄存器即可
         assert(!is_abi_struct_like(return_type));
         type_kind kind = return_type.map_imm_kind;
-        reg_t *reg = reg_select(is_float(kind) ? FA0->index : A0->index, kind);
-        linked_push(result, lir_op_move(operand_new(LIR_OPERAND_REG, reg), return_operand));
+        lir_operand_t *dst = operand_new(LIR_OPERAND_REG, reg_select(is_float(kind) ? FA0->index : A0->index, kind));
+        linked_push(result, kind == TYPE_UINT32 ? riscv64_pass_int(dst, return_operand, return_type)
+                                                : lir_op_move(dst, return_operand));
     }
 
     op->first = NULL;

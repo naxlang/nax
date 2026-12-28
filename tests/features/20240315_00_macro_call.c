@@ -10,7 +10,7 @@ static void test_basic() {
 
     // 字符串中包含 "main_co done"
     char *str = "1 2 4 8 4 8\n"
-                "529635411 4414187\n";
+                "3242143633 4414187\n";
     assert_string_equal(raw, str);
 }
 

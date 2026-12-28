@@ -41,6 +41,10 @@ int runtime_main(int argc, char *argv[]) __asm("main");
 
 extern uint8_t main_is_fn;
 
+// The compiler points it to rt_run_main_x for a main of a .x file and to rt_run_main_fn otherwise. A program of .x files
+// thus has no way to the scheduler and the gc, and the linker leaves them out.
+extern void (*rt_run_main)(void);
+
 static inline bool user_main_is_fn(void) {
     return main_is_fn != 0;
 }

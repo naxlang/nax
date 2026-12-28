@@ -301,6 +301,7 @@ void ld_options_deinit(ld_options_t *options) {
     if (!options) {
         return;
     }
+    ld_string_free(&options->required_symbols);
     ld_string_free(&options->inputs);
     ld_string_free(&options->library_paths);
     ld_string_free(&options->framework_paths);
@@ -364,6 +365,27 @@ static int ld_parse_flag_token(ld_options_t *options, const char *token, const c
             return LD_UNSUPPORTED;
         }
         options->objc_load = true;
+        return LD_OK;
+    }
+    if (strcmp(token, "-s") == 0) {
+        options->strip = true;
+        return LD_OK;
+    }
+    if (strcmp(token, "-u") == 0) {
+        if (options->os != LD_OS_DARWIN) return LD_UNSUPPORTED;
+        if (!next || !*next) return LD_INVALID_ARGUMENT;
+        *consumed = true;
+        return ld_string_push(&options->required_symbols, next);
+    }
+    bool gc_sections = strcmp(token, "-dead_strip") == 0 || strcmp(token, "--gc-sections") == 0;
+    if (gc_sections || strcmp(token, "--no-gc-sections") == 0) {
+        if (options->os == LD_OS_WINDOWS) return LD_UNSUPPORTED;
+        options->dead_strip = gc_sections;
+        return LD_OK;
+    }
+    if (strcmp(token, "-no_exported_symbols") == 0) {
+        if (options->os != LD_OS_DARWIN) return LD_UNSUPPORTED;
+        options->no_exported_symbols = true;
         return LD_OK;
     }
     if (strcmp(token, "-framework") == 0) {
@@ -516,7 +538,7 @@ int ld_parse_flags(ld_options_t *options, const char *flags) {
             strcmp(token, "-weak_library") == 0 ||
             strcmp(token, "-weak-l") == 0 || strcmp(token, "-F") == 0 ||
             strcmp(token, "-L") == 0 || strcmp(token, "-l") == 0 ||
-            strcmp(token, "-rpath") == 0) {
+            strcmp(token, "-rpath") == 0 || strcmp(token, "-u") == 0) {
             bool next_present = false;
             result = ld_shell_token(flags, length, &position, next, sizeof(next), &next_present);
             if (result != LD_OK) {
@@ -551,6 +573,8 @@ static void ld_context_deinit(ld_context_t *ctx) {
         ld_object_t *object = ctx->objects.items[i];
         free(object->member_name);
         free(object->sections);
+        free(object->section_order);
+        free(object->piece_relocations);
         free(object->symbols);
         free(object);
     }

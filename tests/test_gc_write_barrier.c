@@ -7,12 +7,15 @@
 #include <string.h>
 
 uint8_t main_is_fn = 0;
+void rt_run_main_x(void);
+void (*rt_run_main)(void) = rt_run_main_x;
 char rt_strtable_data = 0;
 uint8_t rt_data = 0;
 uint64_t rt_symdef_count = 0;
 symdef_t rt_symdef_data = {0};
 uint64_t rt_fndef_count = 0;
 fndef_t rt_fndef_data = {0};
+uint64_t rt_fnframe_offset = 0;
 uint64_t rt_caller_count = 0;
 caller_t rt_caller_data = {0};
 uint64_t rt_rtype_count = 0;

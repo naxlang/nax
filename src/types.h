@@ -75,7 +75,7 @@ typedef enum {
 typedef struct {
     uint64_t offset; // where in the symbol the address goes
     char *name; // the symbol the address points to
-    int64_t addend; // bytes past that symbol
+    int64_t addend; // bytes past that symbol. Of the rtype in a vtable its index until vtables_locate
     bool is_fn;
 } asm_global_reloc_t;
 
@@ -466,6 +466,8 @@ typedef enum {
     LIR_OPCODE_SDIV, // 有符号除法
     LIR_OPCODE_UREM, // remainder
     LIR_OPCODE_SREM, // 有符号 REM
+    LIR_OPCODE_UMULH, // the high 64 bits of the product of two u64
+    LIR_OPCODE_SMULH, // and of two i64
     LIR_OPCODE_NEG, // -取负数
 
     // int 类型转换
@@ -651,7 +653,6 @@ typedef struct {
     uint64_t offset; // from the start of the fn to the end of the call
     int line;
     int column;
-    char *target;
 } call_site_t;
 
 /**
@@ -768,6 +769,7 @@ typedef struct closure_t {
     int reg_taken_count;
     int64_t lend_slot; // a cell per scratch where a lent register waits, 0 until a lend needs it
     bool lend_missing; // a lend found no lend_slot, native generates the function again with one
+    bool aligned; // holds an "align": the fn starts at 16 bytes itself (amd64)
     bool frameless; // a leaf that touches no stack: no fp/lr frame is made (arm64)
     basic_block_t *scratch_block;
     lir_op_t *scratch_op;

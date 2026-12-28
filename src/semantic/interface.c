@@ -108,8 +108,8 @@ ast_fndef_t *generate_receiver_wrapper(module_t *m, ast_fndef_t *origin_fndef) {
     wrapper->symbol_name = dsprintf("%s_receiver_wrapper", origin_fndef->symbol_name);
     wrapper->fn_name_with_pkg = dsprintf("%s_receiver_wrapper", origin_fndef->fn_name_with_pkg);
 
-    // 复制返回类型和其他属性
-    wrapper->return_type = origin_fndef->return_type;
+    // 复制返回类型和其他属性, 两个 fn 由不同的线程 infer, 所以类型不能共用
+    wrapper->return_type = type_copy(m, origin_fndef->return_type);
     wrapper->is_errable = origin_fndef->is_errable;
     wrapper->is_impl = true;
     wrapper->impl_type = impl_type;
@@ -133,8 +133,9 @@ ast_fndef_t *generate_receiver_wrapper(module_t *m, ast_fndef_t *origin_fndef) {
 
     // 复制原函数的其他参数（跳过第一个 self 参数）
     for (int i = 1; i < origin_fndef->params->length; ++i) {
-        ast_var_decl_t *param = ct_list_value(origin_fndef->params, i);
-        ct_list_push(wrapper->params, param);
+        ast_var_decl_t param = *(ast_var_decl_t *) ct_list_value(origin_fndef->params, i);
+        param.type = type_copy(m, param.type);
+        ct_list_push(wrapper->params, &param);
     }
 
     // 构建函数体：return origin_fn(*self, other_args...)

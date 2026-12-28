@@ -14,27 +14,30 @@ typedef struct {
     addr_t base; // data 中的数据对应的虚拟内存中的地址(通常在 .data section 中)
     int64_t size;
     int64_t hash;
-    int64_t name_offset;
 } symdef_t;
 
+// Every compiled fn has one, for a panic to tell the file and for the gc to know a return address by.
 typedef struct {
-    addr_t base; // text 虚拟地址起点,在 .data.fndef 段中占有 8byte 段空间，通过重定位补齐
-    uint64_t size; // 这里的 size 是 fn 编译成二进制后占用的空间的大小
-    int64_t stack_size; // 基于当前函数 frame 占用的栈的大小(主要包括 args 和 locals，不包括 prev rbp 和 return addr)
-    uint64_t line;
-    uint64_t column;
-
-    uint64_t name_offset;
-    uint64_t relpath_offset; // 文件路径
-    uint64_t gc_bits_offset; // uint64_t gc_bits_size = calc_gc_bits_size(f->stack_size, POINTER_SIZE);
+    int32_t base; // from rt_fndef_data to the code, FNDEF_BASE: known to the linker, nothing is left for the start
+    uint32_t size; // 这里的 size 是 fn 编译成二进制后占用的空间的大小
+    uint32_t name_offset;
+    uint32_t relpath_offset; // 文件路径
 } fndef_t;
+
+// The frame of the fn with the same index, for the gc and for a backtrace. They are at rt_fnframe_offset in rt_data, and
+// only in a program with .n code, ct_has_fn.
+typedef struct {
+    uint32_t stack_size; // 基于当前函数 frame 占用的栈的大小(主要包括 args 和 locals，不包括 prev rbp 和 return addr)
+    uint32_t gc_bits_offset; // uint64_t gc_bits_size = calc_gc_bits_size(f->stack_size, POINTER_SIZE);
+    uint32_t line;
+    uint32_t column;
+} fnframe_t;
 
 typedef struct {
     uint64_t offset; // 从 fn label 开始计算的 offset (跳过当前 call)
     uint64_t line; // line
     uint64_t column; // column
     void *data; // fn_base 对应的 fn_name, 只占用 8byte 的地址数据, collect 收集完成时会被替换成 fndef list 中对应的 index
-    uint64_t target_name_offset;
 } caller_t;
 
 
@@ -49,6 +52,7 @@ typedef struct {
 
 #define SYMBOL_FNDEF_COUNT "rt_fndef_count"
 #define SYMBOL_FNDEF_DATA "rt_fndef_data"
+#define SYMBOL_FNFRAME_OFFSET "rt_fnframe_offset"
 
 #define SYMBOL_CALLER_COUNT "rt_caller_count"
 #define SYMBOL_CALLER_DATA "rt_caller_data"
@@ -59,6 +63,7 @@ typedef struct {
 #define SYMBOL_ERRSET_COUNT "rt_errset_count"
 #define SYMBOL_ERRSET_OFFSET "rt_errset_offset"
 #define SYMBOL_MAIN_IS_FN "main_is_fn"
+#define SYMBOL_RUN_MAIN "rt_run_main"
 
 
 extern addr_t rt_fn_main_base;
@@ -80,11 +85,13 @@ extern symdef_t *rt_symdef_ptr;
 extern uint64_t rt_fndef_count;
 extern fndef_t rt_fndef_data;
 extern fndef_t *rt_fndef_ptr;
+extern uint64_t rt_fnframe_offset;
+
+#define FNDEF_BASE(_fn) ((addr_t) &rt_fndef_data + (int64_t) (_fn)->base)
+#define FNDEF_FRAME(_fn) (&((fnframe_t *) RTDATA(rt_fnframe_offset))[(_fn) - &rt_fndef_data])
 
 extern uint64_t rt_caller_count;
-extern caller_t rt_caller_data;
-extern caller_t *rt_caller_ptr;
-extern struct sc_map_64v rt_caller_map;
+extern caller_t rt_caller_data; // caller_reader_t reads it
 
 extern uint64_t rt_rtype_count;
 extern rtype_t rt_rtype_data;
@@ -121,9 +128,16 @@ extern uint64_t ct_fndef_size;
 extern uint8_t *ct_fndef_data;
 extern uint64_t ct_fndef_count;
 extern fndef_t *ct_fndef_list;
+extern uint64_t ct_fnframe_offset;
+
+// Whether the program has code from a .n file. Only that code takes memory from the gc, has its frames scanned and
+// reflects, so without any the program carries neither the frames of its fns, nor their names, nor the globals, nor what
+// its types are made of.
+extern bool ct_has_fn;
 
 // - caller
 extern uint8_t *ct_caller_data;
+extern uint64_t ct_caller_size;
 extern list_t *ct_caller_list;
 
 // - rtype
@@ -136,20 +150,16 @@ extern list_t *ct_rtype_list;
 extern uint32_t *ct_rtype_slots;
 extern uint32_t ct_rtype_slots_cap; // a power of two
 extern bool ct_rtype_frozen; // the threads of the backend run: every type they need is registered
+extern atomic_bool *ct_rtype_used; // for each index in ct_rtype_list, whether the program carries the type, ct_rtype_use
+extern slice_t *ct_rtype_used_early; // hashes in use before their type is registered
+extern pthread_mutex_t ct_rtype_used_early_lock;
 
 // - errset
 extern slice_t *ct_errset_names; // display names, the errset with id i + 1 at index i
 extern slice_t *ct_errset_msgs; // messages, at the index of the name
 
-// 主要是需要处理 gc_bits 数据
 static inline uint8_t *fndefs_serialize() {
-    // 按 count 进行一次序列化，然后将 gc_bits 按顺序追加
-    uint8_t *data = mallocz(ct_fndef_size);
-
-    // 首先将 fndef 移动到 data 中
-    uint64_t size = ct_fndef_count * sizeof(fndef_t);
-    memmove(data, ct_fndef_list, size);
-    return data;
+    return (uint8_t *) ct_fndef_list;
 }
 
 
@@ -159,22 +169,87 @@ static inline uint8_t *symdefs_serialize() {
 }
 
 
-// 定长数据，直接进行序列化
+// The callers in the binary: a few bytes each, as the line tables of Go and DWARF are, for a program has 25000 of them
+// and only a panic reads them, once, from the first on. Each is told as the steps from the one before it: the offset in
+// its fn with a bit that a fn begins (then by how many fns on), the line, and the column with a bit that the file it was
+// inlined from follows.
+typedef struct {
+    const uint8_t *at;
+    uint64_t fn; // index of the fndef
+    uint64_t offset; // of the return address in the fn
+    uint64_t line;
+    uint64_t column;
+    uint64_t path; // strtable offset + 1 of the file inlined from, or 0
+} caller_reader_t;
+
+static inline uint8_t *caller_put(uint8_t *p, uint64_t v) {
+    while (v >= 0x80) {
+        *p++ = (uint8_t) (v | 0x80);
+        v >>= 7;
+    }
+    *p++ = (uint8_t) v;
+    return p;
+}
+
+static inline uint8_t *caller_put_step(uint8_t *p, uint64_t from, uint64_t to) {
+    int64_t step = (int64_t) (to - from);
+    return caller_put(p, ((uint64_t) step << 1) ^ (uint64_t) (step >> 63));
+}
+
+static inline uint64_t caller_take(caller_reader_t *r) {
+    uint64_t v = 0;
+    int shift = 0;
+    uint8_t byte;
+    do {
+        byte = *r->at++;
+        v |= (uint64_t) (byte & 0x7f) << shift;
+        shift += 7;
+    } while (byte & 0x80);
+    return v;
+}
+
+static inline uint64_t caller_take_step(caller_reader_t *r, uint64_t from) {
+    uint64_t v = caller_take(r);
+    return from + ((v >> 1) ^ (0 - (v & 1)));
+}
+
+static inline void caller_next(caller_reader_t *r) {
+    uint64_t offset = caller_take(r);
+    if (offset & 1) {
+        r->fn = caller_take_step(r, r->fn);
+        r->offset = 0;
+    }
+    r->offset += offset >> 1;
+    r->line = caller_take_step(r, r->line);
+    uint64_t column = caller_take(r);
+    r->column = column >> 1;
+    r->path = column & 1 ? caller_take(r) : 0;
+}
+
 static inline uint8_t *callers_serialize() {
-    // 更新 rt_fndef_index
+    // five numbers of at most ten bytes
+    uint8_t *data = mallocz((uint64_t) ct_caller_list->length * 50 + 1);
+    uint8_t *p = data;
+    uint64_t fn = 0;
+    uint64_t offset = 0;
+    uint64_t line = 0;
     for (int i = 0; i < ct_caller_list->length; i++) {
         caller_t *caller = ct_list_value(ct_caller_list, i);
         assert(caller->data);
-        caller->data = (void *) ((closure_t *) caller->data)->rt_fndef_index;
+        uint64_t in = ((closure_t *) caller->data)->rt_fndef_index;
+        bool begins = in != fn || caller->offset < offset;
+        p = caller_put(p, (begins ? caller->offset : caller->offset - offset) << 1 | begins);
+        if (begins) p = caller_put_step(p, fn, in);
+        p = caller_put_step(p, line, caller->line);
+        uint64_t column = caller->column & 0xFFFFFFFFULL;
+        uint64_t path = caller->column >> 32;
+        p = caller_put(p, column << 1 | (path != 0));
+        if (path) p = caller_put(p, path);
+        fn = in;
+        offset = caller->offset;
+        line = caller->line;
     }
-
-    uint64_t size = sizeof(caller_t) * ct_caller_list->length;
-    if (size == 0) {
-        return NULL;
-    }
-    uint8_t *data = mallocz(size);
-    memmove(data, ct_caller_list->take, size);
-
+    ct_caller_size = (uint64_t) (p - data);
     return data;
 }
 
@@ -333,17 +408,17 @@ static inline uint64_t caller_column_encode(int column) {
     return col;
 }
 
-// a call at offset (the end of its instruction) in the code of c, target is NULL when it is not a symbol
-static inline void closure_call_site(closure_t *c, uint64_t offset, int line, int column, char *target) {
+// a call at offset (the end of its instruction) in the code of c
+static inline void closure_call_site(closure_t *c, uint64_t offset, int line, int column) {
     if (!c->call_sites) {
         c->call_sites = ct_list_new(sizeof(call_site_t));
     }
-    call_site_t site = {.offset = offset, .line = line, .column = column, .target = target};
+    call_site_t site = {.offset = offset, .line = line, .column = column};
     ct_list_push(c->call_sites, &site);
 }
 
-// the call sites of the closures go into the table of callers. Modules are assembled at the same time, the names get
-// their place in the string table here, in the order of the closures
+// The call sites of the closures go into the table of callers, once all modules are assembled: in the order of the
+// closures
 static inline void callers_collect(slice_t *closures) {
     SLICE_FOR(closures) {
         closure_t *c = SLICE_VALUE(closures);
@@ -355,9 +430,6 @@ static inline void callers_collect(slice_t *closures) {
                     .line = site->line,
                     .column = caller_column_encode(site->column),
             };
-            if (site->target) {
-                caller.target_name_offset = strtable_put(site->target);
-            }
             ct_list_push(ct_caller_list, &caller);
         }
     }

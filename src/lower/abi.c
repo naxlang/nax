@@ -22,6 +22,11 @@ static bool abi_field(type_t t, int64_t offset, void *ctx) {
         w->fields[w->count++] = (abi_field_t) {.offset = offset, .type = t};
         return true;
     }
+    // the captures of a closure lie as the fields of a struct, and the convention passes them as those of one
+    if (t.kind == TYPE_FN && t.fn && t.fn->env) {
+        type_t env = {.kind = TYPE_STRUCT, .struct_ = t.fn->env, .storage_kind = STORAGE_KIND_IND};
+        return type_each_field(env, offset, abi_field, ctx);
+    }
     for (int64_t end = offset + size; offset < end;) {
         int64_t width = 8;
         while (offset % width != 0 || offset + width > end) {
@@ -164,7 +169,7 @@ static type_t abi_part_type(abi_part_t *p, type_t *alone) {
 /**
  * The type a part of an aggregate of type t is loaded from memory and stored to it in: the field alone in the part
  * when it starts it (the rest is padding), as wide as the store that wrote it so the load is forwarded its value, an
- * integer as wide when the part goes to the other register file; else an integer or a float as wide as the part
+ * integer as wide when a float goes to an integer register; else an integer or a float as wide as the part
  */
 static type_t abi_part_memory_type(type_t t, abi_part_t *p) {
     abi_field_t fields[ABI_FIELDS_MAX];
@@ -177,7 +182,12 @@ static type_t abi_part_memory_type(type_t t, abi_part_t *p) {
     }
     if (lead >= 0) {
         type_t f = fields[lead].type;
-        return is_float(f.map_imm_kind) == p->is_float ? type_kind_new(f.map_imm_kind) : abi_uint(f.storage_size);
+        if (is_float(f.map_imm_kind) == p->is_float) {
+            return type_kind_new(f.map_imm_kind);
+        }
+        if (!p->is_float) {
+            return abi_uint(f.storage_size);
+        }
     }
     if (p->is_float) {
         return abi_part_type(p, NULL);

@@ -1,0 +1,283 @@
+=== test_parts_without_a_name
+--- main.x
+// a struct in a type without a name, behind a pointer, a vec or a map
+import allocator as ac
+
+type arr_t = struct {
+    int id
+    ptr<[arr_t; 2]> to
+    int last = 1
+}
+
+type tuple_t = struct {
+    int id
+    [(u8, tuple_t)] to
+    int last = 2
+}
+
+type null_t = struct {
+    int id
+    [null_t?] to
+    int last = 3
+}
+
+type fn_t = struct {
+    int id
+    fn(fn_t, u8):fn_t to = next
+    int last = 4
+}
+
+fn next(fn_t v, u8 by):fn_t {
+    v.id += by as int
+    return v
+}
+
+fn main() {
+    [arr_t; 2] a = [arr_t{id: 10}, arr_t{id: 11}]
+    a[0].to = &a
+    println(a[0].to[1].id, a[0].to[1].last, @sizeof(arr_t))
+
+    var t = tuple_t{id: 20, to: vec<(u8, tuple_t)>.alloc(&ac.heap, (1 as u8, tuple_t{id: 21}), 3)}
+    println(t.to[2][0], t.to[2][1].id, t.to[2][1].last, @sizeof((u8, tuple_t)) - @sizeof(tuple_t))
+
+    var n = null_t{id: 30, to: vec<null_t?>.alloc(&ac.heap, null_t{id: 31}, 3)}
+    var third = n.to[2] as null_t
+    println(third.id, third.last)
+
+    var f = fn_t{id: 40}
+    println(f.to(f, 2).id, f.to(f, 2).last)
+}
+--- output.txt
+11 1 24
+1 21 2 8
+31 3
+42 4
+
+=== test_behind_two_pointers
+--- main.x
+// what is behind a pointer is known however it was reached
+type node_t = struct {
+    int id
+    ptr<tree_t> tree
+    ptr<tree_t> next
+}
+
+type tree_t = struct {
+    int id
+    node_t root
+    ptr<tree_t> parent
+}
+
+type linked_t = struct {
+    ptr<linked_t> next
+    ptr<linked_t> prev
+    int v
+}
+
+fn main() {
+    var t = tree_t{id: 7}
+    t.root.next = &t
+    ptr<node_t> n = &t.root
+    println(n.next.id, n.next.root.next.id)
+
+    var a = linked_t{v: 1}
+    var b = linked_t{v: 2, prev: &a}
+    a.next = &b
+    println(a.next.prev.next.v, @sizeof(linked_t))
+}
+--- output.txt
+7 7
+2 24
+
+=== test_size_of_the_first_reached
+--- main.x
+// the one that is reached first lies twice in the one its pointer names
+type inner_t = struct {
+    int id
+    ptr<outer_t> up
+}
+
+type outer_t = struct {
+    int id
+    inner_t a
+    inner_t b
+}
+
+fn main() {
+    println(@sizeof(outer_t), @sizeof(inner_t))
+}
+--- output.txt
+40 16
+
+=== test_literal_of_a_vec_of_itself
+--- main.n
+// the empty vec a literal makes for the field knows how large its elements are
+type tree_t = struct {
+    int id
+    [tree_t] kids
+    {string:tree_t} named
+    int last = 200
+}
+
+fn main() {
+    var t = tree_t{id: 1}
+    t.kids.push(tree_t{id: 2})
+    t.kids[0].kids.push(tree_t{id: 3})
+    t.kids[0].kids[0].kids.push(tree_t{id: 4})
+    t.named['a'] = t.kids[0]
+    println(t.kids[0].kids[0].kids[0].id, t.kids[0].kids[0].kids[0].last, t.named['a'].kids[0].id)
+}
+--- output.txt
+4 200 3
+
+=== test_generic
+--- main.n
+// a generic type in itself, the same behind a pointer, and one that names itself with more arguments each time
+type box_t<T> = struct {
+    T v
+    u8 n = 9
+}
+
+type tree_t<T> = struct {
+    T v
+    [tree_t<T>] kids
+    ptr<tree_t<T>> up
+    int last = 5
+}
+
+type grow_t<T> = struct {
+    T v
+    ptr<grow_t<(T, T)>> next
+    int last = 6
+}
+
+type one_t = struct {
+    int id
+    ptr<box_t<two_t>> other
+}
+
+type two_t = struct {
+    int id
+    ptr<box_t<one_t>> other
+    int last = 7
+}
+
+fn main() {
+    var b = box_t<box_t<box_t<box_t<int>>>>{}
+    b.v.v.v.v = 1
+    println(b.v.v.v.v, b.n, @sizeof(box_t<box_t<box_t<box_t<int>>>>))
+
+    var t = tree_t<string>{v: 'a'}
+    t.kids.push(tree_t<string>{v: 'b'})
+    t.kids[0].up = &t
+    println(t.kids[0].up.kids[0].v, t.kids[0].up.kids[0].last)
+
+    var x = grow_t<int>{v: 1}
+    var y = grow_t<(int, int)>{v: (2, 3)}
+    var z = grow_t<((int, int), (int, int))>{v: ((4, 5), (6, 7))}
+    x.next = &y
+    y.next = &z
+    println(x.next.v[1], x.next.next.v[1][1], x.next.next.last)
+
+    var one = one_t{id: 1}
+    var two = two_t{id: 2}
+    var in_one = box_t<one_t>{v: one}
+    two.other = &in_one
+    var in_two = box_t<two_t>{v: two}
+    in_one.v.other = &in_two
+    println(two.other.v.other.v.other.v.id, two.other.v.other.v.last)
+}
+--- output.txt
+1 9 40
+b 5
+3 7 6
+1 7
+
+=== test_interface
+--- main.n
+// a method of an interface names a struct that holds the interface
+type shape_t = interface {
+    fn put(node_t n):int
+}
+
+type node_t = struct {
+    int id
+    shape_t shape
+    int last = 8
+}
+
+type square_t: shape_t = struct {
+    int side
+}
+
+fn square_t.put(&self, node_t n):int {
+    return self.side * n.id + n.last
+}
+
+fn main() {
+    var n = node_t{id: 2, shape: new square_t(side = 5)}
+    println(n.shape.put(n), @sizeof(node_t))
+}
+--- output.txt
+18 32
+
+=== test_lies_in_itself
+--- main.x
+type node_t = struct {
+    int id
+    [node_t; 2] to
+}
+
+fn main() {
+    println(@sizeof(node_t))
+}
+--- output.txt
+nax-test/main.x:7:20: recycle use type 'main.node_t'
+
+=== test_lies_in_itself_through_another
+--- main.x
+type node_t = struct {
+    int id
+    (int, next_t) to
+}
+
+type next_t = struct {
+    node_t node
+}
+
+fn main() {
+    println(@sizeof(next_t))
+}
+--- output.txt
+nax-test/main.x:11:20: recycle use type 'main.next_t'
+
+=== test_lies_in_itself_as_an_option
+--- main.x
+type node_t = struct {
+    int id
+    node_t? to
+}
+
+fn main() {
+    println(@sizeof(node_t))
+}
+--- output.txt
+nax-test/main.x:7:20: recycle use type 'main.node_t'
+
+=== test_deep_arguments_that_do_not_grow
+--- main.n
+type swap_t<A,B> = struct {
+    A a
+    B b
+    ptr<swap_t<B,A>> other
+    int id = 4
+}
+
+fn main() {
+    var y = swap_t<int,[[[[[[[[[int]]]]]]]]]>{a: 2, id: 7}
+    var x = swap_t<[[[[[[[[[int]]]]]]]]],int>{b: 3, other: &y}
+    y.other = &x
+    println(x.other.id, x.other.other.id, x.other.other.other.a)
+}
+--- output.txt
+7 4 2

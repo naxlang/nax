@@ -85,3 +85,61 @@ fn main() {
 44 26 35
 2 1 2
 21 10
+
+=== test_x_codegen_float_read_after_store
+--- main.x
+// a float that a store and a sum both hold is encoded in the one and stays a value in the other
+#inline never
+fn stored(ptr<f64> p, f64 a):f64 {
+    *p = 2.25
+    return a + *p
+}
+
+#inline never
+fn stored_f32(ptr<f32> p, f32 a):f32 {
+    *p = 1.5
+    return a * *p + *p
+}
+
+fn main() {
+    f64 d = 0
+    f32 f = 0
+    println(stored(&d, 1.0), d, stored_f32(&f, 2.0), f)
+}
+--- output.txt
+3.250000 2.250000 4.500000 1.500000
+
+=== test_x_codegen_vec_of_pointers
+--- main.x
+// a pointer goes into the element of a vec, not into the var that holds its address
+import allocator as ac
+
+type node_t = struct {
+    int v
+}
+
+#inline never
+fn put(ptr<vec<ptr<node_t>>> v, int i, ptr<node_t> n) {
+    (*v)[i] = n
+}
+
+fn main() {
+    var a = ac.new(node_t{v: 3})
+    var b = ac.new(node_t{v: 4})
+    var v = vec<ptr<node_t>>.alloc(&ac.heap, a, 3)
+    v[1] = b
+    println(v[0].v, v[1].v, v[2].v)
+    v[2] = null
+    println(v[2] == null)
+    v[2] = b
+    put(&v, 0, b)
+    println(v[0] == b, v[1] == b, v[2] == b)
+    var names = vec<string>.alloc(&ac.heap, 'a', 2)
+    names[1] = 'b'
+    println(names[0], names[1])
+}
+--- output.txt
+3 4 3
+true
+true true true
+a b

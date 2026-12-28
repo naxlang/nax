@@ -40,12 +40,28 @@ void fn_depend_init(bool use_t0) {
     sched_init(use_t0);
     RDEBUGF("[fn_depend_init] sched init success");
 
-    // register const pool
-    register_const_str_pool();
-
     // 启动 sysmon 进行抢占式调度
     wait_sysmond();
     RDEBUGF("[fn_depend_init] complete");
+}
+
+// fn 模式：初始化调度器，使用协程运行
+void rt_run_main_fn(void) {
+    fn_depend_init(true);
+
+    // - 提取 main 进行 coroutine 创建调度
+    coroutine_t *main_co = rt_coroutine_new((void *) user_main, FLAG(CO_FLAG_MAIN) | FLAG(CO_FLAG_DIRECT), NULL,
+                                            NULL);
+    rt_coroutine_dispatch(main_co);
+    RDEBUGF("[rt_run_main_fn] main_co dispatch success");
+
+    // - sched_run
+    sched_run();
+}
+
+// x mode: call user_main directly, no GC and no scheduler
+void rt_run_main_x(void) {
+    user_main();
 }
 
 /**
@@ -61,27 +77,8 @@ int runtime_main(int argc, char *argv[]) {
     runtime_deserialize_init();
     RDEBUGF("[runtime_main] deserialize init success");
 
-    if (user_main_is_fn()) {
-        // fn 模式：初始化调度器，使用协程运行
-        fn_depend_init(true);
-
-        // - 提取 main 进行 coroutine 创建调度
-        coroutine_t *main_co = rt_coroutine_new((void *) user_main, FLAG(CO_FLAG_MAIN) | FLAG(CO_FLAG_DIRECT), NULL,
-                                                NULL);
-        rt_coroutine_dispatch(main_co);
-        RDEBUGF("[runtime_main] main_co dispatch success");
-
-        // - sched_run
-        sched_run();
-
-        DEBUGF("[runtime_main] fn mode user code run completed, will exit");
-    } else {
-        // x mode: call user_main directly, no GC and no scheduler
-        DEBUGF("[runtime_main] x mode, calling user_main directly");
-        user_main();
-        DEBUGF("[runtime_main] x mode user code run completed, will exit");
-    }
-
+    rt_run_main();
+    DEBUGF("[runtime_main] user code run completed, will exit");
     return 0;
 }
 

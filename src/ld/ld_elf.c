@@ -728,7 +728,7 @@ static void ld_elf_resolve_comdat_groups(ld_elf_backend_t *backend) {
 static bool ld_elf_section_base_discarded(
         const ld_elf_backend_t *backend,
         const ld_elf_section_t *section) {
-    if (section->group_discarded ||
+    if (section->group_discarded || section->unreached ||
         (section->header.sh_flags & LD_ELF_SHF_EXCLUDE) != 0U) {
         return true;
     }
@@ -6751,6 +6751,14 @@ static int ld_elf_build_output_symtab(ld_elf_backend_t *backend,
     size_t pltgot_symbol_name_count = 0U;
     int status = LD_OK;
 
+    if (backend->ctx->options->strip) {
+        ld_elf_symtab_result_t result = ld_elf_symtab_build(NULL, 0U, NULL, 0U, table, NULL);
+        return result == LD_ELF_SYMTAB_OK
+                       ? LD_OK
+                       : ld_elf_fail(backend->ctx, LD_IO_ERROR, "cannot build ELF symbol table: %s",
+                                     ld_elf_symtab_result_string(result));
+    }
+
     for (size_t i = 0; i < backend->outputs.count && status == LD_OK; i++) {
         ld_elf_output_section_t *output = backend->outputs.items[i];
         status = ld_elf_symtab_entry_push(
@@ -7470,6 +7478,181 @@ static void ld_elf_backend_deinit(ld_elf_backend_t *backend) {
     free(backend->placements.items);
 }
 
+/*
+ * --gc-sections: a section that nothing leads to from the entry is left out, as GNU ld and lld do it.
+ * They run after the archives have given what they have to give, and so does this.
+ */
+typedef struct {
+    ld_elf_object_t *object;
+    ld_elf_section_t *section;
+} ld_elf_reached_t;
+
+typedef struct {
+    ld_elf_reached_t *items;
+    size_t count;
+    size_t capacity;
+    bool failed;
+} ld_elf_reached_list_t;
+
+static void ld_elf_reach(ld_elf_reached_list_t *list, ld_elf_object_t *object, ld_elf_section_t *section) {
+    if (section->reached || section->discarded || (section->header.sh_flags & LD_ELF_SHF_ALLOC) == 0U) return;
+    if (list->count == list->capacity) {
+        size_t capacity = list->capacity ? list->capacity * 2U : 1024U;
+        ld_elf_reached_t *items = realloc(list->items, capacity * sizeof(*items));
+        if (!items) {
+            list->failed = true;
+            return;
+        }
+        list->items = items;
+        list->capacity = capacity;
+    }
+    section->reached = true;
+    list->items[list->count++] = (ld_elf_reached_t) {object, section};
+}
+
+/* __start_NAME and __stop_NAME stand for all of the sections with this name. */
+static void ld_elf_reach_named(ld_elf_backend_t *backend, ld_elf_reached_list_t *list, const char *symbol) {
+    const char *name = strncmp(symbol, "__start_", 8U) == 0  ? symbol + 8U
+                       : strncmp(symbol, "__stop_", 7U) == 0 ? symbol + 7U
+                                                             : NULL;
+    if (!ld_elf_is_c_identifier(name)) return;
+    for (size_t i = 0; i < backend->ctx->objects.count; i++) {
+        ld_elf_object_t *object = backend->ctx->objects.items[i];
+        if (!object->selected) continue;
+        for (size_t j = 1; j < object->section_count; j++) {
+            if (strcmp(object->sections[j].name, name) == 0) ld_elf_reach(list, object, &object->sections[j]);
+        }
+    }
+}
+
+static void ld_elf_reach_symbol(ld_elf_backend_t *backend, ld_elf_reached_list_t *list, ld_elf_object_t *object,
+                                const ld_elf_symbol_t *symbol) {
+    if (ld_elf_symbol_is_global(symbol) && symbol->resolved) {
+        const ld_elf_global_t *global = symbol->resolved;
+        if (!global->definition) {
+            ld_elf_reach_named(backend, list, symbol->name);
+            return;
+        }
+        object = global->object;
+        symbol = global->definition;
+    }
+    if (symbol->section) ld_elf_reach(list, object, symbol->section);
+}
+
+static void ld_elf_reach_relocation(ld_elf_backend_t *backend, ld_elf_reached_list_t *list, ld_elf_object_t *object,
+                                    const ld_elf_relocation_t *relocation) {
+    if (relocation->x86_tls_pair_follower || relocation->symbol_index >= object->symbol_count) return;
+    ld_elf_reach_symbol(backend, list, object, &object->symbols[relocation->symbol_index]);
+}
+
+/* What the program starts with, and what is there to be found by whoever looks at the program. */
+static bool ld_elf_section_is_root(const ld_elf_section_t *section) {
+    switch (section->header.sh_type) {
+        case LD_ELF_SHT_PREINIT_ARRAY:
+        case LD_ELF_SHT_INIT_ARRAY:
+        case LD_ELF_SHT_FINI_ARRAY:
+            return true;
+        case LD_ELF_SHT_NOTE:
+            return (section->header.sh_flags & LD_ELF_SHF_GROUP) == 0U;
+        default:
+            break;
+    }
+    return (section->header.sh_flags & LD_ELF_SHF_GNU_RETAIN) != 0U ||
+           ld_elf_section_family(section->name, ".preinit_array", NULL) ||
+           ld_elf_section_family(section->name, ".init_array", NULL) ||
+           ld_elf_section_family(section->name, ".fini_array", NULL) ||
+           ld_elf_section_family(section->name, ".ctors", NULL) ||
+           ld_elf_section_family(section->name, ".dtors", NULL) ||
+           strcmp(section->name, ".init") == 0 || strcmp(section->name, ".fini") == 0 ||
+           strcmp(section->name, ".jcr") == 0;
+}
+
+/* What belongs to a section that is reached without a relocation in it that says so. */
+static void ld_elf_reach_dependents(ld_elf_backend_t *backend, ld_elf_reached_list_t *list, ld_elf_object_t *object) {
+    for (size_t i = 0; i < object->group_count; i++) {
+        const ld_elf_group_t *group = &object->groups[i];
+        bool reached = false;
+        for (size_t j = 0; j < group->member_count && !reached; j++) {
+            reached = group->members[j] < object->section_count && object->sections[group->members[j]].reached;
+        }
+        for (size_t j = 0; j < group->member_count && reached; j++) {
+            if (group->members[j] < object->section_count) {
+                ld_elf_reach(list, object, &object->sections[group->members[j]]);
+            }
+        }
+    }
+    for (size_t i = 1; i < object->section_count; i++) {
+        ld_elf_section_t *section = &object->sections[i];
+        if ((section->header.sh_flags & LD_ELF_SHF_LINK_ORDER) != 0U &&
+            section->header.sh_link < object->section_count && object->sections[section->header.sh_link].reached) {
+            ld_elf_reach(list, object, section);
+        }
+        /* The unwind record of a function leads to its language data, and the head of the records to who reads it. */
+        for (size_t j = 0; j < section->eh_record_count; j++) {
+            const ld_elf_eh_record_t *record = &section->eh_records[j];
+            if (!record->cie && (record->owner_section_index >= object->section_count ||
+                                 !object->sections[record->owner_section_index].reached)) {
+                continue;
+            }
+            size_t k = record->cie ? 0U : record->owner_relocation_index;
+            for (; k < section->relocation_count; k++) {
+                if (ld_elf_relocation_is_in_eh_record(&section->relocations[k], record)) {
+                    ld_elf_reach_relocation(backend, list, object, &section->relocations[k]);
+                } else if (!record->cie) {
+                    break;
+                }
+            }
+        }
+    }
+}
+
+static int ld_elf_drop_unreached(ld_elf_backend_t *backend) {
+    ld_elf_reached_list_t list = {0};
+    const char *entry = backend->ctx->options->entry_symbol && *backend->ctx->options->entry_symbol
+                                ? backend->ctx->options->entry_symbol
+                                : "_start";
+    const ld_elf_global_t *global = ld_elf_global_get(backend, entry, false);
+    if (!global || !global->definition || !global->definition->section) return LD_OK; /* reported later */
+    ld_elf_reach(&list, global->object, global->definition->section);
+    for (size_t i = 0; i < backend->ctx->objects.count; i++) {
+        ld_elf_object_t *object = backend->ctx->objects.items[i];
+        if (!object->selected) continue;
+        for (size_t j = 1; j < object->section_count; j++) {
+            if (ld_elf_section_is_root(&object->sections[j])) ld_elf_reach(&list, object, &object->sections[j]);
+        }
+    }
+
+    size_t next = 0U;
+    while (next < list.count) {
+        while (next < list.count) {
+            ld_elf_reached_t item = list.items[next++];
+            if (ld_elf_is_eh_frame_section(item.section)) continue;
+            for (size_t i = 0; i < item.section->relocation_count; i++) {
+                ld_elf_reach_relocation(backend, &list, item.object, &item.section->relocations[i]);
+            }
+        }
+        for (size_t i = 0; i < backend->ctx->objects.count; i++) {
+            ld_elf_object_t *object = backend->ctx->objects.items[i];
+            if (object->selected) ld_elf_reach_dependents(backend, &list, object);
+        }
+    }
+    free(list.items);
+    if (list.failed) {
+        return ld_elf_fail(backend->ctx, LD_IO_ERROR, "out of memory finding the ELF sections in use");
+    }
+
+    for (size_t i = 0; i < backend->ctx->objects.count; i++) {
+        ld_elf_object_t *object = backend->ctx->objects.items[i];
+        if (!object->selected) continue;
+        for (size_t j = 1; j < object->section_count; j++) {
+            ld_elf_section_t *section = &object->sections[j];
+            section->unreached = !section->reached && (section->header.sh_flags & LD_ELF_SHF_ALLOC) != 0U &&
+                                 !ld_elf_is_eh_frame_section(section);
+        }
+    }
+    return ld_elf_rebuild_globals(backend);
+}
+
 static int ld_elf_link_loaded(ld_elf_context_t *ctx) {
     ld_elf_backend_t backend;
     memset(&backend, 0, sizeof(backend));
@@ -7485,6 +7668,7 @@ static int ld_elf_link_loaded(ld_elf_context_t *ctx) {
     ctx->backend_state = &backend;
 
     int status = ld_elf_extract_archives(&backend);
+    if (status == LD_OK && ctx->options->dead_strip) status = ld_elf_drop_unreached(&backend);
     if (status == LD_OK) status = ld_elf_merge_object_flags(&backend);
     if (status == LD_OK)
         status = ld_elf_prepare_riscv_relaxations(&backend);
