@@ -65,12 +65,27 @@ static int arm64_hfa(type_t type, int32_t *fsize) {
     return 0;
 }
 
+// A position below 32 is a register, from 32 on an offset on the stack, both shifted left by the bit that says a pointer
+// to the argument is passed.
+static int64_t arm64_stack_pos(int64_t offset, bool by_pointer) {
+    return 32 + (offset << 1) + by_pointer;
+}
+
+static int64_t arm64_stack_offset(int64_t pos) {
+    return (pos - 32) >> 1;
+}
+
 static int64_t arm64_pcs_aux(int64_t n, type_t *args_types, int64_t *args_pos) {
     // pos 首位用于记录值传递还是指针传递
     int nx = 0; // 下一个整数寄存器
     int nv = 0; // 下一个向量寄存器
-    int64_t ns = 32; // 下一个栈偏移, 前面 32 个数字被寄存器和值传递类型(值传递 &1=0或者指针传递&1=1)占用
+    int64_t ns = 0; // 下一个栈偏移
     int i;
+
+    // AAPCS64 gives every argument on the stack 8 bytes or more. On Apple platforms it takes its own size and alignment:
+    // https://developer.apple.com/documentation/xcode/writing-arm64-code-for-apple-platforms
+    // (CC_AArch64_DarwinPCS in LLVM)
+    bool packed = BUILD_OS == OS_DARWIN;
 
     for (i = 0; i < n; i++) {
         int hfa = arm64_hfa(args_types[i], 0);
@@ -95,7 +110,7 @@ static int64_t arm64_pcs_aux(int64_t n, type_t *args_types, int64_t *args_pos) {
             } else {
                 // 指针被推入栈中
                 ns = align_up(ns, 8);
-                args_pos[i] = ns | 1; // |1 标记大型结构体，需要通过指针传递
+                args_pos[i] = arm64_stack_pos(ns, true); // 标记大型结构体，需要通过指针传递
                 ns += 8;
             }
 
@@ -124,19 +139,20 @@ static int64_t arm64_pcs_aux(int64_t n, type_t *args_types, int64_t *args_pos) {
         // C.3
         if (hfa) {
             nv = 8;
-            size = (size + 7) & ~7;
+            size = packed ? size : (size + 7) & ~7;
         }
 
         // C.4 未实现 LDOUBLE 类型
 
         // C.5
-        if (args_types[i].map_imm_kind == TYPE_FLOAT32) {
+        if (args_types[i].map_imm_kind == TYPE_FLOAT32 && !packed) {
             size = 8;
         }
 
         // C.6
         if (hfa || is_float(args_types[i].map_imm_kind)) {
-            args_pos[i] = ns;
+            ns = align_up(ns, align);
+            args_pos[i] = arm64_stack_pos(ns, false);
             ns += size;
             continue;
         }
@@ -170,27 +186,29 @@ static int64_t arm64_pcs_aux(int64_t n, type_t *args_types, int64_t *args_pos) {
         nx = 8;
 
         // C.12
-        ns = align_up(ns, 8);
-        ns = (ns + align - 1) & -align;
+        if (!packed || is_abi_struct_like(args_types[i])) {
+            ns = align_up(ns, 8);
+        }
+        ns = align_up(ns, align);
 
         // C.13
         if (is_abi_struct_like(args_types[i])) {
-            args_pos[i] = ns;
+            args_pos[i] = arm64_stack_pos(ns, false);
             ns += size;
             continue;
         }
 
         // C.14
-        if (size < 8) {
+        if (size < 8 && !packed) {
             size = 8;
         }
 
         // C.15
-        args_pos[i] = ns;
+        args_pos[i] = arm64_stack_pos(ns, false);
         ns += size;
     }
 
-    return ns - 32; // 返回占用的总的栈空间
+    return ns; // 返回占用的总的栈空间
 }
 
 /**
@@ -260,7 +278,7 @@ static linked_t *arm64_lower_params(closure_t *c, slice_t *param_vars) {
         } else {
             // 参数通过栈传递 stack pass (过大的结构体通过栈指针+寄存器的方式传递)
 
-            int64_t sp_offset = (arg_pos & ~1) - 32 + 16; // 16是为保存的fp和lr预留的空间
+            int64_t sp_offset = arm64_stack_offset(arg_pos) + 16; // 16是为保存的fp和lr预留的空间
             lir_operand_t *src = lir_stack_operand(c->module, sp_offset, param_type.storage_size, param_type.map_imm_kind);
 
             if ((arg_pos & 1) || !is_abi_struct_like(param_type)) {
@@ -437,7 +455,7 @@ linked_t *arm64_lower_call(closure_t *c, lir_op_t *op) {
             continue;
         }
 
-        int64_t sp_offset = (arg_item_pos & ~1) - 32;
+        int64_t sp_offset = arm64_stack_offset(arg_item_pos);
 
         // sp operand
         lir_operand_t *dst = indirect_addr_operand(c->module, arg_type, sp_operand, sp_offset);

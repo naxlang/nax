@@ -1,0 +1,6 @@
+name = "c_narrow_args"
+version = "0.1.0"
+type = "bin"
+
+[links]
+callee = { darwin_arm64 = "callee_darwin_arm64.o", linux_arm64 = "callee_linux_arm64.o", linux_amd64 = "callee_linux_amd64.o", linux_riscv64 = "callee_linux_riscv64.o" }
