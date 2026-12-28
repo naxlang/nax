@@ -143,3 +143,54 @@ fn main() {
 true
 true true true
 a b
+
+=== test_x_codegen_index_through_a_global_pointer
+--- main.x
+// The global holds the pointer, which is loaded before the element is addressed
+type point_t = struct { int x; int y }
+type box_t = struct { ptr<[u8; 4]> bytes }
+
+[u8; 16] store = []
+[point_t; 3] points = []
+[[u8; 2]; 2] grid = []
+vec<int> list = []
+ptr<[u8; 16]> g = null
+ptr<[point_t; 3]> gp = null
+ptr<[[u8; 2]; 2]> gg = null
+ptr<vec<int>> gv = null
+box_t gb = box_t{}
+
+fn main() {
+    g = &store
+    (*g)[3] = 7
+    (*g)[3] += 1
+    var i = 2
+    (*g)[i] = (*g)[3] + 1
+    println((*g)[2], (*g)[i + 1], store[2], store[3])
+
+    gp = &points
+    (*gp)[1].y = 5
+    (*gp)[2] = point_t{x: 1, y: 2}
+    var second = &(*gp)[1]
+    second.x = 4
+    println(points[1].x, points[1].y, (*gp)[2].x + (*gp)[2].y)
+
+    gg = &grid
+    (*gg)[1][0] = 6
+    println(grid[1][0], (*gg)[1][0], (*gg)[0][1])
+
+    [u8; 4] four = [1, 2, 3, 4]
+    gb.bytes = &four
+    (*gb.bytes)[1] = 9
+    println(four[1], (*gb.bytes)[3])
+
+    var sum = 0
+    for j in 0..16 { sum += (*g)[j] as int }
+    println(sum)
+}
+--- output.txt
+9 8 9 8
+4 5 3
+6 6 0
+9 4
+17
