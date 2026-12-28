@@ -187,13 +187,13 @@ fn cstr.to_string():string
 
 将 C 风格字符串转换为 Nax 字符串，只能在 .n 中使用
 
-## fn cstr.to_string_alloc
+## fn string.from_cstr
 
 ```
-fn cstr.to_string_alloc(allocatable a):string
+fn string.from_cstr(allocatable a, cstr s):string
 ```
 
-将 C 风格字符串复制为归 `a` 所有的 Nax 字符串，用于 .x，用 `deinit` 释放
+将 C 风格字符串复制为归 `a` 所有的 Nax 字符串，用 `deinit` 释放
 
 ## fn atoi
 

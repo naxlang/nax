@@ -1,4 +1,4 @@
-=== test_to_string_alloc
+=== test_from_cstr
 --- main.x
 // The string is a copy its allocator owns, NUL-terminated as every string
 import allocator as ac
@@ -6,14 +6,14 @@ import libc
 
 fn main() {
     var raw = libc.strdup('hello'.to_cstr())
-    var s = raw.to_string_alloc(&ac.heap)
+    var s = string.from_cstr(&ac.heap, raw)
     *(raw as ptr<u8>) = 74
-    println(s, s.len(), raw.to_string_alloc(&ac.heap), libc.strcmp(s.to_cstr(), 'hello'.to_cstr()))
+    println(s, s.len(), string.from_cstr(&ac.heap, raw), libc.strcmp(s.to_cstr(), 'hello'.to_cstr()))
     libc.free(raw as anyptr)
     println(s == 'hello')
     s.deinit()
 
-    println(''.to_cstr().to_string_alloc(&ac.heap).len())
+    println(string.from_cstr(&ac.heap, ''.to_cstr()).len())
 
     var name = libc.getenv('NAX_NO_SUCH_VARIABLE'.to_cstr())
     println(name as anyptr == null)
@@ -25,6 +25,23 @@ true
 0
 true
 
+=== test_from_cstr_in_n
+--- main.n
+// .n may call it too, the gc does not own the copy
+import allocator as ac
+import libc
+
+fn main() {
+    var raw = libc.strdup('hello'.to_cstr())
+    var s = string.from_cstr(&ac.heap, raw)
+    libc.free(raw as anyptr)
+    println(s, s.len(), s == 'hello')
+    s.deinit()
+}
+
+--- output.txt
+hello 5 true
+
 === test_null
 --- main.x
 import allocator as ac
@@ -32,7 +49,7 @@ import libc
 
 fn main() {
     var name = libc.getenv('NAX_NO_SUCH_VARIABLE'.to_cstr())
-    println(name.to_string_alloc(&ac.heap))
+    println(string.from_cstr(&ac.heap, name))
 }
 
 --- output.txt
@@ -47,4 +64,4 @@ fn main() {
 }
 
 --- output.txt
-nax-test/main.x:4:22: cstr.to_string is not supported in .x, use cstr.to_string_alloc with an allocator
+nax-test/main.x:4:22: cstr.to_string is not supported in .x, use string.from_cstr with an allocator

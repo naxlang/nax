@@ -21,13 +21,13 @@ pub const AF_INET6 = 10
 #linkid rt_string_new
 pub fn cstr.to_string(self):string
 
-// to_string for .x: a copy owned by a, to be freed with deinit
-pub fn cstr.to_string_alloc(self, allocatable a):string {
-    if self == null {
+// a copy owned by a, to be freed with deinit
+pub fn string.from_cstr(allocatable a, cstr s):string {
+    if s == null {
         panic('raw string is empty')
     }
 
-    return string.alloc(a, self as anyptr, strlen(self) as int)
+    return string.alloc(a, s as anyptr, strlen(s) as int)
 }
 
 // stdlib.h

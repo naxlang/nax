@@ -3431,7 +3431,7 @@ static type_t infer_call(module_t *m, ast_call_t *call, type_t target_type, bool
         symbol_t *s = symbol_table_get(((ast_ident *) call->left.value)->literal);
         ast_fndef_t *callee = s && s->type == SYMBOL_FN ? s->ast_value : NULL;
         INFER_ASSERTF(!callee || !callee->linkid || !str_equal(callee->linkid, "rt_string_new"),
-                      "cstr.to_string is not supported in .x, use cstr.to_string_alloc with an allocator");
+                      "cstr.to_string is not supported in .x, use string.from_cstr with an allocator");
     }
 
     // the error propagates into the current fn, which must fail with the same type
