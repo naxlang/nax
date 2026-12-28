@@ -77,7 +77,6 @@ static slice_t *infer_specials; // under infer_mutex: the specialized fns nobody
 typedef struct {
     type_t *part; // a part that waits, or
     struct_property_t *property; // a field with a default value
-    table_t *args; // and the type arguments its type may name
     infer_log_t *log;
 } reduction_late_t;
 
@@ -4481,7 +4480,11 @@ static void infer_default(module_t *m, struct_property_t *p) {
         }
     }
     infer_defaults = &self;
+    ct_stack_t *stack = m->infer_type_args_stack;
+    m->infer_type_args_stack = stack_new();
+    stack_push(m->infer_type_args_stack, p->right_args);
     type_t right_type = infer_in_type(m, p->right, p->type);
+    m->infer_type_args_stack = stack;
     infer_defaults = self.outer;
     if (p->type.kind == TYPE_UNKNOWN) {
         INFER_ASSERTF(type_confirmed(right_type), "struct property '%s' type not confirmed", p->name);
@@ -4504,11 +4507,13 @@ static type_t reduction_struct(module_t *m, type_t t, reduction_path_t *path, bo
 
         // While the type arguments are open (generics_args_table, generics) the type is only compared with others. A
         // default value belongs to the type with its arguments.
-        if (p->right && m->infer_type_args_stack && p->type.kind == TYPE_UNKNOWN) {
-            infer_default(m, p); // the field has the type of its default value
-        } else if (p->right && m->infer_type_args_stack) {
-            reduction_late(&path->all->defaults,
-                           (reduction_late_t) {.property = p, .args = stack_top(m->infer_type_args_stack)});
+        if (p->right && m->infer_type_args_stack) {
+            p->right_args = stack_top(m->infer_type_args_stack);
+            if (p->type.kind == TYPE_UNKNOWN) {
+                infer_default(m, p); // the field has the type of its default value
+            } else {
+                reduction_late(&path->all->defaults, (reduction_late_t) {.property = p});
+            }
         }
 
         INFER_ASSERTF(type_confirmed(p->type), "struct property '%s' type not confirmed", p->name);
@@ -4931,17 +4936,13 @@ static type_t reduction_shape(module_t *m, type_t t, reduction_t *all) {
 
 static void reduction_defaults(module_t *m, slice_t *defaults) {
     infer_log_t *log = infer_log;
-    ct_stack_t *stack = m->infer_type_args_stack;
     for (int i = 0; i < defaults->count; ++i) {
         reduction_late_t *late = defaults->take[i];
         if (!late->property->right_ready) {
-            m->infer_type_args_stack = stack_new();
-            stack_push(m->infer_type_args_stack, late->args);
             infer_log = late->log;
             infer_default(m, late->property);
         }
     }
-    m->infer_type_args_stack = stack;
     infer_log = log;
 }
 

@@ -496,6 +496,7 @@ typedef struct {
     void *right; // 可选的默认右值
     int64_t align; // align 入狱
     void *origin; // the field this one is a copy of, NULL: it is no copy
+    table_t *right_args; // the type arguments the default value may name, until it is inferred
     bool right_ready; // the default value is inferred
 } struct_property_t;
 

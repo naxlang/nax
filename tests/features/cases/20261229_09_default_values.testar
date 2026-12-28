@@ -106,3 +106,28 @@ fn main() {
 }
 --- output.txt
 10 23 83 21 1 2
+
+=== test_default_names_the_type_argument
+--- main.n
+// the literals of the vars come before the default values of the types are inferred
+type in_t<T> = struct {
+    T v
+    int n = 4
+}
+
+type g_t<T> = struct {
+    T v = 300 as T
+    in_t<T> i = in_t<T>{v: 7}
+    int a = 5
+}
+
+type alias_t = g_t<u16>
+var x = alias_t{}
+var y = alias_t{v: 9}
+
+fn main() {
+    var z = alias_t{}
+    println(x.v, x.i.v, x.i.n, x.a, y.v, z.v, z.i.v)
+}
+--- output.txt
+300 7 4 5 9 300 7
