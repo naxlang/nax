@@ -127,7 +127,7 @@ static void dce_scan(void *ctx, int i) {
 }
 
 static void dce_index_data(dce_t *d, slice_t *symbols) {
-    for (int i = 0; symbols && i < symbols->count; ++i) {
+    for (int i = 0; i < symbols->count; ++i) {
         asm_global_symbol_t *symbol = symbols->take[i];
         if (d->data_count == d->data_cap) {
             d->data_cap = d->data_cap ? d->data_cap * 2 : 1024;
@@ -140,7 +140,7 @@ static void dce_index_data(dce_t *d, slice_t *symbols) {
 
 // the symbols something live needs, into out
 static void dce_live_data(dce_t *d, slice_t *symbols, slice_t *out) {
-    for (int i = 0; symbols && i < symbols->count; ++i) {
+    for (int i = 0; i < symbols->count; ++i) {
         asm_global_symbol_t *symbol = symbols->take[i];
         if (d->data_live[table_count(d->data_index, symbol->name) - 1]) {
             slice_push(out, symbol);
@@ -201,8 +201,8 @@ void dce_modules(slice_t *modules, bool is_archive) {
     d.data_live = calloc(d.data_count + 1, sizeof(bool));
 
     // roots: the entry, and every fn something outside the nax code may call by name. In a program that is a #linkid fn
-    // nax code names somewhere (is_used), dead code included. An archive is linked into code this build does not see,
-    // each #linkid fn of it stays
+    // nax code names somewhere (is_used): a fn in any body, a method in one the program can reach, its name is known only
+    // when the body is inferred. An archive is linked into code this build does not see, each #linkid fn of it stays
     for (int i = 0; i < d.count; ++i) {
         closure_t *c = d.tasks[i].closure;
         bool root = str_equal(c->linkident, FN_MAIN_LINKID);

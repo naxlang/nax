@@ -3387,12 +3387,11 @@ static type_t infer_call(module_t *m, ast_call_t *call, type_t target_type, bool
                       type_fn->fn_name ? type_fn->fn_name : "lambda", m->current_fn->fn_name);
     }
 
-    // it is declared in a .x module for .n to call. the module itself only calls it from the receiver wrapper. m may be a
-    // copy of the module, so the names are compared
+    // it is declared in a .x module for .n to call
     if (m->current_fn && m->current_fn->is_x && call->left.assert_type == AST_EXPR_IDENT) {
         symbol_t *s = symbol_table_get(((ast_ident *) call->left.value)->literal);
         ast_fndef_t *callee = s && s->type == SYMBOL_FN ? s->ast_value : NULL;
-        INFER_ASSERTF(!callee || callee->module->ident == m->ident || !callee->linkid || !str_equal(callee->linkid, "rt_string_new"),
+        INFER_ASSERTF(!callee || !callee->linkid || !str_equal(callee->linkid, "rt_string_new"),
                       "cstr.to_string is not supported in .x, use cstr.to_string_alloc with an allocator");
     }
 
