@@ -445,9 +445,7 @@ static void scan_stack(n_processor_t *p, coroutine_t *co) {
     // saved. A walk up from it reads what a slot happens to hold, and when that is an address in the stack, the frames
     // that are alive are passed over. So the whole stack is scanned.
     scan_saved_stack_conservative(worklist, &save_stack);
-    return;
-#endif
-
+#else
     addr_t stack_limit = (addr_t) co->aco.share_stack->align_retptr;
     if (size > save_stack.sz || sp_value == 0 || bp_value < sp_value ||
         bp_value >= stack_limit || sp_value >= stack_limit ||
@@ -650,6 +648,7 @@ static void scan_stack(n_processor_t *p, coroutine_t *co) {
     }
 
     DEBUGF("[runtime_gc.scan_stack] completed, p_index=%d, co=%p", p->index, co);
+#endif // __WINDOWS
 }
 
 /**
