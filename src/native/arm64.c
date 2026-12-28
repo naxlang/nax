@@ -1426,33 +1426,21 @@ static slice_t *arm64_native_fn_begin(closure_t *c, lir_op_t *op) {
     // 进行最终的对齐, linux arm64 中栈一般都是是按 16byte 对齐的
     offset = align_up(offset, ARM64_STACK_ALIGN_SIZE);
 
-    // +16 用于存储 fp 和 lr
-    arm64_asm_operand_t *offset_operand = arm64_imm_through(op, operations, offset + 16, ARM64_FRAME_TMP);
-    slice_push(operations, ARM64_INST(R_SUB, ARM64_REG(sp), ARM64_REG(sp), offset_operand));
-
-    if (offset > 4095) {
+    if (offset > ARM64_PAIR_REACH) {
+        // stp x29, x30, [sp, #-16]!; mov x29, sp; sub sp, sp, #offset
+        slice_push(operations, ARM64_INST(R_STP, ARM64_REG(fp), ARM64_REG(lr), ARM64_INDIRECT(sp, -16, 1, OWORD)));
+        slice_push(operations, ARM64_INST(R_ADD, ARM64_REG(fp), ARM64_REG(sp), ARM64_IMM(0)));
         arm64_asm_operand_t *offset_operand = arm64_imm_through(op, operations, offset, ARM64_FRAME_TMP);
-        slice_push(operations, ARM64_INST(R_ADD, ARM64_REG(ARM64_FRAME_TMP), ARM64_REG(sp), offset_operand));
-        slice_push(operations, ARM64_INST(R_STR, ARM64_REG(fp), ARM64_INDIRECT(ARM64_FRAME_TMP, 0, 0, OWORD)));
-
-        offset_operand = arm64_imm_through(op, operations, offset + 8, ARM64_FRAME_TMP);
-        slice_push(operations, ARM64_INST(R_ADD, ARM64_REG(ARM64_FRAME_TMP), ARM64_REG(sp), offset_operand));
-        slice_push(operations, ARM64_INST(R_STR, ARM64_REG(lr), ARM64_INDIRECT(ARM64_FRAME_TMP, 0, 0, OWORD)));
-    } else if (offset > ARM64_PAIR_REACH) {
-        slice_push(operations, ARM64_INST(R_STR, ARM64_REG(fp), ARM64_INDIRECT(sp, offset, 0, OWORD)));
-        slice_push(operations, ARM64_INST(R_STR, ARM64_REG(lr), ARM64_INDIRECT(sp, offset + 8, 0, OWORD)));
+        slice_push(operations, ARM64_INST(R_SUB, ARM64_REG(sp), ARM64_REG(sp), offset_operand));
     } else {
-        // fp = x29, lr = x30
+        // sp moves once, a call takes longer when it moves twice. +16: fp and lr
+        slice_push(operations, ARM64_INST(R_SUB, ARM64_REG(sp), ARM64_REG(sp), ARM64_IMM(offset + 16)));
         slice_push(operations, ARM64_INST(R_STP, ARM64_REG(fp), ARM64_REG(lr), ARM64_INDIRECT(sp, offset, 0, OWORD)));
+        slice_push(operations, ARM64_INST(R_ADD, ARM64_REG(fp), ARM64_REG(sp), ARM64_IMM(offset)));
     }
 
     // 保存 callee-saved 寄存器
     arm64_callee_saved_move(c, op, operations, true);
-
-    // 更新帧指针  dd x29, sp, #offset
-    arm64_asm_operand_t *x29_offset_operand = arm64_imm_through(op, operations, offset, ARM64_FRAME_TMP);
-    slice_push(operations, ARM64_INST(R_ADD, ARM64_REG(x29), ARM64_REG(sp), x29_offset_operand));
-
 
     // gc_bits 补 0
     if (c->call_stack_max_offset) {
