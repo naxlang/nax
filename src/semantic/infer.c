@@ -276,16 +276,32 @@ static type_t fn_box_type(module_t *m, type_t fn) {
     return reduction_type(m, type_new(TYPE_STRUCT, s));
 }
 
-// A signature constrains a new binding. Once bound, its concrete type is fixed.
-static type_t bind_callback(type_t expected, type_t actual) {
+// the signatures around the one being bound, each with the fn it is bound to
+typedef struct bind_path_t {
+    type_fn_t *expected;
+    type_fn_t *actual;
+    struct bind_path_t *outer;
+} bind_path_t;
+
+static type_t bind_callback_in(type_t expected, type_t actual, bind_path_t *outer) {
     if (expected.kind == TYPE_PTR && actual.kind == TYPE_PTR) {
-        return type_ptrof(bind_callback(expected.ptr->value_type, actual.ptr->value_type));
+        return type_ptrof(bind_callback_in(expected.ptr->value_type, actual.ptr->value_type, outer));
     }
     if (expected.kind != TYPE_FN || actual.kind != TYPE_FN || expected.fn->env) return expected;
+    // type step_t = fn():step_t returns itself, from where the same two come again nothing is left to bind
+    for (bind_path_t *p = outer; p; p = p->outer) {
+        if (p->expected == expected.fn && p->actual == actual.fn) return expected;
+    }
+    bind_path_t path = {.expected = expected.fn, .actual = actual.fn, .outer = outer};
     expected.fn = COPY_NEW(type_fn_t, expected.fn);
     expected.fn->env = actual.fn->env;
-    expected.fn->return_type = bind_callback(expected.fn->return_type, actual.fn->return_type);
+    expected.fn->return_type = bind_callback_in(expected.fn->return_type, actual.fn->return_type, &path);
     return expected;
+}
+
+// A signature constrains a new binding. Once bound, its concrete type is fixed.
+static type_t bind_callback(type_t expected, type_t actual) {
+    return bind_callback_in(expected, actual, NULL);
 }
 
 // A fn returning errable<T,E> is errable with error type E. `T!` is shorthand for errable<T,errset_t>.
