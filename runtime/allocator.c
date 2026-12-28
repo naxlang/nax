@@ -662,7 +662,10 @@ void *mheap_sys_alloc(mheap_t *mheap, uint64_t *size) {
         sys_memory_unmap(v, alloc_size);
 
         // 进行申请重试, 失败的 hint 不再使用: page_alloc_find 按 arena_hints 的 addr 决定查找的终点
-        assert(!hint->last && "out of memory: arena hint use up");
+        if (hint->last) {
+            fprintf(stderr, "runtime: out of memory: cannot reserve %lu MB\n", (unsigned long) (alloc_size / 1024 / 1024));
+            abort();
+        }
         hint = hint->next;
         mheap->arena_hints = hint;
     }
