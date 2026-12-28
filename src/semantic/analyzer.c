@@ -172,6 +172,9 @@ void analyzer_import(module_t *m, ast_import_t *import) {
 
         // single-file builds without a package.toml keep resolving by path
         if (!m->package_conf) {
+            ANALYZER_ASSERTF(module_source_is_active(import->full_path, import->file),
+                             "cannot import '%s': not active for target %s_%s", import->file, os_to_string(BUILD_OS),
+                             arch_to_string(BUILD_ARCH));
             import->module_ident = module_unique_ident(import);
             import->module_key = import->module_ident;
             return;
@@ -180,6 +183,9 @@ void analyzer_import(module_t *m, ast_import_t *import) {
         // a quoted import may only point at a standalone file of the current package that has no mod declaration
         package_unit_t *pu = package_unit_load(m->package_dir, m->package_conf);
         module_unit_t *unit = package_unit_find_source(pu, import->full_path);
+        ANALYZER_ASSERTF(unit || !package_unit_source_exists(pu, import->full_path),
+                         "cannot import '%s': not active for target %s_%s", import->file, os_to_string(BUILD_OS),
+                         arch_to_string(BUILD_ARCH));
         ANALYZER_ASSERTF(unit, "cannot import '%s': not found in package '%s'", import->file, pu->package_name);
 
         ANALYZER_ASSERTF(!unit->is_dir_module,
@@ -240,6 +246,9 @@ void analyzer_import(module_t *m, ast_import_t *import) {
                              parent_unit->module_ident, parent_unit->module_ident);
         }
 
+        ANALYZER_ASSERTF(!table_exist(pu->inactive_index, module_path),
+                         "cannot import '%s': no file of it is active for target %s_%s", full_ident,
+                         os_to_string(BUILD_OS), arch_to_string(BUILD_ARCH));
         ANALYZER_ASSERTF(false, "cannot import '%s': module not found", full_ident);
     }
 

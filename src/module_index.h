@@ -34,6 +34,7 @@ typedef struct {
     table_t *module_index; // module_path -> module_unit_t*
     table_t *source_index; // active source path -> module_unit_t*
     table_t *source_all; // source path -> (void*) 1, includes sources inactive for the current target
+    table_t *inactive_index; // module_path -> char*, a source of it that is inactive for the current target
     slice_t *units; // module_unit_t*
 } package_unit_t;
 

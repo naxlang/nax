@@ -3844,9 +3844,10 @@ static bool parser_target(module_t *m, uint8_t *arch) {
 /**
  * 只能是在 module 中声明
  * @param m
+ * @param macro the macro label above these labels, NULL when there is none
  * @return
  */
-static ast_stmt_t *parser_label(module_t *m) {
+static ast_stmt_t *parser_label(module_t *m, char *macro) {
     ast_fndef_t *fndef = ast_fndef_new(m, parser_peek(m)->line, parser_peek(m)->column);
     bool has_target = false;
     bool keep = true;
@@ -3950,6 +3951,10 @@ static ast_stmt_t *parser_label(module_t *m) {
         PARSER_ASSERTF(is_fn, "#inline can only be applied to fn");
     }
 
+    // a macro, inst or const fn definition leaves no statement, it cannot be passed on
+    PARSER_ASSERTF(!macro || !(is_const_fn || parser_is(m, TOKEN_MACRO) || parser_is(m, TOKEN_INST)),
+                   "'#%s' can only be applied to fn, type, const or var", macro);
+
     bool target_only = has_target && !declaration_label;
     uint8_t effective_arch = target_arch ? target_arch : m->current_source->target_arch;
 
@@ -4024,7 +4029,7 @@ static ast_stmt_t *parser_label_macro(module_t *m, token_t *label) {
 
     linked_node *start = m->p_cursor.current;
     int call_count = m->macro_calls->count;
-    ast_stmt_t *decl = parser_global_stmt(m);
+    ast_stmt_t *decl = parser_is(m, TOKEN_LABEL) ? parser_label(m, name->literal) : parser_global_stmt(m);
 
     // the calls in the declaration are recorded again when the expansion is parsed
     m->macro_calls->count = call_count;
@@ -4269,7 +4274,7 @@ static ast_stmt_t *parser_global_stmt(module_t *m) {
     } else if (is_type_begin_stmt(m)) {
         return parser_type_begin_stmt(m, is_pub);
     } else if (!is_pub && parser_is(m, TOKEN_LABEL)) {
-        return parser_label(m);
+        return parser_label(m, NULL);
     } else if (parser_is(m, TOKEN_FN)) {
         ast_fndef_t *fndef = ast_fndef_new(m, parser_peek(m)->line, parser_peek(m)->column);
         fndef->is_pub = is_pub;

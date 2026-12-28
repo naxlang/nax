@@ -325,3 +325,17 @@ mod targetmod
 fn main() {}
 --- output.txt
 nax-test/main.n:2:3: 'mod' declaration must be the first statement of the file
+
+=== test_n_label_macro_above_target_const_fn
+--- main.n
+macro keep(item f) -> quote { $f }
+
+#keep
+#target linux, darwin, windows
+const fn one(): u64 {
+    return 1
+}
+
+fn main() {}
+--- output.txt
+nax-test/main.n:5:5: '#keep' can only be applied to fn, type, const or var

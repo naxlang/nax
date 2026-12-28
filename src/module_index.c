@@ -490,6 +490,14 @@ static void package_scan_dir(package_unit_t *pu, slice_t *sources, table_t *visi
         base[strlen(base) - 2] = '\0'; // strip .n / .x, both are two chars
 
         char *diag_path = module_source_diag_path(pu->package_dir, full_path);
+        char *suffix = strrchr(base, '.');
+        bool match;
+        if (suffix && target_item_eval(suffix + 1, NULL, &match)) {
+            dump_global_errorf(diag_path, 1, 1,
+                               "a file name does not choose a target, rename the file and begin it with '#!target %s'",
+                               suffix + 1);
+        }
+
         scan_source_t *src = NEW(scan_source_t);
         src->path = full_path;
         src->rel_dir = rel_dir;
@@ -568,14 +576,6 @@ static void package_unit_build(package_unit_t *pu) {
         // an inactive file's body is not built, but its mod header still has to be checked
         package_check_mod_ident(pu, src);
 
-        if (!src->active) {
-            if (src->mod_ident) {
-                char *dir_module_path = str_replace(strdup(src->rel_dir), "/", ".");
-                table_set(dir_mod_parts, dir_module_path, (void *) 1);
-            }
-            continue;
-        }
-
         bool is_dir_entry = package_source_is_dir_entry(pu, src);
         char *module_path;
         bool is_dir_module;
@@ -590,6 +590,11 @@ static void package_unit_build(package_unit_t *pu) {
                                   ? strdup(src->base)
                                   : str_connect_by(str_replace(strdup(src->rel_dir), "/", "."), src->base, ".");
             is_dir_module = false;
+        }
+
+        if (!src->active) {
+            table_set(pu->inactive_index, module_path, src->path);
+            continue;
         }
 
         module_unit_t *unit = table_get(pu->module_index, module_path);
@@ -707,6 +712,7 @@ package_unit_t *package_unit_load(char *package_dir, toml_table_t *package_conf)
     pu->module_index = table_new();
     pu->source_index = table_new();
     pu->source_all = table_new();
+    pu->inactive_index = table_new();
     pu->units = slice_new();
 
     // register before building to avoid recursively loading the same package
