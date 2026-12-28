@@ -1,0 +1,72 @@
+=== test_default_names_its_struct
+--- main.x
+// a default needs a literal of its own struct, which gives that field a value itself. The struct after it is not known yet
+fn id<T>(T v):T { return v }
+
+type b_t = struct {
+    int y = id(b_t{y: 5}).y
+    b2_t c = b2_t{z: 9}
+}
+
+type b2_t = struct {
+    int z = 1
+    ptr<b_t> up
+    fn(b_t):int g = get
+}
+
+fn get(b_t b):int { return b.y + b.c.z }
+
+fn main() {
+    var b = b_t{}
+    println(b.y, b.c.g(b), b.c.z)
+}
+--- output.txt
+5 14 9
+
+=== test_default_of_a_generic_type
+--- main.n
+type a_t<T> = struct {
+    T v
+    int x = id<int>(5)
+    fn(a_t<T>):int g = twice
+    int y = id<i64>(6) as int
+}
+
+fn twice(a_t<int> a):int { return a.v * 2 }
+
+fn id<T>(T v):T { return v }
+
+fn main() {
+    var a = a_t<int>{v: 7}
+    println(a.g(a), a.x, a.y)
+}
+--- output.txt
+14 5 6
+
+=== test_default_nobody_can_use
+--- main.x
+// no literal of s_t is made, the declaration is wrong as it is
+type s_t = struct {
+    int a = 1
+    int b = one(s_t{})
+}
+
+fn one(s_t s):int { return s.a }
+
+fn main() {
+    println(3)
+}
+--- output.txt
+nax-test/main.x:4:16: the default value of struct field 'b' needs itself
+
+=== test_wrong_default_nobody_uses
+--- main.n
+type s_t = struct {
+    int a = 'x'
+}
+
+fn main() {
+    println(3)
+}
+--- output.txt
+nax-test/main.n:2:13: type inconsistency, expect=int(i64), actual=string

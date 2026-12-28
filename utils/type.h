@@ -561,6 +561,10 @@ struct type_fn_t {
     int self_kind;
 };
 
+static inline bool names_errable(type_t type) {
+    return type.ident && str_equal(type.ident, ERRABLE_IDENT);
+}
+
 static inline bool is_errable_type(type_t type) {
     return type.kind == TYPE_TAGGED_UNION && str_equal(type.ident, ERRABLE_IDENT);
 }
@@ -860,6 +864,16 @@ static inline type_t type_ident_new(char *ident, type_ident_kind kind) {
     t.ident_kind = kind;
     t.args = NULL;
     return t;
+}
+
+// what `T!` is short for: errable<T,errset_t>
+static inline type_t errable_of(type_t value) {
+    type_t errable = type_ident_new(ERRABLE_IDENT, TYPE_IDENT_DEF);
+    type_t error_type = type_ident_new(ERRSET_IDENT, TYPE_IDENT_DEF);
+    errable.args = ct_list_new(sizeof(type_t));
+    ct_list_push(errable.args, &value);
+    ct_list_push(errable.args, &error_type);
+    return errable;
 }
 
 static inline type_t type_array_new(type_kind element_type_kind, uint64_t length) {

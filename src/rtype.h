@@ -24,7 +24,8 @@ static inline rtype_t reflect_type(type_t t);
 // the hash of a text that names the type, the text itself is never made
 static inline int64_t type_hash(type_t t) {
     if (t.kind == TYPE_FN && t.fn->env) return hash_string(t.fn->env->ident);
-    if (t.ident_kind == TYPE_IDENT_DEF || t.ident_kind == TYPE_IDENT_INTERFACE || t.ident_kind == TYPE_IDENT_UNKNOWN) { // 存在 ident 优先基于 ident 计算 hash, 而不是递归解析
+    if (t.ident_kind == TYPE_IDENT_DEF || t.ident_kind == TYPE_IDENT_INTERFACE || t.ident_kind == TYPE_IDENT_UNKNOWN ||
+        t.ident_kind == TYPE_IDENT_GENERICS_PARAM) { // 存在 ident 优先基于 ident 计算 hash, 而不是递归解析
         assert(t.ident);
         // TODO param? hash TODO TODO
         if (t.args == NULL || t.args->length == 0) {
@@ -509,72 +510,6 @@ static inline int64_t rtype_array_gc_bits(int64_t gc_bits_offset, int64_t *offse
     }
 
     return last_ptr_offset;
-}
-
-// a type with an ident the recursion check is in, and the one around it
-typedef struct type_path_t {
-    char *ident;
-    struct type_path_t *outer;
-} type_path_t;
-
-// the ident of a type that holds itself by value, NULL when there is none
-static inline void *type_recycle_check(module_t *m, type_t *t, type_path_t *outer) {
-    type_path_t path = {.ident = t->ident, .outer = outer};
-    if (t->ident) {
-        for (type_path_t *in = outer; in; in = in->outer) {
-            if (str_equal(in->ident, t->ident)) { // recycle
-                return t->ident;
-            }
-        }
-        outer = &path;
-    }
-
-    if (t->kind == TYPE_STRUCT) {
-        type_struct_t *s = t->struct_;
-        for (int i = 0; i < s->properties->length; ++i) {
-            struct_property_t *p = ct_list_value(s->properties, i);
-            if (p->type.kind != TYPE_STRUCT && p->type.kind != TYPE_ARR && p->type.kind != TYPE_IDENT) {
-                continue; // holds no other type by value
-            }
-
-            void *temp = type_recycle_check(m, &p->type, outer);
-            if (temp != NULL) {
-                return temp;
-            }
-        }
-    } else if (t->kind == TYPE_ARR) {
-        return type_recycle_check(m, &t->array->element_type, outer);
-    } else if (t->kind == TYPE_IDENT && t->ident_kind != TYPE_IDENT_GENERICS_PARAM) {
-        symbol_t *symbol = symbol_table_get(t->ident);
-        assert(symbol);
-        ast_typedef_stmt_t *typedef_stmt = symbol->ast_value;
-
-        bool stack_pushed = false;
-        if (t->args && t->args->length > 0) {
-            table_t *args_table = table_new();
-            for (int i = 0; i < t->args->length; ++i) {
-                type_t *arg = ct_list_value(t->args, i);
-                ast_generics_param_t *param = ct_list_value(typedef_stmt->params, i);
-                table_set(args_table, param->ident, arg);
-            }
-            if (m->infer_type_args_stack) {
-                stack_push(m->infer_type_args_stack, args_table);
-                stack_pushed = true;
-            }
-        }
-
-
-        void *temp = type_recycle_check(m, &typedef_stmt->type_expr, outer);
-        if (temp != NULL) {
-            return temp;
-        }
-
-        if (stack_pushed && m->infer_type_args_stack) {
-            stack_pop(m->infer_type_args_stack);
-        }
-    }
-
-    return NULL;
 }
 
 // union: { rtype_t *rtype; value_casting value; }
