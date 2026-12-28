@@ -376,9 +376,7 @@ static ast_ident *ast_ident_copy(ast_ident *temp) {
 }
 
 static ast_literal_t *ast_literal_copy(ast_literal_t *temp) {
-    ast_literal_t *literal = COPY_NEW(ast_literal_t, temp);
-    literal->value = strdup(temp->value); // 根据实际情况复制，这里假设 value 是字符串
-    return literal;
+    return COPY_NEW(ast_literal_t, temp);
 }
 
 static ast_env_access_t *ast_env_access_copy(ast_env_access_t *temp) {
