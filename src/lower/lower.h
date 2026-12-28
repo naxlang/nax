@@ -1,6 +1,27 @@
 #ifndef NAX_SRC_LOWER_LOWER_H_
 #define NAX_SRC_LOWER_LOWER_H_
 
+// The key of a string constant is its whole text: a zero byte, where a key would end, is written \0, and a backslash \\.
+// Go names the symbols of its strings by the quoted text in the same way.
+static inline char *lower_string_key(const lir_imm_t *imm) {
+    int64_t escaped = 0;
+    for (int64_t i = 0; i < imm->strlen; ++i) {
+        escaped += imm->string_value[i] == '\0' || imm->string_value[i] == '\\';
+    }
+    char *key = mallocz(2 + imm->strlen + escaped + 1);
+    char *to = key;
+    *to++ = 's';
+    *to++ = ':';
+    for (int64_t i = 0; i < imm->strlen; ++i) {
+        char byte = imm->string_value[i];
+        if (byte == '\0' || byte == '\\') {
+            *to++ = '\\';
+        }
+        *to++ = byte == '\0' ? '0' : byte;
+    }
+    return key;
+}
+
 static inline void lower_imm_symbol(closure_t *c, lir_operand_t *imm_operand, linked_t *list, linked_t *symbol_operations) {
     lir_imm_t *imm = imm_operand->value;
     assert(imm);
@@ -9,7 +30,7 @@ static inline void lower_imm_symbol(closure_t *c, lir_operand_t *imm_operand, li
     // and change op use imm to var ident
     char *key;
     if (imm->kind == TYPE_RAW_STRING) {
-        key = str_connect("s:", imm->string_value);
+        key = lower_string_key(imm);
     } else {
         // f32 and f64 constants with the same bits, such as 0.0, are not the same constant
         key = dsprintf("f%d:%" PRIu64, imm->kind, imm->uint_value);

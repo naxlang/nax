@@ -256,6 +256,13 @@ fn main() {
 --- main.n
 const HEAD = 'ab\0cd'
 const BOTH = 'x\0' + 'y\0z'
+const START = 'k\0'
+
+macro joined() -> {
+    @assert('p\0q' != 'p\0r', 'only equal up to the zero byte')
+    string s = 'x\0' + 'y\0z'
+    return quote { $s }
+}
 
 fn text<T>(T v):string {
     return 'ab\0cd'
@@ -273,8 +280,25 @@ fn main() {
     show(text<int>(1))
     show(HEAD)
     show(BOTH)
+
+    // the same up to the zero byte, and one that ends there
+    var b = START + 'b'
+    var c = START + 'c'
+    var d = 'k'
+    show(b)
+    show(c)
+    show(d)
+    show('k\\0b')
+    show(@joined())
+    println(b == c, 'p\0q' == 'p\0r', 'p\0q' == 'p\0q')
 }
 --- output.txt
 5: 97 98 0 99 100
 5: 97 98 0 99 100
 5: 120 0 121 0 122
+3: 107 0 98
+3: 107 0 99
+1: 107
+4: 107 92 48 98
+5: 120 0 121 0 122
+false false true

@@ -147,13 +147,15 @@ static ct_value_t *ct_eval_binary(ct_ctx_t *ctx, ast_expr_t *expr) {
     if (left->kind == CT_STRING && right->kind == CT_STRING) {
         if (binary->op == AST_OP_ADD) {
             ct_value_t *value = ct_value_new(CT_STRING);
-            value->str_value = str_connect(left->str_value, right->str_value);
-            value->str_len = strlen(value->str_value);
+            value->str_len = left->str_len + right->str_len;
+            value->str_value = mallocz(value->str_len + 1);
+            memcpy(value->str_value, left->str_value, left->str_len);
+            memcpy(value->str_value + left->str_len, right->str_value, right->str_len);
             return value;
         }
 
         if (binary->op == AST_OP_EE || binary->op == AST_OP_NE) {
-            bool equal = str_equal(left->str_value, right->str_value);
+            bool equal = left->str_len == right->str_len && memcmp(left->str_value, right->str_value, left->str_len) == 0;
             return ct_bool(binary->op == AST_OP_EE ? equal : !equal);
         }
     }
