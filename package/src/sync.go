@@ -11,6 +11,7 @@ import (
 
 var (
 	handled           = make(map[string]bool)
+	localSources      = make(map[string]string) // where a local package in the sources dir was copied from
 	packageSourcesDir = ""
 )
 
@@ -111,6 +112,16 @@ func SyncLocal(packageKey, path, version string) string {
 		return ""
 	}
 
+	// the sources dir has one place for a name and a version, a second package must not replace the first
+	source, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		throw("cannot resolve path=%v, err=%v", path, err)
+	}
+	if old, ok := localSources[dst]; ok && old != source {
+		throw("%v and %v are both named %v@%v", old, source, packageKey, version)
+	}
+	localSources[dst] = source
+
 	if dirExists(dst) {
 		err := os.RemoveAll(dst)
 		if err != nil {
@@ -124,7 +135,7 @@ func SyncLocal(packageKey, path, version string) string {
 			return strings.HasSuffix(src, ".git"), nil
 		},
 	}
-	err := cp.Copy(path, dst, opt)
+	err = cp.Copy(path, dst, opt)
 	if err != nil {
 		throw("cannot copy path=%v to dst=%v, err=%v", path, dst, err)
 	}
