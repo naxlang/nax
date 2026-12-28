@@ -264,3 +264,95 @@ fn main() {
     let errors = build_errors("var_from_ref_call_and_new_ok", code).await;
     assert!(errors.is_empty(), "expected no analyzer errors, actual: {:?}", errors);
 }
+
+#[tokio::test]
+async fn test_target_and_file_target_in_n_mode() {
+    let code = r#"
+#!target linux, darwin, windows
+
+import fmt
+
+#target linux
+const OS_VAL = 1
+
+#target darwin
+const OS_VAL = 2
+
+#target windows
+const OS_VAL = 3
+
+#target linux
+int global_flag = 10
+
+#target darwin
+int global_flag = 20
+
+#target windows
+int global_flag = 30
+
+#target linux, darwin
+type plat_t = i64
+
+#target windows
+type plat_t = i64
+
+#target linux_amd64, darwin_amd64, windows_amd64
+fn pick():int {
+    return 1
+}
+
+#target linux_arm64, darwin_arm64
+fn pick():int {
+    return 2
+}
+
+#target linux_riscv64
+fn pick():int {
+    return 3
+}
+
+fn main() {
+    plat_t v = (OS_VAL + global_flag + pick()) as plat_t
+    println(fmt.sprintf('%d', v as int))
+}
+"#;
+
+    let errors = build_errors("target_label_n_mode_ok", code).await;
+    assert!(errors.is_empty(), "expected no analyzer errors, actual: {:?}", errors);
+
+    // #target on import is rejected
+    let import_target = "#target linux\nimport fmt\nfn main() {}\n";
+    let import_errors = build_errors("target_on_import_rejected", import_target).await;
+    assert!(
+        import_errors.iter().any(|msg| msg.contains("#target can only be applied to")),
+        "expected #target position error, actual: {:?}",
+        import_errors
+    );
+
+    // negation is rejected
+    let negated = "#target !windows\nfn f() {}\n";
+    let neg_errors = build_errors("target_negation_rejected", negated).await;
+    assert!(
+        neg_errors.iter().any(|msg| msg.contains("unknown target '!'")),
+        "expected unknown target '!' error, actual: {:?}",
+        neg_errors
+    );
+
+    // duplicate #target is rejected
+    let dup = "#target linux\n#target amd64\nfn f() {}\n";
+    let dup_errors = build_errors("target_redeclared_rejected", dup).await;
+    assert!(
+        dup_errors.iter().any(|msg| msg.contains("#target redeclared")),
+        "expected #target redeclared error, actual: {:?}",
+        dup_errors
+    );
+
+    // #!target after declaration is rejected
+    let late_file_target = "fn main() {}\n#!target linux\n";
+    let late_errors = build_errors("file_target_not_first", late_file_target).await;
+    assert!(
+        late_errors.iter().any(|msg| msg.contains("'#!target' must be the first statement of the file")),
+        "expected #!target position error, actual: {:?}",
+        late_errors
+    );
+}

@@ -3,9 +3,11 @@
 name = "arena"
 version = "0.1.0"
 type = "bin"
---- flags.linux.n
+--- flags.n
+#target linux
 pub const MAP_PRIVATE_ANON = 0x22
---- flags.darwin.n
+
+#target darwin
 pub const MAP_PRIVATE_ANON = 0x1002
 --- main.n
 import libc

@@ -67,6 +67,7 @@ typedef enum {
     TOKEN_DOLLAR,     // $, only valid inside a macro quote
     TOKEN_MACRO_IDENT,// @sizeof/@default/@async
     TOKEN_LABEL,      // #linkid
+    TOKEN_FILE_LABEL, // #!target
     TOKEN_LITERAL_STRING,
     TOKEN_LITERAL_FLOAT,
     TOKEN_LITERAL_INT,
@@ -265,6 +266,7 @@ static string token_str[] = {
         [TOKEN_QUOTE] = "quote",
         [TOKEN_DOLLAR] = "$",
         [TOKEN_LABEL] = "fn_label",
+        [TOKEN_FILE_LABEL] = "file_label",
         [TOKEN_MACRO_IDENT] = "macro_ident",
 
         [TOKEN_STMT_EOF] = ";",

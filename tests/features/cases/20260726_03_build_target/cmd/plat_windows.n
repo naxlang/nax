@@ -1,3 +1,4 @@
+#!target windows
 mod cmd
 
 fn plat():string {

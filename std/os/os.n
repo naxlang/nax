@@ -3,8 +3,6 @@ mod os
 import path
 import syscall
 import libc
-import libc.dirent
-import runtime
 import io
 
 type signal = u8
@@ -15,53 +13,20 @@ pub fn args():[string] {
 
 // read current exe path by read link /proc/self/exe
 fn exe():string! {
-    var buf = vec<u8>.new(0, 4096)
+    var buf = vec<u8>.new(0, 32768)
     var len = syscall.readlink('/proc/self/exe', buf)
-
-    buf = buf.slice(0, len)
-    return buf as string
+    return buf.slice(0, len) as string
 }
 
 fn dirs_sort([string] dirs) {
     var n = dirs.len()
-    for int i = 0; i < n-1; i+=1 {
-        for int j = 0; j < n-i-1; j+=1 {
-            if dirs[j] > dirs[j+1] {
-                (dirs[j], dirs[j+1]) = (dirs[j+1], dirs[j])
+    for int i = 0; i < n - 1; i += 1 {
+        for int j = 0; j < n - i - 1; j += 1 {
+            if dirs[j] > dirs[j + 1] {
+                (dirs[j], dirs[j + 1]) = (dirs[j + 1], dirs[j])
             }
         }
     }
-}
-
-// unsafe ptr
-// The order of return is uncertain
-pub fn listdir(string path):[string]! {
-    [string] result = []
-
-    var dir = dirent.opendir(path.ref())
-    if dir == 0 {
-        throw io.sys_errset(libc.errno())
-    }
-
-    for true {
-        // ptr 可以接收 null 或者具体的指针值，可以通过 *语法解构原始值
-        ptr<dirent.dirent_t> entry = dirent.readdir(dir)
-        if entry == null {
-            break
-        }
-
-        var name = runtime.string_new(entry.name as anyptr)
-        if name == '.' || name == '..' || name == '' {
-            continue
-        }
-
-        result.push(name)
-    }
-
-    dirent.closedir(dir)
-    dirs_sort(result)
-
-    return result
 }
 
 // use dir.split(dir, '/')
@@ -75,11 +40,10 @@ pub fn mkdirs(string dir, u32 mode):void! {
         return
     }
 
-    // path not found will create
     var parent_dir = path.dir(dir)
-    mkdirs(parent_dir, mode)
-
-    // parent dir is create, will create dir
+    if parent_dir != dir && parent_dir != '.' {
+        mkdirs(parent_dir, mode)
+    }
     syscall.mkdir(dir, mode)
 }
 

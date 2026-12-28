@@ -1,3 +1,6 @@
+#!target linux, darwin
+mod stdtest
+
 import os
 import fmt
 import path

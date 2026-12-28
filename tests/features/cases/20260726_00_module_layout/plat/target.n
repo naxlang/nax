@@ -1,5 +1,0 @@
-mod plat
-
-pub fn target():string {
-    return 'plain'
-}

@@ -1,0 +1,15 @@
+#target darwin
+pub type pthread_mutex_t = struct{
+    i64 sig = 0x32AAABA7
+    [u8;56] __opaque = [0]
+}
+
+#target linux
+pub type pthread_mutex_t = struct{
+    [u8;40] __align = []
+}
+
+#target windows
+pub type pthread_mutex_t = struct{
+    i64 value
+}

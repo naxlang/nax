@@ -1,3 +1,4 @@
+#!target linux
 mod plat
 
 pub fn target():string {

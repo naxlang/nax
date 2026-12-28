@@ -442,6 +442,7 @@ static bool scanner_need_stmt_end(module_t *m, token_t *prev_token, token_t *nex
         case TOKEN_NOT: // fn test():void!;  tpl fn 声明可以已 ! 结尾
         case TOKEN_QUESTION: // type nullable = T?; typedef 或者 fn 中都可能存在 ? 结尾的语句
         case TOKEN_LABEL:
+        case TOKEN_FILE_LABEL:
             return true;
         default:
             return false;
@@ -555,9 +556,11 @@ token_t *scanner_item(module_t *m, linked_node *prev_node) {
     }
 
     if (scanner_match(m, '#')) {
+        bool file_label = scanner_match(m, '!');
         char *word = scanner_ident_advance(m);
-        word++;
-        token_t *t = token_new(TOKEN_LABEL, word, m->s_cursor.line, m->s_cursor.column);
+        word += file_label ? 2 : 1;
+        token_t *t = token_new(file_label ? TOKEN_FILE_LABEL : TOKEN_LABEL, word, m->s_cursor.line,
+                               m->s_cursor.column);
         return t;
     }
 

@@ -183,6 +183,7 @@ typedef struct {
 
     struct module_t *module; // the module this file is a part of
     int temp_count; // the vars the parser made for the arguments of @async
+    uint8_t target_arch; // the arch every #!target alternative names, 0 when not locked to one
 } source_file_t;
 
 /**

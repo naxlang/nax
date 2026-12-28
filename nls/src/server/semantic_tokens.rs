@@ -103,6 +103,7 @@ fn encode_semantic_tokens(
                 crate::analyzer::lexer::TokenType::Ident
                     | crate::analyzer::lexer::TokenType::MacroIdent
                     | crate::analyzer::lexer::TokenType::Label
+                    | crate::analyzer::lexer::TokenType::FileLabel
             )
         })
         // Skip idents that are still at their default VARIABLE type — let TM

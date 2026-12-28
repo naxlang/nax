@@ -138,6 +138,7 @@ impl<'a> Formatter<'a> {
             TokenType::Ident
             | TokenType::MacroIdent
             | TokenType::Label
+            | TokenType::FileLabel
             | TokenType::IntLiteral
             | TokenType::FloatLiteral
             | TokenType::StringLiteral
@@ -185,6 +186,7 @@ impl<'a> Formatter<'a> {
             TokenType::Ident
             | TokenType::MacroIdent
             | TokenType::Label
+            | TokenType::FileLabel
             | TokenType::String
             | TokenType::Bool
             | TokenType::Int
@@ -345,6 +347,7 @@ impl<'a> Formatter<'a> {
             TokenType::Ident
             | TokenType::MacroIdent
             | TokenType::Label
+            | TokenType::FileLabel
             | TokenType::StringLiteral
             | TokenType::IntLiteral
             | TokenType::FloatLiteral
@@ -429,6 +432,7 @@ impl<'a> Formatter<'a> {
             TokenType::Ident
             | TokenType::MacroIdent
             | TokenType::Label
+            | TokenType::FileLabel
             | TokenType::StringLiteral
             | TokenType::IntLiteral
             | TokenType::FloatLiteral

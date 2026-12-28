@@ -2,12 +2,38 @@ mod local
 
 import rand.other as rand_other
 
+#target darwin
+pub int count = 333
+
+#target linux
+pub int count = 444
+
+#target windows
 pub int count = 555
 
 pub fn get_count():int {
     return count
 }
 
+#target darwin
+pub fn dump() {
+    rand_other.dump()
+    println("hello local in cross darwin")
+}
+
+#target linux_amd64
+pub fn dump() {
+    rand_other.dump()
+    println("hello local in cross linux amd64")
+}
+
+#target linux_arm64, linux_riscv64
+pub fn dump() {
+    rand_other.dump()
+    println("hello local in cross linux")
+}
+
+#target windows
 pub fn dump() {
     rand_other.dump()
     println("hello local")

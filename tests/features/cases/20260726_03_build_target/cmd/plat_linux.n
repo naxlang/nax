@@ -1,3 +1,4 @@
+#!target linux
 mod cmd
 
 fn plat():string {

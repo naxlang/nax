@@ -104,7 +104,7 @@ fn large():int {
     return bad
 }
 
-#target !windows
+#target linux, darwin
 fn aligned():int {
     int bad = 0
     for int by = 16; by <= 65536; by *= 2 {

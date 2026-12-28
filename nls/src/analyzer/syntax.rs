@@ -2,7 +2,7 @@ use super::common::*;
 use super::lexer::semantic_token_type_index;
 use super::lexer::Token;
 use super::lexer::TokenType;
-use crate::module_index::SOURCE_EXT_X;
+use crate::module_index::{build_arch, build_os, eval_target_item, SOURCE_EXT_X};
 use crate::project::Module;
 use crate::utils::errors_push;
 use std::collections::HashMap;
@@ -740,7 +740,27 @@ impl<'a> Syntax {
 
         let mut stmt_list = Vec::new();
 
-        // a mod declaration must be the first statement of the file
+        // an optional file-level #!target must be the very first statement of the file
+        let mut file_keep = true;
+        if self.is(TokenType::FileLabel) {
+            match self.parser_file_target() {
+                Ok(keep) => file_keep = keep,
+                Err(e) => {
+                    errors_push(
+                        &mut self.module,
+                        AnalyzerError {
+                            start: e.0,
+                            end: e.1,
+                            message: e.2,
+                            is_warning: false,
+                        },
+                    );
+                    file_keep = false;
+                }
+            }
+        }
+
+        // a mod declaration must be the first statement of the file (after optional #!target)
         if self.is_mod_decl() {
             match self.parser_mod_stmt().and_then(|stmt| {
                 self.must_stmt_end()?;
@@ -759,9 +779,14 @@ impl<'a> Syntax {
             }
         }
 
+        if !file_keep {
+            return (stmt_list, self.token_db.clone(), self.module.analyzer_errors.clone());
+        }
+
         while !self.is(TokenType::Eof) {
             match self.parser_global_stmt() {
-                Ok(stmt) => stmt_list.push(stmt),
+                Ok(Some(stmt)) => stmt_list.push(stmt),
+                Ok(None) => {}
                 Err(e) => {
                     errors_push(
                         &mut self.module,
@@ -3643,11 +3668,68 @@ impl<'a> Syntax {
         Ok(stmt)
     }
 
-    fn parser_label(&mut self) -> Result<Box<Stmt>, SyntaxError> {
+    fn parser_target(&mut self) -> Result<bool, SyntaxError> {
+        let os = build_os();
+        let arch = build_arch();
+        let mut matched = false;
+
+        loop {
+            let name = self.peek().clone();
+            if name.token_type != TokenType::Ident {
+                return Err(SyntaxError(name.start, name.end, format!("unknown target '{}'", name.literal)));
+            }
+            let item_match = eval_target_item(&name.literal, &os, &arch)
+                .map_err(|msg| SyntaxError(name.start, name.end, msg))?;
+            self.advance();
+            matched = matched || item_match;
+
+            if !self.consume(TokenType::Comma) {
+                break;
+            }
+        }
+
+        Ok(matched)
+    }
+
+    fn parser_file_target(&mut self) -> Result<bool, SyntaxError> {
+        let label = self.must(TokenType::FileLabel)?.clone();
+        if label.literal != "target" {
+            return Err(SyntaxError(
+                label.start,
+                label.end,
+                format!("unknown file label '{}'", label.literal),
+            ));
+        }
+
+        let keep = self.parser_target()?;
+        self.must_stmt_end()?;
+
+        if self.is(TokenType::FileLabel) {
+            let next = self.peek().clone();
+            if next.literal == "target" {
+                return Err(SyntaxError(next.start, next.end, "#!target redeclared".to_string()));
+            }
+            return Err(SyntaxError(
+                next.start,
+                next.end,
+                format!("unknown file label '{}'", next.literal),
+            ));
+        }
+
+        Ok(keep)
+    }
+
+    fn parser_label(&mut self) -> Result<Option<Box<Stmt>>, SyntaxError> {
         let mut fndef = self.new_fndef();
+        let mut has_target = false;
+        let mut has_other_label = false;
+        let mut keep = true;
 
         while self.is(TokenType::Label) {
-            let token = self.must(TokenType::Label)?;
+            let token = self.must(TokenType::Label)?.clone();
+            if token.literal != "target" {
+                has_other_label = true;
+            }
 
             if token.literal == "linkid" {
                 if self.is(TokenType::Ident) {
@@ -3664,10 +3746,21 @@ impl<'a> Syntax {
                 fndef.pending_where_params = Some(self.parser_parse_where_constraints()?);
             } else if token.literal == "runtime_use" {
                 self.must(TokenType::Ident)?;
+            } else if token.literal == "target" {
+                if has_target {
+                    return Err(SyntaxError(token.start, token.end, "#target redeclared".to_string()));
+                }
+                has_target = true;
+                keep = self.parser_target()?;
             } else {
                 // skip unknown label payload
                 let _ = self.consume(TokenType::Ident);
                 let _ = self.consume(TokenType::StringLiteral);
+            }
+
+            // labels on lines of their own apply to the same declaration
+            if self.is(TokenType::StmtEof) && self.next_is(1, TokenType::Label) {
+                self.advance();
             }
         }
 
@@ -3682,10 +3775,37 @@ impl<'a> Syntax {
             }
         }
 
+        if self.is(TokenType::FileLabel) {
+            let label = self.peek().clone();
+            if label.literal == "target" {
+                return Err(SyntaxError(
+                    label.start,
+                    label.end,
+                    "'#!target' must be the first statement of the file".to_string(),
+                ));
+            }
+            return Err(SyntaxError(
+                label.start,
+                label.end,
+                format!("unknown file label '{}'", label.literal),
+            ));
+        }
+
+        if self.is_mod_decl() {
+            return Err(SyntaxError(
+                self.peek().start,
+                self.peek().end,
+                "'mod' declaration must be the first statement of the file".to_string(),
+            ));
+        }
+
         let is_pub = self.consume(TokenType::Pub);
         fndef.is_pub = is_pub;
 
-        if fndef.pending_where_params.is_some() && !self.is(TokenType::Fn) {
+        let is_type_var = self.is_type_begin_stmt();
+        let is_fn = !is_type_var && self.is(TokenType::Fn);
+
+        if fndef.pending_where_params.is_some() && !is_fn {
             return Err(SyntaxError(
                 self.peek().start,
                 self.peek().end,
@@ -3693,30 +3813,40 @@ impl<'a> Syntax {
             ));
         }
 
-        if self.is(TokenType::Type) {
-            if fndef.pending_where_params.is_some() {
-                return Err(SyntaxError(
-                    self.peek().start,
-                    self.peek().end,
-                    "#where can only be applied to fn".to_string(),
-                ));
-            }
-            self.parser_typedef_stmt(is_pub)
-        } else if self.is(TokenType::Fn) {
-            self.parser_fndef_stmt(fndef)
+        let target_only = has_target && !has_other_label;
+
+        let stmt = if self.is(TokenType::Type) {
+            self.parser_typedef_stmt(is_pub)?
+        } else if is_fn {
+            self.parser_fndef_stmt(fndef)?
         } else if self.is(TokenType::Const) {
-            self.parser_constdef_stmt(is_pub)
+            self.parser_constdef_stmt(is_pub)?
         } else if self.is(TokenType::Var) {
-            self.parser_var_begin_stmt(is_pub)
-        } else if self.is_type_begin_stmt() {
-            self.parser_type_begin_stmt(is_pub)
-        } else {
-            Err(SyntaxError(
+            self.parser_var_begin_stmt(is_pub)?
+        } else if is_type_var {
+            self.parser_type_begin_stmt(is_pub)?
+        } else if target_only && self.is(TokenType::Errdef) {
+            self.parser_errset_stmt()?
+        } else if target_only && !is_pub && self.is(TokenType::Test) {
+            self.parser_test_stmt()?
+        } else if target_only {
+            return Err(SyntaxError(
                 self.peek().start,
                 self.peek().end,
-                format!("the label can only be applied to type, fn, const, or var"),
-            ))
+                "#target can only be applied to fn, type, const, var, errdef, test, asm, macro or inst".to_string(),
+            ));
+        } else {
+            return Err(SyntaxError(
+                self.peek().start,
+                self.peek().end,
+                "the label can only be applied to type, fn, const, or var".to_string(),
+            ));
+        };
+
+        if !keep {
+            return Ok(None);
         }
+        Ok(Some(stmt))
     }
 
     fn parser_let_stmt(&mut self) -> Result<Box<Stmt>, SyntaxError> {
@@ -3775,8 +3905,24 @@ impl<'a> Syntax {
         }
     }
 
-    fn parser_global_stmt(&mut self) -> Result<Box<Stmt>, SyntaxError> {
-        // mod may only lead the file (already handled at the parser entry), reaching here means an illegal position
+    fn parser_global_stmt(&mut self) -> Result<Option<Box<Stmt>>, SyntaxError> {
+        // file-level #!target and mod may only lead the file (already handled at the parser entry)
+        if self.is(TokenType::FileLabel) {
+            let label = self.peek().clone();
+            if label.literal == "target" {
+                return Err(SyntaxError(
+                    label.start,
+                    label.end,
+                    "'#!target' must be the first statement of the file".to_string(),
+                ));
+            }
+            return Err(SyntaxError(
+                label.start,
+                label.end,
+                format!("unknown file label '{}'", label.literal),
+            ));
+        }
+
         if self.is_mod_decl() {
             return Err(SyntaxError(
                 self.peek().start,
@@ -3788,26 +3934,26 @@ impl<'a> Syntax {
         let is_pub = self.consume(TokenType::Pub);
 
         let stmt = if self.is(TokenType::Var) {
-            self.parser_var_begin_stmt(is_pub)?
+            Some(self.parser_var_begin_stmt(is_pub)?)
         } else if self.is_type_begin_stmt() {
-            self.parser_type_begin_stmt(is_pub)?
+            Some(self.parser_type_begin_stmt(is_pub)?)
         } else if !is_pub && self.is(TokenType::Label) {
             self.parser_label()?
         } else if !is_pub && self.is(TokenType::Test) {
-            self.parser_test_stmt()?
+            Some(self.parser_test_stmt()?)
         } else if self.is(TokenType::Fn) {
             let mut fndef = self.new_fndef();
             fndef.is_pub = is_pub;
-            self.parser_fndef_stmt(fndef)?
+            Some(self.parser_fndef_stmt(fndef)?)
         } else if !is_pub && self.is(TokenType::Import) {
-            self.parser_import_stmt()?
+            Some(self.parser_import_stmt()?)
         } else if self.is(TokenType::Type) {
-            self.parser_typedef_stmt(is_pub)?
+            Some(self.parser_typedef_stmt(is_pub)?)
         } else if self.is(TokenType::Const) {
-            self.parser_constdef_stmt(is_pub)?
+            Some(self.parser_constdef_stmt(is_pub)?)
         } else if self.is(TokenType::Errdef) {
             // an errset is always public, a `pub` before it is accepted and ignored
-            self.parser_errset_stmt()?
+            Some(self.parser_errset_stmt()?)
         } else {
             return Err(SyntaxError(
                 self.peek().start,
