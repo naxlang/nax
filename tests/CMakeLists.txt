@@ -213,6 +213,8 @@ if (WIN32)
     file(MAKE_DIRECTORY "${WINDOWS_C_ABI_FIXTURE_DIR}")
     configure_file(windows/abi_fixture/windows_c_nax_abi.n
             "${WINDOWS_C_ABI_FIXTURE_DIR}/windows_c_nax_abi.n" COPYONLY)
+    configure_file(windows/abi_fixture/callbacks.x
+            "${WINDOWS_C_ABI_FIXTURE_DIR}/callbacks.x" COPYONLY)
     configure_file(windows/abi_fixture/package.toml
             "${WINDOWS_C_ABI_FIXTURE_DIR}/package.toml" COPYONLY)
     set(WINDOWS_C_ABI_OBJECT

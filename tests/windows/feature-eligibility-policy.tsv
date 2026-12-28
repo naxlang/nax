@@ -9,7 +9,6 @@
 20250616_01_libc_unistd	skip	asserts POSIX unistd APIs
 20250616_02_libc_fcntl	skip	all scenarios are explicitly linux-only
 20260102_00_tank	skip	requires an interactive raylib window
-20260118_00_mix_stack	skip	ships ELF or Mach-O fixture objects, not AMD64 COFF
 20260816_00_process_stdin	skip	requires the Unix /bin/cat executable
 20260824_01_darwin_heap_footprint	skip	requires a POSIX process harness and macOS footprint accounting
 20261229_11_c_narrow_args	skip	ships ELF or Mach-O fixture objects, not AMD64 COFF
