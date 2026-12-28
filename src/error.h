@@ -6,6 +6,15 @@
 
 #define ERROR_STR_SIZE 1024
 
+// setjmp of macOS and the BSDs saves the signal mask, two system calls each time. No error changes it.
+#ifdef _WIN32
+#define error_setjmp(buf) setjmp(buf)
+#define error_longjmp(buf) longjmp(buf, 1)
+#else
+#define error_setjmp(buf) _setjmp(buf)
+#define error_longjmp(buf) _longjmp(buf, 1)
+#endif
+
 // where an error of this thread ends when the thread works on one of many closures, NULL: it ends the build
 extern _Thread_local jmp_buf *error_catch;
 extern _Thread_local module_t *error_module; // it holds the errors, for dump_errors_exit on the main thread

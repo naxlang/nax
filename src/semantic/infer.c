@@ -207,7 +207,7 @@ static void infer_run(infer_item_t *item, void (*work)(void *arg), void *arg) {
     error_catch = &caught;
     infer_item = item;
     infer_log = &item->log;
-    if (setjmp(caught) == 0) {
+    if (error_setjmp(caught) == 0) {
         work(arg);
     } else {
         item->failed = error_module;
@@ -4459,7 +4459,7 @@ static type_t infer_in_type(module_t *m, ast_expr_t *expr, type_t target_type) {
     if (infer_declaring) {
         infer_item->again = true;
         error_module = NULL;
-        longjmp(*error_catch, 1);
+        error_longjmp(*error_catch);
     }
 
     int line = m->current_line;
@@ -6105,7 +6105,7 @@ static void infer_fndef(ast_fndef_t *fn, linked_t *worklist) {
     if (infer_was_left(fn->infer.body_by)) {
         // whoever needs the body has the error that is in it
         error_module = fn->infer.body_by->failed;
-        longjmp(*error_catch, 1);
+        error_longjmp(*error_catch);
     }
     if (!fn->body_inferred) {
         fn->body_inferred = true;

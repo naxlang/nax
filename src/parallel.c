@@ -39,7 +39,7 @@ static void *parallel_run(void *arg) {
     while ((i = atomic_fetch_add_explicit(&p->next, 1, memory_order_relaxed)) < p->n) {
         jmp_buf caught;
         error_catch = &caught;
-        if (setjmp(caught) == 0) {
+        if (error_setjmp(caught) == 0) {
             p->fn(p->ctx, i);
         } else {
             p->failed[i] = error_module;
@@ -117,7 +117,7 @@ void closure_task_run(closure_task_t *task, void (*fn)(void *ctx, closure_t *c),
     jmp_buf *outer = error_catch;
     jmp_buf caught;
     error_catch = &caught;
-    if (setjmp(caught) == 0) {
+    if (error_setjmp(caught) == 0) {
         fn(ctx, c);
     }
     error_catch = outer;

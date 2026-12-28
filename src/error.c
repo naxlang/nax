@@ -100,7 +100,7 @@ void dump_errors_exit(module_t *m) {
 
     if (error_catch) {
         error_module = m;
-        longjmp(*error_catch, 1);
+        error_longjmp(*error_catch);
     }
 
     // 将所有的错误按格式输出即可
