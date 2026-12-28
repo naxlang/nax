@@ -4081,19 +4081,6 @@ static ast_stmt_t *parser_top_macro_call(module_t *m) {
     return stmt;
 }
 
-static ast_stmt_t *parser_let_stmt(module_t *m) {
-    parser_must(m, TOKEN_LET);
-    ast_stmt_t *result = stmt_new(m);
-
-    ast_let_t *stmt = NEW(ast_let_t);
-    ast_expr_t expr = parser_expr(m);
-    PARSER_ASSERTF(expr.assert_type == AST_EXPR_AS, "let stmt must be 'as' expr");
-    stmt->expr = expr;
-    result->assert_type = AST_STMT_LET;
-    result->value = stmt;
-    return result;
-}
-
 static ast_stmt_t *parser_throw_stmt(module_t *m) {
     ast_stmt_t *result = stmt_new(m);
     parser_must(m, TOKEN_THROW);
@@ -4179,8 +4166,6 @@ static ast_stmt_t *parser_local_stmt(module_t *m) {
         return parser_left_param_begin_stmt(m);
     } else if (parser_is(m, TOKEN_THROW)) {
         return parser_throw_stmt(m);
-    } else if (parser_is(m, TOKEN_LET)) {
-        return parser_let_stmt(m);
     } else if (parser_is(m, TOKEN_IF)) {
         return parser_if_stmt(m);
     } else if (parser_is(m, TOKEN_FOR)) {

@@ -3849,22 +3849,6 @@ impl<'a> Syntax {
         Ok(Some(stmt))
     }
 
-    fn parser_let_stmt(&mut self) -> Result<Box<Stmt>, SyntaxError> {
-        let mut stmt = self.stmt_new();
-        self.must(TokenType::Let)?;
-
-        let expr = self.parser_expr()?;
-
-        // 确保是 as 表达式
-        if !matches!(expr.node, AstNode::As(..)) {
-            return Err(SyntaxError(expr.start, expr.end, "must be 'as' expr".to_string()));
-        }
-
-        stmt.node = AstNode::Let(expr);
-        stmt.end = self.prev().unwrap().end;
-        Ok(stmt)
-    }
-
     fn parser_throw_stmt(&mut self) -> Result<Box<Stmt>, SyntaxError> {
         let mut stmt = self.stmt_new();
         self.must(TokenType::Throw)?;
@@ -4010,8 +3994,6 @@ impl<'a> Syntax {
             ));
         } else if self.is(TokenType::Throw) {
             self.parser_throw_stmt()?
-        } else if self.is(TokenType::Let) {
-            self.parser_let_stmt()?
         } else if self.is(TokenType::If) {
             self.parser_if_stmt()?
         } else if self.is(TokenType::For) {

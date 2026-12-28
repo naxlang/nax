@@ -479,8 +479,8 @@
         "variable-declaration": {
             "patterns": [
                 {
-                    "comment": "var/let/const name = ...",
-                    "match": "\\b(var|let|const)\\s+([a-zA-Z_][a-zA-Z0-9_]*)\\b",
+                    "comment": "var/const name = ...",
+                    "match": "\\b(var|const)\\s+([a-zA-Z_][a-zA-Z0-9_]*)\\b",
                     "captures": {
                         "1": {
                             "name": "keyword.other.n"
@@ -576,7 +576,7 @@
                 },
                 {
                     "name": "keyword.other.n",
-                    "match": "\\b(var|let|const|type|errdef)\\b"
+                    "match": "\\b(var|const|type|errdef)\\b"
                 },
                 {
                     "comment": "struct/enum/union keywords",

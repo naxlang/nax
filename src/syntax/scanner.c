@@ -825,9 +825,6 @@ static token_type_t scanner_ident(char *word, int length) {
             }
             break;
         }
-        case 'l': {
-            return scanner_rest(word, length, 1, 2, "et", TOKEN_LET);
-        }
         case 'n':
             switch (word[1]) {
                 case 'u': // null

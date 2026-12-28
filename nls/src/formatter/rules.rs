@@ -384,7 +384,6 @@ impl<'a> Formatter<'a> {
             | TokenType::Continue
             | TokenType::Return
             | TokenType::Defer
-            | TokenType::Let
             | TokenType::Var
             | TokenType::Pub
             | TokenType::Const

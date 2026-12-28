@@ -468,7 +468,6 @@ impl<'a> Generics<'a> {
                 self.check_expr(fndef, try_expr);
                 self.check_body(fndef, catch_body);
             }
-            AstNode::Let(expr) => self.check_expr(fndef, expr),
             AstNode::Match(subject, cases) => {
                 if let Some(subject) = subject {
                     self.check_expr(fndef, subject);
