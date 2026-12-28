@@ -257,6 +257,7 @@ static type_ptr_t *type_pointer_copy(module_t *m, type_ptr_t *temp) {
 
 static type_array_t *type_array_copy(module_t *m, type_array_t *temp) {
     type_array_t *array = COPY_NEW(type_array_t, temp);
+    array->element_type = type_copy(m, temp->element_type);
     return array;
 }
 
@@ -375,6 +376,7 @@ static ast_ident *ast_ident_copy(ast_ident *temp) {
     return ident;
 }
 
+// the value is never written to, and a string may have a 0 inside
 static ast_literal_t *ast_literal_copy(ast_literal_t *temp) {
     return COPY_NEW(ast_literal_t, temp);
 }
@@ -389,6 +391,7 @@ static ast_as_expr_t *ast_as_expr_copy(module_t *m, ast_as_expr_t *temp) {
     ast_as_expr_t *as_expr = COPY_NEW(ast_as_expr_t, temp);
     as_expr->src = *ast_expr_copy(m, &temp->src);
     as_expr->target_type = type_copy(m, temp->target_type);
+    as_expr->union_tag = ast_expr_copy(m, temp->union_tag);
     return as_expr;
 }
 
@@ -422,6 +425,12 @@ static ast_macro_sizeof_expr_t *ast_sizeof_expr_copy(module_t *m, ast_macro_size
     return sizeof_expr;
 }
 
+static ast_macro_offsetof_expr_t *ast_offsetof_expr_copy(module_t *m, ast_macro_offsetof_expr_t *temp) {
+    ast_macro_offsetof_expr_t *expr = COPY_NEW(ast_macro_offsetof_expr_t, temp);
+    expr->target_type = type_copy(m, temp->target_type);
+    return expr;
+}
+
 static ast_macro_reflect_hash_expr_t *ast_reflect_hash_expr_copy(module_t *m, ast_macro_reflect_hash_expr_t *temp) {
     ast_macro_reflect_hash_expr_t *expr = COPY_NEW(ast_macro_reflect_hash_expr_t, temp);
     expr->target_type = type_copy(m, temp->target_type);
@@ -445,10 +454,16 @@ static ast_is_expr_t *ast_is_expr_copy(module_t *m, ast_is_expr_t *temp) {
     ast_is_expr_t *is_expr = COPY_NEW(ast_is_expr_t, temp);
     is_expr->src = ast_expr_copy(m, temp->src);
     is_expr->target_type = type_copy(m, temp->target_type);
-    if (temp->binding) {
-        is_expr->binding = ast_expr_copy(m, temp->binding);
-    }
+    is_expr->union_tag = ast_expr_copy(m, temp->union_tag);
+    is_expr->binding = ast_expr_copy(m, temp->binding);
     return is_expr;
+}
+
+static ast_tagged_union_t *ast_tagged_union_copy(module_t *m, ast_tagged_union_t *temp) {
+    ast_tagged_union_t *tagged_union = COPY_NEW(ast_tagged_union_t, temp);
+    tagged_union->union_type = type_copy(m, temp->union_type);
+    tagged_union->arg = ast_expr_copy(m, temp->arg);
+    return tagged_union;
 }
 
 static ast_unary_expr_t *ast_unary_copy(module_t *m, ast_unary_expr_t *temp) {
@@ -741,6 +756,11 @@ ast_expr_t *ast_expr_copy(module_t *m, ast_expr_t *temp) {
             expr->value = ast_is_expr_copy(m, temp->value);
             break;
         }
+        case AST_EXPR_TAGGED_UNION_ELEMENT:
+        case AST_EXPR_TAGGED_UNION_NEW: {
+            expr->value = ast_tagged_union_copy(m, temp->value);
+            break;
+        }
         case AST_CATCH: {
             expr->value = ast_catch_copy(m, temp->value);
             break;
@@ -758,6 +778,10 @@ ast_expr_t *ast_expr_copy(module_t *m, ast_expr_t *temp) {
         }
         case AST_MACRO_EXPR_SIZEOF: {
             expr->value = ast_sizeof_expr_copy(m, temp->value);
+            break;
+        }
+        case AST_MACRO_EXPR_OFFSETOF: {
+            expr->value = ast_offsetof_expr_copy(m, temp->value);
             break;
         }
         case AST_MACRO_EXPR_DEFAULT: {
@@ -812,8 +836,10 @@ static ast_select_stmt_t *ast_select_copy(module_t *m, ast_select_stmt_t *temp) 
     SLICE_FOR(temp->cases) {
         ast_select_case_t *match_case = SLICE_VALUE(temp->cases);
 
-        ast_select_case_t *new_select_case = NEW(ast_select_case_t);
-        new_select_case->on_call = ast_call_copy(m, match_case->on_call);
+        ast_select_case_t *new_select_case = COPY_NEW(ast_select_case_t, match_case);
+        if (match_case->on_call) {
+            new_select_case->on_call = ast_call_copy(m, match_case->on_call);
+        }
         if (match_case->recv_var) {
             new_select_case->recv_var = ast_var_decl_copy(m, match_case->recv_var);
         }
@@ -836,7 +862,7 @@ static ast_match_t *ast_match_copy(module_t *m, ast_match_t *temp) {
     SLICE_FOR(temp->cases) {
         ast_match_case_t *match_case = SLICE_VALUE(temp->cases);
 
-        ast_match_case_t *new_match_case = NEW(ast_match_case_t);
+        ast_match_case_t *new_match_case = COPY_NEW(ast_match_case_t, match_case);
         new_match_case->cond_list = ast_list_expr_copy(m, match_case->cond_list);
         new_match_case->handle_body = ast_body_copy(m, match_case->handle_body);
         slice_push(cases, new_match_case);
@@ -944,6 +970,12 @@ static ast_call_t *ast_call_copy(module_t *m, ast_call_t *temp) {
     return call;
 }
 
+static ast_typedef_stmt_t *ast_typedef_copy(module_t *m, ast_typedef_stmt_t *temp) {
+    ast_typedef_stmt_t *stmt = COPY_NEW(ast_typedef_stmt_t, temp);
+    stmt->type_expr = type_copy(m, temp->type_expr);
+    return stmt;
+}
+
 static ast_stmt_t *ast_stmt_copy(module_t *m, ast_stmt_t *temp) {
     ast_stmt_t *stmt = COPY_NEW(ast_stmt_t, temp);
     switch (temp->assert_type) {
@@ -1031,6 +1063,13 @@ static ast_stmt_t *ast_stmt_copy(module_t *m, ast_stmt_t *temp) {
             stmt->value = ast_match_copy(m, temp->value);
             break;
         }
+        case AST_STMT_TYPEDEF: {
+            stmt->value = ast_typedef_copy(m, temp->value);
+            break;
+        }
+        case AST_STMT_CONSTDEF: {
+            break; // the analyzer has put the value in where the name is used
+        }
         default:
             assertf(false, "[ast_stmt_copy] unknown stmt");
     }
@@ -1066,6 +1105,7 @@ ast_fndef_t *ast_fndef_copy(module_t *m, ast_fndef_t *temp) {
     fndef->global_parent = NULL;
     fndef->pending_where_params = NULL;
     fndef->infer = (infer_fn_t) {0};
+    fndef->ret_target_types = stack_new(); // the copies are inferred by several threads
 
     if (fndef->is_local) {
         assert(ast_copy_global);

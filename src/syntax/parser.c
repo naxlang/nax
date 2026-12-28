@@ -4022,7 +4022,7 @@ static ast_stmt_t *parser_label_macro(module_t *m, token_t *label) {
         parser_must(m, TOKEN_STMT_EOF);
     }
 
-    // a macro, inst or const fn definition leaves no statement, it cannot be passed on
+    // a macro, inst or const fn definition leaves no statement, it cannot be passed on, nor can a test
     int at = parser_is(m, TOKEN_PUB) ? 1 : 0;
     PARSER_ASSERTF(!parser_next_is(m, at, TOKEN_MACRO) && !parser_next_is(m, at, TOKEN_INST) &&
                    !parser_next_is(m, at, TOKEN_TEST) &&
@@ -4192,7 +4192,10 @@ static ast_stmt_t *parser_local_stmt(module_t *m) {
     } else if (parser_is(m, TOKEN_IMPORT)) {
         return parser_import_stmt(m);
     } else if (parser_is(m, TOKEN_TYPE)) {
-        return parser_typedef_stmt(m, false);
+        table_t *fn_params = m->parser_type_params_table; // parser_typedef_stmt clears them
+        ast_stmt_t *stmt = parser_typedef_stmt(m, false);
+        m->parser_type_params_table = fn_params;
+        return stmt;
     } else if (parser_is(m, TOKEN_CONTINUE)) {
         return parser_continue_stmt(m);
     } else if (parser_is(m, TOKEN_BREAK)) {

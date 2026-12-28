@@ -882,6 +882,7 @@ struct ast_fndef_t {
     void *closure; // closure 数据冗余
 
     ast_fndef_t *callback_template;
+    ast_fndef_t *callback_base; // the fn this one specializes for its callbacks, or that of the fn around it
     bool body_inferred;
     bool return_bound;
     infer_fn_t infer;
