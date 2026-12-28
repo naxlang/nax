@@ -303,9 +303,6 @@ struct module_t {
     int asm_temp_var_decl_count;
     slice_t *asm_operations; // 和架构相关
     slice_t *asm_global_symbols; // 和架构无关
-    // the asm symbols of the closures dce removed (a vtable one of them made first in the module); one goes into
-    // asm_global_symbols when the last dce pass finds live code that references it, see src/dce.c
-    slice_t *dce_symbols;
 
     // elf target.o
     string object_file;

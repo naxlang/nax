@@ -23,3 +23,22 @@ Test [2/3] has error ... FAILED
 testing.ASSERTION_FAILED
 Test [3/3] other ... OK
 2 passed; 0 skipped; 1 failed.
+
+=== test_only_what_tests_reach_is_checked
+--- main.n
+import testing
+
+fn double(int v):int { return v * 2 }
+
+fn unused():int { return 'text' }
+
+test 'double' {
+    testing.assert(double(2) == 4)
+}
+
+fn main() {
+}
+
+--- output.txt
+Test [1/1] double ... OK
+All 1 tests passed.

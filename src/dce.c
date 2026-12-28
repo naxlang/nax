@@ -148,9 +148,9 @@ static void dce_live_data(dce_t *d, slice_t *symbols, slice_t *out) {
     }
 }
 
-// the checks the backend makes are errors of the program, a fn nothing calls has them too: cfg finds a missing return
-// or match result, ssa an asm register read before it is written. A callee inlined everywhere must fail here, its
-// clones in the callers would trip over the missing value first
+// the checks the backend makes are errors of the program, a callee inlined everywhere has them too: cfg finds a missing
+// return or match result, ssa an asm register read before it is written. It must fail here, its clones in the callers
+// would trip over the missing value first
 static void dce_check(void *ctx, closure_t *c) {
     (void) ctx;
     arena_scratch_begin();
@@ -170,7 +170,7 @@ static void dce_check_run(void *ctx, int i) {
     arena_scratch_end(KEEP_LIR || task->view.errors->count > 0);
 }
 
-void dce_modules(slice_t *modules, bool is_archive, bool final) {
+void dce_modules(slice_t *modules, bool is_archive) {
     dce_t d = {0};
     d.tasks = closure_tasks_new(modules, &d.count);
     if (d.count == 0) {
@@ -187,7 +187,6 @@ void dce_modules(slice_t *modules, bool is_archive, bool final) {
     int k = 0;
     for (int i = 0; i < modules->count; ++i) {
         module_t *m = modules->take[i];
-        dce_index_data(&d, m->dce_symbols);
         for (int j = 0; j < m->closures->count; ++j) {
             closure_t *c = m->closures->take[j];
             // calls name the linkident; a closure env entry is named by symbol_name
@@ -237,11 +236,6 @@ void dce_modules(slice_t *modules, bool is_archive, bool final) {
     k = 0;
     for (int i = 0; i < modules->count; ++i) {
         module_t *m = modules->take[i];
-
-        // the asm symbols of removed closures stay while live code may reference them
-        slice_t *symbols = slice_new();
-        dce_live_data(&d, m->dce_symbols, symbols);
-
         slice_t *closures = slice_new();
         for (int j = 0; j < m->closures->count; ++j, ++k) {
             closure_t *c = m->closures->take[j];
@@ -253,16 +247,9 @@ void dce_modules(slice_t *modules, bool is_archive, bool final) {
             if (!KEEP_LIR) {
                 c->fndef->closure = NULL;
             }
-            dce_live_data(&d, c->asm_symbols, symbols);
+            // a vtable it was the first to make in the module may be used by live code, it is assembled with the global vars
+            dce_live_data(&d, c->asm_symbols, m->asm_global_symbols);
         }
         m->closures = closures;
-
-        if (final) {
-            // assembled with the global vars of the module, see build_assembler
-            slice_concat(m->asm_global_symbols, symbols);
-            m->dce_symbols = NULL;
-        } else {
-            m->dce_symbols = symbols;
-        }
     }
 }

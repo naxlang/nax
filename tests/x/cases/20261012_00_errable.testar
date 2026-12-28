@@ -190,7 +190,7 @@ fn load(int at):int! {
     return parse(at)
 }
 
-fn main() {}
+fn main() { load(1) catch e {} }
 --- output.txt
 nax-test/main.x:9:19: `parse` fails with string, which cannot propagate into `fn load` that fails with errset_t(u32), catch and convert it
 

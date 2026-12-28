@@ -244,6 +244,11 @@ static void interface_generate_receiver_wrappers(module_t *m) {
             continue;
         }
 
+        // only the vtable of an interface the type implements holds the wrapper
+        if (!((ast_typedef_stmt_t *) type_symbol->ast_value)->impl_interfaces) {
+            continue;
+        }
+
         type_t impl_type = reduction_type(m, type_copy(m, ast_fn->impl_type));
         if (!(ast_fn->self_kind == PARAM_SELF_T && impl_type.storage_kind != STORAGE_KIND_PTR)) {
             continue;
