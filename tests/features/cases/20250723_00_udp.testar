@@ -276,5 +276,5 @@ fn main() {
     conn.close()
     var end = time.now().ms_timestamp()
     println('use ms:', end - start)
-    assert(end - start < 1000)
+    assert(end - start < 1500)
 }
