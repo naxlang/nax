@@ -881,15 +881,17 @@ static void test_fixup_opcodes(void) {
 }
 
 /* What dyld writes to at the start: constants with addresses go to __DATA_CONST, the rest stands before the data
-   without addresses. */
+   without addresses. Of that the small ones, which a program writes to, stand first. */
 static void test_data_with_addresses_together(void) {
     static const uint32_t text_words[] = {0xd65f03c0U};
     static const uint8_t plain[0x9000] = {1U};
+    static const uint8_t small[8] = {2U};
     static const uint64_t pointer[1] = {0};
     static const char *const names[][2] = {
             {"__DATA", "__data"},
             {"__DATA", "__const"},
             {"__DATA", "__plain"},
+            {"__DATA", "__data"}, /* the small one */
             {"__DATA", "__objc_const"},
             {"__DATA", "__cfstring"},
             {"__DATA", "__objc_data"},
@@ -914,7 +916,10 @@ static void test_data_with_addresses_together(void) {
     for (size_t i = 0; i < COUNT; i++) {
         test_macho_section_fixture_t *section = &sections[i + 1U];
         *section = (test_macho_section_fixture_t) {.segname = names[i][0], .sectname = names[i][1], .align = 3U};
-        if (strcmp(names[i][1], "__data") == 0 || strcmp(names[i][1], "__plain") == 0) {
+        if (i == 3U) {
+            section->data = small;
+            section->size = sizeof(small);
+        } else if (strcmp(names[i][1], "__data") == 0 || strcmp(names[i][1], "__plain") == 0) {
             section->data = plain;
             section->size = sizeof(plain);
         } else {
@@ -962,6 +967,9 @@ static void test_data_with_addresses_together(void) {
     uint64_t address;
     memcpy(&address, output.bytes + objc_data->offset, sizeof(address));
     assert(address == const_section->addr);
+    assert(output.data->size == sizeof(small) + sizeof(plain));
+    assert(memcmp(output.bytes + output.data->offset, small, sizeof(small)) == 0);
+    assert(memcmp(output.bytes + output.data->offset + sizeof(small), plain, sizeof(plain)) == 0);
 
     free(output.bytes);
     unlink(object_path);
