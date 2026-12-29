@@ -1047,8 +1047,6 @@ void runtime_gc() {
     gc_stage = GC_STAGE_START;
     DEBUGF("[runtime_gc] start, allocated=%ldKB, gc stage: GC_START, pid %d", allocated_bytes / 1000, getpid());
 
-    memory->gc_count += 1;
-
     // 等待所有的 processor 进入安全点
     processor_all_need_stop();
     if (!processor_all_wait_safe(GC_STW_WAIT_COUNT)) {
@@ -1060,6 +1058,10 @@ void runtime_gc() {
     }
 
     DEBUGF("[runtime_gc] all processor safe");
+
+    // Counted with the world stopped, as gcStart of Go does: a processor that wakes up takes the number as that of its
+    // last finished round, so one that woke up between the count and the stop had work here that nobody waited for.
+    memory->gc_count += 1;
 
     // 开启写屏障
     gc_barrier_start();
