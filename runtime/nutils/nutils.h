@@ -33,9 +33,13 @@ bool interface_is(n_interface_t *mu, int64_t target_rtype_hash);
  */
 void union_casting(n_union_t *out, int64_t input_rtype_hash, void *value_ref);
 
-void any_casting(n_any_t *out, int64_t input_rtype_hash, void *value_ref, n_bool_t is_x);
+void any_casting(n_any_t *out, int64_t input_rtype_hash, void *value_ref);
 
-void union_to_any(n_any_t *out, n_union_t *input, n_bool_t is_x);
+void any_casting_x(n_any_t *out, int64_t input_rtype_hash, void *value_ref);
+
+void union_to_any(n_any_t *out, n_union_t *input);
+
+void union_to_any_x(n_any_t *out, n_union_t *input);
 
 void tagged_union_casting(n_tagged_union_t *out, int64_t id, int64_t value_rtype_hash, void *value_ref);
 

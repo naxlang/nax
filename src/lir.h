@@ -90,8 +90,10 @@
 #define RT_CALL_UNION_CASTING "union_casting"
 
 #define RT_CALL_ANY_CASTING "any_casting"
+#define RT_CALL_ANY_CASTING_X "any_casting_x"
 
 #define RT_CALL_UNION_TO_ANY "union_to_any"
+#define RT_CALL_UNION_TO_ANY_X "union_to_any_x"
 
 #define RT_CALL_INTERFACE_CASTING "interface_casting"
 
@@ -276,7 +278,7 @@ static inline bool is_rtcall(string target) {
            str_equal(target, RT_CALL_RUNTIME_EVAL_GC) || str_equal(target, RT_CALL_COROUTINE_ASYNC2) || str_equal(target, RT_CALL_CO_THROW_ERROR) ||
            str_equal(target, RT_CALL_CO_ERROR_TRACE) ||
            str_equal(target, RT_CALL_CO_HAS_PANIC) || str_equal(target, RT_CALL_PROCESSOR_SET_EXIT) ||
-           str_equal(target, RT_CALL_UNION_TO_ANY);
+           str_equal(target, RT_CALL_UNION_TO_ANY) || str_equal(target, RT_CALL_UNION_TO_ANY_X);
 }
 
 static inline lir_operand_t *int64_operand(uint64_t val) {

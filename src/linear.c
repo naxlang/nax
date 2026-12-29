@@ -571,8 +571,8 @@ static lir_operand_t *linear_default_any(module_t *m, type_t t, lir_operand_t *t
         out_src = lea_operand_pointer(m, target);
     }
     OP_PUSH(lir_op_move(out_ptr, out_src));
-    bool is_x = m->is_x;
-    push_rt_call(m, RT_CALL_ANY_CASTING, NULL, 4, out_ptr, int_operand(rtype_hash), value_ref, bool_operand(is_x));
+    push_rt_call(m, m->is_x ? RT_CALL_ANY_CASTING_X : RT_CALL_ANY_CASTING, NULL, 3, out_ptr, int_operand(rtype_hash),
+                 value_ref);
 
     return target;
 }
@@ -3856,18 +3856,17 @@ static lir_operand_t *linear_as_expr(module_t *m, ast_expr_t expr, lir_operand_t
             OP_PUSH(lir_op_move(union_ptr, src_operand));
 
             // in .x the any keeps the address of a struct in the union, as a & does
-            bool is_x = m->is_x;
-            if (is_x) {
+            if (m->is_x) {
                 linear_stack_pin(m, src_operand);
             }
-            push_rt_call(m, RT_CALL_UNION_TO_ANY, NULL, 3, out_ptr, union_ptr, bool_operand(is_x));
+            push_rt_call(m, m->is_x ? RT_CALL_UNION_TO_ANY_X : RT_CALL_UNION_TO_ANY, NULL, 2, out_ptr, union_ptr);
 
             return target;
         }
 
         lir_operand_t *any_value;
         if (as_expr->src.type.storage_kind == STORAGE_KIND_IND) {
-            // in .x any_casting keeps the address instead of a copy, as a & does
+            // in .x any_casting_x keeps the address instead of a copy, as a & does
             if (m->is_x) {
                 linear_stack_pin(m, src_operand);
             }
@@ -3887,9 +3886,8 @@ static lir_operand_t *linear_as_expr(module_t *m, ast_expr_t expr, lir_operand_t
             out_src = lea_operand_pointer(m, target);
         }
         OP_PUSH(lir_op_move(out_ptr, out_src));
-        bool is_x = m->is_x;
-        push_rt_call(m, RT_CALL_ANY_CASTING, NULL, 4, out_ptr, int_operand(type_hash_use(as_expr->src.type)), any_value,
-                     bool_operand(is_x));
+        push_rt_call(m, m->is_x ? RT_CALL_ANY_CASTING_X : RT_CALL_ANY_CASTING, NULL, 3, out_ptr,
+                     int_operand(type_hash_use(as_expr->src.type)), any_value);
 
         return target;
     }
