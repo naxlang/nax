@@ -113,8 +113,8 @@ int ld_add_rpath(ld_options_t *options, const char *path);
 int ld_parse_flags(ld_options_t *options, const char *flags);
 int ld_link(const ld_options_t *options);
 
-/* Reads libSystem of the SDK and the libraries it reexports, which every Darwin link needs, for the next ld_link.
-   It may run on another thread before that one starts. */
+/* Reads libSystem of the SDK, which every Darwin link needs, for the next ld_link. It may run on another thread before
+   that one starts. */
 void ld_preload_system(const char *sysroot);
 
 static inline uint32_t ld_macos_version(uint32_t major, uint32_t minor, uint32_t patch) {

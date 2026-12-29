@@ -1,0 +1,4 @@
+=== test_empty_program
+--- main.x
+fn main() {}
+--- output.txt

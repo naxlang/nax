@@ -95,6 +95,41 @@ static void test_tapi_v4_structured_documents(void) {
     ld_tapi_stub_deinit(&stub);
 }
 
+static void test_tapi_inlined_reexports(void) {
+    static const char source[] =
+            "--- !tapi-tbd\n"
+            "tbd-version: 4\n"
+            "targets: [ arm64-macos, x86_64-macos ]\n"
+            "install-name: '/usr/lib/libUmbrella.dylib'\n"
+            "reexported-libraries:\n"
+            "  - targets: [ arm64-macos ]\n"
+            "    libraries: [ '/usr/lib/libInlined.dylib', '/usr/lib/libFile.dylib',\n"
+            "                 '/usr/lib/libOtherArch.dylib' ]\n"
+            "--- !tapi-tbd\n"
+            "tbd-version: 4\n"
+            "targets: [ arm64-macos ]\n"
+            "install-name: '/usr/lib/libInlined.dylib'\n"
+            "exports:\n"
+            "  - targets: [ arm64-macos ]\n"
+            "    symbols: [ _inlined ]\n"
+            "--- !tapi-tbd\n"
+            "tbd-version: 4\n"
+            "targets: [ x86_64-macos ]\n"
+            "install-name: '/usr/lib/libOtherArch.dylib'\n"
+            "...\n";
+
+    ld_tapi_stub_t stub;
+    ld_tapi_error_t error;
+    assert(ld_tapi_parse((const uint8_t *) source, sizeof(source) - 1U,
+                         &stub, &error) == LD_OK);
+    assert(find_symbol(&stub, "_inlined") != NULL);
+    /* a document of the stub is no file to find, unless it is for another target */
+    assert(stub.reexport_count == 2U);
+    assert(has_reexport(&stub, "/usr/lib/libFile.dylib"));
+    assert(has_reexport(&stub, "/usr/lib/libOtherArch.dylib"));
+    ld_tapi_stub_deinit(&stub);
+}
+
 static void test_tapi_v3_zippered_and_reexports(void) {
     static const char source[] =
             "--- !tapi-tbd-v3\n"
@@ -153,6 +188,7 @@ static void test_tapi_reports_malformed_yaml(void) {
 
 void test_ld_tapi(void) {
     test_tapi_v4_structured_documents();
+    test_tapi_inlined_reexports();
     test_tapi_v3_zippered_and_reexports();
     test_tapi_reports_malformed_yaml();
 }

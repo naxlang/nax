@@ -373,18 +373,15 @@ static inline void reorder_symtab(mach_context_t *ctx) {
         }
     }
 
-    // 第二遍：重新排序符号, 并调整 section index
+    // 第二遍：重新排序符号
     uint32_t local_index = 0;
     uint32_t external_index = local_count;
     uint32_t undefined_index = local_count + external_count;
 
     for (uint32_t i = 0; i < nsyms; i++) {
-        // section 可能调整过，所以需要更新 section index
         uint8_t n_sect = symbols[i].n_sect;
         if (n_sect > 0) {
             mach_section_t *ms = ctx->sections->take[n_sect - 1];
-            symbols[i].n_sect = ms->sh_index;
-            //            log_debug("symbol sect index change %d -> %d", n_sect, ms->sh_index);
 
             // 基于 section addr 从新计算 symbol 在段表中的偏移
             symbols[i].n_value = ms->section.addr + symbols[i].n_value;
@@ -479,19 +476,9 @@ static inline bool mach_output_object(mach_context_t *ctx) {
     hdr.flags = MH_SUBSECTIONS_VIA_SYMBOLS;
     hdr.ncmds = 3; // segment + symtab + dysymtab
 
-    uint32_t sec_struct_size = 0;
-    uint32_t nsects = 0;
-    for (int i = 0; i < ctx->sections->count; ++i) {
-        mach_section_t *sec = ctx->sections->take[i];
-        if (sec->data_offset == 0) { // 空 section 不写入 segment
-            continue;
-        }
-
-        sec->section.size = sec->data_offset;
-        sec_struct_size += sizeof(struct section_64);
-        nsects += 1;
-        sec->sh_index = nsects; // index 从 1 开始计算
-    }
+    // an empty section is written too: a symbol can stand in it
+    uint32_t nsects = ctx->sections->count;
+    uint32_t sec_struct_size = nsects * sizeof(struct section_64);
 
     hdr.sizeofcmds = sizeof(struct segment_command_64) + sec_struct_size + sizeof(struct symtab_command) +
                      sizeof(struct dysymtab_command);
@@ -504,10 +491,6 @@ static inline bool mach_output_object(mach_context_t *ctx) {
     uint32_t addr = 0;
     for (int i = 0; i < ctx->sections->count; ++i) {
         mach_section_t *sec = ctx->sections->take[i];
-        if (sec->data_offset == 0) { // 空 section 不写入 segment
-            continue;
-        }
-
         sec->section.size = sec->data_offset;
         sec->section.addr = align_up(addr, 1 << sec->section.align);
         addr = align_up(sec->section.addr + sec->section.size, POINTER_SIZE);
@@ -535,10 +518,6 @@ static inline bool mach_output_object(mach_context_t *ctx) {
     size_t rel_offset = sec_offset;
     for (int i = 0; i < ctx->sections->count; ++i) {
         mach_section_t *sec = ctx->sections->take[i];
-        if (sec->data_offset == 0) {
-            continue;
-        }
-
         if (sec->relocate) {
             sec->section.reloff = rel_offset;
             rel_offset += sec->relocate->data_offset;
@@ -573,7 +552,7 @@ static inline bool mach_output_object(mach_context_t *ctx) {
     // write sections data
     for (int i = 0; i < ctx->sections->count; ++i) {
         mach_section_t *sec = ctx->sections->take[i];
-        if (sec->data_offset == 0 || sec->section.flags == S_ZEROFILL) {
+        if (sec->section.flags == S_ZEROFILL) {
             continue;
         }
 

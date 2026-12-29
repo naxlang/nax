@@ -22,6 +22,9 @@ typedef struct {
     ld_tapi_stub_t *stub;
     ld_tapi_error_t *error;
     ld_tapi_symbol_index_t *symbol_index;
+    char **inlined; /* install names of the documents after the first */
+    size_t inlined_count;
+    size_t inlined_capacity;
 } ld_tapi_parse_state_t;
 
 typedef enum {
@@ -258,6 +261,37 @@ static int ld_tapi_reexport_push(ld_tapi_parse_state_t *state,
     if (!copy) return LD_IO_ERROR;
     stub->reexports[stub->reexport_count++] = copy;
     return LD_OK;
+}
+
+static int ld_tapi_inlined_push(ld_tapi_parse_state_t *state, const char *name,
+                                size_t length) {
+    char **items = ld_tapi_grow_array(state->inlined, &state->inlined_capacity,
+                                      state->inlined_count, sizeof(*items));
+    if (!items) return LD_IO_ERROR;
+    state->inlined = items;
+    char *copy = ld_tapi_string_copy(name, length);
+    if (!copy) return LD_IO_ERROR;
+    state->inlined[state->inlined_count++] = copy;
+    return LD_OK;
+}
+
+/* A stub such as libSystem.tbd has the libraries it re-exports as documents of
+   its own.  Their symbols are read with the stub, so the linker has no file to
+   find for them. */
+static void ld_tapi_drop_inlined_reexports(ld_tapi_parse_state_t *state) {
+    ld_tapi_stub_t *stub = state->stub;
+    size_t kept = 0;
+    for (size_t i = 0; i < stub->reexport_count; i++) {
+        char *name = stub->reexports[i];
+        size_t j = 0;
+        while (j < state->inlined_count && strcmp(state->inlined[j], name) != 0) j++;
+        if (j < state->inlined_count) {
+            free(name);
+        } else {
+            stub->reexports[kept++] = name;
+        }
+    }
+    stub->reexport_count = kept;
 }
 
 static int ld_tapi_parse_version(ld_tapi_parse_state_t *state,
@@ -718,6 +752,9 @@ static int ld_tapi_process_document(ld_tapi_parse_state_t *state,
     bool document_applies = false;
     result = ld_tapi_document_applies(state, document, root, version,
                                       &document_applies);
+    if (result == LD_OK && document_index > 0U && document_applies) {
+        result = ld_tapi_inlined_push(state, install_value, install_length);
+    }
     if (result != LD_OK) return result;
     result = ld_tapi_process_export_blocks(state, document, root, version,
                                            document_applies, "exports", false);
@@ -812,6 +849,9 @@ int ld_tapi_parse(const uint8_t *bytes, size_t size, ld_tapi_stub_t *stub,
         if (result != LD_OK) break;
     }
     yaml_parser_delete(&parser);
+    ld_tapi_drop_inlined_reexports(&state);
+    for (size_t i = 0; i < state.inlined_count; i++) free(state.inlined[i]);
+    free(state.inlined);
     ld_tapi_symbol_index_deinit(&state.symbol_index);
 
     if (result == LD_OK && document_count == 0U) {
