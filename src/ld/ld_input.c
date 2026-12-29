@@ -1591,22 +1591,7 @@ void ld_preload_system(const char *sysroot) {
     ld_context_t ctx;
     memset(&ctx, 0, sizeof(ctx));
     ctx.options = &options;
-    if (ld_resolve_implicit_system(&ctx) != LD_OK) return;
-    for (size_t i = 0; i < ctx.dylibs.count; i++) {
-        size_t count = ctx.dylibs.items[i].reexport_count;
-        for (size_t j = 0; j < count; j++) {
-            const char *name = ctx.dylibs.items[i].reexports[j];
-            ld_macho_checked_paths_t checked = {0};
-            char path[PATH_MAX];
-            bool found = false;
-            int result = ld_macho_resolve_reexport_path(&ctx, &ctx.dylibs.items[i], name, path, &found, &checked);
-            ld_macho_checked_paths_deinit(&checked);
-            if (result != LD_OK) return;
-            if (!found || ld_find_dylib_dependency(&ctx, name, path) != SIZE_MAX) continue;
-            if (ld_parse_input_file(&ctx, path) != LD_OK) return;
-        }
-    }
-    ld_preloaded = ctx.dylibs;
+    if (ld_resolve_implicit_system(&ctx) == LD_OK) ld_preloaded = ctx.dylibs;
 }
 
 static void ld_mark_new_dylibs(ld_context_t *ctx, size_t first, bool weak) {

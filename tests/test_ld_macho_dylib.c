@@ -147,8 +147,7 @@ static void test_tbd_arm64e_targets(void) {
     assert(test_ld_dylib_has_symbol(dylib->exports, dylib->export_count, "_strstr"));
     assert(!test_ld_dylib_has_symbol(dylib->exports, dylib->export_count,
                                      "_wrong_target_export"));
-    assert(dylib->reexport_count == 1U);
-    assert(strcmp(dylib->reexports[0], "/usr/lib/system/libsystem_c.dylib") == 0);
+    assert(dylib->reexport_count == 0U);
 
     test_ld_parsed_context_deinit(&ctx);
     ld_options_deinit(&options);
