@@ -18,39 +18,19 @@ import strings
 import syscall
 
 #target linux, darwin
-fn check_unix_syscall(): int {
-    syscall.sockaddr_in6 sa6 = syscall.sockaddr_in6{}
-    syscall.sockaddr_un sau = syscall.sockaddr_un{}
-    var _unshare = syscall.unshare
-    var _mount = syscall.mount
+fn check_syscall(): bool {
+    syscall.sockaddr_un un = syscall.sockaddr_un{}
     var _umount = syscall.umount
+    var _mount = syscall.mount
     var _chroot = syscall.chroot
     var _chown = syscall.chown
     var _bind6 = syscall.bind6
-    return (syscall.MS_SYNC as int) + syscall.SIGQUIT + syscall.AF_UNIX + syscall.SOCK_DGRAM +
-        syscall.ARPHRD_ETHER + (sa6.sin6_port as int) + (sau.sun_family as int)
-}
-
-#target linux
-fn check_linux_syscall(): int {
-    return (syscall.MS_PRIVATE as int) + syscall.CLONE_NEWNS + syscall.CLOCK_MONOTONIC
-}
-
-#target darwin
-fn check_linux_syscall(): int {
-    syscall.timeval_t tv = syscall.timeval_t{}
-    syscall.timezone_t tz = syscall.timezone_t{}
-    return (tv.tv_sec as int) + (tz.tz_minuteswest as int)
+    return syscall.SIGQUIT == 3 && syscall.SOCK_DGRAM == 2 && syscall.ARPHRD_ETHER == 1 && un.sun_family == 0
 }
 
 #target windows
-fn check_unix_syscall(): int {
-    return syscall.O_TEXT + syscall.O_BINARY
-}
-
-#target windows
-fn check_linux_syscall(): int {
-    return 0
+fn check_syscall(): bool {
+    return syscall.O_TEXT == 0x4000 && syscall.O_BINARY == 0x8000
 }
 
 fn check_server_routes(ref<http.server_t> s) {
@@ -136,12 +116,10 @@ fn main() {
         rt.hash == 0 &&
         rts.hash == 0
 
-    var _u = check_unix_syscall()
-    var _l = check_linux_syscall()
-    println(ok, _u >= 0 || _u < 0, _l >= 0 || _l < 0)
+    println(ok, check_syscall())
 }
 --- output.txt
-true true true
+true true
 
 === test_std_pub_x
 --- main.x
@@ -172,10 +150,7 @@ fn main() {
         av == 99 &&
         clk == 0 &&
         libc.SEEK_CUR == 1 &&
-        libc.CLOCK_REALTIME_ALARM == 8 &&
-        libc.O_NOCTTY == 0o400 &&
-        libc.PROT_READ == 0x01 &&
-        libc.MAP_PRIVATE == 0x2
+        libc.S_IRWXU == 0o700
     println(ok)
 }
 --- output.txt
@@ -190,4 +165,157 @@ fn main() {
     println(d == null)
 }
 --- output.txt
+true
+
+=== test_linux_values[os=linux]
+--- main.n
+import libc
+import syscall
+
+fn main() {
+    var _unshare = syscall.unshare
+    println(syscall.O_APPEND, syscall.MS_PRIVATE, syscall.CLONE_NEWNS, syscall.CLOCK_MONOTONIC, syscall.AF_INET6)
+    println(libc.AF_INET6, libc.O_CREAT, libc.O_NOCTTY, libc.O_PATH, libc.CLOCK_MONOTONIC, libc.CLOCK_REALTIME_ALARM)
+    println(libc.MAP_ANON, libc.MAP_NORESERVE, libc.F_SETLK, libc.AT_FDCWD)
+}
+--- output.txt
+1024 262144 131072 1 10
+10 64 256 2097152 1 8
+32 16384 6 -100
+
+=== test_darwin_values[os=darwin]
+--- main.n
+import libc
+import syscall
+
+fn main() {
+    syscall.timeval_t tv = syscall.timeval_t{}
+    syscall.timezone_t tz = syscall.timezone_t{}
+    println(tv.tv_sec, tz.tz_minuteswest)
+    println(syscall.O_APPEND, syscall.AF_INET6, syscall.AF_ROUTE)
+    println(libc.AF_INET6, libc.O_CREAT, libc.O_NOCTTY, libc.CLOCK_MONOTONIC)
+    println(libc.MAP_ANON, libc.MAP_NORESERVE, libc.F_SETLK, libc.AT_FDCWD)
+}
+--- output.txt
+0 0
+8 30 17
+30 512 131072 6
+4096 64 8 -2
+
+=== test_windows_values[os=windows]
+--- main.n
+import libc
+
+fn main() {
+    println(libc.AF_INET6, libc.O_CREAT, libc.O_EXCL, libc.O_APPEND, libc.CLOCKS_PER_SEC)
+}
+--- output.txt
+23 256 1024 8 1000
+
+=== test_append_and_exe[exclude_os=windows]
+--- main.n
+import os
+import strings
+import syscall
+
+fn main() {
+    syscall.unlink('./append.txt') catch e {}
+    for int i = 0; i < 2; i += 1 {
+        var fd = syscall.open('./append.txt', syscall.O_CREAT | syscall.O_WRONLY | syscall.O_APPEND, 0o644)
+        syscall.write(fd, 'abc'.ref(), 3)
+        syscall.close(fd)
+    }
+    var fd = syscall.open('./append.txt', syscall.O_RDONLY, 0)
+    var buf = vec<u8>.new(0, 16)
+    println(syscall.read(fd, buf.ref(), 16))
+    syscall.close(fd)
+    syscall.unlink('./append.txt')
+
+    var exe = os.exe()
+    println(exe.len() > 1, exe.starts_with('/'), syscall.stat(exe).size > 0)
+}
+--- output.txt
+6
+true true true
+
+=== test_mmap_anonymous[exclude_os=windows]
+--- main.x
+import libc
+
+fn main() {
+    var p = libc.mmap(null, 4096, libc.PROT_READ | libc.PROT_WRITE, libc.MAP_PRIVATE | libc.MAP_ANON, -1, 0)
+    var bytes = p as ptr<int>
+    println(*bytes)
+    *bytes = 42
+    println(*bytes)
+    libc.munmap(p, 4096)
+}
+--- output.txt
+0
+42
+
+=== test_bind6[exclude_os=windows]
+--- main.n
+import syscall
+
+#target linux
+fn any6(): syscall.sockaddr_in6 {
+    return syscall.sockaddr_in6{sin6_family: syscall.AF_INET6 as u16}
+}
+
+#target darwin
+fn any6(): syscall.sockaddr_in6 {
+    return syscall.sockaddr_in6{sin6_len: 28, sin6_family: syscall.AF_INET6 as u8}
+}
+
+fn main() {
+    var fd = syscall.socket(syscall.AF_INET6, syscall.SOCK_DGRAM, 0)
+    syscall.bind6(fd, any6())
+    syscall.close(fd)
+    println('bound')
+}
+--- output.txt
+bound
+
+=== test_http_head
+--- main.n
+import co
+import http
+import net.tcp
+
+fn ask(string method, string path): string! {
+    var conn = tcp.connect('127.0.0.1:18917')
+    conn.write((method + ' ' + path + ' HTTP/1.1\r\nHost: localhost\r\n\r\n') as [u8])
+    var buf = vec<u8>.new(0, 1024)
+    string got = ''
+    for true {
+        var n = conn.read(buf) catch e {
+            break
+        }
+        if n == 0 {
+            break
+        }
+        got += buf.slice(0, n) as string
+    }
+    conn.close()
+    return got
+}
+
+fn main() {
+    var s = http.server()
+    s.head('/file', fn(http.request_t req, ref<http.response_t> res): void! {
+        res.send('hello')
+    })
+    go (fn(): void! {
+        s.listen(18917)
+    })()
+    co.sleep(200)
+
+    var got = ask('HEAD', '/file')
+    println(got.starts_with('HTTP/1.1 200 OK'), got.contains('Content-Length: 5'), got.ends_with('\r\n\r\n'))
+    println(ask('GET', '/file').starts_with('HTTP/1.1 404'))
+    s.close()
+}
+--- output.txt
+true true true
 true

@@ -28,7 +28,7 @@ pub fn null_device():string {
 }
 pub int CLOCK_REALTIME = 0
 pub u32 S_IFMT = 0xf000
-pub u32 S_IFBLK = 0x6000
+pub u32 S_IFBLK = 0x3000
 pub u32 S_IFCHR = 0x2000
 pub u32 S_IFDIR = 0x4000
 pub u32 S_IFIFO = 0x1000

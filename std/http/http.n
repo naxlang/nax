@@ -156,6 +156,7 @@ fn server_t.find_callback(&self, u8 method, string path):route {
         HTTP_DELETE -> ROUTES_DELETE
         HTTP_PATCH -> ROUTES_PATCH
         HTTP_OPTIONS -> ROUTES_OPTIONS
+        HTTP_HEAD -> ROUTES_HEAD
         _ -> ROUTES_ALL
     }
 
@@ -250,6 +251,9 @@ fn conn_handler():void! {
     handler.handle(req, res) catch e {
         res.status = 500
         res.send('Internal error')
+    }
+    if req.method == HTTP_HEAD {
+        res.body = '' // only the headers, Content-Length stays that of the body
     }
     uv.conn_resp(conn, res.to_str())
 }

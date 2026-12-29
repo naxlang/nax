@@ -24,7 +24,7 @@ Get command line arguments passed to the current program
 fn exe():string!
 ```
 
-Get the path of the current executable by reading /proc/self/exe
+Get the path of the current executable
 
 ## fn dirs_sort
 

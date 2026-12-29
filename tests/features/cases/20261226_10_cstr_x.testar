@@ -53,7 +53,7 @@ fn main() {
 }
 
 --- output.txt
-panic: 'raw string is empty' at libc/libc.x:27:33
+panic: 'raw string is empty' at libc/libc.x:26:33
 
 === test_gc_string_in_x
 --- main.x
