@@ -13,76 +13,109 @@ typedef struct {
     int64_t tv_nsec;
 } rt_windows_timespec_t;
 
+__declspec(dllimport) void __stdcall GetSystemTimeAsFileTime(
+        rt_windows_filetime_t *filetime);
 __declspec(dllimport) void __stdcall GetSystemTimePreciseAsFileTime(
         rt_windows_filetime_t *filetime);
+__declspec(dllimport) int __stdcall GetSystemTimeAdjustment(
+        uint32_t *adjustment, uint32_t *increment, int *disabled);
 __declspec(dllimport) int __stdcall QueryPerformanceCounter(int64_t *value);
 __declspec(dllimport) int __stdcall QueryPerformanceFrequency(int64_t *value);
+__declspec(dllimport) void *__stdcall GetCurrentProcess(void);
+__declspec(dllimport) void *__stdcall GetCurrentThread(void);
+__declspec(dllimport) int __stdcall GetProcessTimes(
+        void *process, rt_windows_filetime_t *created, rt_windows_filetime_t *exited,
+        rt_windows_filetime_t *kernel, rt_windows_filetime_t *user);
+__declspec(dllimport) int __stdcall GetThreadTimes(
+        void *thread, rt_windows_filetime_t *created, rt_windows_filetime_t *exited,
+        rt_windows_filetime_t *kernel, rt_windows_filetime_t *user);
 
+// the numbers of pthread_time.h in mingw-w64, as in std/libc/windows.x
 enum {
     RT_CLOCK_REALTIME = 0,
     RT_CLOCK_MONOTONIC = 1,
-    RT_CLOCK_MONOTONIC_RAW = 4,
-    RT_CLOCK_BOOTTIME = 7,
+    RT_CLOCK_PROCESS_CPUTIME_ID = 2,
+    RT_CLOCK_THREAD_CPUTIME_ID = 3,
+    RT_CLOCK_REALTIME_COARSE = 4,
 };
 
-static int rt_windows_clock_supported(int clock_id) {
-    return clock_id == RT_CLOCK_REALTIME || clock_id == RT_CLOCK_MONOTONIC ||
-           clock_id == RT_CLOCK_MONOTONIC_RAW || clock_id == RT_CLOCK_BOOTTIME;
+// a FILETIME counts units of 100 ns, the system's time from 1601
+#define RT_WINDOWS_UNIX_EPOCH UINT64_C(116444736000000000)
+
+static uint64_t rt_windows_ticks(rt_windows_filetime_t filetime) {
+    return ((uint64_t) filetime.high << 32U) | filetime.low;
+}
+
+static int rt_windows_set_ticks(rt_windows_timespec_t *result, uint64_t ticks) {
+    result->tv_sec = (int64_t) (ticks / UINT64_C(10000000));
+    result->tv_nsec = (int64_t) ((ticks % UINT64_C(10000000)) * UINT64_C(100));
+    return 0;
+}
+
+static int rt_windows_clock_error(void) {
+    errno = EINVAL;
+    return -1;
 }
 
 int clock_gettime(int clock_id, rt_windows_timespec_t *result) {
-    if (!result || !rt_windows_clock_supported(clock_id)) {
-        errno = EINVAL;
-        return -1;
-    }
+    if (!result) return rt_windows_clock_error();
 
-    if (clock_id == RT_CLOCK_REALTIME) {
-        rt_windows_filetime_t filetime;
-        GetSystemTimePreciseAsFileTime(&filetime);
-        uint64_t ticks = ((uint64_t) filetime.high << 32U) | filetime.low;
-        ticks -= UINT64_C(116444736000000000);
-        result->tv_sec = (int64_t) (ticks / UINT64_C(10000000));
-        result->tv_nsec =
-                (int64_t) ((ticks % UINT64_C(10000000)) * UINT64_C(100));
-        return 0;
+    rt_windows_filetime_t now, created, exited, kernel, user;
+    int64_t counter, frequency;
+    switch (clock_id) {
+        case RT_CLOCK_REALTIME:
+            GetSystemTimePreciseAsFileTime(&now);
+            return rt_windows_set_ticks(result, rt_windows_ticks(now) - RT_WINDOWS_UNIX_EPOCH);
+        case RT_CLOCK_REALTIME_COARSE:
+            GetSystemTimeAsFileTime(&now);
+            return rt_windows_set_ticks(result, rt_windows_ticks(now) - RT_WINDOWS_UNIX_EPOCH);
+        case RT_CLOCK_MONOTONIC:
+            if (!QueryPerformanceCounter(&counter) || !QueryPerformanceFrequency(&frequency)) {
+                return rt_windows_clock_error();
+            }
+            result->tv_sec = counter / frequency;
+            result->tv_nsec = (counter % frequency) * INT64_C(1000000000) / frequency;
+            return 0;
+        case RT_CLOCK_PROCESS_CPUTIME_ID:
+            if (!GetProcessTimes(GetCurrentProcess(), &created, &exited, &kernel, &user)) {
+                return rt_windows_clock_error();
+            }
+            return rt_windows_set_ticks(result, rt_windows_ticks(kernel) + rt_windows_ticks(user));
+        case RT_CLOCK_THREAD_CPUTIME_ID:
+            if (!GetThreadTimes(GetCurrentThread(), &created, &exited, &kernel, &user)) {
+                return rt_windows_clock_error();
+            }
+            return rt_windows_set_ticks(result, rt_windows_ticks(kernel) + rt_windows_ticks(user));
+        default:
+            return rt_windows_clock_error();
     }
-
-    int64_t counter;
-    int64_t frequency;
-    if (!QueryPerformanceCounter(&counter) ||
-        !QueryPerformanceFrequency(&frequency) || frequency <= 0) {
-        errno = EINVAL;
-        return -1;
-    }
-    result->tv_sec = counter / frequency;
-    result->tv_nsec = (int64_t) (((uint64_t) (counter % frequency) *
-                                  UINT64_C(1000000000)) /
-                                 (uint64_t) frequency);
-    return 0;
 }
 
 int clock_getres(int clock_id, rt_windows_timespec_t *result) {
-    if (!result || !rt_windows_clock_supported(clock_id)) {
-        errno = EINVAL;
-        return -1;
-    }
-
-    result->tv_sec = 0;
-    if (clock_id == RT_CLOCK_REALTIME) {
-        result->tv_nsec = 100;
-        return 0;
-    }
+    if (!result) return rt_windows_clock_error();
 
     int64_t frequency;
-    if (!QueryPerformanceFrequency(&frequency) || frequency <= 0) {
-        errno = EINVAL;
-        return -1;
+    uint32_t adjustment, increment;
+    int disabled;
+    result->tv_sec = 0;
+    switch (clock_id) {
+        case RT_CLOCK_REALTIME:
+            result->tv_nsec = 100;
+            return 0;
+        case RT_CLOCK_MONOTONIC:
+            if (!QueryPerformanceFrequency(&frequency)) return rt_windows_clock_error();
+            result->tv_nsec = (INT64_C(1000000000) + frequency - 1) / frequency;
+            return 0;
+        case RT_CLOCK_REALTIME_COARSE:
+        case RT_CLOCK_PROCESS_CPUTIME_ID:
+        case RT_CLOCK_THREAD_CPUTIME_ID:
+            // the system moves these on at every tick of its timer
+            if (!GetSystemTimeAdjustment(&adjustment, &increment, &disabled)) return rt_windows_clock_error();
+            result->tv_nsec = (int64_t) increment * 100;
+            return 0;
+        default:
+            return rt_windows_clock_error();
     }
-    result->tv_nsec = (int64_t) ((UINT64_C(1000000000) +
-                                  (uint64_t) frequency - 1U) /
-                                 (uint64_t) frequency);
-    if (result->tv_nsec == 0) result->tv_nsec = 1;
-    return 0;
 }
 
 #endif
