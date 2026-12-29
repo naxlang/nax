@@ -28,8 +28,7 @@ static void print_arg(n_any_t *arg) {
         n_string_t *s = value_ptr;// 字符串的内存视角
         assert(s && "[runtime.print_arg] string is null");
 
-        DEBUGF("[runtime.print_arg] string=%p, length=%lu, data=%p, len=%lu, cap=%lu, hash=%ld, element_size=%ld",
-               s, s->length, s->data, s->length, s->capacity, s->hash, s->element_size);
+        DEBUGF("[runtime.print_arg] string=%p, length=%lu, data=%p, cap=%lu", s, s->length, s->data, s->capacity);
 
 
         if (s->length == 0) {// 什么也不需要输出
@@ -139,7 +138,7 @@ void print(n_vec_t args) {
     // any_trans 将 int 转换成了堆中的一段数据，并将堆里面的其实地址返回了回去
     // 所以 args.data 是一个堆里面的地址，其指向的堆内存区域是 [any_start_ptr1, any_start_ptr2m, ...]
     addr_t base = (addr_t) args.data;// 把 data 中存储的值赋值给 p
-    uint64_t element_size = args.element_size;
+    uint64_t element_size = sizeof(n_any_t);
 
     DEBUGF("[runtime.print] args len=%lu, data=%p, element_size=%lu", args.length, (void *) base,
            element_size);
@@ -161,7 +160,7 @@ void println(n_vec_t args) {
     // any_trans 将 int 转换成了堆中的一段数据，并将堆里面的其实地址返回了回去
     // 所以 args.data 是一个堆里面的地址，其指向的堆内存区域是 [any_start_ptr1, any_start_ptr2m, ...]
     addr_t base = (addr_t) args.data;// 把 data 中存储的值赋值给 p
-    uint64_t element_size = args.element_size;
+    uint64_t element_size = sizeof(n_any_t);
 
     DEBUGF("[runtime.println] args len=%lu, data=%p, element_size=%lu", args.length, (void *) base,
            element_size);

@@ -25,7 +25,7 @@ true
 import allocator.arena
 
 type foo_t = struct{
-    string a // 56
+    string a // 40
     float c // 8
 }
 
@@ -47,7 +47,7 @@ fn main() {
 0
 hello 1.100000
 true
-65
+49
 
 === test_defer_alloc
 --- main.x
@@ -71,7 +71,7 @@ fn main() {
 
 --- output.txt
 hello 1.100000
-72
+56
 
 === test_vec_basic
 --- main.x

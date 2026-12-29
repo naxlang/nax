@@ -19,9 +19,7 @@ static void rti_vec_grow(n_vec_t *vec, rtype_t *element_rtype, int64_t custom_ca
 
     n_array_t *new_data = rti_array_new(element_rtype, vec->capacity);
 
-    DEBUGF("[rt_vec_grow] old_vec=%p, len=%lu, cap=%lu, new_vec=%p, element_size=%lu", vec, vec->length, vec->capacity,
-           new_data,
-           vec->element_size);
+    DEBUGF("[rt_vec_grow] old_vec=%p, len=%lu, cap=%lu, new_vec=%p", vec, vec->length, vec->capacity, new_data);
 
     if (vec->length > 0) {
         rti_write_barrier_array(new_data, vec->data, element_rtype, vec->length);
@@ -34,10 +32,9 @@ static void rti_vec_grow(n_vec_t *vec, rtype_t *element_rtype, int64_t custom_ca
 /**
  * 通常用于已存在元素的数组初始化
  */
-n_vec_t rt_unsafe_vec_new(int64_t hash, int64_t element_hash, int64_t length) {
-    DEBUGF("[rt_vec_new] hash=%lu, element_hash=%lu, len=%lu", hash, element_hash, length);
+n_vec_t rt_unsafe_vec_new(int64_t element_hash, int64_t length) {
+    DEBUGF("[rt_vec_new] element_hash=%lu, len=%lu", element_hash, length);
 
-    assertf(hash > 0, "hash must be a valid hash");
     assertf(element_hash > 0, "element_hash must be a valid hash");
 
     int64_t capacity = length;
@@ -47,7 +44,6 @@ n_vec_t rt_unsafe_vec_new(int64_t hash, int64_t element_hash, int64_t length) {
 
     rtype_t *element_rtype = rt_find_rtype(element_hash);
     assert(element_rtype && "cannot find element_rtype with hash");
-    int64_t element_size = element_rtype->storage_size;
 
     // - 进行内存申请,申请回来一段内存是 memory_vec_t 大小的内存, memory_vec_* 就是限定这一片内存区域的结构体表示
     // 虽然数组也这么表示，但是数组本质上只是利用了 vec_data + 1 时会按照 sizeof(memory_vec_t) 大小的内存区域移动
@@ -55,25 +51,21 @@ n_vec_t rt_unsafe_vec_new(int64_t hash, int64_t element_hash, int64_t length) {
     n_vec_t vec = {0};
     vec.capacity = capacity;
     vec.length = length;
-    vec.element_size = element_size;
-    vec.hash = hash;
     vec.data = rti_array_new(element_rtype, capacity);
 
-    DEBUGF("[rt_vec_new] success, vec=%p, data=%p, element_size=%lu", &vec, vec.data, vec.element_size);
+    DEBUGF("[rt_vec_new] success, vec=%p, data=%p", &vec, vec.data);
     return vec;
 }
 
 /**
  * [string] 对于这样的声明，现在默认其 element 元素是存储在堆上的
- * @param hash
  * @param element_hash
  * @param length vec 大小，允许为 0，当 capacity = -1 时，使用 default_capacity
  * @return
  */
-n_vec_t rt_vec_new(int64_t hash, int64_t element_hash, int64_t length, void *value_ref) {
-    DEBUGF("[rt_vec_new] hash=%lu, element_hash=%lu, len=%lu, cap=%lu", hash, element_hash, length);
+n_vec_t rt_vec_new(int64_t element_hash, int64_t length, void *value_ref) {
+    DEBUGF("[rt_vec_new] element_hash=%lu, len=%lu", element_hash, length);
 
-    assertf(hash > 0, "hash must be a valid hash");
     assertf(element_hash > 0, "element_hash must be a valid hash");
 
     if (length < 0) {
@@ -95,8 +87,6 @@ n_vec_t rt_vec_new(int64_t hash, int64_t element_hash, int64_t length, void *val
     n_vec_t vec = {0};
     vec.capacity = capacity;
     vec.length = length;
-    vec.element_size = element_size;
-    vec.hash = hash;
     if (capacity > 0) {
         vec.data = rti_array_new(element_rtype, capacity);
 
@@ -113,20 +103,19 @@ n_vec_t rt_vec_new(int64_t hash, int64_t element_hash, int64_t length, void *val
         }
     }
 
-    DEBUGF("[rt_vec_new] success, vec=%p, data=%p, element_size=%lu", &vec, vec.data, vec.element_size);
+    DEBUGF("[rt_vec_new] success, vec=%p, data=%p", &vec, vec.data);
     return vec;
 }
 
-n_vec_t rt_vec_cap(int64_t hash, int64_t element_hash, int64_t capacity) {
+n_vec_t rt_vec_cap(int64_t element_hash, int64_t capacity) {
     if (capacity < 0) {
         addr_t ret_addr = CALLER_RET_ADDR();
         rti_panic_at(ret_addr, "cap must be greater than 0");
     }
 
 
-    DEBUGF("[rt_vec_cap] hash=%lu, element_hash=%lu, len=%lu, cap=%lu", hash, element_hash, capacity);
+    DEBUGF("[rt_vec_cap] element_hash=%lu, cap=%lu", element_hash, capacity);
 
-    assertf(hash > 0, "rhash must be a valid hash");
     assertf(element_hash > 0, "element_hash must be a valid hash");
 
     int64_t length = 0;
@@ -140,31 +129,26 @@ n_vec_t rt_vec_cap(int64_t hash, int64_t element_hash, int64_t capacity) {
     n_vec_t vec = {0};
     vec.capacity = capacity;
     vec.length = length;
-    vec.element_size = element_rtype->storage_size;
-    vec.hash = hash;
     if (capacity > 0) { // default empty
         vec.data = rti_array_new(element_rtype, capacity);
     }
 
-    DEBUGF("[rt_vec_cap] success, vec=%p, data=%p, element_size=%lu, cap=%d", &vec, vec.data, vec.element_size,
-           capacity);
+    DEBUGF("[rt_vec_cap] success, vec=%p, data=%p, cap=%d", &vec, vec.data, capacity);
     return vec;
 }
 
-n_vec_t *rt_vec_alloc(int64_t hash, int64_t element_hash, int64_t capacity) {
-    n_vec_t vec = rt_vec_cap(hash, element_hash, capacity);
+n_vec_t *rt_vec_alloc(int64_t element_hash, int64_t capacity) {
+    n_vec_t vec = rt_vec_cap(element_hash, capacity);
     n_vec_t *vec_heap = rti_gc_malloc(vec_rtype.gc_heap_size, &vec_rtype);
     *vec_heap = vec;
-    DEBUGF("[rt_vec_alloc] success, vec_heap=%p, data=%p, element_size=%lu, cap=%d", vec_heap, vec_heap->data,
-           vec_heap->element_size, capacity);
+    DEBUGF("[rt_vec_alloc] success, vec_heap=%p, data=%p, cap=%d", vec_heap, vec_heap->data, capacity);
     return vec_heap;
 }
 
-void rt_vec_new_out(n_vec_t *out, int64_t hash, int64_t element_hash, int64_t capacity) {
-    n_vec_t vec = rt_vec_cap(hash, element_hash, capacity);
+void rt_vec_new_out(n_vec_t *out, int64_t element_hash, int64_t capacity) {
+    n_vec_t vec = rt_vec_cap(element_hash, capacity);
     *out = vec;
-    DEBUGF("[rt_vec_new_out] success, out=%p, data=%p, element_size=%lu, cap=%d", out, out->data,
-           out->element_size, capacity);
+    DEBUGF("[rt_vec_new_out] success, out=%p, data=%p, cap=%d", out, out->data, capacity);
 }
 
 /**
@@ -172,7 +156,7 @@ void rt_vec_new_out(n_vec_t *out, int64_t hash, int64_t element_hash, int64_t ca
  * @param index
  * @param value_ref
  */
-void rti_vec_access(n_vec_t *l, uint64_t index, void *value_ref) {
+void rti_vec_access(n_vec_t *l, uint64_t index, void *value_ref, uint64_t element_size) {
     if (index >= l->length) {
         char *msg = tlsprintf("index out of range [%d] with length %d", index, l->length);
         DEBUGF("[runtime.rti_vec_access] has err %s", msg);
@@ -182,8 +166,8 @@ void rti_vec_access(n_vec_t *l, uint64_t index, void *value_ref) {
     }
 
     // 计算 offset
-    uint64_t offset = l->element_size * index; // (size unit byte) * index
-    memmove(value_ref, l->data + offset, l->element_size);
+    uint64_t offset = element_size * index; // (size unit byte) * index
+    memmove(value_ref, l->data + offset, element_size);
 }
 
 /**
@@ -197,11 +181,10 @@ void rti_vec_assign(n_vec_t *l, uint64_t index, void *ref, rtype_t *element_rtyp
     // assert(index <= l->length - 1 && "index out of range [%d] with length %d", index, l->length);
     assert(index <= l->length - 1 && "index out of range"); // TODO runtime 错误提示优化
 
-    DEBUGF("[runtime.rti_vec_assign] element_size=%lu", l->element_size);
     assert(element_rtype && "element_rtype is null");
 
     // 计算 offset
-    uint64_t offset = l->element_size * index; // (size unit byte) * index
+    uint64_t offset = element_rtype->storage_size * index; // (size unit byte) * index
     void *p = l->data + offset;
 
     rti_write_barrier_rtype(p, ref, element_rtype);
@@ -236,20 +219,10 @@ void rt_vec_push(n_vec_t *vec, int64_t element_hash, void *ref) {
 
     assert(ref > 0 && "ref must be a valid address");
 
-    DEBUGF("[rt_vec_push] vec=%p, ref=%p, hash=%ld, element_size=%ld, len=%ld, cap=%ld", vec, ref, vec->hash,
-           vec->element_size, vec->length, vec->capacity);
+    DEBUGF("[rt_vec_push] vec=%p, ref=%p, len=%ld, cap=%ld", vec, ref, vec->length, vec->capacity);
 
     rtype_t *element_rtype = rt_find_rtype(element_hash);
     assert(element_rtype);
-
-    // TODO debug 验证 gc 问题
-    if (vec->element_size <= 0) {
-        n_processor_t *p = processor_get();
-        coroutine_t *co = coroutine_get();
-        assertf(false,
-                "vec_push failed, p_index=%d(%lu), p_status=%d, co=%p vec=%p element_size=%lu must be a valid hash",
-                p->index, (uint64_t) p->thread_id, p->status, co, vec, vec->element_size);
-    }
 
     DEBUGF("[vec_push] vec=%p,data=%p, current_length=%lu, value_ref=%p, value_data(uint64)=%0lx", vec, vec->data,
            vec->length, ref,
@@ -291,7 +264,7 @@ char *rti_vec_slice_error(n_vec_t *l, int64_t start, int64_t end) {
     return NULL;
 }
 
-n_vec_t rt_vec_slice(n_vec_t *l, int64_t start, int64_t end) {
+n_vec_t rt_vec_slice(n_vec_t *l, int64_t start, int64_t end, int64_t element_size) {
     char *msg = rti_vec_slice_error(l, start, end);
     if (msg) {
         addr_t ret_addr = CALLER_RET_ADDR();
@@ -302,16 +275,13 @@ n_vec_t rt_vec_slice(n_vec_t *l, int64_t start, int64_t end) {
         end = l->length;
     }
 
-    DEBUGF("[vec_slice] rtype_hash=%lu, element_size=%lu, start=%lu, end=%lu", l->hash,
-           l->element_size, start, end);
+    DEBUGF("[vec_slice] element_size=%lu, start=%lu, end=%lu", element_size, start, end);
     int64_t length = end - start;
 
     n_vec_t sliced_vec = {0};
     sliced_vec.capacity = length;
     sliced_vec.length = length;
-    sliced_vec.hash = l->hash;
-    sliced_vec.element_size = l->element_size;
-    sliced_vec.data = l->data + start * l->element_size;
+    sliced_vec.data = l->data + start * element_size;
 
     DEBUGF("[rt_vec_slice] old %p, new %p", l, &sliced_vec);
     return sliced_vec;
@@ -330,7 +300,7 @@ void rt_vec_append(n_vec_t *dst, n_vec_t *src, int64_t element_hash) {
         rti_vec_grow(dst, element_rtype, capacity > length ? capacity : length + 1);
     }
 
-    rti_write_barrier_array(dst->data + dst->length * dst->element_size, src->data, element_rtype, src->length);
+    rti_write_barrier_array(dst->data + dst->length * element_rtype->storage_size, src->data, element_rtype, src->length);
     dst->length += src->length;
 }
 
@@ -343,10 +313,10 @@ void rt_vec_append(n_vec_t *dst, n_vec_t *src, int64_t element_hash) {
  */
 n_vec_t rt_vec_concat(n_vec_t *a, n_vec_t *b, int64_t element_hash) {
     assert(element_hash);
-    DEBUGF("[vec_concat] rtype_hash=%lu, a=%p, b=%p", a->hash, a, b);
+    DEBUGF("[vec_concat] a=%p, b=%p", a, b);
 
     int64_t length = a->length + b->length;
-    n_vec_t merged = rt_vec_cap(a->hash, element_hash, length);
+    n_vec_t merged = rt_vec_cap(element_hash, length);
     merged.length = length;
     DEBUGF("[vec_concat] a->len=%lu, b->len=%lu", a->length, b->length);
 
@@ -356,16 +326,16 @@ n_vec_t rt_vec_concat(n_vec_t *a, n_vec_t *b, int64_t element_hash) {
     rti_write_barrier_array(dst, a->data, element_rtype, a->length);
 
     // 合并 b
-    dst = merged.data + (a->length * a->element_size);
+    dst = merged.data + (a->length * element_rtype->storage_size);
     rti_write_barrier_array(dst, b->data, element_rtype, b->length);
 
     return merged;
 }
 
-n_anyptr_t rt_vec_element_addr(n_vec_t *l, uint64_t index) {
+n_anyptr_t rt_vec_element_addr(n_vec_t *l, uint64_t index, uint64_t element_size) {
     assert(l);
 
-    DEBUGF("[rt_vec_element_addr] l=%p, element_size=%lu, index=%lu, length=%ld", l, l->element_size, index,
+    DEBUGF("[rt_vec_element_addr] l=%p, element_size=%lu, index=%lu, length=%ld", l, element_size, index,
            l->length);
 
     if (index >= l->length) {
@@ -376,7 +346,7 @@ n_anyptr_t rt_vec_element_addr(n_vec_t *l, uint64_t index) {
     }
 
     // 计算 offset
-    uint64_t offset = l->element_size * index; // (size unit byte) * index
+    uint64_t offset = element_size * index; // (size unit byte) * index
 
     DEBUGF("[rt_vec_element_addr] l->data=%p, offset=%lu, result=%p", l->data, offset, (l->data + offset));
     return (n_anyptr_t) l->data + offset;
@@ -394,9 +364,7 @@ n_anyptr_t rt_vec_iterator(n_vec_t *l, int64_t element_hash) {
     }
     uint64_t index = l->length++;
 
-    DEBUGF("[rt_vec_iterator] l=%p, element_size=%lu, index=%lu", l, l->element_size, index);
-
-    n_anyptr_t addr = rt_vec_element_addr(l, index);
+    n_anyptr_t addr = rt_vec_element_addr(l, index, element_rtype->storage_size);
     DEBUGF("[rt_vec_iterator] addr=%lx", addr);
     return addr;
 }
@@ -418,11 +386,9 @@ n_vec_t rti_vec_new(rtype_t *element_rtype, int64_t length, int64_t capacity) {
     n_vec_t vec = {0};
     vec.capacity = capacity;
     vec.length = length;
-    vec.element_size = element_rtype->storage_size;
-    vec.hash = vec_rtype.hash;
     vec.data = rti_array_new(element_rtype, capacity);
 
-    DEBUGF("[rt_vec_new] success, vec=%p, data=%p, element_size=%lu", &vec, vec.data, vec.element_size);
+    DEBUGF("[rt_vec_new] success, vec=%p, data=%p", &vec, vec.data);
     return vec;
 }
 
@@ -430,9 +396,11 @@ n_vec_t rti_vec_new(rtype_t *element_rtype, int64_t length, int64_t capacity) {
  * 类似 Go 的copy 内置函数，返回实际复制的元素数量
  * @param dst 目标 vec（必须预先分配空间）
  * @param src 源 vec
+ * @param element_hash 只有 gc 开着写屏障时才用它查元素类型
+ * @param element_size 元素大小，.x 程序的类型表里不一定有这个元素类型
  * @return 实际复制的元素数量（取 dst 剩余空间和src长度的最小值）
  */
-uint64_t rt_vec_copy(n_vec_t *dst, n_vec_t *src, int64_t element_hash) {
+uint64_t rt_vec_copy(n_vec_t *dst, n_vec_t *src, int64_t element_hash, int64_t element_size) {
     uint64_t copy_len = src->length < dst->length ? src->length : dst->length;
 
     if (copy_len > 0) {
@@ -441,7 +409,7 @@ uint64_t rt_vec_copy(n_vec_t *dst, n_vec_t *src, int64_t element_hash) {
             assert(element_rtype);
             rti_write_barrier_array(dst->data, src->data, element_rtype, copy_len);
         } else {
-            memmove(dst->data, src->data, copy_len * src->element_size);
+            memmove(dst->data, src->data, copy_len * element_size);
         }
     }
 

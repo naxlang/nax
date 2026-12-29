@@ -114,7 +114,7 @@ pub fn string.find(self, string sub):int {
 pub fn string.slice(self, int start, int end):string {
     // Reuse vec slicing for the view, then copy only the selected bytes so the
     // resulting string remains NUL-terminated.
-    var sliced = runtime.vec_slice<u8>(&self as anyptr, start, end)
+    var sliced = runtime.vec_slice<u8>(&self as anyptr, start, end, 1)
     return runtime.string_ref_new(sliced.ref(), sliced.len())
 }
 

@@ -715,7 +715,7 @@ void coroutine_dump_error(coroutine_t *co, uint32_t errset) {
     assert(co->traces.length > 0);
 
     n_trace_t first_trace = {};
-    rti_vec_access(&co->traces, 0, &first_trace);
+    rti_vec_access(&co->traces, 0, &first_trace, sizeof(first_trace));
     char *dump_msg;
     if (co->main) {
         dump_msg = tlsprintf("coroutine 'main' uncaught error: %s at %s:%d:%d\n", ERRSET_NAME(errset),
@@ -734,7 +734,7 @@ void coroutine_dump_error(coroutine_t *co, uint32_t errset) {
         VOID write(STDOUT_FILENO, temp, strlen(temp));
         for (int i = 0; i < co->traces.length; ++i) {
             n_trace_t trace = {};
-            rti_vec_access(&co->traces, i, &trace);
+            rti_vec_access(&co->traces, i, &trace, sizeof(trace));
             temp = tlsprintf("%d:\t%s\n\t\tat %s:%d:%d\n", i, (char *) trace.ident.data, (char *) trace.path.data,
                              trace.line, trace.column);
             VOID write(STDOUT_FILENO, temp, strlen(temp));

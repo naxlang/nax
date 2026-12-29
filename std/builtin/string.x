@@ -30,8 +30,6 @@ pub fn string.alloc(allocatable a, anyptr data, int len):string {
         data: a.alloc(len + 1),
         length: len,
         capacity: len + 1,
-        element_size: 1,
-        hash: @reflect_hash(string),
         allocator: a,
     }
 

@@ -37,7 +37,7 @@ static inline void buf_pop(n_chan_t *ch, void *msg_ptr) {
     assert(!buf_empty(ch));
 
     if (msg_ptr) {
-        rti_vec_access(ch->buf, ch->buf_front, msg_ptr);
+        rti_vec_access(ch->buf, ch->buf_front, msg_ptr, ch->msg_size);
     }
 
     ch->buf_front = (ch->buf_front + 1) % ch->buf->capacity;
@@ -49,7 +49,7 @@ static inline void buf_pop(n_chan_t *ch, void *msg_ptr) {
 static void *buf_next_ref(n_chan_t *ch) {
     assert(!buf_full(ch));
 
-    void *ele_addr = (void *) rt_vec_element_addr(ch->buf, ch->buf_rear);
+    void *ele_addr = (void *) rt_vec_element_addr(ch->buf, ch->buf_rear, ch->msg_size);
     ch->buf_rear = (ch->buf_rear + 1) % ch->buf->length;
 
     return ele_addr;

@@ -1,16 +1,16 @@
 mod runtime
 
 #linkid rt_vec_new
-pub fn vec_new<T>(int hash, int element_hash, int len, anyptr value_ref):vec<T>
+pub fn vec_new<T>(int element_hash, int len, anyptr value_ref):vec<T>
 
 #linkid rt_vec_cap
-pub fn vec_cap<T>(int hash, int element_hash, int cap):vec<T>
+pub fn vec_cap<T>(int element_hash, int cap):vec<T>
 
 #linkid rt_vec_alloc
-fn vec_alloc(int hash, int element_hash, int cap):anyptr
+fn vec_alloc(int element_hash, int cap):anyptr
 
 #linkid rt_vec_new_out
-pub fn vec_new_out(anyptr out, int hash, int element_hash, int cap)
+pub fn vec_new_out(anyptr out, int element_hash, int cap)
 
 #linkid rt_vec_push
 pub fn vec_push(anyptr list, int element_hash, anyptr val)
@@ -19,7 +19,7 @@ pub fn vec_push(anyptr list, int element_hash, anyptr val)
 pub fn vec_grow(anyptr list, int element_hash, int custom_capacity)
 
 #linkid rt_vec_slice
-pub fn vec_slice<T>(anyptr list, int start, int end):vec<T>
+pub fn vec_slice<T>(anyptr list, int start, int end, int element_size):vec<T>
 
 #linkid rt_vec_append
 pub fn vec_append(anyptr list1, anyptr list2, int element_hash)
@@ -28,7 +28,7 @@ pub fn vec_append(anyptr list1, anyptr list2, int element_hash)
 pub fn vec_concat<T>(anyptr list1, anyptr list2, int element_hash):vec<T>
 
 #linkid rt_vec_copy
-pub fn vec_copy(anyptr dst, anyptr src, int element_hash):int
+pub fn vec_copy(anyptr dst, anyptr src, int element_hash, int element_size):int
 
 #linkid rt_set_new
 pub fn set_new<T>(int hash, int key_hash):set<T>

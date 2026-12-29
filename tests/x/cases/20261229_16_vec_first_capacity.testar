@@ -1,0 +1,31 @@
+=== test_vec_first_capacity
+--- main.x
+import allocator as ac
+
+type large_t = struct {
+    [int; 200] items
+}
+
+fn main() {
+    var bytes = vec<u8>.alloc(&ac.heap, 0, 0)
+    bytes.push(1)
+    var ints = vec<int>.alloc(&ac.heap, 0, 0)
+    ints.push(1)
+    var large = vec<large_t>.alloc(&ac.heap, large_t{}, 0)
+    large.push(large_t{})
+    println(bytes.cap(), ints.cap(), large.cap())
+
+    ints.push(2)
+    ints.push(3)
+    ints.push(4)
+    ints.push(5)
+    large.push(large_t{})
+    println(ints.cap(), ints[0], ints[4], large.cap(), large.len())
+    bytes.deinit()
+    ints.deinit()
+    large.deinit()
+}
+
+--- output.txt
+8 4 1
+8 1 5 2 2

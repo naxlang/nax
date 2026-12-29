@@ -30,8 +30,8 @@ static void check(bool condition, const char *message) {
     }
 }
 
-static n_vec_t vector(void *data, uint64_t length, uint64_t element_size) {
-    return (n_vec_t) {.data = data, .length = length, .capacity = length, .element_size = element_size};
+static n_vec_t vector(void *data, uint64_t length) {
+    return (n_vec_t) {.data = data, .length = length, .capacity = length};
 }
 
 static void expect_pointer(rt_linked_fixalloc_t *queue, void *pointer) {
@@ -151,9 +151,9 @@ static void check_vec_barrier(coroutine_t *coroutine, void *first, void *second,
     rtype_t pointer = GC_RTYPE(TYPE_PTR, 1, TYPE_GC_SCAN);
     sc_map_put_64v(&rt_rtype_map, pointer.hash, &pointer);
     void *values[3] = {first, second, third};
-    n_vec_t source = vector(values, 2, sizeof(void *));
-    n_vec_t destination = vector(values + 1, 2, sizeof(void *));
-    check(rt_vec_copy(&destination, &source, pointer.hash) == 2, "overlap copy count");
+    n_vec_t source = vector(values, 2);
+    n_vec_t destination = vector(values + 1, 2);
+    check(rt_vec_copy(&destination, &source, pointer.hash, sizeof(void *)) == 2, "overlap copy count");
     expect_pointer(&global_gc_worklist, second);
     expect_pointer(&global_gc_worklist, first);
     expect_pointer(&global_gc_worklist, third);
@@ -161,9 +161,9 @@ static void check_vec_barrier(coroutine_t *coroutine, void *first, void *second,
     expect_empty(&global_gc_worklist);
     check(values[0] == first && values[1] == first && values[2] == second, "right overlap corrupted");
 
-    source = vector(values + 1, 2, sizeof(void *));
-    destination = vector(values, 2, sizeof(void *));
-    check(rt_vec_copy(&destination, &source, pointer.hash) == 2, "reverse overlap count");
+    source = vector(values + 1, 2);
+    destination = vector(values, 2);
+    check(rt_vec_copy(&destination, &source, pointer.hash, sizeof(void *)) == 2, "reverse overlap count");
     expect_pointer(&global_gc_worklist, first);
     expect_pointer(&global_gc_worklist, first);
     expect_pointer(&global_gc_worklist, first);
@@ -173,22 +173,22 @@ static void check_vec_barrier(coroutine_t *coroutine, void *first, void *second,
 
     uint64_t numbers[2] = {(uint64_t) first, (uint64_t) second};
     uint64_t zeros[2] = {0};
-    destination = vector(numbers, 2, sizeof(uint64_t));
-    source = vector(zeros, 2, sizeof(uint64_t));
-    check(rt_vec_copy(&destination, &source, uint64_rtype.hash) == 2, "numeric copy count");
+    destination = vector(numbers, 2);
+    source = vector(zeros, 2);
+    check(rt_vec_copy(&destination, &source, uint64_rtype.hash, sizeof(uint64_t)) == 2, "numeric copy count");
     expect_empty(&global_gc_worklist);
     numbers[0] = (uint64_t) first;
     numbers[1] = (uint64_t) second;
-    destination = vector(numbers, sizeof(numbers), 1);
-    source = vector(zeros, sizeof(zeros), 1);
-    check(rt_vec_copy(&destination, &source, string_element_rtype.hash) == sizeof(numbers), "byte copy count");
+    destination = vector(numbers, sizeof(numbers));
+    source = vector(zeros, sizeof(zeros));
+    check(rt_vec_copy(&destination, &source, string_element_rtype.hash, 1) == sizeof(numbers), "byte copy count");
     expect_empty(&global_gc_worklist);
 
     void *appended[2] = {NULL, NULL};
     void *incoming[2] = {first, second};
-    destination = vector(appended, 0, sizeof(void *));
+    destination = vector(appended, 0);
     destination.capacity = 2;
-    source = vector(incoming, 2, sizeof(void *));
+    source = vector(incoming, 2);
     rt_vec_append(&destination, &source, pointer.hash);
     expect_pointer(&global_gc_worklist, first);
     expect_pointer(&global_gc_worklist, second);
@@ -196,10 +196,10 @@ static void check_vec_barrier(coroutine_t *coroutine, void *first, void *second,
     check(destination.length == 2 && appended[0] == first && appended[1] == second, "append failed");
 
     destination.length = 0;
-    check(rt_vec_copy(&destination, &source, 0) == 0, "empty copy must skip type lookup");
+    check(rt_vec_copy(&destination, &source, 0, sizeof(void *)) == 0, "empty copy must skip type lookup");
     gc_barrier_stop();
     destination.length = 2;
-    check(rt_vec_copy(&destination, &source, 0) == 2, "disabled barrier must skip type lookup");
+    check(rt_vec_copy(&destination, &source, 0, sizeof(void *)) == 2, "disabled barrier must skip type lookup");
     expect_empty(&global_gc_worklist);
 }
 

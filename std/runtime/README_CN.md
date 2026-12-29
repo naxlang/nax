@@ -5,15 +5,15 @@
 ## fn vec_new
 
 ```
-fn vec_new<T>(int hash, int element_hash, int len, anyptr value_ref):vec<T>!
+fn vec_new<T>(int element_hash, int len, anyptr value_ref):vec<T>!
 ```
 
-创建一个新的向量，指定哈希值、元素哈希值、长度和初始值引用
+创建一个新的向量，指定元素哈希值、长度和初始值引用
 
 ## fn vec_cap
 
 ```
-fn vec_cap<T>(int hash, int element_hash, int cap):vec<T>!
+fn vec_cap<T>(int element_hash, int cap):vec<T>!
 ```
 
 创建一个指定容量的新向量
@@ -37,7 +37,7 @@ fn vec_grow(anyptr list, int element_hash, int custom_capacity)
 ## fn vec_slice
 
 ```
-fn vec_slice<T>(anyptr list, int start, int end):vec<T>!
+fn vec_slice<T>(anyptr list, int start, int end, int element_size):vec<T>!
 ```
 
 从开始索引到结束索引创建向量的切片

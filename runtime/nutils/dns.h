@@ -71,7 +71,7 @@ n_errable_vec_t rt_uv_dns_lookup(n_string_t host) {
 
     dns_ctx_t *ctx = malloc(sizeof(dns_ctx_t));
     ctx->host = host;
-    ctx->ips = rt_vec_cap(vec_rtype.hash, string_rtype.hash, 0);
+    ctx->ips = rt_vec_cap(string_rtype.hash, 0);
 
     uv_getaddrinfo_t *req = malloc(sizeof(uv_getaddrinfo_t));
     req->data = co;

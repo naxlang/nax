@@ -1,0 +1,45 @@
+=== test_for_over_vec
+--- main.x
+import allocator as ac
+import libc
+
+type spot_t = struct {
+    i32 x
+    i32 y
+    i32 z
+}
+
+type box_t = struct {
+    anyptr at
+    int n
+}
+
+fn main() {
+    // nothing else asks for spot_t or box_t
+    [spot_t; 3] spots = [spot_t{x: 1}, spot_t{y: 2}, spot_t{z: 3}]
+    var list = vec<spot_t>.alloc(&ac.heap, spot_t{}, 3)
+    libc.memcpy(&list[0] as anyptr, &spots[0] as anyptr, (3 * @sizeof(spot_t)) as u64)
+    for s in list {
+        println(s.x, s.y, s.z)
+    }
+    for i, s in list {
+        println(i, s.x + s.y + s.z)
+    }
+    list.deinit()
+
+    var boxes = vec<box_t>.alloc(&ac.heap, box_t{n: 7}, 2)
+    for b in boxes {
+        println(b.n)
+    }
+    boxes.deinit()
+}
+
+--- output.txt
+1 0 0
+0 2 0
+0 0 3
+0 1
+1 2
+2 3
+7
+7
