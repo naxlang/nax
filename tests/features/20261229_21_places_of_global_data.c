@@ -35,7 +35,7 @@ static void check_segments(void) {
     }
     assert_true(symtab != NULL);
 
-    int vtables = 0, run_main = 0, symdefs = 0, zeros = 0;
+    int vtables = 0, run_main = 0, symdefs = 0, zeros = 0, literals = 0;
     const struct nlist_64 *symbols = (const struct nlist_64 *) (image + symtab->symoff);
     for (uint32_t i = 0; i < symtab->nsyms; ++i) {
         const char *name = (const char *) image + symtab->stroff + symbols[i].n_un.n_strx;
@@ -43,6 +43,12 @@ static void check_segments(void) {
             const struct section_64 *zero = sections[symbols[i].n_sect];
             assertf((zero->flags & SECTION_TYPE) == S_ZEROFILL, "%s is in %.16s", name, zero->sectname);
             zeros++;
+            continue;
+        }
+        if (strstr(name, "main.g_")) {
+            const struct section_64 *literal = sections[symbols[i].n_sect];
+            assertf(strncmp(literal->segname, "__TEXT", 16) == 0, "%s is in %.16s", name, literal->segname);
+            literals++;
             continue;
         }
         int *count = strstr(name, ".vtable") || strstr(name, "_vtable") ? &vtables
@@ -55,8 +61,9 @@ static void check_segments(void) {
                 section->sectname);
         (*count)++;
     }
-    assertf(vtables == 2 && run_main == 1 && symdefs == 1 && zeros == 3,
-            "found %d vtables, %d rt_run_main, %d rt_symdef_data, %d zeros", vtables, run_main, symdefs, zeros);
+    assertf(vtables == 2 && run_main == 1 && symdefs == 1 && zeros == 3 && literals > 0,
+            "found %d vtables, %d rt_run_main, %d rt_symdef_data, %d zeros, %d literals", vtables, run_main, symdefs,
+            zeros, literals);
 }
 #endif
 

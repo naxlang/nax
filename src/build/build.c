@@ -617,6 +617,7 @@ static void mach_assembler_module(module_t *m, char *object_file_name) {
     char *output = path_join(TEMP_DIR, object_file_name);
 
     mach_context_t *ctx = mach_context_new(output);
+    mach_section_t *literal_section = mach_section_new(ctx, "__const", "__TEXT", S_REGULAR);
     // the last one, for it has no bytes in the file
     mach_section_t *bss_section = mach_section_new(ctx, "__bss", "__DATA", S_ZEROFILL);
 
@@ -625,6 +626,7 @@ static void mach_assembler_module(module_t *m, char *object_file_name) {
         asm_global_symbol_t *symbol = m->asm_global_symbols->take[i];
         // 写入到数据段
         mach_section_t *section = symbol->is_vtable               ? ctx->const_section
+                                  : symbol->is_literal            ? literal_section
                                   : global_symbol_is_zero(symbol) ? bss_section
                                                                   : ctx->data_section;
         uint64_t offset = mach_put_data_aligned(section, symbol->value, symbol->size, symbol->alignment);

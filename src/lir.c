@@ -60,6 +60,7 @@ asm_global_symbol_t *closure_symbol_new(closure_t *c, char *key, bool is_vtable)
     symbol->name = mallocz(strlen(c->module->label_prefix) + 32);
     symbol->const_key = key;
     symbol->is_vtable = is_vtable;
+    symbol->is_literal = !is_vtable;
     symbol->const_names = c->module->var_unique_count;
     slice_push(c->asm_symbols, symbol);
     table_set(c->const_table, key, symbol);
