@@ -102,7 +102,12 @@ include_directories(BEFORE ${PROJECT_BINARY_DIR})
 include_directories(./include)
 include_directories(.)
 
-add_executable(nax main.c ${SRC} ${CMD} ${UTILS})
+# The tests are linked with the same objects, except for the two files that TEST_MODE changes.
+set(TEST_MODE_SRC ${PROJECT_SOURCE_DIR}/src/error.c ${PROJECT_SOURCE_DIR}/src/build/build.c)
+list(REMOVE_ITEM SRC ${TEST_MODE_SRC})
+add_library(nax_common OBJECT ${SRC} ${CMD} ${UTILS})
+
+add_executable(nax main.c ${TEST_MODE_SRC} $<TARGET_OBJECTS:nax_common>)
 target_link_libraries(nax m pthread) # 链接数学计算库
 
 # custom golang build package npkg (optional)
