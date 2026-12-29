@@ -17,10 +17,6 @@ pub fn to_cfn(anyptr closure):anyptr {
 pub const AF_INET = 2
 pub const AF_INET6 = 10
 
-// a copy the gc owns, for .n only
-#linkid rt_string_new
-pub fn cstr.to_string(self):string
-
 // a copy owned by a, to be freed with deinit
 pub fn string.from_cstr(allocatable a, cstr s):string {
     if s == null {
@@ -28,6 +24,23 @@ pub fn string.from_cstr(allocatable a, cstr s):string {
     }
 
     return string.alloc(a, s as anyptr, strlen(s) as int)
+}
+
+// copies of the strings of a C array that ends with a null pointer
+fn strings_from_c(allocatable a, ptr<cstr> at):[string] {
+    var list = vec<string>.alloc(a, '', 0)
+    for *at != null {
+        list.push(string.from_cstr(a, *at))
+        at = (at as anyptr as int + @sizeof(cstr)) as anyptr as ptr<cstr>
+    }
+    return list
+}
+
+fn free_strings([string] list) {
+    for s in list {
+        s.deinit()
+    }
+    list.deinit()
 }
 
 // stdlib.h
@@ -593,8 +606,10 @@ pub fn strtok(cstr str, cstr delim):cstr
 #linkid strlen
 pub fn strlen(cstr s):u64
 
-#linkid rt_strerror
-pub fn error_string():string
+// the text of errno, owned by a
+pub fn error_string(allocatable a):string {
+    return string.from_cstr(a, strerror(errno() as i32))
+}
 
 // Error functions
 #linkid strerror
@@ -1880,8 +1895,17 @@ pub fn tee(i32 fd_in, i32 fd_out, u64 len, u32 flags):i64
 
 
 // signal.h
-#linkid std_args
-pub fn std_args():[string]
+#linkid rt_argv
+fn argv():ptr<cstr>
+
+// the arguments of the program; the list and each of its strings are owned by a, to be freed with free_args
+pub fn std_args(allocatable a):[string] {
+    return strings_from_c(a, argv())
+}
+
+pub fn free_args([string] args) {
+    free_strings(args)
+}
 
 // 主机顺序转网络顺序
 #linkid htons
@@ -1982,8 +2006,17 @@ pub fn uv_hrtime():u64
 #linkid rt_errno
 pub fn errno():int
 
-#linkid rt_get_envs
-pub fn get_envs():[string]
+#linkid rt_environ
+fn environ():ptr<cstr>
+
+// the environment, 'NAME=value' each; the list and each of its strings are owned by a, to be freed with free_envs
+pub fn get_envs(allocatable a):[string] {
+    return strings_from_c(a, environ())
+}
+
+pub fn free_envs([string] envs) {
+    free_strings(envs)
+}
 
 #linkid fork
 pub fn fork():int

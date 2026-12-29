@@ -890,9 +890,8 @@ pub fn sendto(int sockfd, [u8] buf, int flags):int! {
     return call6(SYS_SENDTO, sockfd as anyptr, buf.ref(), buf.len() as anyptr, flags as anyptr, 0, 0)
 }
 
-pub fn get_envs():[string] {
-    return libc.get_envs()
-}
+#linkid rt_get_envs
+pub fn get_envs():[string]
 
 pub fn get_env(string key):string {
     anyptr ref = getenv(key.ref())

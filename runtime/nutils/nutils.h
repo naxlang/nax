@@ -100,7 +100,6 @@ n_anyptr_t rt_array_new(int64_t element_hash, int64_t length);
 
 n_vec_t unsafe_vec_new(int64_t len, void *data_ptr);
 
-n_string_t rt_strerror();
 
 n_string_t rt_string_ref_new(void *raw_string, int64_t length);
 

@@ -1486,10 +1486,10 @@ Get string length
 ## fn error_string
 
 ```
-fn error_string():string
+fn error_string(allocatable a):string
 ```
 
-Get error string
+The text of `errno`, owned by `a`. Free it with `deinit`
 
 ## fn strerror
 
@@ -2478,10 +2478,18 @@ Compute fused multiply-add (single precision)
 ## fn std_args
 
 ```
-fn std_args():[string]
+fn std_args(allocatable a):[string]
 ```
 
-Get command line arguments
+The command line arguments. The list and each of its strings are owned by `a`, free them with `free_args`. For .n code there is `os.args()`
+
+## fn free_args
+
+```
+fn free_args([string] args)
+```
+
+Free the list `std_args` returned and each of its strings
 
 ## fn htons
 
@@ -2566,10 +2574,18 @@ Get current errno value
 ## fn get_envs
 
 ```
-fn get_envs():[string]
+fn get_envs(allocatable a):[string]
 ```
 
-Get all environment variables
+All environment variables, `NAME=value` each. The list and each of its strings are owned by `a`, free them with `free_envs`. For .n code there is `syscall.get_envs()`
+
+## fn free_envs
+
+```
+fn free_envs([string] envs)
+```
+
+Free the list `get_envs` returned and each of its strings
 
 ## fn fork
 

@@ -1486,10 +1486,10 @@ fn strlen(cstr s):u64
 ## fn error_string
 
 ```
-fn error_string():string
+fn error_string(allocatable a):string
 ```
 
-获取错误字符串
+`errno` 对应的错误文字，归 `a` 所有，用 `deinit` 释放
 
 ## fn strerror
 
@@ -2174,10 +2174,18 @@ fn fmodf(f32 x, f32 y):f32
 ## fn std_args
 
 ```
-fn std_args():[string]
+fn std_args(allocatable a):[string]
 ```
 
-获取命令行参数
+获取命令行参数，列表和其中每个字符串都归 `a` 所有，用 `free_args` 释放。.n 用 `os.args()`
+
+## fn free_args
+
+```
+fn free_args([string] args)
+```
+
+释放 `std_args` 返回的列表和其中每个字符串
 
 ## fn htons
 
@@ -2262,10 +2270,18 @@ fn errno():int
 ## fn get_envs
 
 ```
-fn get_envs():[string]
+fn get_envs(allocatable a):[string]
 ```
 
-获取所有环境变量
+获取所有环境变量，每项是 `NAME=value`，列表和其中每个字符串都归 `a` 所有，用 `free_envs` 释放。.n 用 `syscall.get_envs()`
+
+## fn free_envs
+
+```
+fn free_envs([string] envs)
+```
+
+释放 `get_envs` 返回的列表和其中每个字符串
 
 ## fn fork
 
