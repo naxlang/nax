@@ -1,3 +1,8 @@
 import runtime
 // the string methods of the strings module, such as split and trim, are available to every module
 import strings
+import libc.{cstr}
+
+// a copy the gc owns; string.from_cstr of libc is the one for .x
+#linkid rt_string_new
+pub fn cstr.to_string(self):string

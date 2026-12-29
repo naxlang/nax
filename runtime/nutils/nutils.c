@@ -963,11 +963,6 @@ bool rt_vec_slice_out(n_vec_t *out, n_vec_t *vec, int64_t start, int64_t end, in
     return true;
 }
 
-n_string_t rt_strerror() {
-    char *msg = strerror(errno);
-    return string_new(msg, strlen(msg));
-}
-
 #ifndef __WINDOWS
 extern char **environ;
 #endif
@@ -986,6 +981,15 @@ n_vec_t rt_get_envs() {
 
     DEBUGF("[libc_get_envs] list=%p, list->length=%lu", &list, list.length);
     return list;
+}
+
+// for .x, which copies them with an allocator
+n_anyptr_t rt_argv() {
+    return (n_anyptr_t) command_argv;
+}
+
+n_anyptr_t rt_environ() {
+    return (n_anyptr_t) environ;
 }
 
 n_int_t rt_errno() {

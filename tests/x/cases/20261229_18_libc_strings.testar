@@ -1,0 +1,46 @@
+=== test_args
+--- main.x
+import libc
+import allocator
+
+fn main() {
+    var args = libc.std_args(&allocator.heap)
+    println(args.len(), args[0].len() > 0)
+
+    for a in args { a.deinit() }
+    args.deinit()
+}
+--- output.txt
+1 true
+
+=== test_envs
+--- main.x
+import libc
+import allocator
+
+fn main() {
+    libc.setenv('NAX_TEST_NAME'.to_cstr(), 'one two'.to_cstr(), 1)
+
+    var envs = libc.get_envs(&allocator.heap)
+    for e in envs {
+        if e == 'NAX_TEST_NAME=one two' { println('found') }
+        e.deinit()
+    }
+    envs.deinit()
+}
+--- output.txt
+found
+
+=== test_error_string
+--- main.x
+import libc
+import allocator
+
+fn main() {
+    libc.unlink('/no/such/file'.to_cstr())
+    var s = libc.error_string(&allocator.heap)
+    println(s)
+    s.deinit()
+}
+--- output.txt
+No such file or directory

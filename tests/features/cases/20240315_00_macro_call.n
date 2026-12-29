@@ -4,5 +4,6 @@ fn main() {
 
     type double = f64
     var hash = @reflect_hash(double)
-    println(hash, @reflect_hash(f64))
+    // a named type has a hash of its own; its number counts the names before it, so std moves it
+    println(hash == @reflect_hash(double), hash != @reflect_hash(f64), @reflect_hash(f64))
 }
