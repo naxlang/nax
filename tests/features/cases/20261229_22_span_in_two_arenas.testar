@@ -1,0 +1,38 @@
+=== test_span_in_two_arenas
+--- main.n
+import runtime
+
+const ARENA = 64 * 1024 * 1024
+
+// more than one arena of vecs of one size, all of them written and read
+fn fill(int size):int {
+    [vec<u8>] list = []
+    for int i = 0; i < ARENA * 5 / 4 / size; i += 1 {
+        var v = vec<u8>.new(1, size)
+        v[size - 1] = 2
+        list.push(v)
+    }
+
+    int wrong = 0
+    for v in list {
+        if v[0] != 1 || v[size - 1] != 2 {
+            wrong += 1
+        }
+    }
+    return wrong
+}
+
+fn main() {
+    // the memory of all these is given back to the system
+    println(fill(8192))
+    runtime.gc()
+
+    // spans of 9 and of 7 pages, one of each lies in two arenas
+    println(fill(18432))
+    runtime.gc()
+    println(fill(19072))
+}
+--- output.txt
+0
+0
+0
