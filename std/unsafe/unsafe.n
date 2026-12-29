@@ -7,13 +7,11 @@ pub fn vec_new<T>(ptr<T> p, int len):vec<T>! {
         throw INDEX_OUT_OF_RANGE
     }
 
-    int ele_hash = @reflect_hash(T)
-
-    return unsafe_vec_new<T>(ele_hash, len, p as anyptr)
+    return unsafe_vec_new<T>(len, p as anyptr)
 }
 
 #linkid unsafe_vec_new
-pub fn unsafe_vec_new<T>(int ele_hash, int len, anyptr p):vec<T>
+pub fn unsafe_vec_new<T>(int len, anyptr p):vec<T>
 
 pub fn ptr_to<T>(anyptr p):T {
     return *(p as ptr<T>)

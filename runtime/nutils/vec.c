@@ -59,7 +59,6 @@ n_vec_t rt_unsafe_vec_new(int64_t element_hash, int64_t length) {
 
 /**
  * [string] 对于这样的声明，现在默认其 element 元素是存储在堆上的
- * @param hash
  * @param element_hash
  * @param length vec 大小，允许为 0，当 capacity = -1 时，使用 default_capacity
  * @return
@@ -397,6 +396,8 @@ n_vec_t rti_vec_new(rtype_t *element_rtype, int64_t length, int64_t capacity) {
  * 类似 Go 的copy 内置函数，返回实际复制的元素数量
  * @param dst 目标 vec（必须预先分配空间）
  * @param src 源 vec
+ * @param element_hash 只有 gc 开着写屏障时才用它查元素类型
+ * @param element_size 元素大小，.x 程序的类型表里不一定有这个元素类型
  * @return 实际复制的元素数量（取 dst 剩余空间和src长度的最小值）
  */
 uint64_t rt_vec_copy(n_vec_t *dst, n_vec_t *src, int64_t element_hash, int64_t element_size) {

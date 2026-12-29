@@ -706,7 +706,7 @@ value_casting casting_to_anyptr(void *ptr) {
 
 n_vec_t std_args() {
     // 初始化一个 string 类型的数组
-    n_vec_t list = rti_vec_new(&std_arg_rtype, command_argc, command_argc);
+    n_vec_t list = rti_vec_new(&string_rtype, command_argc, command_argc);
 
     // 初始化 string
     for (int i = 0; i < command_argc; ++i) {
@@ -973,7 +973,7 @@ extern char **environ;
 #endif
 
 n_vec_t rt_get_envs() {
-    n_vec_t list = rti_vec_new(&os_env_rtype, 0, 0);
+    n_vec_t list = rti_vec_new(&string_rtype, 0, 0);
 
     char **env = environ;
 
@@ -1003,14 +1003,11 @@ n_anyptr_t rt_array_new(int64_t element_hash, int64_t length) {
     return (n_anyptr_t) rti_array_new(element_rtype, (uint64_t) length);
 }
 
-n_vec_t unsafe_vec_new(int64_t element_hash, int64_t len, void *data_ptr) {
-    DEBUGF("[unsafe_vec_new] element_hash=%lu, len=%lu", element_hash, len);
+n_vec_t unsafe_vec_new(int64_t len, void *data_ptr) {
+    DEBUGF("[unsafe_vec_new] len=%lu", len);
     assert(len >= 0);
 
     int64_t cap = len;
-
-    rtype_t *element_rtype = rt_find_rtype(element_hash);
-    assert(element_rtype && "cannot find element_rtype_hash with hash");
 
     // - 进行内存申请,申请回来一段内存是 memory_vec_t 大小的内存, memory_vec_* 就是限定这一片内存区域的结构体表示
     // 虽然数组也这么表示，但是数组本质上只是利用了 vec_data + 1 时会按照 sizeof(memory_vec_t) 大小的内存区域移动

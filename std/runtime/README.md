@@ -5,15 +5,15 @@ Runtime system utilities for memory management, garbage collection, and core dat
 ## fn vec_new
 
 ```
-fn vec_new<T>(int hash, int element_hash, int len, anyptr value_ref):vec<T>!
+fn vec_new<T>(int element_hash, int len, anyptr value_ref):vec<T>!
 ```
 
-Create a new vector with specified hash, element hash, length and initial value reference
+Create a new vector with specified element hash, length and initial value reference
 
 ## fn vec_cap
 
 ```
-fn vec_cap<T>(int hash, int element_hash, int cap):vec<T>!
+fn vec_cap<T>(int element_hash, int cap):vec<T>!
 ```
 
 Create a new vector with specified capacity
@@ -37,7 +37,7 @@ Grow vector capacity to the specified size
 ## fn vec_slice
 
 ```
-fn vec_slice<T>(anyptr list, int start, int end):vec<T>!
+fn vec_slice<T>(anyptr list, int start, int end, int element_size):vec<T>!
 ```
 
 Create a slice of the vector from start to end index

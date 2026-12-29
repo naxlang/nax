@@ -52,8 +52,6 @@ void rtypes_deserialize() {
         } else if (r->kind == TYPE_STRING) {
             string_rtype = *r;
             string_ref_rtype = *r;
-            std_arg_rtype = *r;
-            os_env_rtype = *r;
         } else if (r->kind == TYPE_VEC) {
             vec_rtype = *r;
         }

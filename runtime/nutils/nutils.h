@@ -98,7 +98,7 @@ void rt_assert(n_bool_t cond);
 // allocate array data by element rtype hash
 n_anyptr_t rt_array_new(int64_t element_hash, int64_t length);
 
-n_vec_t unsafe_vec_new(int64_t element_hash, int64_t len, void *data_ptr);
+n_vec_t unsafe_vec_new(int64_t len, void *data_ptr);
 
 n_string_t rt_strerror();
 
