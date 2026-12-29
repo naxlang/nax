@@ -1308,11 +1308,18 @@ void mutator_safepoint_yield_if_needed() {
     co_yield_runnable(p, co);
 }
 
+// what an allocation of zero bytes points to, as zerobase of Go
+static uint64_t zero_base;
+
 /**
  * safe
  * @return
  */
 void *rti_gc_malloc(uint64_t size, rtype_t *rtype) {
+    if (size == 0) {
+        return &zero_base;
+    }
+
     //    uint64_t start = uv_hrtime();
 
     if (rtype) {
