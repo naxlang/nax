@@ -275,7 +275,7 @@ pub type fileptr = anyptr
 // stdio.h constants
 pub const EOF = -1
 pub const SEEK_SET = 0
-const SEEK_CUR = 1
+pub const SEEK_CUR = 1
 pub const SEEK_END = 2
 pub const _IOFBF = 0
 pub const _IOLBF = 1
@@ -1127,7 +1127,7 @@ pub fn pow10f(f32 x):f32
 // time.h
 // Time types
 pub type time_t = i64
-type clock_t = i64
+pub type clock_t = i64
 pub type clockid_t = i32
 pub type timer_t = anyptr
 
@@ -1144,9 +1144,9 @@ pub const CLOCK_MONOTONIC_RAW = 4
 pub const CLOCK_REALTIME_COARSE = 5
 pub const CLOCK_MONOTONIC_COARSE = 6
 pub const CLOCK_BOOTTIME = 7
-const CLOCK_REALTIME_ALARM = 8
+pub const CLOCK_REALTIME_ALARM = 8
 pub const CLOCK_BOOTTIME_ALARM = 9
-const CLOCK_SGI_CYCLE = 10
+pub const CLOCK_SGI_CYCLE = 10
 pub const CLOCK_TAI = 11
 
 // Timer constants
@@ -1670,7 +1670,7 @@ pub const O_ACCMODE = 0o3
 pub const O_RDONLY = 0o0
 pub const O_WRONLY = 0o1
 pub const O_RDWR = 0o2
-const O_SEARCH = 0o200000000
+pub const O_SEARCH = 0o200000000
 pub const O_EXEC = 0o200000000
 pub const O_PATH = 0o200000000
 pub const O_TTY_INIT = 0
@@ -1678,15 +1678,15 @@ pub const O_TTY_INIT = 0
 // File creation flags
 pub const O_CREAT = 0o100
 pub const O_EXCL = 0o200
-const O_NOCTTY = 0o400
+pub const O_NOCTTY = 0o400
 pub const O_TRUNC = 0o1000
 
 // File status flags
 pub const O_APPEND = 0o2000
-const O_ASYNC = 0o20000
+pub const O_ASYNC = 0o20000
 pub const O_DSYNC = 0o10000
 pub const O_NONBLOCK = 0o4000
-const O_NDELAY = 0o4000
+pub const O_NDELAY = 0o4000
 pub const O_SYNC = 0o4010000
 
 // fcntl commands
@@ -1906,22 +1906,22 @@ pub fn inet_ntop(i32 family, anyptr src_buf, anyptr dst_str, i32 len):i32
 /*
  * Protections are chosen from these bits, or-ed together
  */
-int PROT_NONE = 0x00    /* [MC2] no permissions */
-int PROT_READ = 0x01    /* [MC2] pages can be read */
-int PROT_WRITE = 0x02    /* [MC2] pages can be written */
-int PROT_EXEC = 0x04    /* [MC2] pages can be executed */
+pub int PROT_NONE = 0x00    /* [MC2] no permissions */
+pub int PROT_READ = 0x01    /* [MC2] pages can be read */
+pub int PROT_WRITE = 0x02    /* [MC2] pages can be written */
+pub int PROT_EXEC = 0x04    /* [MC2] pages can be executed */
 
-int MAP_ANON = 0x1000
-int MAP_COPY = 0x2
-int MAP_FILE = 0x0
-int MAP_FIXED = 0x10
-int MAP_HASSEMAPHORE = 0x200
-int MAP_JIT = 0x800
-int MAP_NOCACHE = 0x400
-int MAP_NOEXTEND = 0x100
-int MAP_NORESERVE = 0x40
-int MAP_PRIVATE = 0x2
-int MAP_RENAME = 0x20
+pub int MAP_ANON = 0x1000
+pub int MAP_COPY = 0x2
+pub int MAP_FILE = 0x0
+pub int MAP_FIXED = 0x10
+pub int MAP_HASSEMAPHORE = 0x200
+pub int MAP_JIT = 0x800
+pub int MAP_NOCACHE = 0x400
+pub int MAP_NOEXTEND = 0x100
+pub int MAP_NORESERVE = 0x40
+pub int MAP_PRIVATE = 0x2
+pub int MAP_RENAME = 0x20
 
 // 通过空值 options 实现阻塞和非阻塞模式
 #linkid waitpid

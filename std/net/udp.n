@@ -6,7 +6,7 @@ import libc
 import runtime
 import fmt
 
-type addr_t = struct{
+pub type addr_t = struct{
     [u8;16] data
     int port
     bool v4
@@ -129,7 +129,7 @@ pub fn conn_t.close(&self) {
     self.socket.close()
 }
 
-fn addr_t.ip(*self):string {
+pub fn addr_t.ip(*self):string {
     i32 family = libc.AF_INET // len = 16
     if !self.v4 {
         family = libc.AF_INET6 // len = 46

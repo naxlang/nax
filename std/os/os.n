@@ -5,14 +5,14 @@ import syscall
 import libc
 import io
 
-type signal = u8
+pub type signal = u8
 
 pub fn args():[string] {
     return libc.std_args()
 }
 
 // read current exe path by read link /proc/self/exe
-fn exe():string! {
+pub fn exe():string! {
     var buf = vec<u8>.new(0, 32768)
     var len = syscall.readlink('/proc/self/exe', buf)
     return buf.slice(0, len) as string

@@ -1,7 +1,7 @@
 import libc
 
 pub const MBEDTLS_SSL_IS_CLIENT = 0
-const MBEDTLS_SSL_IS_SERVER = 1
+pub const MBEDTLS_SSL_IS_SERVER = 1
 
 pub const MBEDTLS_SSL_TRANSPORT_STREAM = 0   /*!< TLS      */
 pub const MBEDTLS_SSL_TRANSPORT_DATAGRAM = 1   /*!< DTLS     */

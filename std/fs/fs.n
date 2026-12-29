@@ -3,7 +3,7 @@ mod fs
 import syscall
 import io
 
-type timespec_t = struct {
+pub type timespec_t = struct {
     u64 sec 
     u64 nsec
 }
@@ -38,7 +38,7 @@ pub type file_t:io.reader, io.writer, io.seeker = struct{
 }
 
 #linkid rt_uv_fs_from
-fn from(int fd, string name):ref<file_t>!
+pub fn from(int fd, string name):ref<file_t>!
 
 #linkid rt_uv_fs_open
 pub fn open(string path, int flags, int mode):ref<file_t>!

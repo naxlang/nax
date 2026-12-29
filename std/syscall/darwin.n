@@ -7,8 +7,8 @@ import io
 
 // 文件系统相关常量
 pub u32 MS_ASYNC = 0x1
-u32 MS_INVALIDATE = 0x2
-u32 MS_SYNC = 0x10
+pub u32 MS_INVALIDATE = 0x2
+pub u32 MS_SYNC = 0x10
 
 // 打开文件的标志
 pub int O_RDONLY = 0x0000
@@ -484,145 +484,145 @@ pub const SYS_INVALID = 63
 // sigkill 相关信号
 pub int SIGHUP = 1       /* hangup */
 pub int SIGINT = 2       /* interrupt */
-int SIGQUIT = 3      /* quit */
-int SIGILL = 4       /* illegal instruction (not reset when caught) */
-int SIGTRAP = 5      /* trace trap (not reset when caught) */
-int SIGABRT = 6      /* abort() */
-int SIGEMT = 7       /* EMT instruction */
-int SIGFPE = 8       /* floating point exception */
+pub int SIGQUIT = 3      /* quit */
+pub int SIGILL = 4       /* illegal instruction (not reset when caught) */
+pub int SIGTRAP = 5      /* trace trap (not reset when caught) */
+pub int SIGABRT = 6      /* abort() */
+pub int SIGEMT = 7       /* EMT instruction */
+pub int SIGFPE = 8       /* floating point exception */
 pub int SIGKILL = 9      /* kill (cannot be caught or ignored) */
-int SIGBUS = 10      /* bus error */
-int SIGSEGV = 11     /* segmentation violation */
-int SIGSYS = 12      /* bad argument to system call */
-int SIGPIPE = 13     /* write on a pipe with no one to read it */
-int SIGALRM = 14     /* alarm clock */
+pub int SIGBUS = 10      /* bus error */
+pub int SIGSEGV = 11     /* segmentation violation */
+pub int SIGSYS = 12      /* bad argument to system call */
+pub int SIGPIPE = 13     /* write on a pipe with no one to read it */
+pub int SIGALRM = 14     /* alarm clock */
 pub int SIGTERM = 15     /* software termination signal from kill */
-int SIGURG = 16      /* urgent condition on IO channel */
-int SIGSTOP = 17     /* sendable stop signal not from tty */
+pub int SIGURG = 16      /* urgent condition on IO channel */
+pub int SIGSTOP = 17     /* sendable stop signal not from tty */
 pub int SIGTSTP = 18     /* stop signal from tty */
-int SIGCONT = 19     /* continue a stopped process */
-int SIGCHLD = 20     /* to parent on child stop or exit */
-int SIGTTIN = 21     /* to readers pgrp upon background tty read */
-int SIGTTOU = 22     /* like TTIN for output if (tp->t_local&LTOSTOP) */
-int SIGIO = 23       /* input/output possible signal */
-int SIGXCPU = 24     /* exceeded CPU time limit */
-int SIGXFSZ = 25     /* exceeded file size limit */
-int SIGVTALRM = 26   /* virtual time alarm */
-int SIGPROF = 27     /* profiling time alarm */
+pub int SIGCONT = 19     /* continue a stopped process */
+pub int SIGCHLD = 20     /* to parent on child stop or exit */
+pub int SIGTTIN = 21     /* to readers pgrp upon background tty read */
+pub int SIGTTOU = 22     /* like TTIN for output if (tp->t_local&LTOSTOP) */
+pub int SIGIO = 23       /* input/output possible signal */
+pub int SIGXCPU = 24     /* exceeded CPU time limit */
+pub int SIGXFSZ = 25     /* exceeded file size limit */
+pub int SIGVTALRM = 26   /* virtual time alarm */
+pub int SIGPROF = 27     /* profiling time alarm */
 pub int SIGWINCH = 28    /* window size changes */
-int SIGINFO = 29     /* information request */
+pub int SIGINFO = 29     /* information request */
 pub int SIGUSR1 = 30     /* user defined signal 1 */
 pub int SIGUSR2 = 31     /* user defined signal 2 */
 
 // 网络相关
-int AF_ALG = 0x26
-int AF_APPLETALK = 0x5
-int AF_ASH = 0x12
-int AF_ATMPVC = 0x8
-int AF_ATMSVC = 0x14
-int AF_AX25 = 0x3
-int AF_BLUETOOTH = 0x1f
-int AF_BRIDGE = 0x7
-int AF_CAIF = 0x25
-int AF_CAN = 0x1d
-int AF_DECnet = 0xc
-int AF_ECONET = 0x13
-int AF_FILE = 0x1
-int AF_IEEE802154 = 0x24
+pub int AF_ALG = 0x26
+pub int AF_APPLETALK = 0x5
+pub int AF_ASH = 0x12
+pub int AF_ATMPVC = 0x8
+pub int AF_ATMSVC = 0x14
+pub int AF_AX25 = 0x3
+pub int AF_BLUETOOTH = 0x1f
+pub int AF_BRIDGE = 0x7
+pub int AF_CAIF = 0x25
+pub int AF_CAN = 0x1d
+pub int AF_DECnet = 0xc
+pub int AF_ECONET = 0x13
+pub int AF_FILE = 0x1
+pub int AF_IEEE802154 = 0x24
 pub int AF_INET = 0x2
 pub int AF_INET6 = 0xa
-int AF_IPX = 0x4
-int AF_IRDA = 0x17
-int AF_ISDN = 0x22
-int AF_IUCV = 0x20
-int AF_KEY = 0xf
-int AF_LLC = 0x1a
-int AF_LOCAL = 0x1
-int AF_MAX = 0x27
-int AF_NETBEUI = 0xd
-int AF_NETLINK = 0x10
-int AF_NETROM = 0x6
-int AF_PACKET = 0x11
-int AF_PHONET = 0x23
-int AF_PPPOX = 0x18
-int AF_RDS = 0x15
-int AF_ROSE = 0xb
-int AF_ROUTE = 0x10
-int AF_RXRPC = 0x21
-int AF_SECURITY = 0xe
-int AF_SNA = 0x16
-int AF_TIPC = 0x1e
-int AF_UNIX = 0x1
-int AF_UNSPEC = 0x0
-int AF_WANPIPE = 0x19
-int AF_X25 = 0x9
-int ARPHRD_ADAPT = 0x108
-int ARPHRD_APPLETLK = 0x8
-int ARPHRD_ARCNET = 0x7
-int ARPHRD_ASH = 0x30d
-int ARPHRD_ATM = 0x13
-int ARPHRD_AX25 = 0x3
-int ARPHRD_BIF = 0x307
-int ARPHRD_CHAOS = 0x5
-int ARPHRD_CISCO = 0x201
-int ARPHRD_CSLIP = 0x101
-int ARPHRD_CSLIP6 = 0x103
-int ARPHRD_DDCMP = 0x205
-int ARPHRD_DLCI = 0xf
-int ARPHRD_ECONET = 0x30e
-int ARPHRD_EETHER = 0x2
-int ARPHRD_ETHER = 0x1
-int ARPHRD_EUI64 = 0x1b
-int ARPHRD_FCAL = 0x311
-int ARPHRD_FCFABRIC = 0x313
-int ARPHRD_FCPL = 0x312
-int ARPHRD_FCPP = 0x310
-int ARPHRD_FDDI = 0x306
-int ARPHRD_FRAD = 0x302
-int ARPHRD_HDLC = 0x201
-int ARPHRD_HIPPI = 0x30c
-int ARPHRD_HWX25 = 0x110
-int ARPHRD_IEEE1394 = 0x18
-int ARPHRD_IEEE802 = 0x6
-int ARPHRD_IEEE80211 = 0x321
-int ARPHRD_IEEE80211_PRISM = 0x322
-int ARPHRD_IEEE80211_RADIOTAP = 0x323
-int ARPHRD_IEEE802154 = 0x324
-int ARPHRD_IEEE802154_PHY = 0x325
-int ARPHRD_IEEE802_TR = 0x320
-int ARPHRD_INFINIBAND = 0x20
-int ARPHRD_IPDDP = 0x309
-int ARPHRD_IPGRE = 0x30a
-int ARPHRD_IRDA = 0x30f
-int ARPHRD_LAPB = 0x204
-int ARPHRD_LOCALTLK = 0x305
-int ARPHRD_LOOPBACK = 0x304
-int ARPHRD_METRICOM = 0x17
-int ARPHRD_NETROM = 0x0
-int ARPHRD_NONE = 0xfffe
-int ARPHRD_PIMREG = 0x30b
-int ARPHRD_PPP = 0x200
-int ARPHRD_PRONET = 0x4
-int ARPHRD_RAWHDLC = 0x206
-int ARPHRD_ROSE = 0x10e
-int ARPHRD_RSRVD = 0x104
-int ARPHRD_SIT = 0x308
-int ARPHRD_SKIP = 0x303
-int ARPHRD_SLIP = 0x100
-int ARPHRD_SLIP6 = 0x102
-int ARPHRD_TUNNEL = 0x300
-int ARPHRD_TUNNEL6 = 0x301
-int ARPHRD_VOID = 0xffff
-int ARPHRD_X25 = 0x10f
+pub int AF_IPX = 0x4
+pub int AF_IRDA = 0x17
+pub int AF_ISDN = 0x22
+pub int AF_IUCV = 0x20
+pub int AF_KEY = 0xf
+pub int AF_LLC = 0x1a
+pub int AF_LOCAL = 0x1
+pub int AF_MAX = 0x27
+pub int AF_NETBEUI = 0xd
+pub int AF_NETLINK = 0x10
+pub int AF_NETROM = 0x6
+pub int AF_PACKET = 0x11
+pub int AF_PHONET = 0x23
+pub int AF_PPPOX = 0x18
+pub int AF_RDS = 0x15
+pub int AF_ROSE = 0xb
+pub int AF_ROUTE = 0x10
+pub int AF_RXRPC = 0x21
+pub int AF_SECURITY = 0xe
+pub int AF_SNA = 0x16
+pub int AF_TIPC = 0x1e
+pub int AF_UNIX = 0x1
+pub int AF_UNSPEC = 0x0
+pub int AF_WANPIPE = 0x19
+pub int AF_X25 = 0x9
+pub int ARPHRD_ADAPT = 0x108
+pub int ARPHRD_APPLETLK = 0x8
+pub int ARPHRD_ARCNET = 0x7
+pub int ARPHRD_ASH = 0x30d
+pub int ARPHRD_ATM = 0x13
+pub int ARPHRD_AX25 = 0x3
+pub int ARPHRD_BIF = 0x307
+pub int ARPHRD_CHAOS = 0x5
+pub int ARPHRD_CISCO = 0x201
+pub int ARPHRD_CSLIP = 0x101
+pub int ARPHRD_CSLIP6 = 0x103
+pub int ARPHRD_DDCMP = 0x205
+pub int ARPHRD_DLCI = 0xf
+pub int ARPHRD_ECONET = 0x30e
+pub int ARPHRD_EETHER = 0x2
+pub int ARPHRD_ETHER = 0x1
+pub int ARPHRD_EUI64 = 0x1b
+pub int ARPHRD_FCAL = 0x311
+pub int ARPHRD_FCFABRIC = 0x313
+pub int ARPHRD_FCPL = 0x312
+pub int ARPHRD_FCPP = 0x310
+pub int ARPHRD_FDDI = 0x306
+pub int ARPHRD_FRAD = 0x302
+pub int ARPHRD_HDLC = 0x201
+pub int ARPHRD_HIPPI = 0x30c
+pub int ARPHRD_HWX25 = 0x110
+pub int ARPHRD_IEEE1394 = 0x18
+pub int ARPHRD_IEEE802 = 0x6
+pub int ARPHRD_IEEE80211 = 0x321
+pub int ARPHRD_IEEE80211_PRISM = 0x322
+pub int ARPHRD_IEEE80211_RADIOTAP = 0x323
+pub int ARPHRD_IEEE802154 = 0x324
+pub int ARPHRD_IEEE802154_PHY = 0x325
+pub int ARPHRD_IEEE802_TR = 0x320
+pub int ARPHRD_INFINIBAND = 0x20
+pub int ARPHRD_IPDDP = 0x309
+pub int ARPHRD_IPGRE = 0x30a
+pub int ARPHRD_IRDA = 0x30f
+pub int ARPHRD_LAPB = 0x204
+pub int ARPHRD_LOCALTLK = 0x305
+pub int ARPHRD_LOOPBACK = 0x304
+pub int ARPHRD_METRICOM = 0x17
+pub int ARPHRD_NETROM = 0x0
+pub int ARPHRD_NONE = 0xfffe
+pub int ARPHRD_PIMREG = 0x30b
+pub int ARPHRD_PPP = 0x200
+pub int ARPHRD_PRONET = 0x4
+pub int ARPHRD_RAWHDLC = 0x206
+pub int ARPHRD_ROSE = 0x10e
+pub int ARPHRD_RSRVD = 0x104
+pub int ARPHRD_SIT = 0x308
+pub int ARPHRD_SKIP = 0x303
+pub int ARPHRD_SLIP = 0x100
+pub int ARPHRD_SLIP6 = 0x102
+pub int ARPHRD_TUNNEL = 0x300
+pub int ARPHRD_TUNNEL6 = 0x301
+pub int ARPHRD_VOID = 0xffff
+pub int ARPHRD_X25 = 0x10f
 
-int SOCK_CLOEXEC = 0x80000
-int SOCK_DCCP = 0x6
-int SOCK_DGRAM = 0x2
-int SOCK_NONBLOCK = 0x800
-int SOCK_PACKET = 0xa
-int SOCK_RAW = 0x3
-int SOCK_RDM = 0x4
-int SOCK_SEQPACKET = 0x5
+pub int SOCK_CLOEXEC = 0x80000
+pub int SOCK_DCCP = 0x6
+pub int SOCK_DGRAM = 0x2
+pub int SOCK_NONBLOCK = 0x800
+pub int SOCK_PACKET = 0xa
+pub int SOCK_RAW = 0x3
+pub int SOCK_RDM = 0x4
+pub int SOCK_SEQPACKET = 0x5
 pub int SOCK_STREAM = 0x1
 
 #linkid syscall_call6
@@ -675,7 +675,7 @@ pub fn fork():int! {
 #linkid syscall_exec
 pub fn exec(string path, [string] argv, [string] envp):void!
 
-type timespec_t = struct {
+pub type timespec_t = struct {
     i64 sec
     i64 nsec
 }
@@ -701,20 +701,20 @@ pub type stat_t = struct {
     [i64;2] st_qspare
 }
 
-u16 S_IFMT   = 0o170000
-u16 S_IFBLK  = 0o060000
-u16 S_IFCHR  = 0o020000
-u16 S_IFDIR  = 0o040000
-u16 S_IFIFO  = 0o010000
-u16 S_IFLNK  = 0o120000
-u16 S_IFREG  = 0o100000
-u16 S_IFSOCK = 0o140000
+pub u16 S_IFMT   = 0o170000
+pub u16 S_IFBLK  = 0o060000
+pub u16 S_IFCHR  = 0o020000
+pub u16 S_IFDIR  = 0o040000
+pub u16 S_IFIFO  = 0o010000
+pub u16 S_IFLNK  = 0o120000
+pub u16 S_IFREG  = 0o100000
+pub u16 S_IFSOCK = 0o140000
 
-fn stat_is_blk(u16 mode):bool {
+pub fn stat_is_blk(u16 mode):bool {
     return (mode & S_IFMT) == S_IFBLK
 }
 
-fn stat_is_chr(u16 mode):bool {
+pub fn stat_is_chr(u16 mode):bool {
     return (mode & S_IFMT) == S_IFCHR
 }
 
@@ -726,7 +726,7 @@ pub fn stat_is_fifo(u16 mode):bool {
     return (mode & S_IFMT) == S_IFIFO
 }
 
-fn stat_is_lnk(u16 mode):bool {
+pub fn stat_is_lnk(u16 mode):bool {
     return (mode & S_IFMT) == S_IFLNK
 }
 
@@ -796,15 +796,15 @@ pub fn wait(int pid, int option):(int, int)! {
     return (result, status)
 }
 
-fn chdir(string path):void! {
+pub fn chdir(string path):void! {
     call6(SYS_CHDIR, path.ref(), 0, 0, 0, 0, 0)
 }
 
-fn chroot(string path):void! {
+pub fn chroot(string path):void! {
     call6(SYS_CHROOT, path.ref(), 0, 0, 0, 0, 0)
 }
 
-fn chown(string path, u32 uid, u32 gid):void! {
+pub fn chown(string path, u32 uid, u32 gid):void! {
     call6(SYS_CHOWN, path.ref(), uid as anyptr, gid as anyptr, 0, 0, 0)
 }
 
@@ -812,12 +812,12 @@ pub fn chmod(string path, u32 mode):void! {
     call6(SYS_CHMOD, path.ref(), mode as anyptr, 0, 0, 0, 0)
 }
 
-type timeval_t = struct {
+pub type timeval_t = struct {
     i64 tv_sec
     i32 tv_usec
 }
 
-type timezone_t = struct {
+pub type timezone_t = struct {
     i32 tz_minuteswest
     i32 tz_dsttime
 }
@@ -842,7 +842,7 @@ pub type sockaddr_in = struct {
     [u8;8] sin_zero
 }
 
-type sockaddr_in6 = struct {
+pub type sockaddr_in6 = struct {
     u8 sin6_len
     u8 sin6_family
     u16 sin6_port
@@ -851,7 +851,7 @@ type sockaddr_in6 = struct {
     u32 sin6_scope_id
 }
 
-type sockaddr_un = struct {
+pub type sockaddr_un = struct {
     u8 sun_len
     u8 sun_family
     [u8;104] sun_path
@@ -866,7 +866,7 @@ pub fn bind<T>(int sockfd, T addr):void! {
     call6(SYS_BIND, sockfd as anyptr, addr as anyptr, len, 0, 0, 0)
 }
 
-fn bind6(int sockfd, sockaddr_in6 addr):void! {
+pub fn bind6(int sockfd, sockaddr_in6 addr):void! {
     var len = @sizeof(sockaddr_in6) as anyptr
     call6(SYS_BIND, sockfd as anyptr, addr as anyptr, len, 0, 0, 0)
 }
@@ -910,15 +910,15 @@ pub fn set_env(string key, string value):void! {
 }
 
 // Darwin 不支持 unshare，这里提供一个错误提示
-fn unshare(int flags):void! {
+pub fn unshare(int flags):void! {
     throw io.OTHER
 }
 
-fn mount(string source, string target, string fs_type, u32 flags, string data):void! {
+pub fn mount(string source, string target, string fs_type, u32 flags, string data):void! {
     call6(SYS_MOUNT, source.ref(), target.ref(), fs_type.ref(), flags as anyptr, data.ref(), 0)
 }
 
-fn umount(string target, u32 flags):void! {
+pub fn umount(string target, u32 flags):void! {
     // Darwin 使用 SYS_UNMOUNT 而不是 SYS_UMOUNT2
     call6(SYS_UNMOUNT, target.ref(), flags as anyptr, 0, 0, 0, 0)
 }

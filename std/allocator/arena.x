@@ -10,7 +10,7 @@ type block_t = struct{
     int used           // bytes already used
 }
 
-type arena_t:allocatable = struct{
+pub type arena_t:allocatable = struct{
     ptr<block_t> head    // first block in linked list
     ptr<block_t> current // current active block for allocation
     int block_size       // default capacity for new blocks
@@ -94,7 +94,7 @@ pub fn arena_t.deinit(*self) {
 }
 
 // allocatable interface impl: allocate `size` bytes from the arena
-fn arena_t.alloc(*self, int size):anyptr {
+pub fn arena_t.alloc(*self, int size):anyptr {
     if size <= 0 {
         panic('arena: alloc invalid size')
     }
@@ -127,7 +127,7 @@ fn arena_t.alloc(*self, int size):anyptr {
 }
 
 // allocatable interface impl: arena memory is reused after a tail free, so it is cleared here
-fn arena_t.alloc_zeroed(*self, int size):anyptr {
+pub fn arena_t.alloc_zeroed(*self, int size):anyptr {
     anyptr p = self.alloc(size)
     libc.memset(p, 0, size as u64)
     return p
@@ -135,7 +135,7 @@ fn arena_t.alloc_zeroed(*self, int size):anyptr {
 
 // allocatable interface impl: deallocate memory at `p`
 // arena only supports tail-free optimization
-fn arena_t.dealloc(*self, anyptr p) {
+pub fn arena_t.dealloc(*self, anyptr p) {
     // tail-free optimization: if freeing the most recent allocation,
     // rewind the current block's used pointer
     if p == self.last_alloc {
@@ -161,11 +161,11 @@ pub fn arena_t.new<T>(*self, T value):ptr<T> {
 }
 
 // convenience generic helper: free a typed pointer
-fn arena_t.free<T>(*self, ptr<T> p) {
+pub fn arena_t.free<T>(*self, ptr<T> p) {
     self.dealloc(p as anyptr)
 }
 
-fn arena_t.reset(*self) {
+pub fn arena_t.reset(*self) {
     // free all blocks except the first one to release excess memory
     var b = self.head.next
     for b != null {

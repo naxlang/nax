@@ -13,8 +13,8 @@ pub int O_APPEND = 0x0008
 pub int O_CREAT = 0x0100
 pub int O_TRUNC = 0x0200
 pub int O_EXCL = 0x0400
-int O_TEXT = 0x4000
-int O_BINARY = 0x8000
+pub int O_TEXT = 0x4000
+pub int O_BINARY = 0x8000
 pub int SEEK_SET = 0
 pub int SEEK_CUR = 1
 pub int SEEK_END = 2
@@ -27,20 +27,20 @@ pub fn null_device():string {
     return 'NUL'
 }
 pub int CLOCK_REALTIME = 0
-u32 S_IFMT = 0xf000
-u32 S_IFBLK = 0x6000
-u32 S_IFCHR = 0x2000
-u32 S_IFDIR = 0x4000
-u32 S_IFIFO = 0x1000
-u32 S_IFREG = 0x8000
-u32 S_IFLNK = 0xa000
-u32 S_IFSOCK = 0xc000
+pub u32 S_IFMT = 0xf000
+pub u32 S_IFBLK = 0x6000
+pub u32 S_IFCHR = 0x2000
+pub u32 S_IFDIR = 0x4000
+pub u32 S_IFIFO = 0x1000
+pub u32 S_IFREG = 0x8000
+pub u32 S_IFLNK = 0xa000
+pub u32 S_IFSOCK = 0xc000
 u32 WINDOWS_SHARE_ALL = 0x00000007
 u32 WINDOWS_OPEN_EXISTING = 3
 u32 WINDOWS_FILE_FLAG_BACKUP_SEMANTICS = 0x02000000
 u64 WINDOWS_TICKS_PER_SECOND = 10000000
 u64 WINDOWS_UNIX_EPOCH_TICKS = 116444736000000000
-type timespec_t = struct {
+pub type timespec_t = struct {
     i64 sec
     i64 nsec
 }
@@ -190,10 +190,10 @@ pub fn unlink(string path): void! {
         throw io.sys_errset(libc.errno())
     }
 }
-fn stat_is_blk(u32 mode): bool {
+pub fn stat_is_blk(u32 mode): bool {
     return (mode & S_IFMT) == S_IFBLK
 }
-fn stat_is_chr(u32 mode): bool {
+pub fn stat_is_chr(u32 mode): bool {
     return (mode & S_IFMT) == S_IFCHR
 }
 pub fn stat_is_dir(u32 mode): bool {
@@ -205,7 +205,7 @@ pub fn stat_is_fifo(u32 mode): bool {
 pub fn stat_is_reg(u32 mode): bool {
     return (mode & S_IFMT) == S_IFREG
 }
-fn stat_is_lnk(u32 mode): bool {
+pub fn stat_is_lnk(u32 mode): bool {
     return (mode & S_IFMT) == S_IFLNK
 }
 pub fn stat_is_sock(u32 mode): bool {
@@ -290,7 +290,7 @@ pub fn getcwd(): string! {
     }
     return buf.slice(0, len as int) as string
 }
-fn chdir(string path): void! {
+pub fn chdir(string path): void! {
     if windows_chdir(path.ref()) == -1 {
         throw io.sys_errset(libc.errno())
     }

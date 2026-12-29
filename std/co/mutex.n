@@ -24,7 +24,7 @@ pub fn mutex_t.lock(&self) {
     rt_mutex_lock(self)
 }
 
-fn mutex_t.try_lock(&self):bool {
+pub fn mutex_t.try_lock(&self):bool {
     return rt_mutex_try_lock(self)
 }
 

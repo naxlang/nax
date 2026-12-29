@@ -99,7 +99,7 @@ pub fn string.contains(self, string sub):bool {
     return self.find(sub) != -1
 }
 
-fn string.finish(self, string cap):string {
+pub fn string.finish(self, string cap):string {
     if self.ends_with(cap) {
         return self
     }
@@ -187,7 +187,7 @@ pub fn join([string] list, string separator):string {
     return result
 }
 
-fn string.ascii(self):u8 {
+pub fn string.ascii(self):u8 {
     if self.len() == 0 {
         return 0
     }

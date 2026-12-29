@@ -11,7 +11,7 @@ pub type url_t = struct{
     string raw_query
 }
 
-type query_t = {string:[string]}
+pub type query_t = {string:[string]}
 
 const SCHEME = 1
 const AUTHORITY = 2

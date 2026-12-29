@@ -1,6 +1,6 @@
 #!target linux, darwin
 
-type dir_t = anyptr
+pub type dir_t = anyptr
 
 #target darwin
 pub type dirent_t = struct {
