@@ -136,8 +136,16 @@ rt_windows_unhandled_exception_filter(EXCEPTION_POINTERS *exception) {
     return EXCEPTION_EXECUTE_HANDLER;
 }
 
+static LONG WINAPI rt_windows_last_continue_handler(EXCEPTION_POINTERS *exception) {
+    rt_windows_report_exception(exception);
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+// The filter is asked at the bottom of the stack a thread was started with. A coroutine has a stack of its own, so for a
+// crash in one only the vectored handlers are asked, as in initExceptionHandler of Go.
 void rt_install_windows_exception_handler(void) {
     SetUnhandledExceptionFilter(rt_windows_unhandled_exception_filter);
+    AddVectoredContinueHandler(0, rt_windows_last_continue_handler);
 }
 
 #pragma pop_macro("DWORD")
