@@ -91,8 +91,8 @@ n_vec_t rt_vec_new(int64_t element_hash, int64_t length, void *value_ref) {
         vec.data = rti_array_new(element_rtype, capacity);
 
         if (length > 0) {
-            uint64_t zero = 0;
-            if (memcmp(value_ref, &zero, element_size) != 0) {
+            // the new array is all zero
+            if (memcmp(value_ref, vec.data, element_size) != 0) {
                 DEBUGF("[rt_vec_new] will set default value_ref=%p, element_size=%lu", value_ref, element_size);
 
                 for (int64_t i = 0; i < length; i++) {
