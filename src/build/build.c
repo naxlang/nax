@@ -1050,6 +1050,7 @@ static char *find_syslibroot() {
 
 #ifdef __DARWIN
 static pthread_t sdk_thread;
+static bool sdk_started = false;
 
 static void *sdk_run(void *arg) {
     (void) arg;
@@ -1061,21 +1062,11 @@ static void *sdk_run(void *arg) {
 }
 #endif
 
-// what the link of a darwin target needs of the SDK is asked for and read while the program is compiled
-static void sdk_start() {
-#ifdef __DARWIN
-    if (BUILD_OS == OS_DARWIN) {
-        sdk_version_pipe = popen(XCRUN_SDK_VERSION, "r");
-        int error = pthread_create(&sdk_thread, NULL, sdk_run, NULL);
-        assertf(!error, "cannot start a thread: %s", strerror(error));
-    }
-#endif
-}
-
 static char *sdk_sysroot() {
 #ifdef __DARWIN
     void *sysroot = NULL;
     pthread_join(sdk_thread, &sysroot);
+    sdk_started = false;
     return sysroot;
 #else
     return NULL;
@@ -1123,6 +1114,24 @@ static char *get_macos_sdk_version() {
     }
 
     return result_dup_str; // 可能返回 NULL
+#endif
+}
+
+// what the link of a darwin target needs of the SDK is asked for and read while the program is compiled
+static void sdk_start() {
+#ifdef __DARWIN
+    if (BUILD_OS == OS_DARWIN) {
+        // The tests build many programs in one process, and one with an error ends before its link, which waits
+        // for the thread. Two threads at once would take the same preloaded dylibs from each other.
+        if (sdk_started) {
+            free(sdk_sysroot());
+            free(get_macos_sdk_version());
+        }
+        sdk_version_pipe = popen(XCRUN_SDK_VERSION, "r");
+        int error = pthread_create(&sdk_thread, NULL, sdk_run, NULL);
+        assertf(!error, "cannot start a thread: %s", strerror(error));
+        sdk_started = true;
+    }
 #endif
 }
 
