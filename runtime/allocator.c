@@ -1440,9 +1440,8 @@ static void runtime_gc_start() {
     uv_thread_t thread;
     int result = uv_thread_create(&thread, runtime_gc, NULL);
     if (result != 0) {
-        gc_stage = GC_STAGE_OFF;
-        assertf(false, "create gc thread failed: %d", result);
-        return;
+        fprintf(stderr, "runtime: failed to start the gc thread: %s\n", uv_strerror(result));
+        abort();
     }
 
     result = rt_thread_detach(thread);
