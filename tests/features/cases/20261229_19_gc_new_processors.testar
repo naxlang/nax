@@ -1,0 +1,46 @@
+=== test_gc_new_processors[repeat=5]
+--- main.n
+import co
+import runtime
+
+const GC_COUNT = 60
+const WORKERS = 64
+
+fn gc_worker(chan<bool> done): void! {
+    for int i = 0; i < GC_COUNT; i += 1 {
+        runtime.gc()
+        co.sleep(1)
+    }
+    done.send(true)
+}
+
+fn worker(int n, chan<int> results): void! {
+    var values = vec<ref<int>>.cap_of(16)
+    for int i = 0; i < 16; i += 1 {
+        values.push(new int(n))
+    }
+    int sum = 0
+    for int i = 0; i < 16; i += 1 {
+        sum += *values[i]
+    }
+    results.send(sum)
+}
+
+fn main(): void! {
+    var gc_done = chan<bool>.new(1)
+    var results = chan<int>.new(WORKERS)
+    go gc_worker(gc_done)
+    // the threads that run coroutines start one after another while the gc begins again and again
+    for int i = 0; i < WORKERS; i += 1 {
+        go worker(i, results)
+        co.sleep(1)
+    }
+    int sum = 0
+    for int i = 0; i < WORKERS; i += 1 {
+        sum += results.recv()
+    }
+    gc_done.recv()
+    println(sum)
+}
+--- output.txt
+32256
