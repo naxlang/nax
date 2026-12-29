@@ -24,7 +24,7 @@ fn args():[string]
 fn exe():string!
 ```
 
-通过读取 /proc/self/exe 获取当前可执行文件的路径
+获取当前可执行文件的路径
 
 ## fn dirs_sort
 

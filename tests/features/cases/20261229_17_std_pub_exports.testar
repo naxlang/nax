@@ -1,0 +1,321 @@
+=== test_std_pub_n
+--- main.n
+import co.mutex
+import crypto.hmac
+import crypto.rsa
+import crypto.utils as cutils
+import elf
+import fs
+import http
+import http.client
+import io
+import net.udp
+import net.url
+import os
+import process
+import reflect
+import strings
+import syscall
+
+#target linux, darwin
+fn check_syscall(): bool {
+    syscall.sockaddr_un un = syscall.sockaddr_un{}
+    var _umount = syscall.umount
+    var _mount = syscall.mount
+    var _chroot = syscall.chroot
+    var _chown = syscall.chown
+    var _bind6 = syscall.bind6
+    return syscall.SIGQUIT == 3 && syscall.SOCK_DGRAM == 2 && syscall.ARPHRD_ETHER == 1 && un.sun_family == 0
+}
+
+#target windows
+fn check_syscall(): bool {
+    return syscall.O_TEXT == 0x4000 && syscall.O_BINARY == 0x8000
+}
+
+fn check_server_routes(ref<http.server_t> s) {
+    var noop = fn(http.request_t req, ref<http.response_t> res): void! {}
+    s.put('/a', noop)
+    s.delete('/a', noop)
+    s.patch('/a', noop)
+    s.options('/a', noop)
+    s.head('/a', noop)
+    s.all('/a', noop)
+}
+
+fn main() {
+    var mu = mutex.mutex_t.new()
+    var locked = mu.try_lock()
+    if locked {
+        mu.unlock()
+    }
+
+    var buf = new io.buffer()
+    buf.write_byte('A'[0])
+    buf.write_byte('B'[0])
+    buf.truncate(1)
+    var s1 = buf.read_all() as string
+    buf.reset()
+    var s2 = buf.read_all() as string
+
+    var finished = 'hello'.finish('!')
+    var ch = 'A'.ascii()
+
+    fs.timespec_t fts = fs.timespec_t{sec: 1, nsec: 2}
+    syscall.timespec_t sts = syscall.timespec_t{sec: 3, nsec: 4}
+    os.signal sig = 1
+    var _exe = os.exe
+    var _from = fs.from
+    var _chdir = syscall.chdir
+    var _fetch = client.fetch
+
+    process.state_t st = process.state_t{exit_code: 0}
+    udp.addr_t addr = udp.addr_t{v4: true, port: 80}
+    var _ip = addr.ip()
+    url.query_t q = {}
+    elf.elf64_ehdr_t eh = elf.elf64_ehdr_t{}
+    reflect.set_t rset = reflect.set_t{}
+    var rtype = reflect.typeof_hash(@reflect_hash(int))
+    reflect.value_t rval = reflect.value_t{t: rtype}
+    reflect.string_t rstr = reflect.string_t{}
+    reflect.rtype_t rt = reflect.rtype_t{storage_kind: reflect.storage_kind_t.DIR}
+    reflect.rtype_struct_t rts = reflect.rtype_struct_t{}
+
+    var srv = http.server()
+    check_server_routes(srv)
+
+    var ok = locked &&
+        s1 == 'A' &&
+        s2 == '' &&
+        finished == 'hello!' &&
+        ch == 65 &&
+        hmac.SHA384 == 0x0a &&
+        rsa.SHA384 == 0x0a &&
+        cutils.MBEDTLS_SSL_IS_SERVER == 1 &&
+        elf.ELFMAG0 == 0x7f &&
+        elf.EM_AARCH64 == 183 &&
+        http.HTTP_GET == 1 &&
+        http.HTTP_PATCH == 28 &&
+        http.ROUTES_ALL == 7 &&
+        http.MIME_JSON == 'application/json' &&
+        reflect.INT == 9 &&
+        reflect.ENUM == 30 &&
+        reflect.PTR_SIZE == 8 &&
+        syscall.stat_is_blk(syscall.S_IFBLK) &&
+        syscall.stat_is_chr(syscall.S_IFCHR) &&
+        syscall.stat_is_lnk(syscall.S_IFLNK) &&
+        fts.sec == 1 &&
+        sts.sec == 3 &&
+        sig == 1 &&
+        st.exit_code == 0 &&
+        q.len() == 0 &&
+        eh.machine == 0 &&
+        rset.length == 0 &&
+        rval.v == 0 &&
+        rstr.length == 0 &&
+        rt.hash == 0 &&
+        rts.hash == 0
+
+    println(ok, check_syscall())
+}
+--- output.txt
+true true
+
+=== test_std_pub_x
+--- main.x
+import allocator as ac
+import allocator.arena
+import libc
+
+fn main() {
+    ptr<ac.heap_t> hp = &ac.heap
+    var p = hp.new(42)
+    var v = *p
+    hp.free(p)
+
+    var p0 = hp.alloc_zeroed(16)
+    hp.dealloc(p0)
+
+    ptr<arena.arena_t> ar = arena.init(4096)
+    defer ar.deinit()
+    var a1 = ar.alloc_zeroed(8)
+    ar.dealloc(a1)
+    var ap = ar.new(99)
+    var av = *ap
+    ar.free(ap)
+    ar.reset()
+
+    libc.clock_t clk = 0
+    var ok = v == 42 &&
+        av == 99 &&
+        clk == 0 &&
+        libc.SEEK_CUR == 1 &&
+        libc.S_IRWXU == 0o700
+    println(ok)
+}
+--- output.txt
+true
+
+=== test_std_pub_dirent[exclude_os=windows]
+--- main.x
+import libc.dirent
+
+fn main() {
+    dirent.dir_t d = null
+    println(d == null)
+}
+--- output.txt
+true
+
+=== test_linux_values[os=linux]
+--- main.n
+import libc
+import syscall
+
+fn main() {
+    var _unshare = syscall.unshare
+    println(syscall.O_APPEND, syscall.MS_PRIVATE, syscall.CLONE_NEWNS, syscall.CLOCK_MONOTONIC, syscall.AF_INET6)
+    println(libc.AF_INET6, libc.O_CREAT, libc.O_NOCTTY, libc.O_PATH, libc.CLOCK_MONOTONIC, libc.CLOCK_REALTIME_ALARM)
+    println(libc.MAP_ANON, libc.MAP_NORESERVE, libc.F_SETLK, libc.AT_FDCWD)
+}
+--- output.txt
+1024 262144 131072 1 10
+10 64 256 2097152 1 8
+32 16384 6 -100
+
+=== test_darwin_values[os=darwin]
+--- main.n
+import libc
+import syscall
+
+fn main() {
+    syscall.timeval_t tv = syscall.timeval_t{}
+    syscall.timezone_t tz = syscall.timezone_t{}
+    println(tv.tv_sec, tz.tz_minuteswest)
+    println(syscall.O_APPEND, syscall.AF_INET6, syscall.AF_ROUTE)
+    println(libc.AF_INET6, libc.O_CREAT, libc.O_NOCTTY, libc.CLOCK_MONOTONIC)
+    println(libc.MAP_ANON, libc.MAP_NORESERVE, libc.F_SETLK, libc.AT_FDCWD)
+}
+--- output.txt
+0 0
+8 30 17
+30 512 131072 6
+4096 64 8 -2
+
+=== test_windows_values[os=windows]
+--- main.n
+import libc
+
+fn main() {
+    println(libc.AF_INET6, libc.O_CREAT, libc.O_EXCL, libc.O_APPEND, libc.CLOCKS_PER_SEC)
+}
+--- output.txt
+23 256 1024 8 1000
+
+=== test_append_and_exe[exclude_os=windows]
+--- main.n
+import os
+import strings
+import syscall
+
+fn main() {
+    syscall.unlink('./append.txt') catch e {}
+    for int i = 0; i < 2; i += 1 {
+        var fd = syscall.open('./append.txt', syscall.O_CREAT | syscall.O_WRONLY | syscall.O_APPEND, 0o644)
+        syscall.write(fd, 'abc'.ref(), 3)
+        syscall.close(fd)
+    }
+    var fd = syscall.open('./append.txt', syscall.O_RDONLY, 0)
+    var buf = vec<u8>.new(0, 16)
+    println(syscall.read(fd, buf.ref(), 16))
+    syscall.close(fd)
+    syscall.unlink('./append.txt')
+
+    var exe = os.exe()
+    println(exe.len() > 1, exe.starts_with('/'), syscall.stat(exe).size > 0)
+}
+--- output.txt
+6
+true true true
+
+=== test_mmap_anonymous[exclude_os=windows]
+--- main.x
+import libc
+
+fn main() {
+    var p = libc.mmap(null, 4096, libc.PROT_READ | libc.PROT_WRITE, libc.MAP_PRIVATE | libc.MAP_ANON, -1, 0)
+    var bytes = p as ptr<int>
+    println(*bytes)
+    *bytes = 42
+    println(*bytes)
+    libc.munmap(p, 4096)
+}
+--- output.txt
+0
+42
+
+=== test_bind6[exclude_os=windows]
+--- main.n
+import syscall
+
+#target linux
+fn any6(): syscall.sockaddr_in6 {
+    return syscall.sockaddr_in6{sin6_family: syscall.AF_INET6 as u16}
+}
+
+#target darwin
+fn any6(): syscall.sockaddr_in6 {
+    return syscall.sockaddr_in6{sin6_len: 28, sin6_family: syscall.AF_INET6 as u8}
+}
+
+fn main() {
+    var fd = syscall.socket(syscall.AF_INET6, syscall.SOCK_DGRAM, 0)
+    syscall.bind6(fd, any6())
+    syscall.close(fd)
+    println('bound')
+}
+--- output.txt
+bound
+
+=== test_http_head
+--- main.n
+import co
+import http
+import net.tcp
+
+fn ask(string method, string path): string! {
+    var conn = tcp.connect('127.0.0.1:18917')
+    conn.write((method + ' ' + path + ' HTTP/1.1\r\nHost: localhost\r\n\r\n') as [u8])
+    var buf = vec<u8>.new(0, 1024)
+    string got = ''
+    for true {
+        var n = conn.read(buf) catch e {
+            break
+        }
+        if n == 0 {
+            break
+        }
+        got += buf.slice(0, n) as string
+    }
+    conn.close()
+    return got
+}
+
+fn main() {
+    var s = http.server()
+    s.head('/file', fn(http.request_t req, ref<http.response_t> res): void! {
+        res.send('hello')
+    })
+    go (fn(): void! {
+        s.listen(18917)
+    })()
+    co.sleep(200)
+
+    var got = ask('HEAD', '/file')
+    println(got.starts_with('HTTP/1.1 200 OK'), got.contains('Content-Length: 5'), got.ends_with('\r\n\r\n'))
+    println(ask('GET', '/file').starts_with('HTTP/1.1 404'))
+    s.close()
+}
+--- output.txt
+true true true
+true

@@ -43,7 +43,7 @@ pub fn buffer.write(&self, [u8] buf):int! {
     return buf.len()
 }
 
-fn buffer.write_byte(&self, u8 byte):int! {
+pub fn buffer.write_byte(&self, u8 byte):int! {
     self.buf.push(byte)
     return self.buf.len()
 }
@@ -78,7 +78,7 @@ pub fn buffer.cap(&self):int {
     return self.buf.cap()
 }
 
-fn buffer.truncate(&self, int n):void! {
+pub fn buffer.truncate(&self, int n):void! {
     if n == 0 {
         self.reset()
         return
@@ -91,7 +91,7 @@ fn buffer.truncate(&self, int n):void! {
     self.buf = self.buf.slice(0, self.offset + n)
 }
 
-fn buffer.reset(&self):void! {
+pub fn buffer.reset(&self):void! {
     self.offset = 0
     self.buf = self.buf.slice(0, 0)
 }

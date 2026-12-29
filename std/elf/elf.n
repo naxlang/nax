@@ -5,25 +5,25 @@ import io
 
 errdef INVALID_ELF 'not a valid elf file'
 
-int EI_MAG0 = 0
-u8 ELFMAG0 = 0x7f
+pub int EI_MAG0 = 0
+pub u8 ELFMAG0 = 0x7f
 
-int EI_MAG1 = 1
-u8 ELFMAG1 = 69 // 'E'
+pub int EI_MAG1 = 1
+pub u8 ELFMAG1 = 69 // 'E'
 
-int EI_MAG2 = 2
-u8 ELFMAG2 = 76 // 'L'
+pub int EI_MAG2 = 2
+pub u8 ELFMAG2 = 76 // 'L'
 
-int EI_MAG3 = 3
-u8 ELFMAG3 = 70 // 'F'
+pub int EI_MAG3 = 3
+pub u8 ELFMAG3 = 70 // 'F'
 
-u16 EM_AARCH64 = 183 // arm64
-u16 EM_ARM = 40 // armv7 and armv6
-u16 EM_RISCV = 243 // riscv64
-u16 EM_X86_64 = 62 // amd64
-u16 EM_386 = 3 // i386
+pub u16 EM_AARCH64 = 183 // arm64
+pub u16 EM_ARM = 40 // armv7 and armv6
+pub u16 EM_RISCV = 243 // riscv64
+pub u16 EM_X86_64 = 62 // amd64
+pub u16 EM_386 = 3 // i386
 
-type elf64_ehdr_t = struct {
+pub type elf64_ehdr_t = struct {
     [u8;16] ident
     u16 t
     u16 machine

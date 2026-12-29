@@ -181,10 +181,10 @@ IPv4 网络协议
 ## const AF_INET6
 
 ```
-int AF_INET6 = 0xa
+int AF_INET6 = 0x1e
 ```
 
-IPv6 网络协议
+IPv6 网络协议（Linux 上是 0xa）
 
 ## const AF_UNIX
 
@@ -496,7 +496,7 @@ fn unshare(int flags):void!
 fn mount(string source, string target, string fs_type, u32 flags, string data):void!
 ```
 
-挂载文件系统
+挂载文件系统。macOS 上与 mount(2) 一致：`mount(string fs_type, string target, u32 flags, anyptr data)`
 
 ## fn umount
 

@@ -352,7 +352,7 @@ pub fn post(string url, string body, config_t c):ref<response_t>! {
     return fetch(url, c)
 }
 
-fn fetch(string url, config_t c):ref<response_t>! {
+pub fn fetch(string url, config_t c):ref<response_t>! {
     var req = new()
     req.method = c.method // TODO check
     req.url = url

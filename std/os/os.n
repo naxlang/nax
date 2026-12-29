@@ -2,15 +2,31 @@ mod os
 
 import path
 import syscall
+import libc
 import io
 
-type signal = u8
+pub type signal = u8
 
 #linkid std_args
 pub fn args():[string]
 
+#target darwin
+#linkid _NSGetExecutablePath
+fn ns_get_executable_path(anyptr buf, ptr<u32> size):i32
+
+#target darwin
+pub fn exe():string! {
+    var buf = vec<u8>.new(0, 32768)
+    u32 size = 32768
+    if ns_get_executable_path(buf.ref(), &size) != 0 {
+        throw io.OTHER
+    }
+    return buf.slice(0, libc.strlen(buf.ref() as libc.cstr) as int) as string
+}
+
 // read current exe path by read link /proc/self/exe
-fn exe():string! {
+#target linux, windows
+pub fn exe():string! {
     var buf = vec<u8>.new(0, 32768)
     var len = syscall.readlink('/proc/self/exe', buf)
     return buf.slice(0, len) as string

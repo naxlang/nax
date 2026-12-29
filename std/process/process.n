@@ -4,7 +4,7 @@ import io
 import co
 import fs
 
-type state_t = struct{
+pub type state_t = struct{
     string stdout
     string stderr
     i32 exit_code

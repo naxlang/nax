@@ -181,10 +181,10 @@ IPv4 Internet protocols
 ## const AF_INET6
 
 ```
-int AF_INET6 = 0xa
+int AF_INET6 = 0x1e
 ```
 
-IPv6 Internet protocols
+IPv6 Internet protocols (0xa on Linux)
 
 ## const AF_UNIX
 
@@ -496,7 +496,7 @@ Create new namespace (Linux only)
 fn mount(string source, string target, string fs_type, u32 flags, string data):void!
 ```
 
-Mount filesystem
+Mount filesystem. On macOS, as in mount(2): `mount(string fs_type, string target, u32 flags, anyptr data)`
 
 ## fn umount
 
