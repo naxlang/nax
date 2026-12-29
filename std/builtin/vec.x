@@ -5,8 +5,6 @@ import allocator.types.{allocatable, vec_header_t}
 import reflect.{vec_t}
 import libc
 
-pub const VEC_DEFAULT_CAPACITY = 8
-
 // the gc push path is only reachable for a gc owned vec, which x code never builds.
 // binding the one symbol here keeps std/runtime out of x mode entirely.
 #linkid rt_vec_push
@@ -67,6 +65,14 @@ pub fn vec<T>.grow(*self) {
     vec_grow_by(self as anyptr as ptr<vec_header_t>, @sizeof(T))
 }
 
+// the elements a vec has room for at its first push: fewer of large ones, of which there often are only one or two, as
+// Rust's RawVec::MIN_NON_ZERO_CAP
+fn vec_first_capacity(int size):int {
+    if size == 1 { return 8 }
+    if size <= 1024 { return 4 }
+    return 1
+}
+
 // apart from push, which then is small enough to go into its callers, and the same for every T
 #inline never
 fn vec_grow_by(ptr<vec_header_t> v, int size) {
@@ -75,7 +81,7 @@ fn vec_grow_by(ptr<vec_header_t> v, int size) {
     if v.capacity > 0 {
         v.capacity *= 2
     } else {
-        v.capacity = VEC_DEFAULT_CAPACITY
+        v.capacity = vec_first_capacity(size)
     }
 
     var old_data = v.data
