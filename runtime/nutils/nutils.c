@@ -393,68 +393,54 @@ void union_casting(n_union_t *out, int64_t input_rtype_hash, void *value_ref) {
            out->value.i64_value);
 }
 
-/**
- * any 参考旧版 union 处理 storage_ind 类型
- * @param input_rtype_hash
- * @param value_ref
- * @return
- */
-void any_casting(n_any_t *out, int64_t input_rtype_hash, void *value_ref, n_bool_t is_x) {
+// the rtype of the any, and the value when it fits into the 8 bytes. false: value_ref is the address of a struct
+static bool any_set_value(n_any_t *out, int64_t input_rtype_hash, void *value_ref) {
     assert(out && "any_casting out is null");
-    // - 根据 input_rtype_hash 找到对应的
     rtype_t *rtype = rt_find_rtype(input_rtype_hash);
     assert(rtype && "cannot find rtype by hash");
-
     ASSERT_ADDR(value_ref);
 
-    TRACEF("[any_casting] input_kind=%s", type_kind_str[rtype->kind]);
-
-    DEBUGF("[any_casting] any_base: %p, memmove value_ref(%p) -> any->value(%p), size=%lu, fetch_value_8byte=%p",
-           out, value_ref,
-           &out->value, rtype->storage_size, (void *) fetch_addr_value((addr_t) value_ref));
     out->rtype = rtype;
-
-    uint64_t storage_size = rtype->storage_size;
     out->value.i64_value = 0;
-
     if (rtype->storage_kind == STORAGE_KIND_IND) {
-        if (is_x) {
-            // x mode does no gc_malloc, the original address is referenced directly.
-            out->value.ptr_value = value_ref;
-        } else {
-            void *new_value = rti_gc_malloc(rtype->gc_heap_size, rtype);
-            rti_write_barrier_rtype(new_value, value_ref, rtype);
-            out->value.ptr_value = new_value;
-        }
-    } else {
-        memmove(&out->value, value_ref, storage_size);
+        return false;
     }
+    memmove(&out->value, value_ref, rtype->storage_size);
+    return true;
+}
 
-    DEBUGF("[any_casting] success, any_base: %p, any_rtype: %p, any_i64_value: %ld", out, out->rtype,
-           out->value.i64_value);
+void any_casting(n_any_t *out, int64_t input_rtype_hash, void *value_ref) {
+    if (!any_set_value(out, input_rtype_hash, value_ref)) {
+        void *new_value = rti_gc_malloc(out->rtype->gc_heap_size, out->rtype);
+        rti_write_barrier_rtype(new_value, value_ref, out->rtype);
+        out->value.ptr_value = new_value;
+    }
+}
+
+// The any of .x keeps the address. A fn of its own, so that a program of .x files does not carry the gc for it.
+void any_casting_x(n_any_t *out, int64_t input_rtype_hash, void *value_ref) {
+    if (!any_set_value(out, input_rtype_hash, value_ref)) {
+        out->value.ptr_value = value_ref;
+    }
+}
+
+static void *union_value_ref(n_union_t *input) {
+    assert(input && "union_to_any input is null");
+    assert(input->rtype && "union_to_any input rtype is null");
+    return input->rtype->storage_kind == STORAGE_KIND_IND ? (void *) &input->value.struct_ : (void *) &input->value;
 }
 
 /**
  * union -> any: 提取 union 的 rtype 和 value 传递给 any_casting
  */
-void union_to_any(n_any_t *out, n_union_t *input, n_bool_t is_x) {
-    assert(out && "union_to_any out is null");
-    assert(input && "union_to_any input is null");
-    assert(input->rtype && "union_to_any input rtype is null");
+void union_to_any(n_any_t *out, n_union_t *input) {
+    void *value_ref = union_value_ref(input);
+    any_casting(out, input->rtype->hash, value_ref);
+}
 
-    rtype_t *rtype = input->rtype;
-
-    DEBUGF("[union_to_any] input rtype kind=%s, hash=%ld", type_kind_str[rtype->kind], rtype->hash);
-
-    // union value 根据 storage_kind 确定 value_ref
-    void *value_ref;
-    if (rtype->storage_kind == STORAGE_KIND_IND) {
-        value_ref = &input->value.struct_;
-    } else {
-        value_ref = &input->value;
-    }
-
-    any_casting(out, rtype->hash, value_ref, is_x);
+void union_to_any_x(n_any_t *out, n_union_t *input) {
+    void *value_ref = union_value_ref(input);
+    any_casting_x(out, input->rtype->hash, value_ref);
 }
 
 void tagged_union_casting(n_tagged_union_t *out, int64_t tag_hash, int64_t value_rtype_hash, void *value_ref) {
