@@ -208,7 +208,7 @@ n_errable_t rt_uv_process_spawn(command_t *cmd) {
     ctx->args[0] = rt_string_ref(&cmd->name);
     for (int i = 0; i < cmd->args.length; ++i) {
         n_string_t arg = {0};
-        rti_vec_access(&cmd->args, i, &arg);
+        rti_vec_access(&cmd->args, i, &arg, sizeof(arg));
         ctx->args[i + 1] = rt_string_ref(&arg);
     }
     ctx->args[arg_count - 1] = NULL;
@@ -219,7 +219,7 @@ n_errable_t rt_uv_process_spawn(command_t *cmd) {
 
         for (int i = 0; i < cmd->env.length; ++i) {
             n_string_t env = {0};
-            rti_vec_access(&cmd->env, i, &env);
+            rti_vec_access(&cmd->env, i, &env, sizeof(env));
             ctx->envs[i] = rt_string_ref(&env);
         }
         ctx->envs[cmd->env.length] = NULL;

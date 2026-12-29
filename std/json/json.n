@@ -704,7 +704,7 @@ fn deserialize_t.parser_nullable(&self, anyptr p, ref<reflect.type_t> t):void! {
     match target_type.kind {
         reflect.VEC -> {
             var element_type = reflect.typeof_hash(target_type.hashes[0])
-            runtime.vec_new_out(&rv.value as anyptr, hash, element_type.hash, 0)
+            runtime.vec_new_out(&rv.value as anyptr, element_type.hash, 0)
         }
         reflect.MAP -> {
             var key_type = reflect.typeof_hash(target_type.hashes[0])
@@ -712,7 +712,7 @@ fn deserialize_t.parser_nullable(&self, anyptr p, ref<reflect.type_t> t):void! {
             runtime.map_new_out(&rv.value as anyptr, hash, key_type.hash, value_type.hash)
         }
         reflect.STRING -> {
-            runtime.vec_new_out(&rv.value as anyptr, hash, @reflect_hash(u8), 0)
+            runtime.vec_new_out(&rv.value as anyptr, @reflect_hash(u8), 0)
         }
         _ -> {}
     }

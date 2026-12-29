@@ -31,7 +31,7 @@ n_errable_t syscall_exec(n_string_t path, n_vec_t argv, n_vec_t envp) {
     char **c_args = mallocz(sizeof(char *) * (argv.length + 1));
     for (int i = 0; i < argv.length; ++i) {
         n_string_t arg = {0};
-        rti_vec_access(&argv, i, &arg);
+        rti_vec_access(&argv, i, &arg, sizeof(arg));
         if (arg.data == NULL) {
             continue;
         }
@@ -46,7 +46,7 @@ n_errable_t syscall_exec(n_string_t path, n_vec_t argv, n_vec_t envp) {
     char **c_envs = mallocz(sizeof(char *) * (envp.length + 1));
     for (int i = 0; i < envp.length; ++i) {
         n_string_t env = {0};
-        rti_vec_access(&envp, i, &env);
+        rti_vec_access(&envp, i, &env, sizeof(env));
         if (env.data == NULL) {
             continue;
         }

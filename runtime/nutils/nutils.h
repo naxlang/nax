@@ -43,9 +43,9 @@ void interface_casting(n_interface_t *out, n_vtable_t *vtable, void *value_ref);
 
 int64_t iterator_next_key(void *iterator, uint64_t rtype_hash, int64_t cursor, void *key_ref);
 
-int64_t iterator_next_value(void *iterator, int64_t hash, int64_t cursor, void *value_ref);
+int64_t iterator_next_value(void *iterator, int64_t hash, int64_t cursor, void *value_ref, int64_t value_size);
 
-void iterator_take_value(void *iterator, int64_t hash, int64_t cursor, void *value_ref);
+void iterator_take_value(void *iterator, int64_t hash, int64_t cursor, void *value_ref, int64_t value_size);
 
 void co_error_trace(char *path, char *fn_name, n_int_t line, n_int_t column);
 
@@ -98,7 +98,7 @@ void rt_assert(n_bool_t cond);
 // allocate array data by element rtype hash
 n_anyptr_t rt_array_new(int64_t element_hash, int64_t length);
 
-n_vec_t unsafe_vec_new(int64_t hash, int64_t element_hash, int64_t len, void *data_ptr);
+n_vec_t unsafe_vec_new(int64_t element_hash, int64_t len, void *data_ptr);
 
 n_string_t rt_strerror();
 
@@ -116,7 +116,7 @@ n_string_t rt_float_to_string(double value, int64_t precision);
 void rt_string_concat_out(n_string_t *out, n_string_t *a, n_string_t *b);
 void rt_string_to_vec_out(n_vec_t *out, n_string_t *src);
 void rt_vec_to_string_out(n_string_t *out, n_vec_t *src);
-bool rt_vec_slice_out(n_vec_t *out, n_vec_t *vec, int64_t start, int64_t end, bool caught);
+bool rt_vec_slice_out(n_vec_t *out, n_vec_t *vec, int64_t start, int64_t end, int64_t element_size, bool caught);
 
 bool rt_in_heap(n_anyptr_t addr);
 

@@ -17,23 +17,20 @@ pub fn vec<T>.alloc(allocatable a, T default_value, int len):vec<T> {
         data: 0,
         length: len,
         capacity: len,
-        element_size: @sizeof(T),
-        hash: @reflect_hash(T),
         allocator: a,
     }
     if len != 0 {
-        vec_fill(&header, &default_value as anyptr)
+        vec_fill(&header, &default_value as anyptr, @sizeof(T))
     }
     return header as anyptr as vec<T>
 }
 
 // the memory of a new vec with every element as the one at `value`: apart from alloc, as it is the same for every T
 #inline never
-fn vec_fill(ptr<vec_header_t> v, anyptr value) {
+fn vec_fill(ptr<vec_header_t> v, anyptr value, int size) {
     if v.length < 0 {
         panic('len must be greater than 0')
     }
-    var size = v.element_size
     var bytes = v.length * size
 
     // a default of zero bytes takes zeroed memory and writes nothing, as Rust's vec![0; n] does (alloc_zeroed)

@@ -55,9 +55,9 @@ fn main() {
 }
 
 --- output.txt
-0 n 13 56 0 0
+0 n 13 40 0 0
 0 inner 23 8 1 0
-1 many 14 56 1 0
+1 many 14 40 1 0
 1 three 15 12 3 0
 1 maybe 27 48 2 0
 0 pair 18 8 2 0

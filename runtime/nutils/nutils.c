@@ -544,7 +544,7 @@ int64_t iterator_next_key(void *iterator, uint64_t rtype_hash, int64_t cursor, v
     exit(0);
 }
 
-int64_t iterator_next_value(void *iterator, int64_t hash, int64_t cursor, void *value_ref) {
+int64_t iterator_next_value(void *iterator, int64_t hash, int64_t cursor, void *value_ref, int64_t value_size) {
     DEBUGF("[runtime.iterator_next_value] iterator base=%p,rtype_hash=%lu, cursor=%lu, kind=%s", iterator, hash,
            cursor);
 
@@ -553,23 +553,20 @@ int64_t iterator_next_value(void *iterator, int64_t hash, int64_t cursor, void *
     cursor += 1;
     if (iterator_rtype->kind == TYPE_VEC || iterator_rtype->kind == TYPE_STRING) {
         n_vec_t *list = iterator;
-        assert(list->element_size && "list element size is zero");
-        uint64_t element_size = list->element_size;
         DEBUGF("[runtime.iterator_next_value] kind is list, len=%lu, cap=%lu, data_base=%p, value_size=%ld, cursor=%ld",
                list->length,
-               list->capacity, list->data, element_size, cursor);
+               list->capacity, list->data, value_size, cursor);
 
         if (cursor >= list->length) {
             return -1;
         }
 
-        memmove(value_ref, list->data + element_size * cursor, element_size);
+        memmove(value_ref, list->data + value_size * cursor, value_size);
         return cursor;
     }
 
     if (iterator_rtype->kind == TYPE_MAP) {
         n_map_t *map = iterator;
-        uint64_t value_size = rt_rtype_stack_size(map->value_rtype_hash);
         DEBUGF("[runtime.iterator_next_value] kind is map, len=%lu, key_base=%p, key_index=%lu, key_size=%lu",
                map->length, map->key_data,
                map->key_rtype_hash, value_size);
@@ -600,8 +597,9 @@ int64_t iterator_next_value(void *iterator, int64_t hash, int64_t cursor, void *
  * @param hash
  * @param cursor
  * @param value_ref
+ * @param value_size
  */
-void iterator_take_value(void *iterator, int64_t hash, int64_t cursor, void *value_ref) {
+void iterator_take_value(void *iterator, int64_t hash, int64_t cursor, void *value_ref, int64_t value_size) {
     DEBUGF("[runtime.iterator_take_value] iterator base=%p,rtype_hash=%lu, cursor=%lu, value_ref=%p", iterator,
            hash, cursor,
            value_ref);
@@ -612,25 +610,16 @@ void iterator_take_value(void *iterator, int64_t hash, int64_t cursor, void *val
     rtype_t *iterator_rtype = rt_find_rtype(hash);
     if (iterator_rtype->kind == TYPE_VEC || iterator_rtype->kind == TYPE_STRING) {
         n_vec_t *list = iterator;
-        DEBUGF("[runtime.iterator_take_value] kind is list, base=%p, len=%lu, cap=%lu, data_base=%p, element_size=%lu",
-               iterator,
-               list->length, list->capacity, list->data, list->element_size);
-
-        assert(list->element_size > 0 && "list element size is zero");
-
         assert(cursor < list->length && "cursor >= list->length");
 
-        uint64_t element_size = list->element_size;
-
-        memmove(value_ref, list->data + element_size * cursor, element_size);
-        DEBUGF("[runtime.iterator_take_value] iterator=%p, value_ref=%p, element_size=%lu", iterator, value_ref,
-               element_size);
+        memmove(value_ref, list->data + value_size * cursor, value_size);
+        DEBUGF("[runtime.iterator_take_value] iterator=%p, value_ref=%p, value_size=%lu", iterator, value_ref,
+               value_size);
         return;
     }
 
     if (iterator_rtype->kind == TYPE_MAP) {
         n_map_t *map = iterator;
-        uint64_t value_size = rt_rtype_stack_size(map->value_rtype_hash);
         DEBUGF("[runtime.iterator_take_value] kind is map, len=%lu, value_base=%p, value_index=%lu, value_size=%lu",
                map->length,
                map->value_data, map->value_rtype_hash, value_size);
@@ -726,9 +715,7 @@ n_vec_t std_args() {
         rti_vec_assign(&list, i, &str, &string_rtype);
     }
 
-    DEBUGF("[std_args] list=%p, list->data=%p, list->length=%lu, element_size=%lu", &list, list.data,
-           list.length,
-           list.element_size);
+    DEBUGF("[std_args] list=%p, list->data=%p, list->length=%lu", &list, list.data, list.length);
     return list;
 }
 
@@ -902,8 +889,6 @@ n_string_t rt_errset_msg(uint32_t errset) {
         .data = (uint8_t *) msg,
         .length = length,
         .capacity = length + 1,
-        .element_size = 1,
-        .hash = string_rtype.hash,
     };
 }
 
@@ -967,14 +952,14 @@ void rt_vec_to_string_out(n_string_t *out, n_vec_t *src) {
 }
 
 // caught: a catch right after the slice takes an out of range failure, reported by returning false
-bool rt_vec_slice_out(n_vec_t *out, n_vec_t *vec, int64_t start, int64_t end, bool caught) {
+bool rt_vec_slice_out(n_vec_t *out, n_vec_t *vec, int64_t start, int64_t end, int64_t element_size, bool caught) {
     assert(out);
     char *msg = rti_vec_slice_error(vec, start, end);
     if (msg) {
         if (!caught) rti_panic(msg);
         return false;
     }
-    *out = rt_vec_slice(vec, start, end);
+    *out = rt_vec_slice(vec, start, end, element_size);
     return true;
 }
 
@@ -1018,8 +1003,8 @@ n_anyptr_t rt_array_new(int64_t element_hash, int64_t length) {
     return (n_anyptr_t) rti_array_new(element_rtype, (uint64_t) length);
 }
 
-n_vec_t unsafe_vec_new(int64_t hash, int64_t element_hash, int64_t len, void *data_ptr) {
-    DEBUGF("[unsafe_vec_new] hash=%lu, element_hash=%lu, len=%lu, rhash, ele_rhash, length, capacity")
+n_vec_t unsafe_vec_new(int64_t element_hash, int64_t len, void *data_ptr) {
+    DEBUGF("[unsafe_vec_new] element_hash=%lu, len=%lu", element_hash, len);
     assert(len >= 0);
 
     int64_t cap = len;
@@ -1033,11 +1018,9 @@ n_vec_t unsafe_vec_new(int64_t hash, int64_t element_hash, int64_t len, void *da
     n_vec_t vec = {0};
     vec.capacity = cap;
     vec.length = len;
-    vec.element_size = element_rtype->storage_size;
-    vec.hash = hash;
     vec.data = data_ptr;
 
-    DEBUGF("[rt_vec_new] success, vec=%p, data=%p, element_size=%lu", &vec, vec.data, vec.element_size);
+    DEBUGF("[rt_vec_new] success, vec=%p, data=%p", &vec, vec.data);
     return vec;
 }
 

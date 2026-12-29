@@ -34,7 +34,7 @@ extern rtype_t std_arg_rtype;
 // GC_RTYPE(TYPE_STRING, 2, TYPE_GC_SCAN, TYPE_GC_NOSCAN);
 extern rtype_t os_env_rtype;
 
-// GC_RTYPE(TYPE_VEC, 7, TYPE_GC_SCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN)
+// GC_RTYPE(TYPE_VEC, 5, TYPE_GC_SCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN)
 extern rtype_t vec_rtype;
 
 // Backing arrays of STORAGE_KIND_PTR values contain pointer-sized slots, not
@@ -112,14 +112,14 @@ static inline void builtin_rtype_init() {
     sc_map_put_64v(&rt_rtype_map, uint64_rtype.hash, &uint64_rtype);
 
     // 初始化字符串 rtype
-    // a word each, the 7 of n_string_t and n_vec_t: data, length, capacity, element_size, hash and the allocator
-    _Static_assert(sizeof(n_string_t) == 7 * POINTER_SIZE, "string and vec rtypes below");
-    string_rtype = GC_RTYPE(TYPE_STRING, 7, TYPE_GC_SCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN,
-                            TYPE_GC_NOSCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN);
+    // a word each, the 5 of n_string_t and n_vec_t: data, length, capacity and the allocator
+    _Static_assert(sizeof(n_string_t) == 5 * POINTER_SIZE, "string and vec rtypes below");
+    string_rtype = GC_RTYPE(TYPE_STRING, 5, TYPE_GC_SCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN,
+                            TYPE_GC_NOSCAN);
     sc_map_put_64v(&rt_rtype_map, string_rtype.hash, &string_rtype);
 
-    string_ref_rtype = GC_RTYPE(TYPE_STRING, 7, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN,
-                                TYPE_GC_NOSCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN);
+    string_ref_rtype = GC_RTYPE(TYPE_STRING, 5, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN,
+                                TYPE_GC_NOSCAN);
     sc_map_put_64v(&rt_rtype_map, string_rtype.hash, &string_rtype);
 
     // 测试 gc_bits
@@ -130,12 +130,10 @@ static inline void builtin_rtype_init() {
 
     // 初始化错误追踪 rtype
     // n_trace_t: path and ident, a string each, then line and column
-    _Static_assert(sizeof(n_trace_t) == 16 * POINTER_SIZE, "errort_trace_rtype below");
-    errort_trace_rtype = GC_RTYPE(TYPE_STRUCT, 16,
+    _Static_assert(sizeof(n_trace_t) == 12 * POINTER_SIZE, "errort_trace_rtype below");
+    errort_trace_rtype = GC_RTYPE(TYPE_STRUCT, 12,
                                   TYPE_GC_SCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN,
-                                  TYPE_GC_NOSCAN, TYPE_GC_NOSCAN,
                                   TYPE_GC_SCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN,
-                                  TYPE_GC_NOSCAN, TYPE_GC_NOSCAN,
                                   TYPE_GC_NOSCAN, TYPE_GC_NOSCAN);
     sc_map_put_64v(&rt_rtype_map, errort_trace_rtype.hash, &errort_trace_rtype);
 
@@ -146,8 +144,7 @@ static inline void builtin_rtype_init() {
     os_env_rtype = GC_RTYPE(TYPE_STRING, 2, TYPE_GC_SCAN, TYPE_GC_NOSCAN);
 
     // 初始化向量 rtype
-    vec_rtype = GC_RTYPE(TYPE_VEC, 7, TYPE_GC_SCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN,
-                         TYPE_GC_NOSCAN, TYPE_GC_NOSCAN);
+    vec_rtype = GC_RTYPE(TYPE_VEC, 5, TYPE_GC_SCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN);
 }
 
 
