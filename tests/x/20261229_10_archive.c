@@ -1,4 +1,5 @@
 #include "src/lir.h"
+#include "src/build/build.h"
 #include "tests/test.h"
 
 // a fn has machine code when the assembler set its text_count

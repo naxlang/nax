@@ -1,3 +1,4 @@
+#include "src/build/build.h"
 #include "tests/test.h"
 #include "utils/assertf.h"
 #include "utils/exec.h"

@@ -5,6 +5,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "src/build/build.h"
 #include "tests/test.h"
 
 /**

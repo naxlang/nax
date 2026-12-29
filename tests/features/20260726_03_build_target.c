@@ -1,3 +1,5 @@
+#include "src/build/build.h"
+#include "src/error.h"
 #include "tests/test.h"
 
 /**

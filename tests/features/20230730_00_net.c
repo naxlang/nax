@@ -8,6 +8,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "src/build/build.h"
 #include "tests/test.h"
 
 #define BUFFER_SIZE 4096

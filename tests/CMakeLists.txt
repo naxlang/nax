@@ -38,7 +38,7 @@ if (CMAKE_SYSTEM_NAME STREQUAL "darwin" OR CMAKE_SYSTEM_NAME STREQUAL "linux")
 endif ()
 
 # 创建静态库，避免重复编译
-add_library(nax_common_test STATIC ${SRC} ${CMD} ${UTILS})
+add_library(nax_common_test STATIC test.c ${TEST_MODE_SRC} $<TARGET_OBJECTS:nax_common>)
 target_include_directories(nax_common_test PUBLIC ${CMAKE_SOURCE_DIR}/include ${CMAKE_SOURCE_DIR})
 target_compile_definitions(nax_common_test PRIVATE TEST_MODE)
 
