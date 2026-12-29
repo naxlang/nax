@@ -505,8 +505,10 @@ static void processor_wake(n_processor_t *p) {
     p->gc_work_finished = memory->gc_count;
 
     // 首次创建线程
-    if (uv_thread_create(&p->thread_id, processor_run, p) != 0) {
-        assert(false && "pthread_create failed");
+    int result = uv_thread_create(&p->thread_id, processor_run, p);
+    if (result != 0) {
+        fprintf(stderr, "runtime: failed to start a thread: %s\n", uv_strerror(result));
+        abort();
     }
     DEBUGF("[processor_wake] p_index=%d started, thread_id=%ld", p->index, (uint64_t) p->thread_id);
 }
