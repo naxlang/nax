@@ -238,19 +238,6 @@ static const ld_nlist_64_t *test_find_output_symbol(
     return NULL;
 }
 
-static size_t test_count_bind_symbol(const test_macho_output_t *output,
-                                     uint32_t offset, uint32_t size,
-                                     const char *name) {
-    assert(offset <= output->size && size <= output->size - offset);
-    size_t wanted_size = strlen(name) + 1U;
-    size_t count = 0;
-    const uint8_t *stream = output->bytes + offset;
-    for (size_t i = 0; i + wanted_size <= size; i++) {
-        if (memcmp(stream + i, name, wanted_size) == 0) count++;
-    }
-    return count;
-}
-
 static void test_make_weak_tlv_dylib(char path[]) {
     static const char install_name[] = "/usr/lib/libWeakTlv.dylib";
     static const uint8_t export_trie[] = {
@@ -327,6 +314,104 @@ static bool test_read_uleb(const uint8_t *data, size_t size, size_t *offset,
         }
     }
     return false;
+}
+
+typedef struct {
+    uint64_t address;
+    const char *symbol; /* NULL for a rebase */
+    int64_t addend;
+} test_fixup_t;
+
+/* The pointers that dyld changes for a rebase or bind stream, in its order. */
+static size_t test_read_fixups(const test_macho_output_t *output, uint32_t offset, uint32_t size, bool rebase,
+                               test_fixup_t fixups[], size_t capacity) {
+    assert(offset <= output->size && size <= output->size - offset);
+    const uint8_t *stream = output->bytes + offset;
+    test_fixup_t next = {0};
+    size_t count = 0;
+    for (size_t cursor = 0; cursor < size && stream[cursor] != 0U;) {
+        uint8_t opcode = stream[cursor] & 0xf0U;
+        uint8_t immediate = stream[cursor++] & 0xfU;
+        uint64_t times = 0, skip = 0, value;
+        if (opcode == (rebase ? LD_REBASE_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB
+                              : LD_BIND_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB)) {
+            const uint8_t *command = output->bytes + sizeof(ld_mach_header_64_t);
+            for (uint8_t i = 0; i < immediate; i++) command += ((const ld_load_command_t *) command)->cmdsize;
+            assert(((const ld_load_command_t *) command)->cmd == LD_LC_SEGMENT_64);
+            assert(test_read_uleb(stream, size, &cursor, &value));
+            next.address = ((const ld_segment_command_64_t *) command)->vmaddr + value;
+        } else if (rebase) {
+            switch (opcode) {
+                case LD_REBASE_OPCODE_SET_TYPE_IMM:
+                    assert(immediate == LD_REBASE_TYPE_POINTER);
+                    break;
+                case LD_REBASE_OPCODE_DO_REBASE_IMM_TIMES:
+                    times = immediate;
+                    break;
+                case LD_REBASE_OPCODE_DO_REBASE_ULEB_TIMES:
+                    assert(test_read_uleb(stream, size, &cursor, &times));
+                    break;
+                case LD_REBASE_OPCODE_DO_REBASE_ADD_ADDR_ULEB:
+                    times = 1U;
+                    assert(test_read_uleb(stream, size, &cursor, &skip));
+                    break;
+                case LD_REBASE_OPCODE_DO_REBASE_ULEB_TIMES_SKIPPING_ULEB:
+                    assert(test_read_uleb(stream, size, &cursor, &times));
+                    assert(test_read_uleb(stream, size, &cursor, &skip));
+                    break;
+                default:
+                    assert(false && "unknown rebase opcode");
+            }
+        } else {
+            switch (opcode) {
+                case LD_BIND_OPCODE_SET_DYLIB_ORDINAL_IMM:
+                    break;
+                case LD_BIND_OPCODE_SET_SYMBOL_TRAILING_FLAGS_IMM:
+                    next.symbol = (const char *) stream + cursor;
+                    cursor += strlen(next.symbol) + 1U;
+                    break;
+                case LD_BIND_OPCODE_SET_TYPE_IMM:
+                    assert(immediate == LD_BIND_TYPE_POINTER);
+                    break;
+                case LD_BIND_OPCODE_SET_ADDEND_SLEB:
+                    /* The tests have addends of one byte. */
+                    assert(stream[cursor] < 0x40U);
+                    next.addend = stream[cursor++];
+                    break;
+                case LD_BIND_OPCODE_DO_BIND:
+                    times = 1U;
+                    break;
+                case LD_BIND_OPCODE_DO_BIND_ADD_ADDR_ULEB:
+                    times = 1U;
+                    assert(test_read_uleb(stream, size, &cursor, &skip));
+                    break;
+                case LD_BIND_OPCODE_DO_BIND_ULEB_TIMES_SKIPPING_ULEB:
+                    assert(test_read_uleb(stream, size, &cursor, &times));
+                    assert(test_read_uleb(stream, size, &cursor, &skip));
+                    break;
+                default:
+                    assert(false && "unknown bind opcode");
+            }
+        }
+        for (; times > 0U; times--) {
+            assert(count < capacity);
+            fixups[count++] = next;
+            next.address += sizeof(uint64_t) + skip;
+        }
+    }
+    return count;
+}
+
+static size_t test_count_bind_symbol(const test_macho_output_t *output,
+                                     uint32_t offset, uint32_t size,
+                                     const char *name) {
+    test_fixup_t fixups[16];
+    size_t count = 0;
+    size_t total = test_read_fixups(output, offset, size, false, fixups, 16U);
+    for (size_t i = 0; i < total; i++) {
+        if (strcmp(fixups[i].symbol, name) == 0) count++;
+    }
+    return count;
 }
 
 static bool test_export_flags_at(const uint8_t *trie, size_t trie_size,
@@ -590,6 +675,112 @@ static void test_local_got_and_indirect_offsets(void) {
            sizeof(pointer_delta));
     assert((uint64_t) ((int64_t) output.text->addr + 12LL + pointer_delta) ==
            output.got->addr + 8U);
+
+    free(output.bytes);
+    unlink(object_path);
+    unlink(tbd_path);
+    unlink(output_path);
+}
+
+/* A letter is a word of __data: r points into the program, a and b are the imports _a and _b, A is _a + 8. */
+static void test_fixup_opcodes(void) {
+    static const char words[] = "rrrrrrrrrrrrrrrrrrrr.r.r.r....raaa.b.b.b.a.a.a..bAA.r.a";
+    enum { COUNT = sizeof(words) - 1U };
+    uint64_t data[COUNT] = {0};
+    uint32_t relocations[COUNT * 2U];
+    uint32_t relocation_count = 0;
+    size_t rebases = 0, binds = 0;
+    for (uint32_t i = 0; i < COUNT; i++) {
+        if (words[i] == '.') continue;
+        uint32_t symbol = words[i] == 'r' ? 1U : words[i] == 'b' ? 3U : 2U;
+        if (words[i] == 'A') data[i] = 8U;
+        relocations[relocation_count * 2U] = i * 8U;
+        relocations[relocation_count * 2U + 1U] = symbol | (3U << 25U) | (1U << 27U) |
+                                                  (LD_ARM64_RELOC_UNSIGNED << 28U);
+        relocation_count++;
+        if (words[i] == 'r') rebases++;
+        else
+            binds++;
+    }
+    static const uint32_t text_words[] = {0xd65f03c0U};
+    const test_macho_section_fixture_t sections[] = {
+            {
+                    .segname = "__TEXT",
+                    .sectname = "__text",
+                    .flags = LD_S_ATTR_PURE_INSTRUCTIONS |
+                             LD_S_ATTR_SOME_INSTRUCTIONS,
+                    .align = 2U,
+                    .data = (const uint8_t *) text_words,
+                    .size = sizeof(text_words),
+            },
+            {
+                    .segname = "__DATA",
+                    .sectname = "__data",
+                    .align = 3U,
+                    .data = (const uint8_t *) data,
+                    .size = sizeof(data),
+                    .relocations = relocations,
+                    .relocation_count = relocation_count,
+            },
+    };
+    static const char strings[] = "\0_main\0_local\0_a\0_b\0";
+    const ld_nlist_64_t symbols[] = {
+            {.n_strx = 1U, .n_type = LD_N_SECT | LD_N_EXT, .n_sect = 1U},
+            {.n_strx = 7U, .n_type = LD_N_SECT, .n_sect = 2U},
+            {.n_strx = 14U, .n_type = LD_N_UNDF | LD_N_EXT},
+            {.n_strx = 17U, .n_type = LD_N_UNDF | LD_N_EXT},
+    };
+    char object_path[] = "/tmp/nax-ld-fixup-object-XXXXXX";
+    test_make_macho_object(object_path, sections, 2U, symbols, 4U, strings, sizeof(strings));
+    static const char tbd[] =
+            "--- !tapi-tbd\n"
+            "tbd-version: 4\n"
+            "targets: [ arm64-macos ]\n"
+            "install-name: /usr/lib/libFixups.dylib\n"
+            "exports:\n"
+            "  - targets: [ arm64-macos ]\n"
+            "    symbols: [ _a, _b ]\n"
+            "...\n";
+    char tbd_path[] = "/tmp/nax-ld-fixup-tbd-XXXXXX";
+    test_ld_write_fixture(tbd_path, tbd, sizeof(tbd) - 1U);
+    char output_path[] = "/tmp/nax-ld-fixup-output-XXXXXX";
+    int output_fd = mkstemp(output_path);
+    assert(output_fd >= 0);
+    assert(close(output_fd) == 0);
+    test_link_macho_fixture(object_path, tbd_path, output_path, LD_OK, NULL);
+
+    test_macho_output_t output = test_read_macho_output(output_path);
+    assert(output.data && output.data->size == sizeof(data));
+    char seen[sizeof(words)];
+    memset(seen, '.', COUNT);
+    seen[COUNT] = '\0';
+    test_fixup_t fixups[COUNT];
+    for (int rebase = 0; rebase < 2; rebase++) {
+        size_t count = rebase ? test_read_fixups(&output, output.dyld_info->rebase_off,
+                                                 output.dyld_info->rebase_size, true, fixups, COUNT)
+                              : test_read_fixups(&output, output.dyld_info->bind_off,
+                                                 output.dyld_info->bind_size, false, fixups, COUNT);
+        assert(count == (rebase ? rebases : binds));
+        for (size_t i = 0; i < count; i++) {
+            size_t word = (size_t) (fixups[i].address - output.data->addr) / sizeof(uint64_t);
+            assert(word < COUNT && seen[word] == '.');
+            seen[word] = rebase ? 'r' : fixups[i].symbol[1];
+            if (!rebase && fixups[i].addend) {
+                assert(fixups[i].addend == 8 && seen[word] == 'a');
+                seen[word] = 'A';
+            }
+        }
+    }
+    assert(strcmp(seen, words) == 0);
+
+    /* 25 pointers in 14 bytes and the padding; each symbol is named once. */
+    assert(output.dyld_info->rebase_size == 16U);
+    const uint8_t *bind = output.bytes + output.dyld_info->bind_off;
+    size_t names = 0;
+    for (size_t i = 0; i + 1U < output.dyld_info->bind_size; i++) {
+        if (bind[i] == '_' && (bind[i + 1U] == 'a' || bind[i + 1U] == 'b')) names++;
+    }
+    assert(names == 2U);
 
     free(output.bytes);
     unlink(object_path);
@@ -966,6 +1157,7 @@ static void test_imported_tlv_pointer(void) {
 void test_ld_macho_synthetic(void) {
     test_codesigned_linkedit_layout();
     test_local_got_and_indirect_offsets();
+    test_fixup_opcodes();
     test_weak_dylib_provider_direct_and_got_fixups();
     test_local_global_and_weak_tlv();
     test_illegal_tlv_reference();
