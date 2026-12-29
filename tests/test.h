@@ -675,14 +675,13 @@ static inline void feature_testar_test(char *custom_target) {
                 }
 
                 // 执行并测试
+                int32_t status = 0;
+                char *output = exec_output_status(&status);
                 if (output_file) {
-                    char *output = exec_output();
                     char *expected = unescape_string((char *) output_file->content);
-                    assertf(str_equal(output, expected), "n %s failed\nexpect: %s\nactual: %s",
-                            test_case->name, output_file->content, output);
+                    assertf(str_equal(output, expected), "n %s failed, status code %d (0x%08x)\nexpect: %s\nactual: %s",
+                            test_case->name, status, (uint32_t) status, output_file->content, output);
                 } else {
-                    int32_t status = 0;
-                    char *output = exec_output_status(&status);
                     if (status != 0) {
                         assertf(false, "%s status code %d (0x%08x) failed: %s",
                                 test_case->name, status, (uint32_t) status,
