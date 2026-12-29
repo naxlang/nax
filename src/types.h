@@ -90,6 +90,7 @@ typedef struct {
     // content, see closure_symbols_merge
     char *const_key; // names the content, NULL for any other symbol
     bool is_vtable;
+    bool is_literal; // nothing writes to it
     int const_names; // the names the closure had made when it needed the symbol
     int const_strlen; // of a constant
 } asm_global_symbol_t;

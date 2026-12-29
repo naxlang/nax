@@ -880,6 +880,102 @@ static void test_fixup_opcodes(void) {
     unlink(output_path);
 }
 
+/* What dyld writes to at the start: constants with addresses go to __DATA_CONST, the rest stands before the data
+   without addresses. Of that the small ones, which a program writes to, stand first. */
+static void test_data_with_addresses_together(void) {
+    static const uint32_t text_words[] = {0xd65f03c0U};
+    static const uint8_t plain[0x9000] = {1U};
+    static const uint8_t small[8] = {2U};
+    static const uint64_t pointer[1] = {0};
+    static const char *const names[][2] = {
+            {"__DATA", "__data"},
+            {"__DATA", "__const"},
+            {"__DATA", "__plain"},
+            {"__DATA", "__data"}, /* the small one */
+            {"__DATA", "__objc_const"},
+            {"__DATA", "__cfstring"},
+            {"__DATA", "__objc_data"},
+            {"__DATA_CONST", "__own"},
+    };
+    enum { COUNT = sizeof(names) / sizeof(names[0]) };
+    /* __objc_data refers to the start of __const, by the name it has in the object */
+    static const char strings[] = "\0_main\0_local\0section$start$__DATA$__const\0";
+    uint32_t relocations[2][2];
+    for (uint32_t i = 0; i < 2U; i++) {
+        relocations[i][0] = 0U;
+        relocations[i][1] = (i + 1U) | (3U << 25U) | (1U << 27U) | (LD_ARM64_RELOC_UNSIGNED << 28U);
+    }
+    test_macho_section_fixture_t sections[COUNT + 1U] = {{
+            .segname = "__TEXT",
+            .sectname = "__text",
+            .flags = LD_S_ATTR_PURE_INSTRUCTIONS | LD_S_ATTR_SOME_INSTRUCTIONS,
+            .align = 2U,
+            .data = (const uint8_t *) text_words,
+            .size = sizeof(text_words),
+    }};
+    for (size_t i = 0; i < COUNT; i++) {
+        test_macho_section_fixture_t *section = &sections[i + 1U];
+        *section = (test_macho_section_fixture_t) {.segname = names[i][0], .sectname = names[i][1], .align = 3U};
+        if (i == 3U) {
+            section->data = small;
+            section->size = sizeof(small);
+        } else if (strcmp(names[i][1], "__data") == 0 || strcmp(names[i][1], "__plain") == 0) {
+            section->data = plain;
+            section->size = sizeof(plain);
+        } else {
+            section->data = (const uint8_t *) pointer;
+            section->size = sizeof(pointer);
+            section->relocations = relocations[strcmp(names[i][1], "__objc_data") == 0];
+            section->relocation_count = 1U;
+        }
+    }
+    const ld_nlist_64_t symbols[] = {
+            {.n_strx = 1U, .n_type = LD_N_SECT | LD_N_EXT, .n_sect = 1U},
+            {.n_strx = 7U, .n_type = LD_N_SECT, .n_sect = 2U},
+            {.n_strx = 14U, .n_type = LD_N_UNDF | LD_N_EXT},
+    };
+    char object_path[] = "/tmp/nax-ld-addresses-object-XXXXXX";
+    test_make_macho_object(object_path, sections, COUNT + 1U, symbols, 3U, strings, sizeof(strings));
+    char output_path[] = "/tmp/nax-ld-addresses-output-XXXXXX";
+    int output_fd = mkstemp(output_path);
+    assert(output_fd >= 0);
+    assert(close(output_fd) == 0);
+    test_link_macho_fixture(object_path, NULL, output_path, LD_OK, NULL);
+
+    test_macho_output_t output = test_read_macho_output(output_path);
+    const ld_segment_command_64_t *data_const = NULL, *data = NULL;
+    const uint8_t *command = output.bytes + sizeof(ld_mach_header_64_t);
+    for (uint32_t i = 0; i < output.header->ncmds; i++) {
+        const ld_segment_command_64_t *segment = (const ld_segment_command_64_t *) command;
+        if (segment->cmd == LD_LC_SEGMENT_64 && strncmp(segment->segname, "__DATA_CONST", 16U) == 0) data_const = segment;
+        if (segment->cmd == LD_LC_SEGMENT_64 && strncmp(segment->segname, "__DATA", 16U) == 0) data = segment;
+        command += segment->cmdsize;
+    }
+    assert(data_const && data_const->nsects == 3U && data && data->nsects == 4U);
+
+    /* All stand one after the other from the start of their segment. */
+    test_fixup_t fixups[COUNT];
+    size_t count = test_read_fixups(&output, output.dyld_info->rebase_off, output.dyld_info->rebase_size, true, fixups, COUNT);
+    assert(count == 5U);
+    for (size_t i = 0; i < count; i++) {
+        assert(fixups[i].address == (i < 3U ? data_const->vmaddr + i * 8U : data->vmaddr + (i - 3U) * 8U));
+    }
+    const ld_section_64_t *const_section = (const ld_section_64_t *) (data_const + 1);
+    while (strncmp(const_section->sectname, "__const", 16U) != 0) const_section++;
+    const ld_section_64_t *objc_data = (const ld_section_64_t *) (data + 1);
+    while (strncmp(objc_data->sectname, "__objc_data", 16U) != 0) objc_data++;
+    uint64_t address;
+    memcpy(&address, output.bytes + objc_data->offset, sizeof(address));
+    assert(address == const_section->addr);
+    assert(output.data->size == sizeof(small) + sizeof(plain));
+    assert(memcmp(output.bytes + output.data->offset, small, sizeof(small)) == 0);
+    assert(memcmp(output.bytes + output.data->offset + sizeof(small), plain, sizeof(plain)) == 0);
+
+    free(output.bytes);
+    unlink(object_path);
+    unlink(output_path);
+}
+
 static void test_weak_dylib_provider_direct_and_got_fixups(void) {
     static const uint32_t text_words[] = {
             0x90000000U,
@@ -1251,6 +1347,7 @@ void test_ld_macho_synthetic(void) {
     test_local_got_and_indirect_offsets();
     test_got_loads();
     test_fixup_opcodes();
+    test_data_with_addresses_together();
     test_weak_dylib_provider_direct_and_got_fixups();
     test_local_global_and_weak_tlv();
     test_illegal_tlv_reference();

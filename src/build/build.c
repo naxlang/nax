@@ -223,7 +223,7 @@ static void mach_custom_links() {
 
     ctx->data_rtype_section = mach_section_new(ctx, "__data_rtype", "__DATA", S_REGULAR);
     ctx->data_fndef_section = mach_section_new(ctx, "__data_fndef", "__DATA", S_REGULAR);
-    ctx->data_symdef_section = mach_section_new(ctx, "__data_symdef", "__DATA", S_REGULAR);
+    ctx->data_symdef_section = mach_section_new(ctx, "__data_symdef", "__DATA_CONST", S_REGULAR);
     ctx->data_caller_section = mach_section_new(ctx, "__data_caller", "__DATA", S_REGULAR);
 
     ctx->ndata_section = mach_section_new(ctx, "__ndata", "__DATA", S_REGULAR);
@@ -281,8 +281,8 @@ static void mach_custom_links() {
     uint64_t errset_offset = errsets_put();
     uint64_t errset_count = (uint64_t) ct_errset_names->count;
     uint64_t run_main = 0;
-    int64_t run_main_offset = macho_put_global_symbol(ctx, SYMBOL_RUN_MAIN, &run_main, QWORD);
-    mach_put_rel_data(ctx, ctx->data_section, (int32_t) run_main_offset, build_run_main(), N_UNDF | N_EXT);
+    int64_t run_main_offset = macho_put_section_symbol(ctx, ctx->const_section, SYMBOL_RUN_MAIN, &run_main, QWORD);
+    mach_put_rel_data(ctx, ctx->const_section, (int32_t) run_main_offset, build_run_main(), N_UNDF | N_EXT);
     macho_put_global_symbol(ctx, SYMBOL_ERRSET_OFFSET, &errset_offset, QWORD);
     macho_put_global_symbol(ctx, SYMBOL_ERRSET_COUNT, &errset_count, QWORD);
 
@@ -604,23 +604,37 @@ static void elf_assembler_module(module_t *m, char *object_file_name) {
     m->object_file = output;
 }
 
+// a variable without a value, or whose value is all zeros
+static bool global_symbol_is_zero(const asm_global_symbol_t *symbol) {
+    for (size_t i = 0; symbol->value && i < symbol->size; ++i) {
+        if (symbol->value[i] != 0) return false;
+    }
+    return true;
+}
+
 static void mach_assembler_module(module_t *m, char *object_file_name) {
 
     char *output = path_join(TEMP_DIR, object_file_name);
 
     mach_context_t *ctx = mach_context_new(output);
+    mach_section_t *literal_section = mach_section_new(ctx, "__const", "__TEXT", S_REGULAR);
+    // the last one, for it has no bytes in the file
+    mach_section_t *bss_section = mach_section_new(ctx, "__bss", "__DATA", S_ZEROFILL);
 
     // 将全局变量写入到数据段或者符号表 (这里应该叫 global var)
     for (int i = 0; i < m->asm_global_symbols->count; ++i) {
         asm_global_symbol_t *symbol = m->asm_global_symbols->take[i];
         // 写入到数据段
-        uint64_t offset =
-                mach_put_data_aligned(ctx->data_section, symbol->value, symbol->size, symbol->alignment);
+        mach_section_t *section = symbol->is_vtable               ? ctx->const_section
+                                  : symbol->is_literal            ? literal_section
+                                  : global_symbol_is_zero(symbol) ? bss_section
+                                                                  : ctx->data_section;
+        uint64_t offset = mach_put_data_aligned(section, symbol->value, symbol->size, symbol->alignment);
 
         // 写入符号表
         mach_put_sym(ctx->symtab_command, &(struct nlist_64) {
                                                   .n_type = N_SECT | N_EXT,
-                                                  .n_sect = ctx->data_section->sh_index,
+                                                  .n_sect = section->sh_index,
                                                   .n_value = offset, // in section data offset
                                           },
                      symbol->name);
@@ -629,9 +643,9 @@ static void mach_assembler_module(module_t *m, char *object_file_name) {
         if (symbol->relocs) {
             for (int j = 0; j < symbol->relocs->count; ++j) {
                 asm_global_reloc_t *reloc = symbol->relocs->take[j];
-                int64_t *slot = (int64_t *) (ctx->data_section->data + offset + reloc->offset);
+                int64_t *slot = (int64_t *) (section->data + offset + reloc->offset);
                 *slot = reloc->addend;
-                mach_put_rel_data(ctx, ctx->data_section, (int32_t) (offset + reloc->offset), reloc->name,
+                mach_put_rel_data(ctx, section, (int32_t) (offset + reloc->offset), reloc->name,
                                   N_UNDF | N_EXT);
             }
         }

@@ -71,6 +71,24 @@ static const char *ld_canonical_segment(const char *name) {
     return name;
 }
 
+/* The constants of __DATA that hold addresses. ld64 moves them to __DATA_CONST, which dyld makes read-only once it has
+   written the addresses. */
+static const char *const ld_data_const_sections[] = {
+        "__const", "__cfstring", "__mod_init_func", "__mod_term_func",
+        "__objc_classlist", "__objc_nlclslist", "__objc_catlist", "__objc_nlcatlist", "__objc_protolist",
+        "__objc_imageinfo", "__objc_intobj", "__objc_floatobj", "__objc_doubleobj", "__objc_arraydata",
+        "__objc_arrayobj", "__objc_dictobj"};
+
+/* The segment the section is in after the link. */
+static const char *ld_output_segment(const char *segname, const char *sectname) {
+    const char *segment = ld_canonical_segment(segname);
+    if (strcmp(segment, "__DATA") != 0) return segment;
+    for (size_t i = 0; i < sizeof(ld_data_const_sections) / sizeof(ld_data_const_sections[0]); i++) {
+        if (strcmp(sectname, ld_data_const_sections[i]) == 0) return "__DATA_CONST";
+    }
+    return segment;
+}
+
 static int ld_output_push(ld_output_list_t *list, ld_output_section_t *section) {
     if (list->count == list->capacity) {
         size_t next = list->capacity ? list->capacity * 2U : 32U;
@@ -811,21 +829,72 @@ static uint32_t ld_section_alignment(const ld_section_64_t *section) {
 static void ld_output_section_names(const ld_input_section_t *input, char segname[17], char sectname[17]) {
     ld_copy_input_name(segname, input->header.segname);
     ld_copy_input_name(sectname, input->header.sectname);
-    const char *canonical = ld_canonical_segment(segname);
-    if (canonical != segname) snprintf(segname, 17, "%s", canonical);
-    /* ld64 places initializer pointers in the read-only data segment. */
-    if (strcmp(segname, "__DATA") == 0 && strcmp(sectname, "__mod_init_func") == 0) {
-        snprintf(segname, 17, "__DATA_CONST");
+    const char *segment = ld_output_segment(segname, sectname);
+    if (segment != segname) snprintf(segname, 17, "%s", segment);
+}
+
+/* Gives the input section its place in the output section of that name. */
+static int ld_place_section(ld_context_t *ctx, ld_input_section_t *input, const char *segname, const char *sectname) {
+    uint32_t type = input->header.flags & LD_SECTION_TYPE;
+    bool zerofill = type == LD_S_ZEROFILL || type == LD_S_GB_ZEROFILL ||
+                    type == LD_S_THREAD_LOCAL_ZEROFILL;
+    ld_output_section_t *output = ld_get_output(ctx, segname, sectname, input->header.flags,
+                                                ld_section_alignment(&input->header), zerofill);
+    if (!output) {
+        return ctx->error ? ctx->error : ld_fail(ctx, LD_IO_ERROR, "out of memory creating section %s,%s", segname, sectname);
     }
+    uint64_t alignment = 1ULL << ld_section_alignment(&input->header);
+    uint64_t aligned_size;
+    if (!ld_align_up_checked(output->size, alignment, &aligned_size) ||
+        input->header.size > UINT64_MAX - aligned_size) {
+        return ld_fail(ctx, LD_OUTPUT_ERROR, "section %s,%s is too large", segname, sectname);
+    }
+    output->size = aligned_size;
+    input->output = output;
+    input->output_offset = output->size;
+    output->size += input->header.size;
+    if (!zerofill) {
+        if (ld_output_reserve(output, output->size) != LD_OK) {
+            return ld_fail(ctx, LD_IO_ERROR, "out of memory merging section %s,%s", segname, sectname);
+        }
+        if (input->header.size != 0U) {
+            memcpy(output->data + input->output_offset, input->data,
+                   (size_t) input->header.size);
+        }
+    }
+    return LD_OK;
+}
+
+typedef struct {
+    ld_input_section_t *input;
+    size_t order;
+} ld_variable_t;
+
+static int ld_variable_compare(const void *left, const void *right) {
+    const ld_variable_t *a = left, *b = right;
+    if (a->input->header.size != b->input->header.size) return a->input->header.size < b->input->header.size ? -1 : 1;
+    return a->order < b->order ? -1 : a->order > b->order;
+}
+
+/* The variables stand by size, as the linker of Go places them: the many small ones that a program writes to share a few
+   pages, and the tables that it only reads are not between them. */
+static bool ld_is_variable_section(const char *segname, const char *sectname) {
+    return strcmp(segname, "__DATA") == 0 && (strcmp(sectname, "__data") == 0 || strcmp(sectname, "__bss") == 0);
 }
 
 static int ld_collect_sections(ld_context_t *ctx) {
-    for (size_t object_index = 0; object_index < ctx->objects.count; object_index++) {
+    size_t section_count = 0;
+    for (size_t i = 0; i < ctx->objects.count; i++) section_count += ctx->objects.items[i]->section_count;
+    ld_variable_t *variables = malloc((section_count + 1U) * sizeof(*variables));
+    if (!variables) return ld_fail(ctx, LD_IO_ERROR, "out of memory sorting variables");
+    size_t variable_count = 0;
+    int result = LD_OK;
+    for (size_t object_index = 0; object_index < ctx->objects.count && result == LD_OK; object_index++) {
         ld_object_t *object = ctx->objects.items[object_index];
         if (!object->selected) {
             continue;
         }
-        for (size_t section_place = 0; section_place < object->section_count; section_place++) {
+        for (size_t section_place = 0; section_place < object->section_count && result == LD_OK; section_place++) {
             size_t section_index = object->section_order ? object->section_order[section_place] : section_place;
             ld_input_section_t *input = &object->sections[section_index];
             if (input->ignored) {
@@ -835,39 +904,25 @@ static int ld_collect_sections(ld_context_t *ctx) {
             ld_output_section_names(input, segname, sectname);
             if (strcmp(segname, "__TEXT") != 0 && strcmp(segname, "__DATA_CONST") != 0 &&
                 strcmp(segname, "__DATA") != 0) {
-                return ld_fail(ctx, LD_UNSUPPORTED, "unsupported input segment '%s' section '%s' in '%s'%s%s",
-                               segname, sectname, object->file->path, object->member_name ? " member " : "",
-                               object->member_name ? object->member_name : "");
-            }
-            uint32_t type = input->header.flags & LD_SECTION_TYPE;
-            bool zerofill = type == LD_S_ZEROFILL || type == LD_S_GB_ZEROFILL ||
-                            type == LD_S_THREAD_LOCAL_ZEROFILL;
-            ld_output_section_t *output = ld_get_output(ctx, segname, sectname, input->header.flags,
-                                                        ld_section_alignment(&input->header), zerofill);
-            if (!output) {
-                return ctx->error ? ctx->error : ld_fail(ctx, LD_IO_ERROR, "out of memory creating section %s,%s", segname, sectname);
-            }
-            uint64_t alignment = 1ULL << ld_section_alignment(&input->header);
-            uint64_t aligned_size;
-            if (!ld_align_up_checked(output->size, alignment, &aligned_size) ||
-                input->header.size > UINT64_MAX - aligned_size) {
-                return ld_fail(ctx, LD_OUTPUT_ERROR, "section %s,%s is too large", segname, sectname);
-            }
-            output->size = aligned_size;
-            input->output = output;
-            input->output_offset = output->size;
-            output->size += input->header.size;
-            if (!zerofill) {
-                if (ld_output_reserve(output, output->size) != LD_OK) {
-                    return ld_fail(ctx, LD_IO_ERROR, "out of memory merging section %s,%s", segname, sectname);
-                }
-                if (input->header.size != 0U) {
-                    memcpy(output->data + input->output_offset, input->data,
-                           (size_t) input->header.size);
-                }
+                result = ld_fail(ctx, LD_UNSUPPORTED, "unsupported input segment '%s' section '%s' in '%s'%s%s",
+                                 segname, sectname, object->file->path, object->member_name ? " member " : "",
+                                 object->member_name ? object->member_name : "");
+            } else if (ld_is_variable_section(segname, sectname)) {
+                variables[variable_count] = (ld_variable_t) {.input = input, .order = variable_count};
+                variable_count++;
+            } else {
+                result = ld_place_section(ctx, input, segname, sectname);
             }
         }
     }
+    qsort(variables, variable_count, sizeof(*variables), ld_variable_compare);
+    for (size_t i = 0; i < variable_count && result == LD_OK; i++) {
+        char segname[17], sectname[17];
+        ld_output_section_names(variables[i].input, segname, sectname);
+        result = ld_place_section(ctx, variables[i].input, segname, sectname);
+    }
+    free(variables);
+    if (result != LD_OK) return result;
     /* Zig's internal object materializes ___dso_handle at the start of the
        writable __DATA,__data section. Keep the symbol addressable even for a
        link with no user data sections so local GOT references have a real
@@ -1317,13 +1372,20 @@ static int ld_section_rank(const char *name) {
     if (strcmp(name, "__eh_frame") == 0) return 11;
     if (strcmp(name, "__got") == 0) return 0;
     if (strcmp(name, "__mod_init_func") == 0) return 1;
+    /* dyld writes to all of these, and to little else in __DATA: together they make the fewest pages dirty. ld64 has the
+       ones of Objective-C before __data as well. */
     if (strcmp(name, "__la_symbol_ptr") == 0) return 0;
+    if (strcmp(name, "__objc_const") == 0) return 0;
+    if (strcmp(name, "__objc_selrefs") == 0) return 0;
+    if (strcmp(name, "__objc_classrefs") == 0) return 0;
+    if (strcmp(name, "__objc_superrefs") == 0) return 0;
+    if (strcmp(name, "__objc_ivar") == 0) return 0;
+    if (strcmp(name, "__objc_data") == 0) return 0;
+    if (strcmp(name, "__thread_vars") == 0) return 0;
+    if (strcmp(name, "__thread_ptrs") == 0) return 0;
     if (strcmp(name, "__data") == 0) return 1;
     if (strcmp(name, "__thread_data") == 0) return 2;
-    if (strcmp(name, "__thread_vars") == 0) return 3;
-    if (strcmp(name, "__thread_ptrs") == 0) return 4;
     if (strcmp(name, "__thread_bss") == 0) return 5;
-    if (strcmp(name, "__objc_selrefs") == 0) return 1;
     if (strcmp(name, "__common") == 0) return 8;
     if (strcmp(name, "__bss") == 0) return 9;
     return 5;
@@ -1727,18 +1789,8 @@ static int ld_resolve_boundary_symbols(ld_context_t *ctx) {
                     /* Input sections in these segments are folded into the
                        canonical output segments during collection.  Accept
                        the original linker-defined spelling as ld64 does. */
-                    if (!section && strcmp(symbol->boundary_segment, "__TEXT_EXEC") == 0) {
-                        section = ld_find_output(ctx, "__TEXT", symbol->boundary_section);
-                    } else if (!section && strcmp(symbol->boundary_segment, "__AUTH_CONST") == 0) {
-                        section = ld_find_output(ctx, "__DATA_CONST", symbol->boundary_section);
-                    } else if (!section && strcmp(symbol->boundary_segment, "__AUTH") == 0) {
-                        section = ld_find_output(ctx, "__DATA", symbol->boundary_section);
-                    } else if (!section && strcmp(symbol->boundary_segment, "__DATA") == 0 &&
-                               strcmp(symbol->boundary_section, "__mod_init_func") == 0) {
-                        section = ld_find_output(ctx, "__DATA_CONST", "__mod_init_func");
-                    }
                     if (!section) {
-                        section = ld_find_output(ctx, ld_canonical_segment(symbol->boundary_segment),
+                        section = ld_find_output(ctx, ld_output_segment(symbol->boundary_segment, symbol->boundary_section),
                                                  symbol->boundary_section);
                     }
                 }
@@ -2995,8 +3047,9 @@ static void ld_assign_linker_symbol_output(ld_context_t *ctx,
     if (symbol->boundary_kind == LD_BOUNDARY_SECTION_START ||
         symbol->boundary_kind == LD_BOUNDARY_SECTION_END) {
         section = ld_find_output(ctx, segment_name, symbol->boundary_section);
-        if (!section && canonical != segment_name) {
-            section = ld_find_output(ctx, canonical, symbol->boundary_section);
+        if (!section) {
+            section = ld_find_output(ctx, ld_output_segment(segment_name, symbol->boundary_section),
+                                     symbol->boundary_section);
         }
         if (!section) return;
         symbol->output = section;
