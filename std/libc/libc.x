@@ -36,6 +36,13 @@ fn strings_from_c(allocatable a, ptr<cstr> at):[string] {
     return list
 }
 
+fn free_strings([string] list) {
+    for s in list {
+        s.deinit()
+    }
+    list.deinit()
+}
+
 // stdlib.h
 #linkid atoi
 pub fn atoi(cstr str):i32
@@ -1891,9 +1898,13 @@ pub fn tee(i32 fd_in, i32 fd_out, u64 len, u32 flags):i64
 #linkid rt_argv
 fn argv():ptr<cstr>
 
-// the arguments of the program; the list and each of its strings are owned by a
+// the arguments of the program; the list and each of its strings are owned by a, to be freed with free_args
 pub fn std_args(allocatable a):[string] {
     return strings_from_c(a, argv())
+}
+
+pub fn free_args([string] args) {
+    free_strings(args)
 }
 
 // 主机顺序转网络顺序
@@ -1998,9 +2009,13 @@ pub fn errno():int
 #linkid rt_environ
 fn environ():ptr<cstr>
 
-// the environment, 'NAME=value' each; the list and each of its strings are owned by a
+// the environment, 'NAME=value' each; the list and each of its strings are owned by a, to be freed with free_envs
 pub fn get_envs(allocatable a):[string] {
     return strings_from_c(a, environ())
+}
+
+pub fn free_envs([string] envs) {
+    free_strings(envs)
 }
 
 #linkid fork

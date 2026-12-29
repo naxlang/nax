@@ -2481,7 +2481,15 @@ Compute fused multiply-add (single precision)
 fn std_args(allocatable a):[string]
 ```
 
-The command line arguments. The list and each of its strings are owned by `a`. For .n code there is `os.args()`
+The command line arguments. The list and each of its strings are owned by `a`, free them with `free_args`. For .n code there is `os.args()`
+
+## fn free_args
+
+```
+fn free_args([string] args)
+```
+
+Free the list `std_args` returned and each of its strings
 
 ## fn htons
 
@@ -2569,7 +2577,15 @@ Get current errno value
 fn get_envs(allocatable a):[string]
 ```
 
-All environment variables, `NAME=value` each. The list and each of its strings are owned by `a`. For .n code there is `syscall.get_envs()`
+All environment variables, `NAME=value` each. The list and each of its strings are owned by `a`, free them with `free_envs`. For .n code there is `syscall.get_envs()`
+
+## fn free_envs
+
+```
+fn free_envs([string] envs)
+```
+
+Free the list `get_envs` returned and each of its strings
 
 ## fn fork
 

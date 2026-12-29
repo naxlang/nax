@@ -7,8 +7,7 @@ fn main() {
     var args = libc.std_args(&allocator.heap)
     println(args.len(), args[0].len() > 0)
 
-    for a in args { a.deinit() }
-    args.deinit()
+    libc.free_args(args)
 }
 --- output.txt
 1 true
@@ -24,9 +23,8 @@ fn main() {
     var envs = libc.get_envs(&allocator.heap)
     for e in envs {
         if e == 'NAX_TEST_NAME=one two' { println('found') }
-        e.deinit()
     }
-    envs.deinit()
+    libc.free_envs(envs)
 }
 --- output.txt
 found

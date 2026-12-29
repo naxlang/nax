@@ -2177,7 +2177,15 @@ fn fmodf(f32 x, f32 y):f32
 fn std_args(allocatable a):[string]
 ```
 
-获取命令行参数，列表和其中每个字符串都归 `a` 所有。.n 用 `os.args()`
+获取命令行参数，列表和其中每个字符串都归 `a` 所有，用 `free_args` 释放。.n 用 `os.args()`
+
+## fn free_args
+
+```
+fn free_args([string] args)
+```
+
+释放 `std_args` 返回的列表和其中每个字符串
 
 ## fn htons
 
@@ -2265,7 +2273,15 @@ fn errno():int
 fn get_envs(allocatable a):[string]
 ```
 
-获取所有环境变量，每项是 `NAME=value`，列表和其中每个字符串都归 `a` 所有。.n 用 `syscall.get_envs()`
+获取所有环境变量，每项是 `NAME=value`，列表和其中每个字符串都归 `a` 所有，用 `free_envs` 释放。.n 用 `syscall.get_envs()`
+
+## fn free_envs
+
+```
+fn free_envs([string] envs)
+```
+
+释放 `get_envs` 返回的列表和其中每个字符串
 
 ## fn fork
 
