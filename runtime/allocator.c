@@ -789,6 +789,27 @@ void mheap_grow(uint64_t pages_count) {
     memory->mheap->current_arena.end = end;
 }
 
+// A span may lie in two arenas, and Windows gives and takes back only pages of one VirtualAlloc at a time, see sysUsedOS
+// of Go. So it goes arena by arena.
+static uint64_t arena_part(addr_t base, uint64_t size) {
+    uint64_t rest = arena_base(arena_index(base)) + ARENA_SIZE - base;
+    return size < rest ? size : rest;
+}
+
+static void span_memory_used(addr_t base, uint64_t size) {
+    for (uint64_t part; size > 0; base += part, size -= part) {
+        part = arena_part(base, size);
+        sys_memory_used((void *) base, part);
+    }
+}
+
+static void span_memory_unused(addr_t base, uint64_t size) {
+    for (uint64_t part; size > 0; base += part, size -= part) {
+        part = arena_part(base, size);
+        sys_memory_unused((void *) base, part);
+    }
+}
+
 /**
  * @param pages_count
  * @param spanclass
@@ -819,7 +840,7 @@ static mspan_t *mheap_alloc_span(uint64_t pages_count, uint8_t spanclass) {
     // Prepare the span memory and inline heap bits before publishing the
     // page -> span mapping to concurrent GC readers.
     mspan_t *span = mspan_new(base, pages_count, spanclass);
-    sys_memory_used((void *) base, pages_count * ALLOC_PAGE_SIZE);
+    span_memory_used(base, pages_count * ALLOC_PAGE_SIZE);
     if (span_uses_heap_bits(span)) {
         memset(span_heap_bits(span), 0, span_heap_bits_size(span));
     }
@@ -1200,7 +1221,7 @@ void mheap_free_span(mheap_t *mheap, mspan_t *span) {
            remove_total_bytes / 1024 / 1024, (void *) span->base, span->pages_count,
            free_size);
 
-    sys_memory_unused((void *) span->base, free_size);
+    span_memory_unused(span->base, free_size);
 
     DEBUGF("[mheap_free_span] sys_memory_unused success");
 }

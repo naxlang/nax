@@ -776,6 +776,19 @@ static inline char *str_replace(char *str, char *old, char *new) {
     return result;
 }
 
+// Not an assert: a release that goes on without its memory crashes later, in a place that has nothing to do with it.
+static inline void sys_memory_check(bool ok, const char *call) {
+    if (ok) {
+        return;
+    }
+#ifdef __WINDOWS
+    fprintf(stderr, "runtime: %s failed: error %lu\n", call, (unsigned long) GetLastError());
+#else
+    fprintf(stderr, "runtime: %s failed: %s\n", call, strerror(errno));
+#endif
+    abort();
+}
+
 static inline void *sys_memory_reserve(void *hint, uint64_t size) {
 #ifdef __WINDOWS
     // Supplying an address to VirtualAlloc requests that exact reservation.
@@ -784,8 +797,7 @@ static inline void *sys_memory_reserve(void *hint, uint64_t size) {
     return VirtualAlloc(hint, (SIZE_T) size, MEM_RESERVE, PAGE_NOACCESS);
 #else
     void *ptr = mmap(hint, size, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, 0, 0);
-
-    assertf(ptr, "runtime mmap failed: %s", strerror(errno));
+    sys_memory_check(ptr != MAP_FAILED, "mmap");
     return ptr;
 #endif
 }
@@ -793,13 +805,11 @@ static inline void *sys_memory_reserve(void *hint, uint64_t size) {
 static inline void *sys_memory_map(void *hint, uint64_t size) {
 #ifdef __WINDOWS
     void *ptr = VirtualAlloc(hint, (SIZE_T) size, MEM_COMMIT, PAGE_READWRITE);
-    assertf(ptr == hint, "runtime VirtualAlloc commit failed: %lu", (unsigned long) GetLastError());
+    sys_memory_check(ptr == hint, "VirtualAlloc");
     return ptr;
 #else
     void *ptr = mmap(hint, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_FIXED | MAP_ANONYMOUS, -1, 0);
-    assertf(ptr != MAP_FAILED, "runtime mmap failed: %s", strerror(errno));
-    assertf(ptr, "runtime mmap failed: %s", strerror(errno));
-
+    sys_memory_check(ptr != MAP_FAILED, "mmap");
     return ptr;
 #endif
 }
@@ -807,12 +817,12 @@ static inline void *sys_memory_map(void *hint, uint64_t size) {
 static inline void *sys_memory_alloc(uint64_t size) {
 #ifdef __WINDOWS
     void *ptr = VirtualAlloc(NULL, (SIZE_T) size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
-    assertf(ptr, "runtime VirtualAlloc failed: %lu", (unsigned long) GetLastError());
+    sys_memory_check(ptr != NULL, "VirtualAlloc");
     return ptr;
 #else
     void *ptr;
     ptr = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    assertf(ptr, "runtime mmap failed: %s", strerror(errno));
+    sys_memory_check(ptr != MAP_FAILED, "mmap");
     return ptr;
 #endif
 }
@@ -835,29 +845,25 @@ static inline void sys_memory_unmap(void *base, uint64_t size) {
 #ifdef __WINDOWS
     (void) size;
     if (base != NULL) {
-        bool released = VirtualFree(base, 0, MEM_RELEASE) != 0;
-        assertf(released, "runtime VirtualFree release failed: %lu", (unsigned long) GetLastError());
+        sys_memory_check(VirtualFree(base, 0, MEM_RELEASE), "VirtualFree");
     }
 #else
-    munmap(base, size);
+    sys_memory_check(munmap(base, size) == 0, "munmap");
 #endif
 }
 
 #ifdef __LINUX
 static inline void sys_memory_unused(void *addr, uint64_t size) {
-    madvise(addr, size, MADV_DONTNEED);
+    sys_memory_check(madvise(addr, size, MADV_DONTNEED) == 0, "madvise");
 }
 #elif defined(__DARWIN)
 static inline void sys_memory_unused(void *addr, uint64_t size) {
     // On Darwin, use MADV_FREE which is similar to MADV_DONTNEED
-    if (madvise(addr, size, MADV_FREE_REUSABLE) == -1) {
-        assertf(false, "madvise failed: ", strerror(errno));
-    }
+    sys_memory_check(madvise(addr, size, MADV_FREE_REUSABLE) == 0, "madvise");
 }
 #elif defined(__WINDOWS)
 static inline void sys_memory_unused(void *addr, uint64_t size) {
-    bool decommitted = VirtualFree(addr, (SIZE_T) size, MEM_DECOMMIT) != 0;
-    assertf(decommitted, "runtime VirtualFree decommit failed: %lu", (unsigned long) GetLastError());
+    sys_memory_check(VirtualFree(addr, (SIZE_T) size, MEM_DECOMMIT), "VirtualFree");
 }
 #else
 #error "not support arch"
@@ -867,20 +873,18 @@ static inline void sys_memory_unused(void *addr, uint64_t size) {
 #ifdef __LINUX
 static inline void sys_memory_used(void *addr, uint64_t size) {
     void *ptr = mmap(addr, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_FIXED | MAP_ANONYMOUS, -1, 0);
-    assertf(ptr, "runtime: out of memory");
+    sys_memory_check(ptr != MAP_FAILED, "mmap");
 }
 #elif defined(__DARWIN)
 static inline void sys_memory_used(void *addr, uint64_t size) {
     // On Darwin, use MADV_FREE which is similar to MADV_DONTNEED
-    if (madvise(addr, size, MADV_FREE_REUSE) == -1) {
-        assertf(false, "madvise failed: ", strerror(errno));
-    }
+    sys_memory_check(madvise(addr, size, MADV_FREE_REUSE) == 0, "madvise");
     memset(addr, 0, size);
 }
 #elif defined(__WINDOWS)
 static inline void sys_memory_used(void *addr, uint64_t size) {
     void *ptr = VirtualAlloc(addr, (SIZE_T) size, MEM_COMMIT, PAGE_READWRITE);
-    assertf(ptr == addr, "runtime VirtualAlloc recommit failed: %lu", (unsigned long) GetLastError());
+    sys_memory_check(ptr == addr, "VirtualAlloc");
 }
 #else
 #error "not support arch"
