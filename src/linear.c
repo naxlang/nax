@@ -3079,12 +3079,11 @@ static lir_operand_t *linear_array_access(module_t *m, ast_expr_t expr, lir_oper
     lir_operand_t *array_target = linear_expr(m, ast->left, NULL);
     lir_operand_t *index_target = linear_expr(m, ast->index, NULL);
 
+    // the address of a global array is in a var already, so this global holds a pointer to one
     if (array_target->assert_type == LIR_OPERAND_SYMBOL_VAR) {
-        assert(false);
-        // linear_ident 处理了 global symbol var, 不会再有 global symbol var 返回了
-        // 加载 array symbol 的地址到 array_target_ref 中
-        // 这里明确 symbol 是 array 所以才能这么做
-        //        OP_PUSH(lir_op_lea(array_target_ref, array_target));
+        lir_operand_t *pointer = temp_var_operand(m, ast->left.type);
+        OP_PUSH(lir_op_move(pointer, array_target));
+        array_target = pointer;
     }
 
     // 自动解构
