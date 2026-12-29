@@ -91,7 +91,7 @@ sudo dnf install gcc gcc-c++ cmake
    This builds:
    - `nax` - The compiler binary
    - `npkg` - The package manager
-   - `nls` - The language server (in `build/release/nls`)
+   - `nls` - The language server (in `build/nls/release/nls`)
    - All tests
 
 3. **Verify the build:**
@@ -254,7 +254,7 @@ Output: `nls/target/release/nls`
 **From the main build system:**
 ```bash
 cd build
-make nls  # Builds release version to build/release/nls
+make nls  # Builds release version to build/nls/release/nls
 ```
 
 ### Testing NLS Changes

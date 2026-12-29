@@ -42,7 +42,7 @@ jobs:
       - name: Rust Cache
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: nls
+          workspaces: nls -> ../build-release/nls
           prefix-key: nls
           cache-on-failure: true
 
@@ -52,7 +52,6 @@ jobs:
       - name: Setup ccache
         uses: hendrikmuhs/ccache-action@v1.2
         with:
-          append-timestamp: false
           key: ${{ matrix.target }}
 
       - name: Cache LLaMA model files

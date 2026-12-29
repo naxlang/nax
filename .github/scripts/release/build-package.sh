@@ -101,7 +101,7 @@ cmake --build "${project_build_dir}" --parallel "${jobs}"
 
 test -x "${project_build_dir}/nax"
 test -x "${project_build_dir}/npkg"
-test -x "${project_build_dir}/release/nls"
+test -x "${project_build_dir}/nls/release/nls"
 test -s "lib/${lib_target}/libruntime.a"
 
 version_output="$("${project_build_dir}/nax" -v)"

@@ -159,23 +159,23 @@ if(CARGOBIN AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/nls")
     if(DEFINED RUST_TARGET)
         add_custom_target(${LSP_TARGET_NAME} ALL
                 COMMAND ${CMAKE_COMMAND} -E env
-                        CARGO_TARGET_DIR=${CMAKE_CURRENT_BINARY_DIR}
+                        CARGO_TARGET_DIR=${CMAKE_CURRENT_BINARY_DIR}/nls
                         ${CARGOBIN} build --release --target ${RUST_TARGET}
                 WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/nls
                 COMMENT "nax language server nls"
         )
 
-        set(LSP_BINARY_PATH ${CMAKE_CURRENT_BINARY_DIR}/${RUST_TARGET}/release/${LSP_BINARY_NAME})
+        set(LSP_BINARY_PATH ${CMAKE_CURRENT_BINARY_DIR}/nls/${RUST_TARGET}/release/${LSP_BINARY_NAME})
     else()
         add_custom_target(${LSP_TARGET_NAME} ALL
                 COMMAND ${CMAKE_COMMAND} -E env
-                        CARGO_TARGET_DIR=${CMAKE_CURRENT_BINARY_DIR}
+                        CARGO_TARGET_DIR=${CMAKE_CURRENT_BINARY_DIR}/nls
                         ${CARGOBIN} build --release
                 WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/nls
                 COMMENT "nax language server nls"
         )
 
-        set(LSP_BINARY_PATH ${CMAKE_CURRENT_BINARY_DIR}/release/${LSP_BINARY_NAME})
+        set(LSP_BINARY_PATH ${CMAKE_CURRENT_BINARY_DIR}/nls/release/${LSP_BINARY_NAME})
     endif()
     set(BUILD_NLS TRUE)
 else()
