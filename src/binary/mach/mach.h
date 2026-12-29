@@ -75,6 +75,7 @@ typedef struct {
 typedef struct {
     // 常用 section 列表
     mach_section_t *data_section;
+    mach_section_t *const_section; // constants that hold addresses. Linkers move it to __DATA_CONST
     mach_section_t *text_section;
 
     mach_section_t *data_rtype_section;
@@ -123,7 +124,7 @@ static inline size_t macho_section_data_forward(mach_section_t *ms, uint64_t siz
     offset = (ms->data_offset + align - 1) & -align;
     offset_end = offset + size;
 
-    if (offset_end > ms->data_capacity) {
+    if (offset_end > ms->data_capacity && ms->section.flags != S_ZEROFILL) {
         macho_section_realloc(ms, offset_end);
     }
     ms->data_offset = offset_end; // forward
@@ -152,6 +153,9 @@ static inline int64_t mach_put_data_aligned(mach_section_t *ms, uint8_t *data, i
     }
 
     size_t offset = macho_section_data_forward(ms, size, align_log2);
+    if (ms->section.flags == S_ZEROFILL) { // has a size, but no bytes in the file
+        return offset;
+    }
     char *ptr = (char *) ms->data + offset;
     if (data) {
         memmove(ptr, data, size);
@@ -206,18 +210,23 @@ static inline int64_t mach_put_sym(mach_symtab_lc *lc, struct nlist_64 *sym, cha
     return sym_index;
 }
 
-static inline int64_t macho_put_global_symbol(mach_context_t *ctx, char *name, void *value, int64_t value_size) {
-    int64_t offset = mach_put_data(ctx->data_section, value, value_size);
+static inline int64_t macho_put_section_symbol(mach_context_t *ctx, mach_section_t *section, char *name, void *value,
+                                               int64_t value_size) {
+    int64_t offset = mach_put_data(section, value, value_size);
 
     struct nlist_64 sym = {
             .n_type = N_SECT | N_EXT,
-            .n_sect = ctx->data_section->sh_index, // 定义符号值的的段的索引
+            .n_sect = section->sh_index, // 定义符号值的的段的索引
             .n_value = offset, // 定义符号值在段的便宜
             .n_desc = 0,
     };
 
     mach_put_sym(ctx->symtab_command, &sym, name);
     return offset;
+}
+
+static inline int64_t macho_put_global_symbol(mach_context_t *ctx, char *name, void *value, int64_t value_size) {
+    return macho_put_section_symbol(ctx, ctx->data_section, name, value, value_size);
 }
 
 static inline mach_section_t *mach_section_new(mach_context_t *ctx, char *sectname, char *segname, uint32_t flag) {
@@ -490,7 +499,8 @@ static inline bool mach_output_object(mach_context_t *ctx) {
     fwrite(&hdr, 1, sizeof(hdr), f);
     file_offset += sizeof(struct mach_header_64);
 
-    uint32_t sec_offset = sizeof(struct mach_header_64) + hdr.sizeofcmds;
+    const uint32_t data_start = sizeof(struct mach_header_64) + hdr.sizeofcmds;
+    uint32_t sec_offset = data_start;
     uint32_t addr = 0;
     for (int i = 0; i < ctx->sections->count; ++i) {
         mach_section_t *sec = ctx->sections->take[i];
@@ -499,22 +509,23 @@ static inline bool mach_output_object(mach_context_t *ctx) {
         }
 
         sec->section.size = sec->data_offset;
-        sec->section.addr = addr;
-        sec->section.offset = sec_offset;
-
-        uint32_t new_addr = addr + align_up(sec->section.size, 1 << sec->section.align);
-        sec_offset += (new_addr - addr);
-        addr = new_addr;
+        sec->section.addr = align_up(addr, 1 << sec->section.align);
+        addr = align_up(sec->section.addr + sec->section.size, POINTER_SIZE);
+        if (sec->section.flags == S_ZEROFILL) { // stands after the sections with bytes
+            continue;
+        }
+        sec->section.offset = data_start + sec->section.addr;
+        sec_offset = data_start + addr;
     }
 
-    uint32_t sec_data_size = sec_offset - sizeof(struct mach_header_64) - hdr.sizeofcmds;
+    uint32_t sec_data_size = sec_offset - data_start;
 
     // write segment load command and then section struct
     struct segment_command_64 segment = ctx->segment_command;
     segment.cmdsize = sizeof(struct segment_command_64) + sec_struct_size;
 
     segment.filesize = sec_data_size;
-    segment.vmsize = sec_data_size;
+    segment.vmsize = addr;
     segment.fileoff = hdr.sizeofcmds + sizeof(hdr);
     segment.nsects = nsects;
     fwrite(&segment, 1, sizeof(segment), f);
@@ -562,7 +573,7 @@ static inline bool mach_output_object(mach_context_t *ctx) {
     // write sections data
     for (int i = 0; i < ctx->sections->count; ++i) {
         mach_section_t *sec = ctx->sections->take[i];
-        if (sec->data_offset == 0) {
+        if (sec->data_offset == 0 || sec->section.flags == S_ZEROFILL) {
             continue;
         }
 
@@ -633,6 +644,7 @@ static inline mach_context_t *mach_context_new(char *output) {
     ctx->text_section->section.align = 4; // 2^4按照 16 byte 对齐
 
     ctx->data_section = mach_section_new(ctx, "__data", "__DATA", S_REGULAR);
+    ctx->const_section = mach_section_new(ctx, "__const", "__DATA", S_REGULAR);
 
 
     ctx->segment_command.cmd = LC_SEGMENT_64;

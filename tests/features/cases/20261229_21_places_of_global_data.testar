@@ -1,0 +1,48 @@
+=== test_places_of_global_data
+--- main.n
+type shape_t = interface{
+    fn area():int
+}
+
+type square_t: shape_t = struct{
+    int side
+}
+type rect_t: shape_t = struct{
+    int w
+    int h
+}
+
+fn square_t.area(&self):int { return self.side * self.side }
+fn rect_t.area(&self):int { return self.w * self.h }
+
+string name = ''
+[int;3] sides = [3, 4, 5]
+int zero_count = 0
+[int;100] zero_list = []
+f64 zero_float = 0.0
+f64 minus_zero = -0.0
+
+fn total([shape_t] shapes):int {
+    int sum = 0
+    for shape in shapes {
+        println(name, shape.area())
+        sum += shape.area()
+        zero_count += 1
+    }
+    return sum
+}
+
+fn main() {
+    name = 'shapes'
+    println(zero_count, zero_list[99], zero_float, 1.0 / minus_zero)
+    square_t square = square_t{side: sides[0]}
+    rect_t rect = rect_t{w: sides[1], h: sides[2]}
+    zero_list[99] = total([square, rect])
+    zero_float += 0.5
+    println(zero_count, zero_list[99], zero_float)
+}
+--- output.txt
+0 0 0.000000 -inf
+shapes 9
+shapes 20
+2 29 0.500000
