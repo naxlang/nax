@@ -71,6 +71,24 @@ static const char *ld_canonical_segment(const char *name) {
     return name;
 }
 
+/* The constants of __DATA that hold addresses. ld64 moves them to __DATA_CONST, which dyld makes read-only once it has
+   written the addresses. */
+static const char *const ld_data_const_sections[] = {
+        "__const", "__cfstring", "__mod_init_func", "__mod_term_func",
+        "__objc_classlist", "__objc_nlclslist", "__objc_catlist", "__objc_nlcatlist", "__objc_protolist",
+        "__objc_imageinfo", "__objc_intobj", "__objc_floatobj", "__objc_doubleobj", "__objc_arraydata",
+        "__objc_arrayobj", "__objc_dictobj"};
+
+/* The segment the section is in after the link. */
+static const char *ld_output_segment(const char *segname, const char *sectname) {
+    const char *segment = ld_canonical_segment(segname);
+    if (strcmp(segment, "__DATA") != 0) return segment;
+    for (size_t i = 0; i < sizeof(ld_data_const_sections) / sizeof(ld_data_const_sections[0]); i++) {
+        if (strcmp(sectname, ld_data_const_sections[i]) == 0) return "__DATA_CONST";
+    }
+    return segment;
+}
+
 static int ld_output_push(ld_output_list_t *list, ld_output_section_t *section) {
     if (list->count == list->capacity) {
         size_t next = list->capacity ? list->capacity * 2U : 32U;
@@ -811,12 +829,8 @@ static uint32_t ld_section_alignment(const ld_section_64_t *section) {
 static void ld_output_section_names(const ld_input_section_t *input, char segname[17], char sectname[17]) {
     ld_copy_input_name(segname, input->header.segname);
     ld_copy_input_name(sectname, input->header.sectname);
-    const char *canonical = ld_canonical_segment(segname);
-    if (canonical != segname) snprintf(segname, 17, "%s", canonical);
-    /* ld64 places initializer pointers in the read-only data segment. */
-    if (strcmp(segname, "__DATA") == 0 && strcmp(sectname, "__mod_init_func") == 0) {
-        snprintf(segname, 17, "__DATA_CONST");
-    }
+    const char *segment = ld_output_segment(segname, sectname);
+    if (segment != segname) snprintf(segname, 17, "%s", segment);
 }
 
 static int ld_collect_sections(ld_context_t *ctx) {
@@ -1317,13 +1331,20 @@ static int ld_section_rank(const char *name) {
     if (strcmp(name, "__eh_frame") == 0) return 11;
     if (strcmp(name, "__got") == 0) return 0;
     if (strcmp(name, "__mod_init_func") == 0) return 1;
+    /* dyld writes to all of these, and to little else in __DATA: together they make the fewest pages dirty. ld64 has the
+       ones of Objective-C before __data as well. */
     if (strcmp(name, "__la_symbol_ptr") == 0) return 0;
+    if (strcmp(name, "__objc_const") == 0) return 0;
+    if (strcmp(name, "__objc_selrefs") == 0) return 0;
+    if (strcmp(name, "__objc_classrefs") == 0) return 0;
+    if (strcmp(name, "__objc_superrefs") == 0) return 0;
+    if (strcmp(name, "__objc_ivar") == 0) return 0;
+    if (strcmp(name, "__objc_data") == 0) return 0;
+    if (strcmp(name, "__thread_vars") == 0) return 0;
+    if (strcmp(name, "__thread_ptrs") == 0) return 0;
     if (strcmp(name, "__data") == 0) return 1;
     if (strcmp(name, "__thread_data") == 0) return 2;
-    if (strcmp(name, "__thread_vars") == 0) return 3;
-    if (strcmp(name, "__thread_ptrs") == 0) return 4;
     if (strcmp(name, "__thread_bss") == 0) return 5;
-    if (strcmp(name, "__objc_selrefs") == 0) return 1;
     if (strcmp(name, "__common") == 0) return 8;
     if (strcmp(name, "__bss") == 0) return 9;
     return 5;
@@ -1727,18 +1748,8 @@ static int ld_resolve_boundary_symbols(ld_context_t *ctx) {
                     /* Input sections in these segments are folded into the
                        canonical output segments during collection.  Accept
                        the original linker-defined spelling as ld64 does. */
-                    if (!section && strcmp(symbol->boundary_segment, "__TEXT_EXEC") == 0) {
-                        section = ld_find_output(ctx, "__TEXT", symbol->boundary_section);
-                    } else if (!section && strcmp(symbol->boundary_segment, "__AUTH_CONST") == 0) {
-                        section = ld_find_output(ctx, "__DATA_CONST", symbol->boundary_section);
-                    } else if (!section && strcmp(symbol->boundary_segment, "__AUTH") == 0) {
-                        section = ld_find_output(ctx, "__DATA", symbol->boundary_section);
-                    } else if (!section && strcmp(symbol->boundary_segment, "__DATA") == 0 &&
-                               strcmp(symbol->boundary_section, "__mod_init_func") == 0) {
-                        section = ld_find_output(ctx, "__DATA_CONST", "__mod_init_func");
-                    }
                     if (!section) {
-                        section = ld_find_output(ctx, ld_canonical_segment(symbol->boundary_segment),
+                        section = ld_find_output(ctx, ld_output_segment(symbol->boundary_segment, symbol->boundary_section),
                                                  symbol->boundary_section);
                     }
                 }
@@ -2995,8 +3006,9 @@ static void ld_assign_linker_symbol_output(ld_context_t *ctx,
     if (symbol->boundary_kind == LD_BOUNDARY_SECTION_START ||
         symbol->boundary_kind == LD_BOUNDARY_SECTION_END) {
         section = ld_find_output(ctx, segment_name, symbol->boundary_section);
-        if (!section && canonical != segment_name) {
-            section = ld_find_output(ctx, canonical, symbol->boundary_section);
+        if (!section) {
+            section = ld_find_output(ctx, ld_output_segment(segment_name, symbol->boundary_section),
+                                     symbol->boundary_section);
         }
         if (!section) return;
         symbol->output = section;
