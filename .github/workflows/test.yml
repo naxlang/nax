@@ -45,7 +45,7 @@ jobs:
       - name: Rust Cache
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: nls
+          workspaces: nls -> ../build-release/nls
           prefix-key: nls
           cache-on-failure: true
 
@@ -56,7 +56,6 @@ jobs:
       - name: Setup ccache
         uses: hendrikmuhs/ccache-action@v1.2
         with:
-          append-timestamp: false
           key: ${{ matrix.target }}
 
       - name: Cache LLaMA model files
@@ -152,7 +151,7 @@ jobs:
       - name: Rust Cache
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: nls
+          workspaces: nls -> ../build-release/nls
           prefix-key: nls
           cache-on-failure: true
 
@@ -169,6 +168,11 @@ jobs:
             mingw-w64-ucrt-x86_64-gcc
             mingw-w64-ucrt-x86_64-ninja
             mingw-w64-ucrt-x86_64-python
+
+      - name: Setup ccache
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: windows-amd64
 
       - name: Setup Zig for Windows runtime
         uses: mlugg/setup-zig@v2
@@ -194,7 +198,7 @@ jobs:
 
       - name: Set job parallelism
         id: parallelism
-        run: echo "j_flag=2" >> "$GITHUB_OUTPUT"
+        run: echo "j_flag=$(nproc)" >> "$GITHUB_OUTPUT"
 
       - name: Build Runtime
         run: |
@@ -214,7 +218,8 @@ jobs:
         run: |
           cmake -S . -B build-release -G Ninja \
             -DCMAKE_BUILD_TYPE=${BUILD_TYPE} \
-            -DCMAKE_SYSTEM_PROCESSOR=amd64
+            -DCMAKE_SYSTEM_PROCESSOR=amd64 \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache
           cmake --build build-release \
             --parallel "${{ steps.parallelism.outputs.j_flag }}"
 
@@ -222,4 +227,5 @@ jobs:
         run: |
           drive="$(pwd -W | cut -c1 | tr '[:upper:]' '[:lower:]')"
           mkdir -p "/${drive}/tmp"
-          ctest --test-dir build-release/tests --output-on-failure --timeout 120
+          ctest --test-dir build-release/tests --output-on-failure --timeout 120 \
+            --parallel "${{ steps.parallelism.outputs.j_flag }}"
