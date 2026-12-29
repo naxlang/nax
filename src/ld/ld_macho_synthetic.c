@@ -1,4 +1,5 @@
 #include "ld_macho_synthetic.h"
+#include "ld_macho_symbols.h"
 
 #include <limits.h>
 
@@ -62,6 +63,16 @@ bool ld_macho_ref_is_tlv(const ld_macho_ref_t *ref) {
     if (!ld_macho_ref_is_valid(ref)) return false;
     if (ref->global && ref->global->tlv) return true;
     return ld_macho_ref_section_type(ref) == LD_S_THREAD_LOCAL_VARIABLES;
+}
+
+/* Whether dyld decides on the address, or it is absolute and may be out of the reach of ADRP.  Any other address is
+   computed in place of a load from the GOT. */
+bool ld_macho_ref_needs_got(const ld_macho_ref_t *ref) {
+    if (ref->global) {
+        return (ref->global->kind != LD_SYMBOL_DEFINED && ref->global->kind != LD_SYMBOL_COMMON) ||
+               ld_macho_symbol_is_exported_weak(ref->global);
+    }
+    return (ld_macho_ref_input(ref)->entry.n_type & LD_N_TYPE) != LD_N_SECT;
 }
 
 uint64_t ld_macho_ref_address(const ld_macho_ref_t *ref) {

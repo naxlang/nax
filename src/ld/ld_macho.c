@@ -52,6 +52,7 @@ static bool ld_is_branch26(uint32_t instruction);
 static int64_t ld_branch26_implicit_addend(uint32_t instruction);
 static bool ld_is_adrp(uint32_t instruction);
 static bool ld_is_addsub_immediate(uint32_t instruction);
+static bool ld_is_ldr64_unsigned(uint32_t instruction);
 static bool ld_is_load_store_unsigned(uint32_t instruction);
 
 /* These object-file segments are emitted by newer SDK toolchains (and by
@@ -1233,8 +1234,15 @@ static int ld_scan_relocations(ld_context_t *ctx) {
                                 "ARM64 GOT relocation has no valid target at offset 0x%x in '%s'",
                                 relocation.address, object->file->path);
                     }
+                    if (relocation.type == LD_ARM64_RELOC_GOT_LOAD_PAGEOFF12 &&
+                        !ld_is_ldr64_unsigned(ld_read_u32(section->data + relocation.address))) {
+                        return ld_fail(ctx, LD_RELOCATION_ERROR,
+                                       "ARM64 GOT load of '%s' is not an LDR instruction at offset 0x%x in '%s'",
+                                       ld_macho_ref_name(&ref), relocation.address, object->file->path);
+                    }
                     uint32_t got_index;
-                    if (ld_macho_got_add(ctx, ref, &got_index) != LD_OK) {
+                    if ((relocation.type == LD_ARM64_RELOC_POINTER_TO_GOT || ld_macho_ref_needs_got(&ref)) &&
+                        ld_macho_got_add(ctx, ref, &got_index) != LD_OK) {
                         return ctx->error;
                     }
                 }
@@ -1871,6 +1879,10 @@ static bool ld_is_addsub_immediate(uint32_t instruction) {
     return (instruction & 0x1f000000U) == 0x11000000U;
 }
 
+static bool ld_is_ldr64_unsigned(uint32_t instruction) {
+    return (instruction & 0xffc00000U) == 0xf9400000U;
+}
+
 static bool ld_is_load_store_unsigned(uint32_t instruction) {
     return (instruction & 0x3b000000U) == 0x39000000U;
 }
@@ -2145,10 +2157,11 @@ static int ld_apply_relocations(ld_context_t *ctx) {
                                                            &relocation, &ref);
                 bool tlvp_uses_pointer = false;
                 uint64_t target = 0;
+                bool got_load = relocation.type == LD_ARM64_RELOC_GOT_LOAD_PAGE21 ||
+                                relocation.type == LD_ARM64_RELOC_GOT_LOAD_PAGEOFF12;
                 if (has_ref &&
-                    (relocation.type == LD_ARM64_RELOC_GOT_LOAD_PAGE21 ||
-                     relocation.type == LD_ARM64_RELOC_GOT_LOAD_PAGEOFF12 ||
-                     relocation.type == LD_ARM64_RELOC_POINTER_TO_GOT) &&
+                    (relocation.type == LD_ARM64_RELOC_POINTER_TO_GOT ||
+                     (got_load && ld_macho_ref_needs_got(&ref))) &&
                     ld_macho_got_address(ctx, &ref, &target)) {
                     /* The synthetic reference list retains local nlist
                        identity, so clang's local GOT references reach a real
@@ -2332,6 +2345,10 @@ static int ld_apply_relocations(ld_context_t *ctx) {
                         uint64_t adjusted_target;
                         if (!ld_add_signed_u64(target, addend, &adjusted_target)) {
                             return ld_fail(ctx, LD_RELOCATION_ERROR, "ARM64 pageoff relocation addend overflow in '%s'", object->file->path);
+                        }
+                        /* The address is known: LDR of the GOT slot becomes ADD, as in ld64 and LLD's relaxGotLoad. */
+                        if (got_load && !ld_macho_ref_needs_got(&ref)) {
+                            instruction = 0x91000000U | (instruction & 0x3ffU);
                         }
                         uint32_t patched;
                         if (relocation.type ==
@@ -2761,129 +2778,147 @@ static int ld_fixup_compare(const void *left, const void *right) {
     return a->offset < b->offset ? -1 : a->offset > b->offset;
 }
 
+/* As in ld64: by library, symbol and address, so that each symbol is named, and looked up by dyld, once.  dyld merges
+   the weak bindings of all images by name, so the library does not count there. */
 static int ld_bind_compare(const void *left, const void *right) {
     const ld_bind_t *a = left;
     const ld_bind_t *b = right;
+    if (a->weak_definition != b->weak_definition) return a->weak_definition ? 1 : -1;
+    if (!a->weak_definition && a->symbol->dylib_ordinal != b->symbol->dylib_ordinal) {
+        return a->symbol->dylib_ordinal < b->symbol->dylib_ordinal ? -1 : 1;
+    }
+    int name = strcmp(a->symbol->name, b->symbol->name);
+    if (name != 0) return name;
     if (a->segment != b->segment) return a->segment < b->segment ? -1 : 1;
-    if (a->offset != b->offset) return a->offset < b->offset ? -1 : 1;
-    return strcmp(a->symbol->name, b->symbol->name);
+    return a->offset < b->offset ? -1 : a->offset > b->offset;
 }
 
+/* An opcode of the rebase or bind stream and its first `operands` ULEB128 operands. */
+static int ld_bytes_opcode(ld_bytes_t *stream, uint8_t opcode, size_t operands, uint64_t first, uint64_t second) {
+    if (ld_bytes_u8(stream, opcode) != LD_OK ||
+        (operands > 0 && ld_bytes_uleb(stream, first) != LD_OK) ||
+        (operands > 1 && ld_bytes_uleb(stream, second) != LD_OK)) {
+        return LD_IO_ERROR;
+    }
+    return LD_OK;
+}
+
+/* Both streams follow ld64: a pointer and the skip to the one behind it are one opcode, and so are pointers in a row
+   with the same skip. */
 static int ld_make_rebase_stream(ld_context_t *ctx, ld_bytes_t *stream) {
     ld_bytes_init(stream);
-    if (!ctx->rebases.count) {
-        return ld_bytes_u8(stream, LD_REBASE_OPCODE_DONE) == LD_OK
-                       ? LD_OK
-                       : ld_fail(ctx, LD_IO_ERROR, "out of memory encoding rebase stream");
+    const ld_fixup_t *items = ctx->rebases.items;
+    size_t count = ctx->rebases.count;
+    if (count) {
+        qsort(ctx->rebases.items, count, sizeof(items[0]), ld_fixup_compare);
+        if (ld_bytes_u8(stream, LD_REBASE_OPCODE_SET_TYPE_IMM | LD_REBASE_TYPE_POINTER) != LD_OK) goto oom;
     }
-    qsort(ctx->rebases.items, ctx->rebases.count, sizeof(ctx->rebases.items[0]), ld_fixup_compare);
-    if (ld_bytes_u8(stream, LD_REBASE_OPCODE_SET_TYPE_IMM | LD_REBASE_TYPE_POINTER) != LD_OK)
-        return ld_fail(ctx, LD_IO_ERROR, "out of memory encoding rebase stream");
-    for (size_t i = 0; i < ctx->rebases.count; i++) {
-        ld_fixup_t fixup = ctx->rebases.items[i];
-        if (fixup.segment > 15U) return ld_fail(ctx, LD_OUTPUT_ERROR, "too many Mach-O segments for rebase stream");
-        if (ld_bytes_u8(stream, LD_REBASE_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB | (uint8_t) fixup.segment) != LD_OK ||
-            ld_bytes_uleb(stream, fixup.offset) != LD_OK ||
-            ld_bytes_u8(stream, LD_REBASE_OPCODE_DO_REBASE_IMM_TIMES | 1U) != LD_OK)
-            return ld_fail(ctx, LD_IO_ERROR, "out of memory encoding rebase stream");
+    for (size_t i = 0, times; i < count; i += times) {
+        uint32_t segment = items[i].segment;
+        if (segment > 15U) return ld_fail(ctx, LD_OUTPUT_ERROR, "too many Mach-O segments for rebase stream");
+        if ((i == 0 || items[i - 1].segment != segment) &&
+            ld_bytes_opcode(stream, LD_REBASE_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB | (uint8_t) segment, 1,
+                            items[i].offset, 0) != LD_OK) {
+            goto oom;
+        }
+        uint64_t skip = 0;
+        times = 1;
+        if (i + 1U < count && items[i + 1U].segment == segment) {
+            uint64_t step = items[i + 1U].offset - items[i].offset;
+            skip = step - sizeof(uint64_t);
+            while (i + times + 1U < count && items[i + times + 1U].segment == segment &&
+                   items[i + times + 1U].offset - items[i + times].offset == step) {
+                times++;
+            }
+        }
+        int result;
+        if (skip == 0 && times <= 15U) {
+            result = ld_bytes_u8(stream, LD_REBASE_OPCODE_DO_REBASE_IMM_TIMES | (uint8_t) times);
+        } else if (skip == 0) {
+            result = ld_bytes_opcode(stream, LD_REBASE_OPCODE_DO_REBASE_ULEB_TIMES, 1, times, 0);
+        } else if (times == 1U) {
+            result = ld_bytes_opcode(stream, LD_REBASE_OPCODE_DO_REBASE_ADD_ADDR_ULEB, 1, skip, 0);
+        } else {
+            result = ld_bytes_opcode(stream, LD_REBASE_OPCODE_DO_REBASE_ULEB_TIMES_SKIPPING_ULEB, 2, times, skip);
+        }
+        if (result != LD_OK) goto oom;
     }
-    return ld_bytes_u8(stream, LD_REBASE_OPCODE_DONE) == LD_OK
-                   ? LD_OK
-                   : ld_fail(ctx, LD_IO_ERROR, "out of memory encoding rebase stream");
+    if (ld_bytes_u8(stream, LD_REBASE_OPCODE_DONE) == LD_OK) return LD_OK;
+oom:
+    return ld_fail(ctx, LD_IO_ERROR, "out of memory encoding rebase stream");
 }
 
-static int ld_make_bind_stream(ld_context_t *ctx, ld_bytes_t *stream) {
+static bool ld_bind_same_target(const ld_bind_t *a, const ld_bind_t *b) {
+    return a->weak_definition == b->weak_definition && a->symbol == b->symbol && a->addend == b->addend &&
+           a->segment == b->segment;
+}
+
+/* The stream of the weak bindings, or that of all others.  A weak import is one of the others: a flag of its symbol
+   says so. */
+static int ld_make_bind_stream(ld_context_t *ctx, ld_bytes_t *stream, bool weak_definition) {
     ld_bytes_init(stream);
-    if (!ctx->binds.count) {
-        return ld_bytes_u8(stream, LD_BIND_OPCODE_DONE) == LD_OK
-                       ? LD_OK
-                       : ld_fail(ctx, LD_IO_ERROR, "out of memory encoding bind stream");
-    }
-    qsort(ctx->binds.items, ctx->binds.count, sizeof(ctx->binds.items[0]), ld_bind_compare);
-    int64_t current_addend = 0;
-    for (size_t i = 0; i < ctx->binds.count; i++) {
-        ld_bind_t *bind = &ctx->binds.items[i];
-        /* Weak imports still use the ordinary bind stream; the flag is
-           attached to the symbol opcode.  The separate weak-bind stream is
-           reserved for locations that point at weak definitions. */
-        if (bind->weak_definition) continue;
+    const ld_bind_t *items = ctx->binds.items;
+    size_t count = ctx->binds.count;
+    if (count) qsort(ctx->binds.items, count, sizeof(items[0]), ld_bind_compare);
+    const ld_bind_t *last = NULL;
+    int64_t addend = 0;
+    for (size_t i = 0, times; i < count; i += times) {
+        const ld_bind_t *bind = &items[i];
+        times = 1;
+        if (bind->weak_definition != weak_definition) continue;
         if (bind->segment > 15U) return ld_fail(ctx, LD_OUTPUT_ERROR, "too many Mach-O segments for bind stream");
         uint32_t ordinal = bind->symbol->dylib_ordinal;
-        const char *bind_name = strncmp(bind->symbol->name, "_objc_msgSend$", 14) == 0
-                                        ? "_objc_msgSend"
-                                        : bind->symbol->name;
-        if ((ordinal == 0U
-                     ? ld_bytes_u8(stream, LD_BIND_OPCODE_SET_DYLIB_SPECIAL_IMM)
-             : ordinal <= 15U
-                     ? ld_bytes_u8(stream, LD_BIND_OPCODE_SET_DYLIB_ORDINAL_IMM | (uint8_t) ordinal)
-                     : (ld_bytes_u8(stream, LD_BIND_OPCODE_SET_DYLIB_ORDINAL_ULEB) == LD_OK
-                                ? ld_bytes_uleb(stream, ordinal)
-                                : LD_IO_ERROR)) != LD_OK ||
-            ld_bytes_u8(stream, LD_BIND_OPCODE_SET_SYMBOL_TRAILING_FLAGS_IMM |
-                                        (bind->weak ? LD_BIND_SYMBOL_FLAGS_WEAK_IMPORT : 0U)) != LD_OK ||
-            ld_bytes_put(stream, bind_name, strlen(bind_name) + 1U) != LD_OK ||
-            ld_bytes_u8(stream, LD_BIND_OPCODE_SET_TYPE_IMM | LD_BIND_TYPE_POINTER) != LD_OK ||
-            ld_bytes_u8(stream, LD_BIND_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB | (uint8_t) bind->segment) != LD_OK ||
-            ld_bytes_uleb(stream, bind->offset) != LD_OK)
-            return ld_fail(ctx, LD_IO_ERROR, "out of memory encoding bind stream");
-        if (bind->addend != current_addend) {
-            if (ld_bytes_u8(stream, LD_BIND_OPCODE_SET_ADDEND_SLEB) != LD_OK ||
-                ld_bytes_sleb(stream, bind->addend) != LD_OK)
-                return ld_fail(ctx, LD_IO_ERROR, "out of memory encoding bind stream");
-            current_addend = bind->addend;
+        if (!weak_definition && (!last || last->symbol->dylib_ordinal != ordinal)) {
+            int result = ordinal == 0U    ? ld_bytes_u8(stream, LD_BIND_OPCODE_SET_DYLIB_SPECIAL_IMM)
+                         : ordinal <= 15U ? ld_bytes_u8(stream, LD_BIND_OPCODE_SET_DYLIB_ORDINAL_IMM | (uint8_t) ordinal)
+                                          : ld_bytes_opcode(stream, LD_BIND_OPCODE_SET_DYLIB_ORDINAL_ULEB, 1, ordinal, 0);
+            if (result != LD_OK) goto oom;
         }
-        if (ld_bytes_u8(stream, LD_BIND_OPCODE_DO_BIND) != LD_OK)
-            return ld_fail(ctx, LD_IO_ERROR, "out of memory encoding bind stream");
-    }
-    return ld_bytes_u8(stream, LD_BIND_OPCODE_DONE) == LD_OK
-                   ? LD_OK
-                   : ld_fail(ctx, LD_IO_ERROR, "out of memory encoding bind stream");
-}
-
-static int ld_make_weak_bind_stream(ld_context_t *ctx, ld_bytes_t *stream) {
-    ld_bytes_init(stream);
-    bool any = false;
-    for (size_t i = 0; i < ctx->binds.count; i++) {
-        if (ctx->binds.items[i].weak_definition) {
-            any = true;
-            break;
-        }
-    }
-    if (!any) {
-        return ld_bytes_u8(stream, LD_BIND_OPCODE_DONE) == LD_OK
-                       ? LD_OK
-                       : ld_fail(ctx, LD_IO_ERROR, "out of memory encoding weak bind stream");
-    }
-    qsort(ctx->binds.items, ctx->binds.count, sizeof(ctx->binds.items[0]), ld_bind_compare);
-    int64_t current_addend = 0;
-    for (size_t i = 0; i < ctx->binds.count; i++) {
-        ld_bind_t *bind = &ctx->binds.items[i];
-        if (!bind->weak_definition) continue;
-        if (bind->segment > 15U) return ld_fail(ctx, LD_OUTPUT_ERROR, "too many Mach-O segments for weak bind stream");
-        const char *bind_name = strncmp(bind->symbol->name, "_objc_msgSend$", 14) == 0
-                                        ? "_objc_msgSend"
-                                        : bind->symbol->name;
-        if (ld_bytes_u8(stream, LD_BIND_OPCODE_SET_SYMBOL_TRAILING_FLAGS_IMM) != LD_OK ||
-            ld_bytes_put(stream, bind_name, strlen(bind_name) + 1U) != LD_OK ||
-            ld_bytes_u8(stream, LD_BIND_OPCODE_SET_TYPE_IMM | LD_BIND_TYPE_POINTER) != LD_OK ||
-            ld_bytes_u8(stream, LD_BIND_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB | (uint8_t) bind->segment) != LD_OK ||
-            ld_bytes_uleb(stream, bind->offset) != LD_OK) {
-            return ld_fail(ctx, LD_IO_ERROR, "out of memory encoding weak bind stream");
-        }
-        if (bind->addend != current_addend) {
-            if (ld_bytes_u8(stream, LD_BIND_OPCODE_SET_ADDEND_SLEB) != LD_OK ||
-                ld_bytes_sleb(stream, bind->addend) != LD_OK) {
-                return ld_fail(ctx, LD_IO_ERROR, "out of memory encoding weak bind stream");
+        if (!last || last->symbol != bind->symbol) {
+            const char *name = strncmp(bind->symbol->name, "_objc_msgSend$", 14) == 0 ? "_objc_msgSend"
+                                                                                      : bind->symbol->name;
+            if (ld_bytes_u8(stream, LD_BIND_OPCODE_SET_SYMBOL_TRAILING_FLAGS_IMM |
+                                            (bind->weak ? LD_BIND_SYMBOL_FLAGS_WEAK_IMPORT : 0U)) != LD_OK ||
+                ld_bytes_put(stream, name, strlen(name) + 1U) != LD_OK) {
+                goto oom;
             }
-            current_addend = bind->addend;
         }
-        if (ld_bytes_u8(stream, LD_BIND_OPCODE_DO_BIND) != LD_OK) {
-            return ld_fail(ctx, LD_IO_ERROR, "out of memory encoding weak bind stream");
+        if (!last && ld_bytes_u8(stream, LD_BIND_OPCODE_SET_TYPE_IMM | LD_BIND_TYPE_POINTER) != LD_OK) goto oom;
+        if (addend != bind->addend) {
+            addend = bind->addend;
+            if (ld_bytes_u8(stream, LD_BIND_OPCODE_SET_ADDEND_SLEB) != LD_OK ||
+                ld_bytes_sleb(stream, addend) != LD_OK) {
+                goto oom;
+            }
         }
+        if ((!last || !ld_bind_same_target(last, bind)) &&
+            ld_bytes_opcode(stream, LD_BIND_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB | (uint8_t) bind->segment, 1,
+                            bind->offset, 0) != LD_OK) {
+            goto oom;
+        }
+        uint64_t skip = 0;
+        if (i + 1U < count && ld_bind_same_target(bind, &items[i + 1U])) {
+            uint64_t step = items[i + 1U].offset - bind->offset;
+            skip = step - sizeof(uint64_t);
+            while (i + times + 1U < count && ld_bind_same_target(bind, &items[i + times + 1U]) &&
+                   items[i + times + 1U].offset - items[i + times].offset == step) {
+                times++;
+            }
+        }
+        int result;
+        if (times > 1U) {
+            result = ld_bytes_opcode(stream, LD_BIND_OPCODE_DO_BIND_ULEB_TIMES_SKIPPING_ULEB, 2, times, skip);
+        } else if (skip == 0) {
+            result = ld_bytes_u8(stream, LD_BIND_OPCODE_DO_BIND);
+        } else {
+            result = ld_bytes_opcode(stream, LD_BIND_OPCODE_DO_BIND_ADD_ADDR_ULEB, 1, skip, 0);
+        }
+        if (result != LD_OK) goto oom;
+        last = &items[i + times - 1U];
     }
-    return ld_bytes_u8(stream, LD_BIND_OPCODE_DONE) == LD_OK
-                   ? LD_OK
-                   : ld_fail(ctx, LD_IO_ERROR, "out of memory encoding weak bind stream");
+    if (ld_bytes_u8(stream, LD_BIND_OPCODE_DONE) == LD_OK) return LD_OK;
+oom:
+    return ld_fail(ctx, LD_IO_ERROR, "out of memory encoding bind stream");
 }
 
 typedef struct {
@@ -3555,9 +3590,9 @@ static int ld_emit_image(ld_context_t *ctx) {
     }
     int result = ld_make_rebase_stream(ctx, &linkedit.rebase);
     if (result != LD_OK) goto cleanup;
-    result = ld_make_bind_stream(ctx, &linkedit.bind);
+    result = ld_make_bind_stream(ctx, &linkedit.bind, false);
     if (result != LD_OK) goto cleanup;
-    result = ld_make_weak_bind_stream(ctx, &linkedit.weak_bind);
+    result = ld_make_bind_stream(ctx, &linkedit.weak_bind, true);
     if (result != LD_OK) goto cleanup;
     result = ld_make_export_trie(ctx, &linkedit.exports);
     if (result != LD_OK) goto cleanup;

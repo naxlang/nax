@@ -15,6 +15,7 @@ ld_input_symbol_t *ld_macho_ref_input(const ld_macho_ref_t *ref);
 const char *ld_macho_ref_name(const ld_macho_ref_t *ref);
 uint32_t ld_macho_ref_section_type(const ld_macho_ref_t *ref);
 bool ld_macho_ref_is_tlv(const ld_macho_ref_t *ref);
+bool ld_macho_ref_needs_got(const ld_macho_ref_t *ref);
 uint64_t ld_macho_ref_address(const ld_macho_ref_t *ref);
 bool ld_macho_ref_symtab_index(const ld_macho_ref_t *ref, uint32_t *index);
 
