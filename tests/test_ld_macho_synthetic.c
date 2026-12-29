@@ -668,8 +668,10 @@ static void test_local_got_and_indirect_offsets(void) {
     uint32_t adrp, ldr;
     memcpy(&adrp, output.bytes + output.text->offset + 4U, sizeof(adrp));
     memcpy(&ldr, output.bytes + output.text->offset + 8U, sizeof(ldr));
+    /* The load of a known address is an ADD, the pointer to the slot stays. */
+    assert(ldr == (0x91000000U | (ldr & (0xfffU << 10U))));
     assert(test_arm64_page_pair_target(adrp, ldr, output.text->addr + 4U,
-                                       true) == output.got->addr + 8U);
+                                       false) == output.data->addr);
     int32_t pointer_delta;
     memcpy(&pointer_delta, output.bytes + output.text->offset + 12U,
            sizeof(pointer_delta));
@@ -678,6 +680,96 @@ static void test_local_got_and_indirect_offsets(void) {
 
     free(output.bytes);
     unlink(object_path);
+    unlink(tbd_path);
+    unlink(output_path);
+}
+
+/* Only a load of the known address of a section needs no slot of the GOT. */
+static void test_got_loads(void) {
+    enum { SYMBOLS = 5 }; /* _main, _data, _weak, _absolute, _imported */
+    uint32_t text_words[(SYMBOLS - 1) * 2 + 1];
+    uint32_t relocations[(SYMBOLS - 1) * 4];
+    for (uint32_t i = 0; i < SYMBOLS - 1; i++) {
+        text_words[i * 2U] = 0x90000000U;
+        text_words[i * 2U + 1U] = 0xf9400000U;
+        relocations[i * 4U] = i * 8U;
+        relocations[i * 4U + 1U] = test_arm64_relocation_word(i + 1U, true, LD_ARM64_RELOC_GOT_LOAD_PAGE21);
+        relocations[i * 4U + 2U] = i * 8U + 4U;
+        relocations[i * 4U + 3U] = test_arm64_relocation_word(i + 1U, false, LD_ARM64_RELOC_GOT_LOAD_PAGEOFF12);
+    }
+    text_words[(SYMBOLS - 1) * 2] = 0xd65f03c0U;
+    static const uint64_t data[2] = {0};
+    const test_macho_section_fixture_t sections[] = {
+            {
+                    .segname = "__TEXT",
+                    .sectname = "__text",
+                    .flags = LD_S_ATTR_PURE_INSTRUCTIONS |
+                             LD_S_ATTR_SOME_INSTRUCTIONS,
+                    .align = 2U,
+                    .data = (const uint8_t *) text_words,
+                    .size = sizeof(text_words),
+                    .relocations = relocations,
+                    .relocation_count = (SYMBOLS - 1) * 2,
+            },
+            {
+                    .segname = "__DATA",
+                    .sectname = "__data",
+                    .align = 3U,
+                    .data = (const uint8_t *) data,
+                    .size = sizeof(data),
+            },
+    };
+    static const char strings[] = "\0_main\0_data\0_weak\0_absolute\0_imported\0";
+    const ld_nlist_64_t symbols[SYMBOLS] = {
+            {.n_strx = 1U, .n_type = LD_N_SECT | LD_N_EXT, .n_sect = 1U},
+            {.n_strx = 7U, .n_type = LD_N_SECT | LD_N_EXT, .n_sect = 2U},
+            {.n_strx = 13U,
+             .n_type = LD_N_SECT | LD_N_EXT,
+             .n_sect = 2U,
+             .n_desc = LD_N_WEAK_DEF,
+             .n_value = 8U},
+            {.n_strx = 19U, .n_type = LD_N_ABS | LD_N_EXT, .n_value = 0x1234U},
+            {.n_strx = 29U, .n_type = LD_N_UNDF | LD_N_EXT},
+    };
+    static const char tbd[] =
+            "--- !tapi-tbd\n"
+            "tbd-version: 4\n"
+            "targets: [ arm64-macos ]\n"
+            "install-name: /usr/lib/libGotLoads.dylib\n"
+            "exports:\n"
+            "  - targets: [ arm64-macos ]\n"
+            "    symbols: [ _imported ]\n"
+            "...\n";
+    char tbd_path[] = "/tmp/nax-ld-got-loads-tbd-XXXXXX";
+    test_ld_write_fixture(tbd_path, tbd, sizeof(tbd) - 1U);
+    char output_path[] = "/tmp/nax-ld-got-loads-output-XXXXXX";
+    int output_fd = mkstemp(output_path);
+    assert(output_fd >= 0);
+    assert(close(output_fd) == 0);
+    char object_path[] = "/tmp/nax-ld-got-loads-object-XXXXXX";
+    test_make_macho_object(object_path, sections, 2U, symbols, SYMBOLS, strings, sizeof(strings));
+    test_link_macho_fixture(object_path, tbd_path, output_path, LD_OK, NULL);
+
+    test_macho_output_t output = test_read_macho_output(output_path);
+    assert(output.got && output.got->size == 3U * sizeof(uint64_t));
+    for (uint32_t i = 0; i < SYMBOLS - 1; i++) {
+        uint32_t pair[2];
+        memcpy(pair, output.bytes + output.text->offset + i * 8U, sizeof(pair));
+        uint64_t target = test_arm64_page_pair_target(pair[0], pair[1], output.text->addr + i * 8U, i != 0);
+        assert((pair[1] & 0xffc00000U) == (i == 0 ? 0x91000000U : 0xf9400000U));
+        assert(target == (i == 0 ? output.data->addr : output.got->addr + (i - 1U) * 8U));
+    }
+    free(output.bytes);
+    unlink(object_path);
+
+    text_words[1] = 0x91000000U;
+    char add_path[] = "/tmp/nax-ld-got-loads-add-XXXXXX";
+    test_make_macho_object(add_path, sections, 2U, symbols, SYMBOLS, strings, sizeof(strings));
+    test_ld_diagnostic_capture_t capture = {0};
+    test_link_macho_fixture(add_path, tbd_path, output_path, LD_RELOCATION_ERROR, &capture);
+    assert(strstr(capture.message, "GOT load of '_data' is not an LDR instruction") != NULL);
+
+    unlink(add_path);
     unlink(tbd_path);
     unlink(output_path);
 }
@@ -1157,6 +1249,7 @@ static void test_imported_tlv_pointer(void) {
 void test_ld_macho_synthetic(void) {
     test_codesigned_linkedit_layout();
     test_local_got_and_indirect_offsets();
+    test_got_loads();
     test_fixup_opcodes();
     test_weak_dylib_provider_direct_and_got_fixups();
     test_local_global_and_weak_tlv();

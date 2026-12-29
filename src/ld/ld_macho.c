@@ -52,6 +52,7 @@ static bool ld_is_branch26(uint32_t instruction);
 static int64_t ld_branch26_implicit_addend(uint32_t instruction);
 static bool ld_is_adrp(uint32_t instruction);
 static bool ld_is_addsub_immediate(uint32_t instruction);
+static bool ld_is_ldr64_unsigned(uint32_t instruction);
 static bool ld_is_load_store_unsigned(uint32_t instruction);
 
 /* These object-file segments are emitted by newer SDK toolchains (and by
@@ -1233,8 +1234,15 @@ static int ld_scan_relocations(ld_context_t *ctx) {
                                 "ARM64 GOT relocation has no valid target at offset 0x%x in '%s'",
                                 relocation.address, object->file->path);
                     }
+                    if (relocation.type == LD_ARM64_RELOC_GOT_LOAD_PAGEOFF12 &&
+                        !ld_is_ldr64_unsigned(ld_read_u32(section->data + relocation.address))) {
+                        return ld_fail(ctx, LD_RELOCATION_ERROR,
+                                       "ARM64 GOT load of '%s' is not an LDR instruction at offset 0x%x in '%s'",
+                                       ld_macho_ref_name(&ref), relocation.address, object->file->path);
+                    }
                     uint32_t got_index;
-                    if (ld_macho_got_add(ctx, ref, &got_index) != LD_OK) {
+                    if ((relocation.type == LD_ARM64_RELOC_POINTER_TO_GOT || ld_macho_ref_needs_got(&ref)) &&
+                        ld_macho_got_add(ctx, ref, &got_index) != LD_OK) {
                         return ctx->error;
                     }
                 }
@@ -1871,6 +1879,10 @@ static bool ld_is_addsub_immediate(uint32_t instruction) {
     return (instruction & 0x1f000000U) == 0x11000000U;
 }
 
+static bool ld_is_ldr64_unsigned(uint32_t instruction) {
+    return (instruction & 0xffc00000U) == 0xf9400000U;
+}
+
 static bool ld_is_load_store_unsigned(uint32_t instruction) {
     return (instruction & 0x3b000000U) == 0x39000000U;
 }
@@ -2145,10 +2157,11 @@ static int ld_apply_relocations(ld_context_t *ctx) {
                                                            &relocation, &ref);
                 bool tlvp_uses_pointer = false;
                 uint64_t target = 0;
+                bool got_load = relocation.type == LD_ARM64_RELOC_GOT_LOAD_PAGE21 ||
+                                relocation.type == LD_ARM64_RELOC_GOT_LOAD_PAGEOFF12;
                 if (has_ref &&
-                    (relocation.type == LD_ARM64_RELOC_GOT_LOAD_PAGE21 ||
-                     relocation.type == LD_ARM64_RELOC_GOT_LOAD_PAGEOFF12 ||
-                     relocation.type == LD_ARM64_RELOC_POINTER_TO_GOT) &&
+                    (relocation.type == LD_ARM64_RELOC_POINTER_TO_GOT ||
+                     (got_load && ld_macho_ref_needs_got(&ref))) &&
                     ld_macho_got_address(ctx, &ref, &target)) {
                     /* The synthetic reference list retains local nlist
                        identity, so clang's local GOT references reach a real
@@ -2332,6 +2345,10 @@ static int ld_apply_relocations(ld_context_t *ctx) {
                         uint64_t adjusted_target;
                         if (!ld_add_signed_u64(target, addend, &adjusted_target)) {
                             return ld_fail(ctx, LD_RELOCATION_ERROR, "ARM64 pageoff relocation addend overflow in '%s'", object->file->path);
+                        }
+                        /* The address is known: LDR of the GOT slot becomes ADD, as in ld64 and LLD's relaxGotLoad. */
+                        if (got_load && !ld_macho_ref_needs_got(&ref)) {
+                            instruction = 0x91000000U | (instruction & 0x3ffU);
                         }
                         uint32_t patched;
                         if (relocation.type ==
