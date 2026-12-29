@@ -53,7 +53,7 @@ fn main() {
 }
 
 --- output.txt
-panic: 'raw string is empty' at libc/libc.x:26:33
+panic: 'raw string is empty' at libc/libc.x:22:33
 
 === test_gc_string_in_x
 --- main.x
@@ -64,4 +64,4 @@ fn main() {
 }
 
 --- output.txt
-nax-test/main.x:4:22: cstr.to_string is not supported in .x, use string.from_cstr with an allocator
+nax-test/main.x:4:22: calling .n fn 'to_string' from .x fn 'main' is not allowed.

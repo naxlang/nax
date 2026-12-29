@@ -167,20 +167,6 @@ static void global_eval_write_default(type_t t, uint8_t *dst) {
         memset(dst, 0, t.storage_size);
     }
 
-    if (t.kind == TYPE_STRING) {
-        n_string_t *str = (n_string_t *) dst;
-        str->element_size = type_kind_sizeof(TYPE_UINT8);
-        str->hash = type_hash_use(t);
-        return;
-    }
-
-    if (t.kind == TYPE_VEC) {
-        n_vec_t *vec = (n_vec_t *) dst;
-        vec->element_size = t.vec->element_type.storage_size;
-        vec->hash = type_hash_use(t);
-        return;
-    }
-
     if (t.kind == TYPE_MAP) {
         n_map_t *map = (n_map_t *) dst;
         map->key_rtype_hash = (uint64_t) type_hash_use(t.map->key_type);

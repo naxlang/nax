@@ -12,7 +12,5 @@ pub type vec_header_t = struct{
     anyptr data
     i64 length
     i64 capacity
-    i64 element_size
-    i64 hash
     allocatable allocator
 }

@@ -595,8 +595,6 @@ typedef struct {
     uint8_t *data;
     int64_t length; // 实际占用的位置的大小
     int64_t capacity; // 预先申请的容量大小
-    int64_t element_size;
-    int64_t hash;
     // the allocatable of a .x vec or string, an interface value in two words; 0 for one the gc owns
     void *allocator;
     void *allocator_vtable;
@@ -1101,21 +1099,17 @@ static inline list_t *type_abi_runtime_struct(type_t t) {
         return result;
     }
 
-    // n_string_t / n_vec_t: { uint8_t* data; int64_t length; int64_t capacity; int64_t element_size; int64_t hash;
+    // n_string_t / n_vec_t: { uint8_t* data; int64_t length; int64_t capacity;
     // void *allocator; void *allocator_vtable; }
     if (t.kind == TYPE_STRING || t.kind == TYPE_VEC) {
         type_t data_ptr = type_kind_new(TYPE_ANYPTR);
         type_t len_type = type_kind_new(TYPE_INT64);
         type_t cap_type = type_kind_new(TYPE_INT64);
-        type_t elem_size_type = type_kind_new(TYPE_INT64);
-        type_t hash_type = type_kind_new(TYPE_INT64);
         type_t allocator = type_kind_new(TYPE_ANYPTR);
         type_t allocator_vtable = type_kind_new(TYPE_ANYPTR);
         ct_list_push(result, &data_ptr);
         ct_list_push(result, &len_type);
         ct_list_push(result, &cap_type);
-        ct_list_push(result, &elem_size_type);
-        ct_list_push(result, &hash_type);
         ct_list_push(result, &allocator);
         ct_list_push(result, &allocator_vtable);
         return result;

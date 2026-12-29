@@ -185,7 +185,7 @@ elf_riscv64_relocate(elf_context_t *ctx, Elf64_Rela *rel, int type, uint8_t *ptr
             break;
         case R_RISCV_JAL:
             off64 = val - addr;
-            if ((off64 + (1 << 21)) & ~(((uint64_t) 1 << 22) - 2)) {
+            if ((off64 + (1 << 20)) & ~(((uint64_t) 1 << 21) - 2)) {
                 assertf(false, "R_RISCV_JAL relocation failed (val=%lx, addr=%lx)", (long) val, (long) addr);
             }
             off32 = off64;
@@ -194,13 +194,17 @@ elf_riscv64_relocate(elf_context_t *ctx, Elf64_Rela *rel, int type, uint8_t *ptr
 
         case R_RISCV_CALL:
         case R_RISCV_CALL_PLT:
+            off64 = val - addr;
+            if ((int64_t) off64 < -((int64_t) 1 << 31) - 0x800 || (int64_t) off64 >= ((int64_t) 1 << 31) - 0x800) {
+                assertf(false, "R_RISCV_CALL relocation failed (val=%lx, addr=%lx)", (long) val, (long) addr);
+            }
             write32le(ptr, (read32le(ptr) & 0xfff) | ((val - addr + 0x800) & ~0xfff));
             write32le(ptr + 4, (read32le(ptr + 4) & 0xfffff) | (((val - addr) & 0xfff) << 20));
             break;
 
         case R_RISCV_PCREL_HI20:
             off64 = (int64_t) (val - addr + 0x800) >> 12;
-            if ((off64 + ((uint64_t) 1 << 20)) >> 21) {
+            if ((off64 + ((uint64_t) 1 << 19)) >> 20) {
                 assertf(false, "R_RISCV_PCREL_HI20 relocation failed: off=%lx", (long) off64);
             }
             write32le(ptr, (read32le(ptr) & 0xfff) | ((off64 & 0xfffff) << 12));
@@ -211,7 +215,7 @@ elf_riscv64_relocate(elf_context_t *ctx, Elf64_Rela *rel, int type, uint8_t *ptr
         case R_RISCV_GOT_HI20:
             val = ctx->got->sh_addr + elf_get_sym_attr(ctx, sym_index, 0)->got_offset;
             off64 = (int64_t) (val - addr + 0x800) >> 12;
-            if ((off64 + ((uint64_t) 1 << 20)) >> 21) {
+            if ((off64 + ((uint64_t) 1 << 19)) >> 20) {
                 assertf(false, "R_RISCV_GOT_HI20 relocation failed");
             }
             ctx->last_hi.addr = addr;

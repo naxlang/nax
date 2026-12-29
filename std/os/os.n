@@ -7,9 +7,8 @@ import io
 
 pub type signal = u8
 
-pub fn args():[string] {
-    return libc.std_args()
-}
+#linkid std_args
+pub fn args():[string]
 
 #target darwin
 #linkid _NSGetExecutablePath
