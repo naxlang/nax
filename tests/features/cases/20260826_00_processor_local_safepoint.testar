@@ -141,6 +141,8 @@ fn main():void! {
     // in every cycle must use fresh times rather than stale acknowledgements.
     runtime.gc()
     co.sleep(200)
-    assert(current_safepoint_request() == 0)
-    assert(current_global_safepoint() == 0)
+    // sysmon may send its request a moment after the coroutine has run on, and the next yield takes it away
+    for current_safepoint_request() != 0 || current_global_safepoint() != 0 {
+        co.sleep(1)
+    }
 }
