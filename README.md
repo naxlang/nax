@@ -41,28 +41,28 @@
 // main.x
 import allocator.arena
 
-asm mul(ptr<f32> a, ptr<f32> b, i64 n) {
+type track_t = struct {
+    [f32;1024] samples
+    i64 len
+}
+
+asm amplify(ptr<track_t> t, i64 n) {
 loop:
-    f32x16 x = VLD [a]
-    f32x16 y = VLD [b]
-    x = VMUL x, y
-    [a] = VST x
-    a = ADD a, 64
-    b = ADD b, 64
     n = SUB n, 16
+    f32x16 v = VLD [t + n * 4]
+    v = VADD v, v
+    [t + n * 4] = VST v
     BGT n, 0, loop
     RET
 }
 
 fn main() {
-    var ar = arena.init(4096)
+    var ar = arena.init(8192)
     defer ar.deinit()
 
-    var a = vec<f32>.alloc(ar, 1.5, 64)
-    var b = vec<f32>.alloc(ar, 2.0, 64)
-
-    mul(&a[0], &b[0], a.len())
-    println(a[0], a[63])
+    var voice = ar.new(track_t{samples: [0.5; 1024], len: 1024})
+    amplify(voice, voice.len)
+    println(voice.samples[0]) // 1.000000
 }
 ```
 
@@ -70,25 +70,23 @@ fn main() {
 
 ```js
 // main.n
-import co
 import http
+import http.client
+import co
 
-fn load(string name):string {
-    co.sleep(100)
-    return name
+fn serve():void! {
+    var app = http.server()
+    app.get('/hello', fn(http.request_t req, ref<http.response_t> res):void! {
+        res.send('hello nax')
+    })
+    app.listen(8888)
 }
 
 fn main() {
-    var app = http.server()
-
-    app.get('/', fn(http.request_t req, ref<http.response_t> res):void! {
-        var user = go load('user')
-        var order = go load('order')
-
-        res.send(user.await() + ' ' + order.await())
-    })
-
-    app.listen(8888)
+    go serve()
+    co.sleep(100)
+    var resp = client.new().get('http://127.0.0.1:8888/hello').send()
+    println(resp.status, resp.text())
 }
 ```
 
