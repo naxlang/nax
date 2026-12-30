@@ -10,7 +10,7 @@
 
 # The Nax Programming Language
 
-A general-purpose system programming language and compiler, designed to build high-performance, safe, and reliable cross-platform software in a **concise and elegant** way.
+A progressive general-purpose programming language, from GC to portable assembly, from application development to systems programming, for building high-performance, cross-platform software in a concise and elegant way.
 
 ## Benchmarks
 
