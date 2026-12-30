@@ -491,10 +491,7 @@ static linked_t *amd64_windows_lower_args(closure_t *c, lir_op_t *op) {
 
     // The first four argument positions share an ordinal slot. A floating
     // argument in slot 2 uses XMM2; it does not consume an independent SSE
-    // cursor. Mirror every register floating argument into the matching GPR as
-    // required for unprototyped/C-vararg calls. The duplicate is harmless for
-    // prototyped calls and lets the current LIR represent both cases without
-    // losing call-signature metadata before ABI lowering.
+    // cursor.
     for (int i = 0; i < args->count && i < WINDOWS_AMD64_REGISTER_SLOTS; ++i) {
         lir_operand_t *arg = args->take[i];
         type_t arg_type = lir_operand_type(arg);
@@ -519,21 +516,6 @@ static linked_t *amd64_windows_lower_args(closure_t *c, lir_op_t *op) {
                                   : amd64_windows_int_arg_reg((uint8_t) i, arg_type.map_imm_kind);
             temp = lower_temp_var_with_hint(c, result, arg_type, hint);
             linked_push(result, lir_op_call_arg_move(temp, arg));
-
-            if (lo == AMD64_CLASS_SSE) {
-                type_kind mirror_kind = arg_type.storage_size == DWORD ? TYPE_UINT32 : TYPE_UINT64;
-                lir_operand_t *home = indirect_addr_operand(c->module, arg_type, rsp_operand,
-                                                            (uint64_t) i * QWORD);
-                linked_push(result, lir_op_move(home, arg));
-
-                lir_operand_t *mirror_src = indirect_addr_operand(c->module, type_kind_new(mirror_kind),
-                                                                  rsp_operand, (uint64_t) i * QWORD);
-                reg_t *mirror_hint = amd64_windows_int_arg_reg((uint8_t) i, mirror_kind);
-                lir_operand_t *mirror = lower_temp_var_with_hint(c, result, type_kind_new(mirror_kind),
-                                                                 mirror_hint);
-                linked_push(result, lir_op_call_arg_move(mirror, mirror_src));
-                slice_push(use_regs, mirror->value);
-            }
         }
         slice_push(use_regs, temp->value);
     }

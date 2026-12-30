@@ -2557,23 +2557,6 @@ static lir_operand_t *linear_call_impl(module_t *m, ast_expr_t expr, lir_operand
         slice_push(args, actual_operand);
     }
 
-    if (type_fn->is_c_variadic) {
-        for (int i = type_fn->param_types->length; i < call->args->length;
-             ++i) {
-            ast_expr_t *actual_expr = ct_list_value(call->args, i);
-            lir_operand_t *actual_operand =
-                    linear_expr(m, *actual_expr, NULL);
-            if (actual_operand->assert_type != LIR_OPERAND_VAR) {
-                lir_operand_t *temp =
-                        temp_var_operand(m, actual_expr->type);
-                OP_PUSH(lir_op_move(temp, actual_operand));
-                actual_operand = temp;
-            }
-            slice_push(args, actual_operand);
-        }
-    }
-
-
     if (is_box) {
         // a ref<fn(...)> points to {entry, captures}, the captures go in as the env
         type_t ptr = type_kind_new(TYPE_ANYPTR);

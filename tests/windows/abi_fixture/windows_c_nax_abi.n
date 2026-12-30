@@ -15,9 +15,6 @@ type pair64_t = struct {
 #linkid c_mixed_slots
 fn c_mixed_slots(i64 a, f64 b, i64 c, f64 d, i64 e, f64 f, i64 g, f64 h):i64
 
-#linkid c_variadic_mixed
-fn c_variadic_mixed(i32 count, ...):i64
-
 #linkid c_pair32
 fn c_pair32(pair32_t value):i64
 
@@ -35,7 +32,6 @@ fn c_check_xmm_nonvolatile(anyptr callback):i64
 
 fn main() {
     assert(c_mixed_slots(1, 2.0, 3, 4.0, 5, 6.0, 7, 8.0) == 36)
-    assert(c_variadic_mixed(6, 1.0, 2 as i64, 3.0, 4 as i64, 5.0, 6 as i64) == 21)
 
     var small = pair32_t{a: 12, b: 34}
     assert(c_pair32(small) == 12034)
