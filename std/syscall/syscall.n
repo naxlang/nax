@@ -1,1 +1,10 @@
 mod syscall
+
+import runtime
+
+// A copy of s that ends with a zero byte, for a C fn or a system call that wants a C string: a string that is a slice
+// of another one, such as s[..4], goes on behind its end. As syscall.BytePtrFromString of Go.
+pub fn cstr_of(string s):anyptr {
+    var copy = runtime.string_ref_new(s.ref(), s.len())
+    return copy.ref()
+}

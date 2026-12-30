@@ -92,6 +92,8 @@ fn windows_close(i32 fd): i32
 fn windows_seek(i32 fd, i64 offset, i32 whence): i64
 #linkid rt_windows_stat_utf8
 fn windows_stat(anyptr filename, ptr<windows_stat64_t> result): i32
+#linkid rt_windows_lstat_utf8
+fn windows_lstat(anyptr filename, ptr<windows_stat64_t> result): i32
 #linkid _fstat64
 fn windows_fstat(i32 fd, ptr<windows_stat64_t> result): i32
 #linkid rt_windows_mkdir_utf8
@@ -135,7 +137,7 @@ pub fn open(string filename, int flags, u32 perm): int! {
     if (native_flags & (O_TEXT | O_BINARY)) == 0 {
         native_flags |= O_BINARY
     }
-    int fd = windows_open(filename.ref(), native_flags as i32, perm as i32) as int
+    int fd = windows_open(cstr_of(filename), native_flags as i32, perm as i32) as int
     if fd == -1 {
         throw io.sys_errset(libc.errno())
     }
@@ -179,14 +181,14 @@ pub fn readlink(string file, [u8] buf): int! {
     if buf.len() == 0 || buf.len() > 0xffffffff {
         throw io.OTHER
     }
-    i64 len = windows_readlink(file.ref(), buf.ref(), buf.len() as u64)
+    i64 len = windows_readlink(cstr_of(file), buf.ref(), buf.len() as u64)
     if len < 0 {
         throw io.sys_errset(windows_last_error() as int)
     }
     return len as int
 }
 pub fn unlink(string path): void! {
-    if windows_unlink(path.ref()) == -1 {
+    if windows_unlink(cstr_of(path)) == -1 {
         throw io.sys_errset(libc.errno())
     }
 }
@@ -211,11 +213,7 @@ pub fn stat_is_lnk(u32 mode): bool {
 pub fn stat_is_sock(u32 mode): bool {
     return (mode & S_IFMT) == S_IFSOCK
 }
-pub fn stat(string filename): stat_t! {
-    var raw = windows_stat64_t {}
-    if windows_stat(filename.ref(), &raw) == -1 {
-        throw io.sys_errset(libc.errno())
-    }
+fn stat_of(ptr<windows_stat64_t> raw): stat_t {
     i64 blocks = 0
     if raw.size > 0 {
         blocks = (raw.size + 511) / 512
@@ -229,43 +227,46 @@ pub fn stat(string filename): stat_t! {
     return stat_t {
         dev: raw.dev as u64, ino: raw.ino as u64, nlink: raw.nlink as u64, mode: raw.mode as u32, uid: raw.uid as u32, gid: raw.gid as u32, rdev: raw.rdev as u64, size: raw.size, blksize: 0, blocks: blocks, atim: atim, mtim: mtim, ctim: ctim,
     }
+}
+pub fn stat(string filename): stat_t! {
+    var raw = windows_stat64_t {}
+    if windows_stat(cstr_of(filename), &raw) == -1 {
+        throw io.sys_errset(libc.errno())
+    }
+    return stat_of(&raw)
+}
+// like stat, but of a symbolic link or a junction itself and not of what it points to
+pub fn lstat(string filename): stat_t! {
+    var raw = windows_stat64_t {}
+    if windows_lstat(cstr_of(filename), &raw) == -1 {
+        throw io.sys_errset(windows_last_error() as int)
+    }
+    return stat_of(&raw)
 }
 pub fn fstat(int fd): stat_t! {
     var raw = windows_stat64_t {}
     if windows_fstat(fd as i32, &raw) == -1 {
         throw io.sys_errset(libc.errno())
     }
-    i64 blocks = 0
-    if raw.size > 0 {
-        blocks = (raw.size + 511) / 512
-    }
-    var atim = timespec_t {}
-    atim.sec = raw.atime
-    var mtim = timespec_t {}
-    mtim.sec = raw.mtime
-    var ctim = timespec_t {}
-    ctim.sec = raw.ctime
-    return stat_t {
-        dev: raw.dev as u64, ino: raw.ino as u64, nlink: raw.nlink as u64, mode: raw.mode as u32, uid: raw.uid as u32, gid: raw.gid as u32, rdev: raw.rdev as u64, size: raw.size, blksize: 0, blocks: blocks, atim: atim, mtim: mtim, ctim: ctim,
-    }
+    return stat_of(&raw)
 }
 pub fn mkdir(string path, u32 mode): void! {
-    if windows_mkdir(path.ref()) == -1 {
+    if windows_mkdir(cstr_of(path)) == -1 {
         throw io.sys_errset(libc.errno())
     }
 }
 pub fn rmdir(string path): void! {
-    if windows_rmdir(path.ref()) == -1 {
+    if windows_rmdir(cstr_of(path)) == -1 {
         throw io.sys_errset(libc.errno())
     }
 }
 pub fn rename(string oldpath, string newpath): void! {
-    if windows_rename(oldpath.ref(), newpath.ref()) == -1 {
+    if windows_rename(cstr_of(oldpath), cstr_of(newpath)) == -1 {
         throw io.sys_errset(libc.errno())
     }
 }
 pub fn chmod(string path, u32 mode): void! {
-    if windows_chmod(path.ref(), mode as i32) == -1 {
+    if windows_chmod(cstr_of(path), mode as i32) == -1 {
         throw io.sys_errset(libc.errno())
     }
 }
@@ -291,7 +292,7 @@ pub fn getcwd(): string! {
     return buf.slice(0, len as int) as string
 }
 pub fn chdir(string path): void! {
-    if windows_chdir(path.ref()) == -1 {
+    if windows_chdir(cstr_of(path)) == -1 {
         throw io.sys_errset(libc.errno())
     }
 }
@@ -327,14 +328,14 @@ pub fn get_envs(): [string]{
 }
 pub fn get_env(string key): string {
     var value_buf = vec<u8>.new(0, 131072)
-    i64 len = windows_get_env(key.ref(), value_buf.ref(), value_buf.len() as u64)
+    i64 len = windows_get_env(cstr_of(key), value_buf.ref(), value_buf.len() as u64)
     if len <= 0 {
         return ''
     }
     return value_buf.slice(0, len as int) as string
 }
 pub fn set_env(string key, string value): void! {
-    if windows_set_env(key.ref(), value.ref()) == 0 {
+    if windows_set_env(cstr_of(key), cstr_of(value)) == 0 {
         throw io.sys_errset(windows_last_error() as int)
     }
 }

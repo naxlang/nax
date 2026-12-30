@@ -258,6 +258,14 @@ fn close(int fd):void!
 
 Close file descriptor
 
+## fn cstr_of
+
+```
+fn cstr_of(string s):anyptr
+```
+
+Copy a string to one that ends with a zero byte, for a C function or a system call. A slice such as `s[..4]` has none
+
 ## fn unlink
 
 ```
@@ -548,6 +556,14 @@ fn stat(string filename):stat_t!
 ```
 
 Get file status by filename
+
+### fn lstat
+
+```
+fn lstat(string filename):stat_t!
+```
+
+Get file status of a symbolic link itself, not of what it points to
 
 ### fn fstat
 

@@ -1,10 +1,11 @@
 #ifndef NAX_RUNTIME_NUTILS_DNS_H_
 #define NAX_RUNTIME_NUTILS_DNS_H_
+#include "runtime/nutils/string.h"
 #include "runtime/processor.h"
 #include "runtime/uv_compat.h"
 
 typedef struct {
-    n_string_t host;
+    char *host;
     n_vec_t ips;
 } dns_ctx_t;
 
@@ -48,13 +49,13 @@ static inline void on_dns_resolved_cb(uv_getaddrinfo_t *req, int status, struct 
 }
 
 void uv_async_getaddrinfo_register(uv_getaddrinfo_t *req, dns_ctx_t *ctx) {
-    DEBUGF("[uv_async_getaddrinfo_register] host is %s, co=%p", (char *) rt_string_ref(&ctx->host), req->data);
+    DEBUGF("[uv_async_getaddrinfo_register] host is %s, co=%p", ctx->host, req->data);
     struct addrinfo hints;
     memset(&hints, 0, sizeof(hints));
     hints.ai_family = AF_UNSPEC; // IPv4 or IPv6
     hints.ai_socktype = SOCK_STREAM; // TCP
 
-    int result = uv_getaddrinfo(&global_loop, req, on_dns_resolved_cb, rt_string_ref(&ctx->host), NULL, &hints);
+    int result = uv_getaddrinfo(&global_loop, req, on_dns_resolved_cb, ctx->host, NULL, &hints);
     if (result) {
         DEBUGF("[uv_async_getaddrinfo_register] uv_getaddrinfo failed: %s, co=%p", uv_strerror(result), req->data);
         rti_co_throw(req->data, rti_uv_errset(result));
@@ -70,7 +71,7 @@ n_errable_vec_t rt_uv_dns_lookup(n_string_t host) {
     DEBUGF("[rt_uv_dns_lookup] start, host is %s, co=%p", (char *) rt_string_ref(&host), co);
 
     dns_ctx_t *ctx = malloc(sizeof(dns_ctx_t));
-    ctx->host = host;
+    ctx->host = string_to_cstr(&host);
     ctx->ips = rt_vec_cap(string_rtype.hash, 0);
 
     uv_getaddrinfo_t *req = malloc(sizeof(uv_getaddrinfo_t));
@@ -81,6 +82,7 @@ n_errable_vec_t rt_uv_dns_lookup(n_string_t host) {
     free(req);
 
     n_vec_t result = ctx->ips;
+    free(ctx->host);
     free(ctx);
     return rti_errable_vec(result);
 }

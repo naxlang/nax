@@ -743,7 +743,7 @@ void rt_panic(n_string_t msg) {
     assert(ret_addr);
 
     caller_t *caller = caller_from_return_address(ret_addr);
-    panic_dump(caller, rt_string_ref(&msg));
+    panic_dump(caller, string_to_cstr(&msg));
 }
 
 bool rt_in_heap(n_anyptr_t addr) {

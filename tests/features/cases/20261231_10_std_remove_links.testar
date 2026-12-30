@@ -1,0 +1,142 @@
+=== test_rmdir_keeps_what_links_point_to
+--- main.n
+import fs
+import io
+import libc
+import os
+import path
+import syscall
+
+fn write(string name):void! {
+    var f = fs.open(name, syscall.O_WRONLY | syscall.O_CREAT, 0o644)
+    f.write('x' as [u8])
+    f.close()
+}
+
+fn link(string target, string name) {
+    assert(libc.symlink(target.to_cstr(), name.to_cstr()) == 0)
+}
+
+fn main() {
+    os.mkdirs('t/keep', 0o755)
+    write('t/keep/precious')
+
+    // links in the folder: to a folder, to a file, to nothing
+    os.mkdirs('t/trash/sub/.deep', 0o755)
+    write('t/trash/sub/.deep/file')
+    link('../keep', 't/trash/dir')
+    link('../../keep', 't/trash/sub/dir')
+    link('../keep/precious', 't/trash/file')
+    link('nothing', 't/trash/dangling')
+    os.rmdir('t/trash', true)
+    println(path.exists('t/trash'), path.exists('t/keep/precious'))
+
+    // the name itself is a link
+    link('keep', 't/link')
+    os.rmdir('t/link', true)
+    link('keep', 't/link')
+    os.rmdir('t/link/', true)
+    println(os.listdir('t').len(), path.exists('t/keep/precious'))
+
+    os.rmdir('t/none', true) catch e {
+        println(e == io.NOT_FOUND)
+    }
+    os.rmdir('t', true)
+    println(path.exists('t'))
+}
+
+--- output.txt
+false true
+1 true
+true
+false
+
+=== test_rmdir_tells_what_failed
+--- main.n
+import fs
+import io
+import os
+import path
+import syscall
+
+fn main() {
+    os.mkdirs('t/locked', 0o755)
+    var f = fs.open('t/locked/file', syscall.O_WRONLY | syscall.O_CREAT, 0o644)
+    f.close()
+    syscall.chmod('t/locked', 0o555)
+    os.rmdir('t', true) catch e {
+        println(e == io.PERMISSION_DENIED)
+    }
+    println(path.exists('t/locked/file'))
+
+    syscall.chmod('t/locked', 0o755)
+    os.rmdir('t', true)
+    println(path.exists('t'))
+}
+
+--- output.txt
+true
+true
+false
+
+=== test_lstat
+--- main.n
+import io
+import libc
+import os
+import syscall
+
+fn main() {
+    os.mkdirs('dir', 0o755)
+    libc.symlink('dir'.to_cstr(), 'link'.to_cstr())
+    libc.symlink('nothing'.to_cstr(), 'dangling'.to_cstr())
+    println(syscall.stat_is_lnk(syscall.lstat('link').mode), syscall.stat_is_dir(syscall.stat('link').mode))
+    println(syscall.stat_is_lnk(syscall.lstat('dangling').mode), syscall.stat_is_dir(syscall.lstat('dir').mode))
+    println(syscall.lstat('dir').ino == syscall.stat('link').ino, syscall.lstat('link').size)
+    var none = syscall.lstat('none') catch e {
+        println(e == io.NOT_FOUND)
+        return
+    }
+}
+
+--- output.txt
+true true
+true true
+true 3
+true
+
+=== test_remove
+--- main.n
+import fs
+import libc
+import os
+import path
+import syscall
+
+fn main() {
+    os.mkdirs('t/dir', 0o755)
+    var f = fs.open('t/file', syscall.O_WRONLY | syscall.O_CREAT, 0o644)
+    f.close()
+    libc.symlink('nothing'.to_cstr(), 't/dangling'.to_cstr())
+    libc.symlink('file'.to_cstr(), 't/link'.to_cstr())
+
+    os.remove('t/dangling')
+    os.remove('t/link')
+    for name in os.listdir('t') {
+        println(name)
+    }
+
+    os.remove('t/none')
+    os.remove('t/dir') catch e {
+        println('a folder is not removed')
+    }
+    os.remove('t/file')
+    println(path.exists('t/file'), path.exists('t/dir'))
+    os.rmdir('t', true)
+}
+
+--- output.txt
+dir
+file
+a folder is not removed
+false true

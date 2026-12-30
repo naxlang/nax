@@ -9,6 +9,7 @@
 int32_t rt_windows_open_mode(int32_t mode);
 int32_t rt_windows_open_utf8(const char *path, int32_t flags, int32_t mode);
 int32_t rt_windows_stat_utf8(const char *path, void *result);
+int32_t rt_windows_lstat_utf8(const char *path, void *result);
 int32_t rt_windows_mkdir_utf8(const char *path);
 int32_t rt_windows_rmdir_utf8(const char *path);
 int32_t rt_windows_unlink_utf8(const char *path);

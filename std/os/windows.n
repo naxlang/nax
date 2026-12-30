@@ -4,6 +4,7 @@ mod os
 import path
 import runtime
 import io
+import syscall
 
 #linkid rt_windows_find_first_utf8
 fn windows_find_first(anyptr pattern, anyptr name, u64 capacity): anyptr
@@ -26,7 +27,7 @@ pub fn listdir(string dir_path):[string]! {
     pattern = path.join(pattern, '*')
 
     var name_buf = vec<u8>.new(0, 32768)
-    anyptr handle = windows_find_first(pattern.ref(), name_buf.ref(), name_buf.len() as u64)
+    anyptr handle = windows_find_first(syscall.cstr_of(pattern), name_buf.ref(), name_buf.len() as u64)
     if handle == 0 {
         throw io.sys_errset(windows_last_error() as int)
     }

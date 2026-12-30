@@ -564,7 +564,7 @@ fn getenv(anyptr key):anyptr
 fn setenv(anyptr key, anyptr value, i32 overwrite):i32
 
 pub fn open(string filename, int flags, u32 perm):int! {
-    return call6(SYS_OPEN, filename.ref(), flags as anyptr, perm as anyptr, 0, 0, 0)
+    return call6(SYS_OPEN, cstr_of(filename), flags as anyptr, perm as anyptr, 0, 0, 0)
 }
 
 pub fn read(int fd, anyptr buf, int len):int! {
@@ -572,7 +572,7 @@ pub fn read(int fd, anyptr buf, int len):int! {
 }
 
 pub fn readlink(string file, [u8] buf):int! {
-    return call6(SYS_READLINK, file.ref(), buf.ref(), buf.len() as anyptr, 0, 0, 0)
+    return call6(SYS_READLINK, cstr_of(file), buf.ref(), buf.len() as anyptr, 0, 0, 0)
 }
 
 pub fn write(int fd, anyptr buf, int len):int! {
@@ -584,7 +584,7 @@ pub fn close(int fd):void! {
 }
 
 pub fn unlink(string path):void! {
-    call6(SYS_UNLINK, path.ref(), 0, 0, 0, 0, 0)
+    call6(SYS_UNLINK, cstr_of(path), 0, 0, 0, 0, 0)
 }
 
 pub fn seek(int fd, int offset, int whence):int! {
@@ -662,8 +662,15 @@ pub fn stat(string filename):stat_t! {
     }
 
     // as anyptr 等同于 c 中的 *stat_t
-    call6(SYS_STAT, filename.ref(), st as anyptr, 0, 0, 0, 0)
+    call6(SYS_STAT, cstr_of(filename), st as anyptr, 0, 0, 0, 0)
 
+    return st
+}
+
+// like stat, but of a symbolic link itself and not of what it points to
+pub fn lstat(string filename):stat_t! {
+    var st = stat_t{}
+    call6(SYS_LSTAT, cstr_of(filename), st as anyptr, 0, 0, 0, 0)
     return st
 }
 
@@ -677,15 +684,15 @@ pub fn fstat(int fd):stat_t! {
 }
 
 pub fn mkdir(string path, u32 mode):void! {
-    call6(SYS_MKDIR, path.ref(), mode as anyptr, 0, 0, 0, 0)
+    call6(SYS_MKDIR, cstr_of(path), mode as anyptr, 0, 0, 0, 0)
 }
 
 pub fn rmdir(string path):void! {
-    call6(SYS_RMDIR, path.ref(), 0, 0, 0, 0, 0)
+    call6(SYS_RMDIR, cstr_of(path), 0, 0, 0, 0, 0)
 }
 
 pub fn rename(string oldpath, string newpath):void! {
-    call6(SYS_RENAME, oldpath.ref(), newpath.ref(), 0, 0, 0, 0)
+    call6(SYS_RENAME, cstr_of(oldpath), cstr_of(newpath), 0, 0, 0, 0)
 }
 
 pub fn exit(int status):void! {
@@ -724,19 +731,19 @@ pub fn wait(int pid, int option):(int, int)! {
 }
 
 pub fn chdir(string path):void! {
-    call6(SYS_CHDIR, path.ref(), 0, 0, 0, 0, 0)
+    call6(SYS_CHDIR, cstr_of(path), 0, 0, 0, 0, 0)
 }
 
 pub fn chroot(string path):void! {
-    call6(SYS_CHROOT, path.ref(), 0, 0, 0, 0, 0)
+    call6(SYS_CHROOT, cstr_of(path), 0, 0, 0, 0, 0)
 }
 
 pub fn chown(string path, u32 uid, u32 gid):void! {
-    call6(SYS_CHOWN, path.ref(), uid as anyptr, gid as anyptr, 0, 0, 0)
+    call6(SYS_CHOWN, cstr_of(path), uid as anyptr, gid as anyptr, 0, 0, 0)
 }
 
 pub fn chmod(string path, u32 mode):void! {
-    call6(SYS_CHMOD, path.ref(), mode as anyptr, 0, 0, 0, 0)
+    call6(SYS_CHMOD, cstr_of(path), mode as anyptr, 0, 0, 0, 0)
 }
 
 pub fn gettime():timespec_t! {
@@ -813,7 +820,7 @@ pub fn sendto(int sockfd, [u8] buf, int flags):int! {
 pub fn get_envs():[string]
 
 pub fn get_env(string key):string {
-    anyptr ref = getenv(key.ref())
+    anyptr ref = getenv(cstr_of(key))
     if ref == 0 {
         return ''
     }
@@ -822,7 +829,7 @@ pub fn get_env(string key):string {
 }
 
 pub fn set_env(string key, string value):void! {
-    var result = setenv(key.ref(), value.ref(), 1)
+    var result = setenv(cstr_of(key), cstr_of(value), 1)
     if result != 0 {
         throw io.sys_errset(libc.errno())
     }
@@ -833,9 +840,9 @@ pub fn unshare(int flags):void! {
 }
 
 pub fn mount(string source, string target, string fs_type, u32 flags, string data):void! {
-    call6(SYS_MOUNT, source.ref(), target.ref(), fs_type.ref(), flags as anyptr, data.ref(), 0)
+    call6(SYS_MOUNT, cstr_of(source), cstr_of(target), cstr_of(fs_type), flags as anyptr, cstr_of(data), 0)
 }
 
 pub fn umount(string target, u32 flags):void! {
-    call6(SYS_UMOUNT2, target.ref(), flags as anyptr, 0, 0, 0, 0)
+    call6(SYS_UMOUNT2, cstr_of(target), flags as anyptr, 0, 0, 0, 0)
 }

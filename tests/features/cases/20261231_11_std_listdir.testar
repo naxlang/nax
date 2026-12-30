@@ -1,0 +1,29 @@
+=== test_listdir_is_sorted
+--- main.n
+import fmt
+import fs
+import os
+import syscall
+
+fn main() {
+    var count = 1000
+    os.mkdirs('many', 0o755)
+    // 919 has no common divisor with count: every number comes once, and mixed
+    for i in 0..count {
+        var f = fs.open(fmt.sprintf('many/%04d', i * 919 % count), syscall.O_WRONLY | syscall.O_CREAT, 0o644)
+        f.close()
+    }
+
+    var names = os.listdir('many')
+    var sorted = names.len() == count
+    for i, name in names {
+        if name != fmt.sprintf('%04d', i) {
+            sorted = false
+        }
+    }
+    println(sorted)
+    os.rmdir('many', true)
+}
+
+--- output.txt
+true

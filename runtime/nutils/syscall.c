@@ -25,46 +25,22 @@
  * @param envp
  */
 n_errable_t syscall_exec(n_string_t path, n_vec_t argv, n_vec_t envp) {
-    char *p_str = rt_string_ref(&path);
-
-    // args 转换成 char* 格式并给到 execve
-    char **c_args = mallocz(sizeof(char *) * (argv.length + 1));
-    for (int i = 0; i < argv.length; ++i) {
-        n_string_t arg = {0};
-        rti_vec_access(&argv, i, &arg, sizeof(arg));
-        if (arg.data == NULL) {
-            continue;
-        }
-
-        char *c_arg = rt_string_ref(&arg);
-        c_args[i] = c_arg;
-    }
-    c_args[argv.length] = NULL; // 最后一个元素为 NULL
-
-    // envs
-    DEBUGF("[syscall_exec] envp.length=%lu", envp.length);
-    char **c_envs = mallocz(sizeof(char *) * (envp.length + 1));
-    for (int i = 0; i < envp.length; ++i) {
-        n_string_t env = {0};
-        rti_vec_access(&envp, i, &env, sizeof(env));
-        if (env.data == NULL) {
-            continue;
-        }
-
-        char *c_env = rt_string_ref(&env);
-        DEBUGF("[syscall_exec] c_env=%p, data=%s, strlen=%lu", (void *) c_env, c_env, strlen(c_env));
-        c_envs[i] = c_env;
-    }
-    c_envs[envp.length] = NULL;
+    char *c_path = string_to_cstr(&path);
+    char **c_args = strings_to_cstrs(NULL, &argv);
+    char **c_envs = strings_to_cstrs(NULL, &envp);
 
     // 一旦调用成功,当前进程会被占用
 #ifdef __WINDOWS
-    int result = _execve(p_str, (const char *const *) c_args, (const char *const *) c_envs);
+    int result = _execve(c_path, (const char *const *) c_args, (const char *const *) c_envs);
 #else
-    int result = execve(p_str, c_args, c_envs);
+    int result = execve(c_path, c_args, c_envs);
 #endif
+    int code = errno;
+    free(c_path);
+    free(c_args);
+    free(c_envs);
     if (result == -1) {
-        rti_throw(rti_uv_errset(uv_translate_sys_error(errno)));
+        rti_throw(rti_uv_errset(uv_translate_sys_error(code)));
         return rti_errable(0);
     }
 

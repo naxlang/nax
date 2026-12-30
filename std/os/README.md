@@ -32,7 +32,7 @@ Get the path of the current executable
 fn dirs_sort([string] dirs)
 ```
 
-Sort directory entries in alphabetical order using bubble sort
+Sort directory entries in alphabetical order
 
 ## fn listdir
 
@@ -64,4 +64,4 @@ Remove a file at the specified path
 fn rmdir(string dir, bool recursive):void!
 ```
 
-Remove a directory, optionally removing all contents recursively
+Remove a directory, optionally removing all contents recursively. A symbolic link is removed itself, what it points to stays

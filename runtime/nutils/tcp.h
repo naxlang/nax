@@ -1,6 +1,7 @@
 #ifndef NAX_RUNTIME_NUTILS_TCP_H_
 #define NAX_RUNTIME_NUTILS_TCP_H_
 
+#include "runtime/nutils/string.h"
 #include "runtime/processor.h"
 #include "runtime/uv_compat.h"
 
@@ -374,7 +375,9 @@ n_errable_t rt_uv_tcp_connect(n_tcp_conn_t *n_conn, n_string_t ip, n_int64_t por
     coroutine_t *co = coroutine_get();
 
     struct sockaddr_in *dest = malloc(sizeof(struct sockaddr_in));
-    uv_ip4_addr(rt_string_ref(&ip), (int) port, dest);
+    char *c_ip = string_to_cstr(&ip);
+    uv_ip4_addr(c_ip, (int) port, dest);
+    free(c_ip);
 
     inner_conn_t *conn = mallocz(sizeof(inner_conn_t));
     conn->timeout = false;
@@ -514,7 +517,9 @@ static void uv_async_tcp_listen(n_tcp_server_t *server) {
     server->inner->handle.data = server->inner;
 
     struct sockaddr_in addr;
-    uv_ip4_addr(rt_string_ref(&server->ip), (int) server->port, &addr);
+    char *ip = string_to_cstr(&server->ip);
+    uv_ip4_addr(ip, (int) server->port, &addr);
+    free(ip);
     uv_tcp_bind(&server->inner->handle, (const struct sockaddr *) &addr, 0);
 
     int result = uv_listen((uv_stream_t *) &server->inner->handle, DEFAULT_BACKLOG, on_tcp_conn_cb);

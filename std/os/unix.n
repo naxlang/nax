@@ -5,13 +5,14 @@ import libc
 import libc.dirent
 import runtime
 import io
+import syscall
 
 // unsafe ptr
 // The order of return is uncertain
 pub fn listdir(string path):[string]! {
     [string] result = []
 
-    var dir = dirent.opendir(path.ref())
+    var dir = dirent.opendir(syscall.cstr_of(path))
     if dir == 0 {
         throw io.sys_errset(libc.errno())
     }

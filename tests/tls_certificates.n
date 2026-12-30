@@ -39,8 +39,8 @@ fn main():void! {
         assert(get(ports[i], true) == 'localhost')
     }
 
-    // the name can differ from the host, as with a connection to an address
-    var conn = tls.connect_config('127.0.0.1:' + ports[3], 0, tls.config_t{server_name: 'other.test'})
+    // the name can differ from the host, as with a connection to an address. it is a slice of a longer string
+    var conn = tls.connect_config('127.0.0.1:' + ports[3], 0, tls.config_t{server_name: 'other.test.more'[..10]})
     conn.close()
     string failed = ''
     conn = tls.connect('127.0.0.1:' + ports[0]) catch err {

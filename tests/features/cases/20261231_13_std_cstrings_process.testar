@@ -1,0 +1,43 @@
+=== test_process
+--- main.n
+import io
+import os
+import process
+
+fn main() {
+    os.mkdirs('dir/sub', 0o755)
+    var r = process.run('printfXYZ'[..6], ['<%s>XYZ'[..4], 'oneXYZ'[..3], '', 'two'])
+    println(r.stdout, r.exit_code)
+
+    var out = new io.buffer()
+    var cmd = process.command('shXYZ'[..2], ['-cXYZ'[..2], 'echo $A $B; ls; exit 3'])
+    cmd.cwd = 'dirXYZ'[..3]
+    cmd.env = ['A=aXYZ'[..3], 'PATH=/bin:/usr/bin']
+    cmd.stdout = out
+    var p = cmd.spawn()
+    p.wait()
+    println(out.read_all() as string, p.exit_code)
+
+    process.run('noneXYZ'[..4], []) catch e {
+        println(e == io.NOT_FOUND)
+        return
+    }
+}
+
+--- output.txt
+<one><><two> 0
+a
+sub
+ 3
+true
+
+=== test_exec
+--- main.n
+import syscall
+
+fn main() {
+    syscall.exec('/bin/shXYZ'[..7], ['shXYZ'[..2], '-cXYZ'[..2], 'echo $# $1 $A', 'name', 'oneXYZ'[..3], '', 'two'], ['A=aXYZ'[..3]])
+}
+
+--- output.txt
+3 one a
