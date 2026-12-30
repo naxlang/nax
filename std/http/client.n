@@ -5,6 +5,7 @@ import net.dns
 import net.url
 import net.tls
 import net.types
+import net.utils
 import io
 import io.buf
 import json
@@ -99,6 +100,7 @@ pub type request_t = struct{
     string remote_ip
     int remote_port
     string version
+    bool any_certificate
 }
 
 pub type config_t = struct{
@@ -106,6 +108,7 @@ pub type config_t = struct{
     {string:string} headers
     int timeout  // ms
     string body
+    bool insecure // take any certificate of an https server
 }
 
 pub type response_t = struct{
@@ -170,6 +173,12 @@ pub fn request_t.head(&self, string url):ref<request_t> {
 
 pub fn request_t.timeout(&self, int timeout):ref<request_t> {
     self.timeout_ms = timeout
+    return self
+}
+
+// take any certificate of an https server, also one that is expired or that nobody trusts
+pub fn request_t.insecure(&self):ref<request_t> {
+    self.any_certificate = true
     return self
 }
 
@@ -304,16 +313,29 @@ fn read_head(ref<buf.reader<types.connable>> br, ref<response_t> resp):void! {
     }
 }
 
+// connections are made to IPv4 addresses only
+fn lookup_ipv4(string host):string! {
+    for ip in dns.lookup(host) {
+        if utils.is_ipv4(ip) {
+            return ip
+        }
+    }
+    throw io.NOT_FOUND
+}
+
 pub fn request_t.send(&self):ref<response_t>! {
     self.u = url.parse(self.url)
-    self.remote_ip = dns.lookup(self.u.hostname)[0]
+    self.remote_ip = lookup_ipv4(self.u.hostname)
     self.version = 'HTTP/1.1'
     self.fill_port()
     self.fill_headers()
 
     types.connable? temp_conn = null
     if self.u.scheme == 'https' {
-        temp_conn = tls.connect_timeout(fmt.sprintf('%s:%d', self.remote_ip, self.remote_port), self.timeout_ms)
+        temp_conn = tls.connect_config(fmt.sprintf('%s:%d', self.remote_ip, self.remote_port), self.timeout_ms, tls.config_t{
+            server_name: self.u.hostname,
+            insecure: self.any_certificate,
+        })
     } else {
         temp_conn = tcp.connect_timeout(fmt.sprintf('%s:%d', self.remote_ip, self.remote_port), self.timeout_ms)
     }
@@ -359,7 +381,8 @@ pub fn fetch(string url, config_t c):ref<response_t>! {
     req.headers = c.headers
     req.timeout_ms = c.timeout
     req.body = c.body
-    
+    req.any_certificate = c.insecure
+
     return req.send()
 }
 

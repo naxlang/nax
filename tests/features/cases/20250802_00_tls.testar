@@ -3,7 +3,7 @@
 import net.tls
 
 fn main() {
-    var conn = tls.connect('34.160.111.145:443')
+    var conn = tls.connect_config('34.160.111.145:443', 0, tls.config_t{server_name: 'ifconfig.me'})
     var http_request = 'GET /ip HTTP/1.1\r\n' +
                        'Host: ifconfig.me\r\n' +
                        'User-Agent: nax-client/1.0' +

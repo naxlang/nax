@@ -305,6 +305,14 @@ fn request_t.timeout(int timeout):ref<request_t>
 
 设置请求超时时间（毫秒）。
 
+### request_t.insecure
+
+```
+fn request_t.insecure():ref<request_t>
+```
+
+接受 https 服务器的任何证书，包括过期或不受信任的证书。默认会检查证书，不通过时请求以 `tls.BAD_CERTIFICATE` 失败。
+
 ### request_t.header
 
 ```

@@ -1,0 +1,62 @@
+import co
+import http.client
+import net.tls
+import libc
+
+// what comes back is the name that the server was asked for
+fn get(string port, bool insecure):string {
+    var req = client.new().get('https://localhost:' + port + '/').timeout(5000)
+    if insecure {
+        req = req.insecure()
+    }
+    var resp = req.send() catch err {
+        return err.msg()
+    }
+    var name = resp.text() catch err {
+        return err.msg()
+    }
+    resp.close()
+    return name
+}
+
+fn get_many(string port):int {
+    int ok = 0
+    for int i = 0; i < 20; i += 1 {
+        if get(port, false) == 'localhost' {
+            ok += 1
+        }
+    }
+    return ok
+}
+
+fn main():void! {
+    var ports = libc.getenv('PORTS'.to_cstr()).to_string().split(' ')
+    string bad = tls.BAD_CERTIFICATE.msg()
+
+    assert(get(ports[0], false) == 'localhost')
+    for int i = 1; i < 4; i += 1 {
+        assert(get(ports[i], false) == bad)
+        assert(get(ports[i], true) == 'localhost')
+    }
+
+    // the name can differ from the host, as with a connection to an address
+    var conn = tls.connect_config('127.0.0.1:' + ports[3], 0, tls.config_t{server_name: 'other.test'})
+    conn.close()
+    string failed = ''
+    conn = tls.connect('127.0.0.1:' + ports[0]) catch err {
+        failed = err.msg()
+        conn
+    }
+    assert(failed == bad)
+
+    // handshakes on several threads
+    vec<ref<future_t<int>>> list = []
+    for int i = 0; i < 16; i += 1 {
+        list.push(go get_many(ports[0]))
+    }
+    int ok = 0
+    for f in list {
+        ok += f.await()
+    }
+    assert(ok == 320)
+}

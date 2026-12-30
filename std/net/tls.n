@@ -4,6 +4,12 @@ import io
 import net.types
 
 errdef HANDSHAKE_FAILED 'TLS handshake failed'
+errdef BAD_CERTIFICATE 'the certificate of the server is not trusted, expired or for another name'
+
+pub type config_t = struct{
+    string server_name // sent to the server, whose certificate has to be for it. empty: the host that is connected to
+    bool insecure // take any certificate
+}
 
 pub type conn_t:types.connable = struct{
     anyptr conn
@@ -12,7 +18,7 @@ pub type conn_t:types.connable = struct{
 }
 
 #linkid rt_uv_tls_connect
-fn uv_tls_connect(ref<conn_t> conn, string ip, int port, int timeout):void!
+fn uv_tls_connect(ref<conn_t> conn, string ip, int port, int timeout, string server_name, bool insecure):void!
 
 #linkid rt_uv_tls_read
 pub fn conn_t.read(&self, [u8] buf):int!
@@ -36,8 +42,15 @@ pub fn connect(string host):ref<conn_t>! {
 }
 
 pub fn connect_timeout(string host, int timeout):ref<conn_t>! {
+    return connect_config(host, timeout, config_t{})
+}
+
+pub fn connect_config(string host, int timeout, config_t c):ref<conn_t>! {
     var (ip, port) = utils.split_host(host)
+    if c.server_name == '' {
+        c.server_name = ip
+    }
     var conn = new conn_t()
-    uv_tls_connect(conn, ip, port, timeout)
+    uv_tls_connect(conn, ip, port, timeout, c.server_name, c.insecure)
     return conn
 }

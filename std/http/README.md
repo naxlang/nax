@@ -305,6 +305,14 @@ fn request_t.timeout(int timeout):ref<request_t>
 
 Set request timeout in milliseconds.
 
+### request_t.insecure
+
+```
+fn request_t.insecure():ref<request_t>
+```
+
+Take any certificate of an https server, also one that is expired or that nobody trusts. By default the certificate is checked, and the request fails with `tls.BAD_CERTIFICATE` if the check does.
+
 ### request_t.header
 
 ```
