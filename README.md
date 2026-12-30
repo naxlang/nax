@@ -104,14 +104,14 @@ fn main() {
 curl -fsSL https://raw.githubusercontent.com/naxlang/nax/master/INSTALL.sh | bash
 ```
 
-Or download a package from [Releases](https://github.com/naxlang/nax/releases). See [Get started](https://naxlang.org/docs/get-started).
-
 After installing, restart your terminal. Run `nax -v` to check the version and `nax -h` for help:
 
 ```sh
 > nax -v
 nax v0.8.0 - release build 2026-12-30
 ```
+
+Or download a package from [Releases](https://github.com/naxlang/nax/releases). See [Get started](https://naxlang.org/docs/get-started).
 
 ## Documentation
 
