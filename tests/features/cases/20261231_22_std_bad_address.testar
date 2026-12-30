@@ -12,6 +12,14 @@ fn try(string host) {
     s.close()
 }
 
+fn try_connect(string host) {
+    tcp.connect(host) catch e {
+        println('tcp.connect', e.msg())
+        return
+    }
+    println('tcp.connect ok')
+}
+
 fn try_tls(string host) {
     tls.connect(host) catch e {
         println('tls.connect', e.msg())
@@ -27,7 +35,11 @@ fn main() {
     try('0.0.0.0:0')
     try(':0')
 
+    var server = tcp.listen('127.0.0.1:18470')
+    try_connect('localhost:18470')
+    try_connect('127.0.0.1:18470')
     try_tls('localhost:18470')
+    server.close()
 }
 
 --- output.txt
@@ -36,6 +48,8 @@ listen 300.0.0.1:0 other system error
 listen 127.0.0.1:0 ok
 listen 0.0.0.0:0 ok
 listen :0 ok
+tcp.connect other system error
+tcp.connect ok
 tls.connect other system error
 
 === test_http
