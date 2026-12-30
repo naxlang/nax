@@ -378,8 +378,13 @@ n_errable_t rt_uv_tcp_connect(n_tcp_conn_t *n_conn, n_string_t ip, n_int64_t por
 
     struct sockaddr_in *dest = malloc(sizeof(struct sockaddr_in));
     char *c_ip = string_to_cstr(&ip);
-    uv_ip4_addr(c_ip, (int) port, dest);
+    int result = uv_ip4_addr(c_ip, (int) port, dest);
     free(c_ip);
+    if (result) {
+        rti_co_throw(co, rti_uv_errset(result));
+        free(dest);
+        return rti_errable(0);
+    }
 
     inner_conn_t *conn = mallocz(sizeof(inner_conn_t));
     conn->timeout = false;

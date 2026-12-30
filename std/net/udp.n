@@ -33,7 +33,8 @@ fn uv_udp_bind(ref<socket_t> s):void!
 #linkid rt_uv_udp_recvfrom
 fn uv_udp_recvfrom(ref<socket_t> s, [u8] buf, ptr<addr_t> addr):int!
 
-pub fn bind(string host):ref<socket_t>! {
+// host like 127.0.0.1:8080 or :8080
+fn parse_addr(string host):addr_t! {
     var (ip, port) = utils.split_host(host)
     var addr = addr_t{port: port, v4: utils.is_ipv4(ip)}
 
@@ -43,8 +44,14 @@ pub fn bind(string host):ref<socket_t>! {
         family = libc.AF_INET6
     }
 
-    libc.inet_pton(family, syscall.cstr_of(ip), &addr.data as anyptr)
-    var s = new socket_t(addr)
+    if libc.inet_pton(family, syscall.cstr_of(ip), &addr.data as anyptr) != 1 {
+        throw io.OTHER // as net.tcp does with an address libuv does not take
+    }
+    return addr
+}
+
+pub fn bind(string host):ref<socket_t>! {
+    var s = new socket_t(addr = parse_addr(host))
     uv_udp_bind(s)
 
     return s
@@ -71,16 +78,7 @@ pub fn socket_t.sendto(&self, [u8] buf, string host):int! {
        throw io.CLOSED
     }
 
-    var (ip, port) = utils.split_host(host)
-
-    var addr = addr_t{port: port, v4: utils.is_ipv4(ip)}
-    i32 family = libc.AF_INET
-    if !addr.v4 {
-        family = libc.AF_INET6
-    }
-    libc.inet_pton(family, syscall.cstr_of(ip), &addr.data as anyptr)
-
-    return uv_sendto(self, buf, addr)
+    return uv_sendto(self, buf, parse_addr(host))
 }
 
 pub fn socket_t.connect(&self, string host):ref<conn_t>! {
@@ -88,25 +86,16 @@ pub fn socket_t.connect(&self, string host):ref<conn_t>! {
         throw io.CLOSED
     }
 
-    var (ip, port) = utils.split_host(host)
-
-    var addr = addr_t{port: port, v4: utils.is_ipv4(ip)}
-
-    // store data
-    i32 family = libc.AF_INET
-    if !addr.v4 {
-        family = libc.AF_INET6
-    }
-
-    libc.inet_pton(family, syscall.cstr_of(ip), &addr.data as anyptr)
-
-    var conn = new conn_t(socket = self, remote_addr = addr)
+    var conn = new conn_t(socket = self, remote_addr = parse_addr(host))
     return conn
 }
 
 pub fn connect(string host):ref<conn_t>! {
     var s = bind('0.0.0.0:0')
-    return s.connect(host)
+    return s.connect(host) catch e {
+        s.close()
+        throw e
+    }
 }
 
 pub fn conn_t.write(&self, [u8] buf):int! {
