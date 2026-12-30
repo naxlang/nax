@@ -5104,6 +5104,11 @@ static lir_operand_t *linear_asm_hw_operand(reg_t *reg, type_t t) {
         reg = copy;
     }
 
+    // a float register is the view of the value's width, xmm0 holds an f64 as its scalar view, an f64x4 as ymm0
+    if ((reg->flag & FLAG(LIR_FLAG_ALLOC_FLOAT)) && (is_float(t.map_imm_kind) || is_vector(t.kind))) {
+        reg = reg_select(reg->index, is_vector(t.kind) ? t.kind : t.map_imm_kind);
+    }
+
     lir_var_t *var = NEW(lir_var_t);
     var->ident = reg->name;
     var->old = reg->name;
@@ -5121,14 +5126,8 @@ static lir_operand_t *linear_asm_reg(module_t *m, ast_expr_t *expr, type_t t) {
         reg_t *hw = reg_find_asm(reg->name);
         LINEAR_ASSERTF(hw, "unknown register '%s.%s'", reg->arch, reg->name);
 
-        // a float register is the view of the value's width, xmm0 holds an f64 as its scalar view, an f64x4 as ymm0
-        if (is_vector(t.kind) && (hw->flag & FLAG(LIR_FLAG_ALLOC_FLOAT))) {
-            SET_LINE_COLUMN(expr);
-            LINEAR_ASSERTF(reg_vector_parts(t.kind) == 1, "%s does not fit register '%s'", type_format(t), reg->name);
-            hw = reg_select(hw->index, t.kind);
-        } else if (is_float(t.map_imm_kind) && (hw->flag & FLAG(LIR_FLAG_ALLOC_FLOAT))) {
-            hw = reg_select(hw->index, t.map_imm_kind);
-        }
+        SET_LINE_COLUMN(expr);
+        LINEAR_ASSERTF(reg_vector_parts(t.kind) == 1, "%s does not fit register '%s'", type_format(t), reg->name);
         return linear_asm_hw_operand(hw, t);
     }
 
