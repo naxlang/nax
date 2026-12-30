@@ -346,3 +346,53 @@ fn main():void! {
 b
 4096
 io.EOF
+
+=== test_read_line_error
+--- main.n
+import io
+import io.buf
+
+type slow_t:io.reader = struct{
+    int reads
+}
+
+// half a line, a timeout, the other half, then an error that stays
+pub fn slow_t.read(&self, [u8] buf):int! {
+    self.reads += 1
+    if self.reads == 1 {
+        return buf.copy('one ' as [u8])
+    }
+    if self.reads == 2 {
+        throw io.TIMEOUT
+    }
+    if self.reads == 3 {
+        return buf.copy('line\nrest' as [u8])
+    }
+    throw io.CONNECTION_RESET
+}
+
+fn main():void! {
+    var br = new buf.reader<ref<slow_t>>(rd = new slow_t())
+    for i in 0..4 {
+        var line = br.read_line() catch e {
+            println(i, 'error', e)
+            continue
+        }
+        println(i, line)
+    }
+
+    // read_until has no error to give, the next read_line has it
+    println(br.read_until('\n'.char()) as string)
+    br.read_line() catch e {
+        println(e)
+        ''
+    }
+}
+
+--- output.txt
+0 error io.TIMEOUT
+1 one line
+2 error io.CONNECTION_RESET
+3 error io.CONNECTION_RESET
+rest
+io.CONNECTION_RESET
