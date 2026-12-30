@@ -1,7 +1,7 @@
 #include "cmd/fmt.h"
 #include "cmd/root.h"
-#include "cmd/self_update.h"
 #include "cmd/test.h"
+#include "cmd/update.h"
 #include "config/config.h"
 #include "utils/helper.h"
 #include "utils/log.h"
@@ -9,8 +9,9 @@
 
 #define ARGS_BUILD "build"
 #define ARGS_FMT "fmt"
-#define ARGS_SELF_UPDATE "self-update"
 #define ARGS_TEST "test"
+#define ARGS_UPDATE "update"
+#define ARGS_UPGRADE "upgrade" // the same as update
 
 void print_help() {
     printf("Nax Programming Language Compiler %s\n\n", BUILD_VERSION);
@@ -20,8 +21,8 @@ void print_help() {
     printf("Available Commands:\n");
     printf("  build       Build a Nax source file\n");
     printf("  fmt         Format one or more Nax source files\n");
-    printf("  self-update Update Nax installation\n");
     printf("  test        Run tests in a Nax source file\n");
+    printf("  update      Update Nax to the latest release (or: upgrade)\n");
 
     printf("Build Command Usage:\n");
     printf("  nax build [flags] <source_file>\n\n");
@@ -29,8 +30,8 @@ void print_help() {
     printf("Test Command Usage:\n");
     printf("  nax test [flags] <source_file>\n\n");
 
-    printf("Self-Update Command Usage:\n");
-    printf("  nax self-update [--check] [--yes] [--force]\n\n");
+    printf("Update Command Usage:\n");
+    printf("  nax update [--check] [--yes] [--force]\n\n");
 
 
     printf("Build Flags:\n");
@@ -51,7 +52,7 @@ void print_help() {
     printf("  -l, --list   List files whose formatting differs from the canonical style\n");
     printf("  -e, --errors Report all lexer errors instead of just the first one\n\n");
 
-    printf("Self-Update Flags:\n");
+    printf("Update Flags:\n");
     printf("  --check      Check latest version without installing\n");
     printf("  --yes        Skip confirmation prompt\n");
     printf("  --force      Reinstall even when already up to date\n\n");
@@ -84,9 +85,9 @@ void print_help() {
     printf("  nax fmt --diff main.n                    # Show the formatting diff\n");
     printf("  nax fmt -l src/                          # List files that are not canonically formatted\n");
     printf("  nax fmt -w main.n                        # Rewrite the file in place\n\n");
-    printf("  nax self-update --check                  # Check latest version\n");
-    printf("  nax self-update --yes                    # Update without prompt\n");
-    printf("  nax self-update --force --yes            # Reinstall latest version\n\n");
+    printf("  nax update --check                       # Check latest version\n");
+    printf("  nax update --yes                         # Update without prompt\n");
+    printf("  nax update --force --yes                 # Reinstall latest version\n\n");
 
     printf("Global Flags:\n");
     printf("  --help, -h    Show help information\n");
@@ -137,10 +138,10 @@ int main(int argc, char *argv[]) {
         return cmd_test_entry(argc - 1, argv);
     }
 
-    if (str_equal(first, ARGS_SELF_UPDATE)) {
+    if (str_equal(first, ARGS_UPDATE) || str_equal(first, ARGS_UPGRADE)) {
         argv[1] = argv[0];
         argv += 1;
-        cmd_self_update_entry(argc - 1, argv);
+        cmd_update_entry(argc - 1, argv);
         return 0;
     }
 
