@@ -1,16 +1,16 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960" height="675" viewBox="0 0 960 675" role="img">
 <style>text{font:13px -apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",Helvetica,Arial,"PingFang SC","Microsoft YaHei",sans-serif;fill:#1f2328}.g{font-size:17px;font-weight:600}.t{font-size:14px;font-weight:600}.b{font-weight:600}.m{fill:#59636e}.v{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px}</style>
 <path d="M0 2H960" stroke="#1f2328" stroke-width="1.5"/><text x="0" y="32" class="g">X mode</text>
-<rect x=".5" y="52.5" width="959" height="136" rx="8" fill="none" stroke="#d1d9e0"/><path d="M.5 90V60.5a8 8 0 0 1 8-8H951.5a8 8 0 0 1 8 8V90z" fill="#eff2f5"/><path d="M0 90H960" stroke="#d1d9e0"/><text x="20" y="77" class="t">The same desktop app, written in Nax and in Rust</text><text x="940" y="77" class="m" text-anchor="end">Same features, same system layer</text>
-<text x="20" y="116" class="t">Binary size</text>
-<text x="20" y="141" class="b">Nax</text><rect x="64" y="132" width="171" height="10" fill="#eff2f5"/><rect x="64" y="132" width="129.4" height="10" fill="#e5484d"/><text x="305" y="141" class="v b" text-anchor="end">3.7 MB</text>
-<text x="20" y="166" class="m">Rust</text><rect x="64" y="157" width="171" height="10" fill="#eff2f5"/><rect x="64" y="157" width="171.3" height="10" fill="#aeb6bf"/><text x="305" y="166" class="v m" text-anchor="end">4.9 MB</text>
-<text x="337" y="116" class="t">Memory</text>
-<text x="337" y="141" class="b">Nax</text><rect x="381" y="132" width="171" height="10" fill="#eff2f5"/><rect x="381" y="132" width="120.3" height="10" fill="#e5484d"/><text x="623" y="141" class="v b" text-anchor="end">11.8 MB</text>
-<text x="337" y="166" class="m">Rust</text><rect x="381" y="157" width="171" height="10" fill="#eff2f5"/><rect x="381" y="157" width="171.3" height="10" fill="#aeb6bf"/><text x="623" y="166" class="v m" text-anchor="end">16.8 MB</text>
-<text x="655" y="116" class="t">Compile time</text>
-<text x="655" y="141" class="b">Nax</text><rect x="699" y="132" width="171" height="10" fill="#eff2f5"/><rect x="699" y="132" width="3.8" height="10" fill="#e5484d"/><text x="940" y="141" class="v b" text-anchor="end">1.1 s</text>
-<text x="655" y="166" class="m">Rust</text><rect x="699" y="157" width="171" height="10" fill="#eff2f5"/><rect x="699" y="157" width="171.3" height="10" fill="#aeb6bf"/><text x="940" y="166" class="v m" text-anchor="end">50.1 s</text>
+<rect x=".5" y="52.5" width="959" height="136" rx="8" fill="none" stroke="#d1d9e0"/><path d="M.5 90V60.5a8 8 0 0 1 8-8H951.5a8 8 0 0 1 8 8V90z" fill="#eff2f5"/><path d="M0 90H960" stroke="#d1d9e0"/><text x="20" y="77" class="t">The same program, written in Nax and in Rust</text><text x="940" y="77" class="m" text-anchor="end">46 desktop UI screens, on CPUI-X (Nax) and CPUI (Rust)</text>
+<text x="20" y="116" class="t">Compile time</text>
+<text x="20" y="141" class="b">Nax</text><rect x="64" y="132" width="159" height="10" fill="#eff2f5"/><rect x="64" y="132" width="4.0" height="10" fill="#e5484d"/><text x="305" y="141" class="v b" text-anchor="end">1.0 s</text>
+<text x="20" y="166" class="m">Rust</text><rect x="64" y="157" width="159" height="10" fill="#eff2f5"/><rect x="64" y="157" width="159.3" height="10" fill="#aeb6bf"/><text x="305" y="166" class="v m" text-anchor="end">39.8 s</text>
+<text x="337" y="116" class="t">Frame rate</text>
+<text x="337" y="141" class="b">Nax</text><rect x="381" y="132" width="159" height="10" fill="#eff2f5"/><rect x="381" y="132" width="159.3" height="10" fill="#e5484d"/><text x="623" y="141" class="v b" text-anchor="end">20,200 FPS</text>
+<text x="337" y="166" class="m">Rust</text><rect x="381" y="157" width="159" height="10" fill="#eff2f5"/><rect x="381" y="157" width="34.2" height="10" fill="#aeb6bf"/><text x="623" y="166" class="v m" text-anchor="end">4,340 FPS</text>
+<text x="655" y="116" class="t">Binary size</text>
+<text x="655" y="141" class="b">Nax</text><rect x="699" y="132" width="159" height="10" fill="#eff2f5"/><rect x="699" y="132" width="131.2" height="10" fill="#e5484d"/><text x="940" y="141" class="v b" text-anchor="end">2.8 MB</text>
+<text x="655" y="166" class="m">Rust</text><rect x="699" y="157" width="159" height="10" fill="#eff2f5"/><rect x="699" y="157" width="159.3" height="10" fill="#aeb6bf"/><text x="940" y="166" class="v m" text-anchor="end">3.4 MB</text>
 <path d="M0 210h462" stroke="#d1d9e0"/><text x="0" y="236" class="t">Fibonacci(45)</text>
 <text x="0" y="263" class="b">Nax asm</text><rect x="66" y="254" width="318" height="10" fill="#eff2f5"/><rect x="66" y="254" width="185.8" height="10" fill="#e5484d"/><text x="462" y="263" class="v b" text-anchor="end">482 ms</text>
 <text x="0" y="288" class="m">Rust</text><rect x="66" y="279" width="318" height="10" fill="#eff2f5"/><rect x="66" y="279" width="207.8" height="10" fill="#aeb6bf"/><text x="462" y="288" class="v m" text-anchor="end">539 ms</text>
