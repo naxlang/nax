@@ -1,0 +1,28 @@
+=== test_behind_2_and_4_gb
+--- main.n
+import fs
+import os
+import syscall
+
+fn main() {
+    var f = fs.open('large', syscall.O_RDWR | syscall.O_CREAT | syscall.O_TRUNC, 0o644)
+    f.write('begin' as [u8])
+    f.write_at('two' as [u8], 2147483648)
+    println(f.stat().size)
+    f.write_at('four' as [u8], 4294967296)
+    println(f.stat().size)
+
+    var buf = vec<u8>.new(0, 5)
+    println(f.read_at(buf, 0), buf as string)
+    println(f.read_at(buf, 2147483648), buf[..3] as string)
+    println(f.read_at(buf, 4294967296), buf[..4] as string)
+    f.close()
+    os.remove('large')
+}
+
+--- output.txt
+2147483651
+4294967300
+5 begin
+5 two
+4 four

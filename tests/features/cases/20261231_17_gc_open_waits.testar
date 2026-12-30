@@ -1,0 +1,41 @@
+=== test_fifo
+--- main.n
+import co
+import fs
+import process
+import runtime
+import syscall
+
+[vec<u8>] keep = []
+
+fn reader():int! {
+    var f = fs.open('pipe', syscall.O_RDONLY, 0) // waits for a writer
+    var buf = vec<u8>.new(0, 16)
+    var n = f.read(buf)
+    f.close()
+    println(buf[..n] as string)
+    return 0
+}
+
+fn main() {
+    process.run('mkfifo', ['pipe'])
+    var done = go reader()
+    co.sleep(100)
+
+    // collect, and use again what was freed
+    for i in 0..5 {
+        runtime.gc()
+        co.sleep(50)
+        for j in 0..20000 {
+            keep.push(vec<u8>.new(0xff as u8, 100 + (j % 60) * 16))
+        }
+    }
+
+    var f = fs.open('pipe', syscall.O_WRONLY, 0)
+    f.write('hello' as [u8])
+    f.close()
+    done.await()
+}
+
+--- output.txt
+hello

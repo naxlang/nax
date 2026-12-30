@@ -36,7 +36,7 @@ typedef struct {
     uv_write_t write_req;
     uv_connect_t conn_req;
     uv_timer_t timer;
-    int ref_count;
+    _Atomic int ref_count; // the event loop and the coroutine both release
 
     // mbedTLS 相关
     mbedtls_ssl_context ssl;
@@ -59,15 +59,15 @@ static void tls_cleanup_ssl_context(inner_tls_conn_t *conn);
 static void uv_async_conn_close(inner_tls_conn_t *conn);
 
 static inline void tls_release_conn(inner_tls_conn_t *conn) {
-    conn->ref_count -= 1;
-    assert(conn->ref_count >= 0);
+    int left = (conn->ref_count -= 1);
+    assert(left >= 0);
 
-    if (conn->ref_count == 0) {
+    if (left == 0) {
         tls_cleanup_ssl_context(conn);
         free(conn);
         DEBUGF("[tls_release_conn] ref count = 0, cleaned and freed")
     } else {
-        DEBUGF("[tls_release_conn] ref count = %d, skip", conn->ref_count);
+        DEBUGF("[tls_release_conn] ref count = %d, skip", left);
     }
 }
 
@@ -285,6 +285,14 @@ static void tls_cleanup_ssl_context(inner_tls_conn_t *conn) {
     mbedtls_ctr_drbg_free(&conn->ctr_drbg);
 }
 
+// Nobody gets a conn that failed to connect, so it goes here. The coroutine has a reference of its own.
+static inline void tls_connect_failed(inner_tls_conn_t *conn, char *errset_name) {
+    rti_co_throw(conn->connect_co, errset_name);
+    uv_close((uv_handle_t *) &conn->handle, on_tls_close_cb);
+    uv_close((uv_handle_t *) &conn->timer, on_tls_timer_close_cb);
+    co_ready(conn->connect_co);
+}
+
 static inline void on_tls_connect_cb(uv_connect_t *conn_req, int status) {
     DEBUGF("[on_tls_connect_cb] start")
     inner_tls_conn_t *conn = CONTAINER_OF(conn_req, inner_tls_conn_t, conn_req);
@@ -300,10 +308,8 @@ static inline void on_tls_connect_cb(uv_connect_t *conn_req, int status) {
 
     if (status < 0) {
         DEBUGF("[on_tls_connect_cb] connection failed: %s", uv_strerror(status));
-        rti_co_throw(conn->connect_co, rti_uv_errset(status));
-        if (!uv_is_closing((uv_handle_t *) &conn->handle)) {
-            uv_close((uv_handle_t *) &conn->handle, on_tls_close_cb);
-        }
+        tls_connect_failed(conn, rti_uv_errset(status));
+        return;
     }
 
     co_ready(conn->connect_co);
@@ -314,23 +320,22 @@ static inline void on_tls_timeout_cb(uv_timer_t *handle) {
     inner_tls_conn_t *conn = CONTAINER_OF(handle, inner_tls_conn_t, timer);
     conn->timeout = true;
 
-    uv_timer_stop(handle);
-    uv_close((uv_handle_t *) handle, on_tls_timer_close_cb);
-    if (!uv_is_closing((uv_handle_t *) &conn->handle)) {
-        uv_close((uv_handle_t *) &conn->handle, on_tls_close_cb);
-    }
-
-    rti_co_throw(conn->connect_co, "io.TIMEOUT");
-    co_ready(conn->connect_co);
+    tls_connect_failed(conn, "io.TIMEOUT");
 }
 
 static void uv_async_tls_connect(inner_tls_conn_t *conn, struct sockaddr_in *dest, n_int64_t timeout_ms) {
     uv_tcp_init(&global_loop, &conn->handle);
     uv_timer_init(&global_loop, &conn->timer);
 
-    uv_tcp_connect(&conn->conn_req, &conn->handle, (const struct sockaddr *) dest, on_tls_connect_cb);
+    int result = uv_tcp_connect(&conn->conn_req, &conn->handle, (const struct sockaddr *) dest, on_tls_connect_cb);
 
     free(dest);
+
+    if (result < 0) {
+        tls_connect_failed(conn, rti_uv_errset(result));
+        return;
+    }
+
     if (timeout_ms > 0) {
         uv_timer_start(&conn->timer, on_tls_timeout_cb, timeout_ms, 0);
     }

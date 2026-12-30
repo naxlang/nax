@@ -175,7 +175,11 @@ fn server_t.find_callback(&self, u8 method, string path):route {
     }
 }
 
+// Without an addr it listens on all addresses.
 pub fn server_t.listen(&self, int port):void! {
+    if self.addr == '' {
+        self.addr = '0.0.0.0'
+    }
     self.port = port
     uv.http_listen(self as anyptr)
 }

@@ -188,18 +188,14 @@ static void uv_async_process_spawn(process_context_t *ctx, coroutine_t *co) {
     co_ready(co);
 }
 
-n_errable_t rt_uv_process_spawn(command_t *cmd) {
-    DEBUGF("[rt_uv_process_spawn] start")
-
-
-    n_processor_t *p = processor_get();
-    coroutine_t *co = coroutine_get();
-
+// The context holds the handles of libuv, so it cannot move, and it is made before the spawn. That waits, and the
+// collector does not look at what C holds then: so the caller, which is nax code, gets the context first.
+process_context_t *rt_uv_process_new(command_t *cmd) {
     process_context_t *ctx = rti_gc_malloc(sizeof(process_context_t), NULL);
     assert(ctx);
 
     ctx->cmd = *cmd;
-    ctx->p = p;
+    ctx->p = processor_get();
 
     // 初始化管道
     ctx->stderr_pipe.name = "stderr";
@@ -210,10 +206,14 @@ n_errable_t rt_uv_process_spawn(command_t *cmd) {
         ctx->envs = strings_to_cstrs(NULL, &cmd->env);
     }
 
-    global_waiting_send(uv_async_process_spawn, ctx, co, 0);
+    return ctx;
+}
+
+n_errable_t rt_uv_process_spawn(process_context_t *ctx) {
+    global_waiting_send(uv_async_process_spawn, ctx, coroutine_get(), 0);
 
     DEBUGF("[rt_uv_process_spawn] end, ctx: %p", ctx)
-    return rti_errable((uint64_t) ctx);
+    return rti_errable(0);
 }
 
 static inline void on_write_stdin_cb(uv_write_t *req, int status) {

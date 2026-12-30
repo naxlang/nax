@@ -314,6 +314,13 @@ n_errable_t rt_uv_tcp_write(n_tcp_conn_t *n_conn, n_vec_t buf) {
     return rti_errable(buf.length);
 }
 
+// Nobody gets a conn that failed to connect, so it goes here. Its last close callback readies the coroutine.
+static inline void tcp_connect_failed(inner_conn_t *conn, char *errset_name) {
+    rti_co_throw(conn->co, errset_name);
+    uv_close((uv_handle_t *) &conn->handle, on_conn_close_handle_cb);
+    uv_close((uv_handle_t *) &conn->timer, on_conn_close_timer_cb);
+}
+
 static inline void on_tcp_connect_cb(uv_connect_t *conn_req, int status) {
     DEBUGF("[on_tcp_connect_cb] start, status %d", status)
     inner_conn_t *conn = CONTAINER_OF(conn_req, inner_conn_t, conn_req);
@@ -329,7 +336,8 @@ static inline void on_tcp_connect_cb(uv_connect_t *conn_req, int status) {
 
     if (status < 0) {
         DEBUGF("[on_tcp_connect_cb] connection failed: %s", uv_strerror(status));
-        rti_co_throw(conn->co, rti_uv_errset(status));
+        tcp_connect_failed(conn, rti_uv_errset(status));
+        return;
     }
 
     co_ready(conn->co);
@@ -341,11 +349,7 @@ static inline void on_tcp_timeout_cb(uv_timer_t *handle) {
     inner_conn_t *conn = CONTAINER_OF(handle, inner_conn_t, timer);
     conn->timeout = true;
 
-    uv_timer_stop(handle);
-    uv_close((uv_handle_t *) handle, on_conn_close_timer_cb);
-
-    rti_co_throw(conn->co, "io.TIMEOUT");
-    co_ready(conn->co);
+    tcp_connect_failed(conn, "io.TIMEOUT");
 }
 
 static void uv_async_tcp_connect(inner_conn_t *conn, struct sockaddr_in *dest, n_int64_t timeout_ms) {
@@ -358,9 +362,7 @@ static void uv_async_tcp_connect(inner_conn_t *conn, struct sockaddr_in *dest, n
     free(dest);
 
     if (result < 0) {
-        rti_co_throw(conn->co, rti_uv_errset(result));
-        uv_close((uv_handle_t *) &conn->handle, on_conn_close_handle_cb);
-        uv_close((uv_handle_t *) &conn->timer, on_conn_close_timer_cb);
+        tcp_connect_failed(conn, rti_uv_errset(result));
         return;
     }
 
@@ -376,8 +378,13 @@ n_errable_t rt_uv_tcp_connect(n_tcp_conn_t *n_conn, n_string_t ip, n_int64_t por
 
     struct sockaddr_in *dest = malloc(sizeof(struct sockaddr_in));
     char *c_ip = string_to_cstr(&ip);
-    uv_ip4_addr(c_ip, (int) port, dest);
+    int result = uv_ip4_addr(c_ip, (int) port, dest);
     free(c_ip);
+    if (result) {
+        rti_co_throw(co, rti_uv_errset(result));
+        free(dest);
+        return rti_errable(0);
+    }
 
     inner_conn_t *conn = mallocz(sizeof(inner_conn_t));
     conn->timeout = false;
@@ -518,18 +525,24 @@ static void uv_async_tcp_listen(n_tcp_server_t *server) {
 
     struct sockaddr_in addr;
     char *ip = string_to_cstr(&server->ip);
-    uv_ip4_addr(ip, (int) server->port, &addr);
+    int result = uv_ip4_addr(ip, (int) server->port, &addr);
     free(ip);
-    uv_tcp_bind(&server->inner->handle, (const struct sockaddr *) &addr, 0);
-
-    int result = uv_listen((uv_stream_t *) &server->inner->handle, DEFAULT_BACKLOG, on_tcp_conn_cb);
-    if (result) {
-        // 端口占用等错误
-        rti_co_throw(server->inner->listen_co, rti_uv_errset(result));
-        return;
+    if (result == 0) {
+        result = uv_tcp_bind(&server->inner->handle, (const struct sockaddr *) &addr, 0);
+    }
+    if (result == 0) {
+        result = uv_listen((uv_stream_t *) &server->inner->handle, DEFAULT_BACKLOG, on_tcp_conn_cb);
     }
 
-    co_ready(server->inner->listen_co);
+    coroutine_t *co = server->inner->listen_co;
+    if (result) {
+        // 端口占用等错误
+        rti_co_throw(co, rti_uv_errset(result));
+        uv_close((uv_handle_t *) &server->inner->handle, on_tcp_close_cb); // frees inner
+        server->inner = NULL;
+    }
+
+    co_ready(co);
 }
 
 n_errable_t rt_uv_tcp_listen(n_tcp_server_t *server) {
@@ -543,11 +556,11 @@ n_errable_t rt_uv_tcp_listen(n_tcp_server_t *server) {
     pthread_mutex_init(&server->inner->accept_locker, NULL);
     co->data = server;
     server->inner->listen_co = co;
+    init_conn(server->inner);
 
     global_waiting_send(uv_async_tcp_listen, server, 0, 0);
 
-    init_conn(server->inner);
-    DEBUGF("[rt_uv_tcp_listen] listen success, will return")
+    DEBUGF("[rt_uv_tcp_listen] listen completed, will return")
     return rti_errable(0);
 }
 

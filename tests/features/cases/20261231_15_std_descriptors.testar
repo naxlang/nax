@@ -1,0 +1,77 @@
+=== test_process
+--- main.n
+import os
+import process
+
+fn opened():int! {
+    return os.listdir('/dev/fd').len()
+}
+
+fn main() {
+    process.run('true', []) // the event loop opens its own at the first one
+    var before = opened()
+    for i in 0..20 {
+        process.run('true', [])
+        process.command('true', []).spawn().wait()
+    }
+    println(opened() - before)
+
+    println(process.run('cat', []).exit_code) // the input ends at once
+}
+
+--- output.txt
+0
+0
+
+=== test_failed_listen
+--- main.n
+import net.tcp
+import net.udp
+import os
+
+fn main() {
+    var server = tcp.listen('127.0.0.1:18467')
+    var socket = udp.bind('127.0.0.1:18467')
+    var before = os.listdir('/dev/fd').len()
+    for i in 0..20 {
+        tcp.listen('127.0.0.1:18467') catch e {
+            continue
+        }
+    }
+    for i in 0..20 {
+        udp.bind('127.0.0.1:18467') catch e {
+            continue
+        }
+    }
+    println(os.listdir('/dev/fd').len() - before)
+    socket.close()
+    server.close()
+}
+
+--- output.txt
+0
+
+=== test_failed_connect
+--- main.n
+import net.tcp
+import os
+
+fn try(string host, int timeout) {
+    tcp.connect_timeout(host, timeout) catch e {
+        return
+    }
+    println(host, 'no error')
+}
+
+fn main() {
+    try('127.0.0.1:18468', 0) // nobody listens there
+    var before = os.listdir('/dev/fd').len()
+    for i in 0..20 {
+        try('127.0.0.1:18468', 0)
+        try('10.255.255.1:18468', 10) // nobody answers
+    }
+    println(os.listdir('/dev/fd').len() - before)
+}
+
+--- output.txt
+0
