@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="592" viewBox="0 0 960 592" role="img" font-family='-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei","Noto Sans",Helvetica,Arial,sans-serif'>
+<text x="0.0" y="24.0" font-size="22" font-weight="650" fill="#f0f6fc" text-anchor="start">Nax CPUI-X vs Rust CPUI</text>
+<text x="0.0" y="68.0" font-size="16" font-weight="500" fill="#f0f6fc" text-anchor="start">编译时间</text>
+<text x="0.0" y="99.4" font-size="15" font-weight="600" fill="#f0f6fc" text-anchor="start">Nax</text>
+<path d="M44.0 84.0h1.5a1.5 1.5 0 0 1 1.5 1.5v17.0a1.5 1.5 0 0 1 -1.5 1.5h-1.5z" fill="#f2555a"/>
+<text x="56.0" y="99.4" font-size="15" font-weight="600" fill="#f0f6fc" text-anchor="start">1.0 s</text>
+<text x="0.0" y="129.4" font-size="15" font-weight="400" fill="#9198a1" text-anchor="start">Rust</text>
+<path d="M44.0 114.0h97.0a4.0 4.0 0 0 1 4.0 4.0v12.0a4.0 4.0 0 0 1 -4.0 4.0h-97.0z" fill="#59626d"/>
+<text x="154.0" y="129.4" font-size="15" font-weight="400" fill="#9198a1" text-anchor="start">39.8 s</text>
+<text x="247.0" y="68.0" font-size="16" font-weight="500" fill="#f0f6fc" text-anchor="start">运行帧率</text>
+<text x="247.0" y="99.4" font-size="15" font-weight="600" fill="#f0f6fc" text-anchor="start">Nax</text>
+<path d="M291.0 84.0h69.0a4.0 4.0 0 0 1 4.0 4.0v12.0a4.0 4.0 0 0 1 -4.0 4.0h-69.0z" fill="#f2555a"/>
+<text x="373.0" y="99.4" font-size="15" font-weight="600" fill="#f0f6fc" text-anchor="start">20,200 FPS</text>
+<text x="247.0" y="129.4" font-size="15" font-weight="400" fill="#9198a1" text-anchor="start">Rust</text>
+<path d="M291.0 114.0h11.7a4.0 4.0 0 0 1 4.0 4.0v12.0a4.0 4.0 0 0 1 -4.0 4.0h-11.7z" fill="#59626d"/>
+<text x="315.7" y="129.4" font-size="15" font-weight="400" fill="#9198a1" text-anchor="start">4,340 FPS</text>
+<text x="494.0" y="68.0" font-size="16" font-weight="500" fill="#f0f6fc" text-anchor="start">程序体积</text>
+<text x="494.0" y="99.4" font-size="15" font-weight="600" fill="#f0f6fc" text-anchor="start">Nax</text>
+<path d="M538.0 84.0h79.2a4.0 4.0 0 0 1 4.0 4.0v12.0a4.0 4.0 0 0 1 -4.0 4.0h-79.2z" fill="#f2555a"/>
+<text x="630.2" y="99.4" font-size="15" font-weight="600" fill="#f0f6fc" text-anchor="start">2.8 MB</text>
+<text x="494.0" y="129.4" font-size="15" font-weight="400" fill="#9198a1" text-anchor="start">Rust</text>
+<path d="M538.0 114.0h97.0a4.0 4.0 0 0 1 4.0 4.0v12.0a4.0 4.0 0 0 1 -4.0 4.0h-97.0z" fill="#59626d"/>
+<text x="648.0" y="129.4" font-size="15" font-weight="400" fill="#9198a1" text-anchor="start">3.4 MB</text>
+<text x="741.0" y="68.0" font-size="16" font-weight="500" fill="#f0f6fc" text-anchor="start">内存占用</text>
+<text x="741.0" y="99.4" font-size="15" font-weight="600" fill="#f0f6fc" text-anchor="start">Nax</text>
+<path d="M785.0 84.0h81.9a4.0 4.0 0 0 1 4.0 4.0v12.0a4.0 4.0 0 0 1 -4.0 4.0h-81.9z" fill="#f2555a"/>
+<text x="879.9" y="99.4" font-size="15" font-weight="600" fill="#f0f6fc" text-anchor="start">15.4 MB</text>
+<text x="741.0" y="129.4" font-size="15" font-weight="400" fill="#9198a1" text-anchor="start">Rust</text>
+<path d="M785.0 114.0h93.0a4.0 4.0 0 0 1 4.0 4.0v12.0a4.0 4.0 0 0 1 -4.0 4.0h-93.0z" fill="#59626d"/>
+<text x="891.0" y="129.4" font-size="15" font-weight="400" fill="#9198a1" text-anchor="start">17.4 MB</text>
+<text x="0.0" y="206.0" font-size="22" font-weight="650" fill="#f0f6fc" text-anchor="start">X 模式</text>
+<text x="0.0" y="250.0" font-size="16" font-weight="500" fill="#f0f6fc" text-anchor="start">计算 10 亿次 π</text>
+<text x="0.0" y="281.4" font-size="15" font-weight="600" fill="#f0f6fc" text-anchor="start">Nax SIMD</text>
+<path d="M88.0 266.0h134.5a4.0 4.0 0 0 1 4.0 4.0v12.0a4.0 4.0 0 0 1 -4.0 4.0h-134.5z" fill="#f2555a"/>
+<text x="235.5" y="281.4" font-size="15" font-weight="600" fill="#f0f6fc" text-anchor="start">139 ms</text>
+<text x="0.0" y="311.4" font-size="15" font-weight="400" fill="#9198a1" text-anchor="start">C SIMD</text>
+<path d="M88.0 296.0h199.3a4.0 4.0 0 0 1 4.0 4.0v12.0a4.0 4.0 0 0 1 -4.0 4.0h-199.3z" fill="#59626d"/>
+<text x="300.3" y="311.4" font-size="15" font-weight="400" fill="#9198a1" text-anchor="start">204 ms</text>
+<text x="0.0" y="341.4" font-size="15" font-weight="400" fill="#9198a1" text-anchor="start">Rust SIMD</text>
+<path d="M88.0 326.0h211.3a4.0 4.0 0 0 1 4.0 4.0v12.0a4.0 4.0 0 0 1 -4.0 4.0h-211.3z" fill="#59626d"/>
+<text x="312.3" y="341.4" font-size="15" font-weight="400" fill="#9198a1" text-anchor="start">216 ms</text>
+<text x="0.0" y="371.4" font-size="15" font-weight="400" fill="#9198a1" text-anchor="start">Go</text>
+<path d="M88.0 356.0h290.0a4.0 4.0 0 0 1 4.0 4.0v12.0a4.0 4.0 0 0 1 -4.0 4.0h-290.0z" fill="#59626d"/>
+<text x="391.0" y="371.4" font-size="15" font-weight="400" fill="#9198a1" text-anchor="start">295 ms</text>
+<text x="498.0" y="250.0" font-size="16" font-weight="500" fill="#f0f6fc" text-anchor="start">Fibonacci(45)</text>
+<text x="498.0" y="281.4" font-size="15" font-weight="600" fill="#f0f6fc" text-anchor="start">Nax</text>
+<path d="M544.0 266.0h192.3a4.0 4.0 0 0 1 4.0 4.0v12.0a4.0 4.0 0 0 1 -4.0 4.0h-192.3z" fill="#f2555a"/>
+<text x="749.3" y="281.4" font-size="15" font-weight="600" fill="#f0f6fc" text-anchor="start">482 ms</text>
+<text x="498.0" y="311.4" font-size="15" font-weight="400" fill="#9198a1" text-anchor="start">Rust</text>
+<path d="M544.0 296.0h215.5a4.0 4.0 0 0 1 4.0 4.0v12.0a4.0 4.0 0 0 1 -4.0 4.0h-215.5z" fill="#59626d"/>
+<text x="772.5" y="311.4" font-size="15" font-weight="400" fill="#9198a1" text-anchor="start">539 ms</text>
+<text x="498.0" y="341.4" font-size="15" font-weight="400" fill="#9198a1" text-anchor="start">C</text>
+<path d="M544.0 326.0h220.8a4.0 4.0 0 0 1 4.0 4.0v12.0a4.0 4.0 0 0 1 -4.0 4.0h-220.8z" fill="#59626d"/>
+<text x="777.8" y="341.4" font-size="15" font-weight="400" fill="#9198a1" text-anchor="start">552 ms</text>
+<text x="498.0" y="371.4" font-size="15" font-weight="400" fill="#9198a1" text-anchor="start">Go</text>
+<path d="M544.0 356.0h332.0a4.0 4.0 0 0 1 4.0 4.0v12.0a4.0 4.0 0 0 1 -4.0 4.0h-332.0z" fill="#59626d"/>
+<text x="889.0" y="371.4" font-size="15" font-weight="400" fill="#9198a1" text-anchor="start">825 ms</text>
+<text x="0.0" y="448.0" font-size="22" font-weight="650" fill="#f0f6fc" text-anchor="start">N 模式</text>
+<text x="0.0" y="492.0" font-size="16" font-weight="500" fill="#f0f6fc" text-anchor="start">HTTP 服务</text>
+<text x="0.0" y="523.4" font-size="15" font-weight="600" fill="#f0f6fc" text-anchor="start">Nax</text>
+<path d="M64.0 508.0h120.0a4.0 4.0 0 0 1 4.0 4.0v12.0a4.0 4.0 0 0 1 -4.0 4.0h-120.0z" fill="#f2555a"/>
+<text x="197.0" y="523.4" font-size="15" font-weight="600" fill="#f0f6fc" text-anchor="start">104,000 req/s</text>
+<text x="0.0" y="553.4" font-size="15" font-weight="400" fill="#9198a1" text-anchor="start">Go</text>
+<path d="M64.0 538.0h103.3a4.0 4.0 0 0 1 4.0 4.0v12.0a4.0 4.0 0 0 1 -4.0 4.0h-103.3z" fill="#59626d"/>
+<text x="180.3" y="553.4" font-size="15" font-weight="400" fill="#9198a1" text-anchor="start">90,000 req/s</text>
+<text x="0.0" y="583.4" font-size="15" font-weight="400" fill="#9198a1" text-anchor="start">Node.js</text>
+<path d="M64.0 568.0h74.7a4.0 4.0 0 0 1 4.0 4.0v12.0a4.0 4.0 0 0 1 -4.0 4.0h-74.7z" fill="#59626d"/>
+<text x="151.7" y="583.4" font-size="15" font-weight="400" fill="#9198a1" text-anchor="start">66,000 req/s</text>
+<text x="332.0" y="492.0" font-size="16" font-weight="500" fill="#f0f6fc" text-anchor="start">创建 100 万协程</text>
+<text x="332.0" y="523.4" font-size="15" font-weight="600" fill="#f0f6fc" text-anchor="start">Nax</text>
+<path d="M378.0 508.0h79.2a4.0 4.0 0 0 1 4.0 4.0v12.0a4.0 4.0 0 0 1 -4.0 4.0h-79.2z" fill="#f2555a"/>
+<text x="470.2" y="523.4" font-size="15" font-weight="600" fill="#f0f6fc" text-anchor="start">559 ms</text>
+<text x="332.0" y="553.4" font-size="15" font-weight="400" fill="#9198a1" text-anchor="start">Go</text>
+<path d="M378.0 538.0h150.0a4.0 4.0 0 0 1 4.0 4.0v12.0a4.0 4.0 0 0 1 -4.0 4.0h-150.0z" fill="#59626d"/>
+<text x="541.0" y="553.4" font-size="15" font-weight="400" fill="#9198a1" text-anchor="start">1,035 ms</text>
+<text x="664.0" y="492.0" font-size="16" font-weight="500" fill="#f0f6fc" text-anchor="start">1 亿次 C 函数调用</text>
+<text x="664.0" y="523.4" font-size="15" font-weight="600" fill="#f0f6fc" text-anchor="start">Nax</text>
+<path d="M710.0 508.0h2.6a2.6 2.6 0 0 1 2.6 2.6v14.8a2.6 2.6 0 0 1 -2.6 2.6h-2.6z" fill="#f2555a"/>
+<text x="724.2" y="523.4" font-size="15" font-weight="600" fill="#f0f6fc" text-anchor="start">73 ms</text>
+<text x="664.0" y="553.4" font-size="15" font-weight="400" fill="#9198a1" text-anchor="start">Go</text>
+<path d="M710.0 538.0h150.0a4.0 4.0 0 0 1 4.0 4.0v12.0a4.0 4.0 0 0 1 -4.0 4.0h-150.0z" fill="#59626d"/>
+<text x="873.0" y="553.4" font-size="15" font-weight="400" fill="#9198a1" text-anchor="start">2,178 ms</text>
+</svg>

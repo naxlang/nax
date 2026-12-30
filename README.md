@@ -1,242 +1,129 @@
-<p align="center"><img src="nls/assets/nax-lang-icon.svg" width="120" alt="Nax logo"></p>
+# The Nax Programming Language
 
-# Nax Programming Language  
-  
-A general-purpose system programming language and compiler, designed to build high-performance, safe and reliable, and cross-platform software in a concise and elegant way.
+A progressive general-purpose programming language, from GC to portable assembly, from application development to systems programming, for building high-performance, cross-platform software in a concise and elegant way.
+
+<p>
+<a href="https://github.com/naxlang/nax/releases"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/github/release/naxlang/nax.svg?variant=ghost&amp;font=geist-mono&amp;padX=0&amp;mode=dark&amp;label=RELEASE&amp;logo=lu:Tag&amp;valueColor=60A5FA"><img alt="Release" src="https://shieldcn.dev/github/release/naxlang/nax.svg?variant=ghost&amp;font=geist-mono&amp;padX=0&amp;mode=light&amp;label=RELEASE&amp;logo=lu:Tag&amp;valueColor=2563EB"></picture></a>&nbsp;&nbsp;&nbsp;
+<a href="https://github.com/naxlang/nax/actions/workflows/test.yml"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/github/ci/naxlang/nax.svg?variant=ghost&amp;font=geist-mono&amp;padX=0&amp;mode=dark&amp;label=TEST&amp;workflow=test.yml&amp;branch=master&amp;valueColor=4ADE80"><img alt="Test" src="https://shieldcn.dev/github/ci/naxlang/nax.svg?variant=ghost&amp;font=geist-mono&amp;padX=0&amp;mode=light&amp;label=TEST&amp;workflow=test.yml&amp;branch=master&amp;valueColor=16A34A"></picture></a>&nbsp;&nbsp;&nbsp;
+<a href="https://github.com/naxlang/nax"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/github/stars/naxlang/nax.svg?variant=ghost&amp;font=geist-mono&amp;padX=0&amp;mode=dark&amp;label=STARS&amp;logo=lu:Star&amp;valueColor=FB923C"><img alt="Stars" src="https://shieldcn.dev/github/stars/naxlang/nax.svg?variant=ghost&amp;font=geist-mono&amp;padX=0&amp;mode=light&amp;label=STARS&amp;logo=lu:Star&amp;valueColor=EA580C"></picture></a>&nbsp;&nbsp;&nbsp;
+<a href="#installation"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/badge/macOS.svg?variant=ghost&amp;font=geist-mono&amp;padX=0&amp;mode=dark&amp;logo=apple"><img alt="macOS" src="https://shieldcn.dev/badge/macOS.svg?variant=ghost&amp;font=geist-mono&amp;padX=0&amp;mode=light&amp;logo=apple"></picture></a>&nbsp;&nbsp;&nbsp;
+<a href="#installation"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/badge/Linux.svg?variant=ghost&amp;font=geist-mono&amp;padX=0&amp;mode=dark&amp;logo=linux"><img alt="Linux" src="https://shieldcn.dev/badge/Linux.svg?variant=ghost&amp;font=geist-mono&amp;padX=0&amp;mode=light&amp;logo=linux"></picture></a>&nbsp;&nbsp;&nbsp;
+<a href="#installation"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/badge/Windows.svg?variant=ghost&amp;font=geist-mono&amp;padX=0&amp;mode=dark&amp;logo=lu:Grid2X2"><img alt="Windows" src="https://shieldcn.dev/badge/Windows.svg?variant=ghost&amp;font=geist-mono&amp;padX=0&amp;mode=light&amp;logo=lu:Grid2X2"></picture></a>&nbsp;&nbsp;&nbsp;
+<a href="https://x.com/nax_lang"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/badge/%40nax__lang.svg?variant=ghost&amp;font=geist-mono&amp;padX=0&amp;mode=dark&amp;logo=x"><img alt="X: @nax_lang" src="https://shieldcn.dev/badge/%40nax__lang.svg?variant=ghost&amp;font=geist-mono&amp;padX=0&amp;mode=light&amp;logo=x"></picture></a>
+</p>
+
+## Benchmarks
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/benchmark-dark.svg">
+  <img src="docs/images/benchmark-light.svg" width="100%" alt="Benchmarks of Nax against Rust, C, Go and Node.js">
+</picture>
+
+<sub>Apple M4. Data: <a href="https://github.com/weiwenhao/cpui-x/tree/main/benchmark">CPUI-X</a>, <a href="https://github.com/nature-lang/benchmark">benchmark</a></sub>
+
+## Examples
+
+### X mode
+
+```js
+import allocator.arena
+
+type track_t = struct {
+    [f32;1024] samples
+    i64 len
+}
+
+asm amplify(ptr<track_t> t, i64 n) {
+loop:
+    n = SUB n, 16
+    f32x16 v = VLD [t + n * 4]
+    v = VADD v, v
+    [t + n * 4] = VST v
+    BGT n, 0, loop
+    RET
+}
+
+fn main() {
+    var ar = arena.init(8192)
+    defer ar.deinit()
+
+    var voice = ar.new(track_t{samples: [0.5; 1024], len: 1024})
+    amplify(voice, voice.len)
+    println(voice.samples[0]) // 1.000000
+}
+```
+
+### N mode
+
+```js
+import http
+import http.client
+import co
+
+fn serve():void! {
+    var app = http.server()
+    app.get('/hello', fn(http.request_t req, ref<http.response_t> res):void! {
+        res.send('hello nax')
+    })
+    app.listen(8888)
+}
+
+fn main() {
+    go serve()
+    co.sleep(100)
+    var resp = client.new().get('http://127.0.0.1:8888/hello').send()
+    println(resp.status, resp.text())
+}
+```
 
 ## Features
 
-- Lightweight, concise, and consistent syntax design, easy to master and get started quickly
-- Strong type system, static analysis and compilation, memory safety, and errors as values with errdef and catch, making it easy to write secure and reliable software
-- Built-in concurrency primitives: go/future/channel/select
-- Comprehensive type system supporting generics, enum, tagged union, interface, nullable(?), errable(!)
-- Compiles directly to machine code for the target platform, does not rely on LLVM, and supports cross-compilation.
-- Simple deployment and efficient compilation with bundled target sysroots and statically linked third-party runtimes
-- High-performance C FFI implementation with zero-overhead calls to C standard library functions
-- High-performance GC implementation with very short STW (Stop The World)
-- Two run modes chosen by file suffix: `.n` files run with a GC, `.x` files run without GC or runtime and manage memory through allocators
-- High-performance memory allocator implementation, referencing tcmalloc
-- High-performance shared-stack coroutine implementation, capable of millions of coroutine switches per second
-- High-performance IO based on libuv implementation
-- High-performance runtime and compiler based on pure C implementation
-- Built-in data structures vec/string/map/set/tup and common standard library implementations
-- Test as a first-class citizen, write test directly in source files
-- Centralized package management system npkg
-- Editor LSP support
-  
-## Overview
+- Fully self-developed compiler, no LLVM dependency, extremely fast compilation, and cross-platform cross-compilation
+- Portable, maintainable, and extensible assembly that mixes variables and registers, with SIMD up to 512 bits and custom instruction sets per CPU architecture
+- Hybrid run modes: N mode with GC and coroutines, X mode with no GC and manual memory management, and native communication between N and X
+- N mode has a built-in high-performance GC and memory allocator with very short STW pauses
+- N mode has built-in high-performance shared-stack coroutines (million QPS) and concurrency primitives `go`, `future`, `channel`, and `select`
+- Complete type system with generics, enum, tagged union, interface, nullable(`?`), and errable(`!`)
+- `test` is a first-class citizen, written directly in source files, with the `npkg` package manager built in
+- Hygienic macros / zero-overhead C calls / high-performance IO based on libuv / built-in common data structures and standard library / static linking for simple deployment, and more
 
-> nax was formerly known as nature and has been renamed to nax.
+## Projects
 
-The nax programming language has reached an early usable version, and its core syntax features are now in place. The GC-free run mode for `.x` files is available as a first version. Key features still to be completed include LLM coding adaptation, the C target and the WASM 3.0 target.
+- [Nacoo](https://github.com/weiwenhao/nacoo): native macOS launcher built on CPUI-X, 3.7 MB binary, 11.8 MB runtime memory, 1.1 s build
+- [CPUI-X](https://github.com/weiwenhao/cpui-x): cross-platform native desktop UI library rendered on CPU, 20,200 FPS average across 46 screens
+- [NaxUI](https://github.com/wzzc-dev/naxui): native GPU-rendered declarative UI framework for desktop and Web
+- [Dbdriver](https://github.com/weiwenhao/dbdriver): MySQL, PostgreSQL, and Redis database driver
+- [API Framework](https://github.com/weiwenhao/emoji-api): RESTful API example, also usable as an API framework
+- [Llama.n](https://github.com/weiwenhao/llama.n): Llama 2 model inference implementation
+- [Tetris Game](https://github.com/weiwenhao/tetris): Tetris game, macOS only
+- [Playground Server](https://github.com/weiwenhao/playground): Playground server API implementation
 
-The current version supports compilation for the following targets: linux_amd64, linux_arm64, linux_riscv64, darwin_amd64, darwin_arm64, and windows_amd64.
+## Installation
 
-Nax includes a set of test cases and standard libraries to test the usability of basic functionality and syntax, includes a set of small to medium-sized projects to test overall usability, but has not yet been tested in large-scale projects.
-  
-Official website: https://naxlang.org  
+```sh
+curl -fsSL https://raw.githubusercontent.com/naxlang/nax/master/INSTALL.sh | bash
+```
 
+After installing, restart your terminal. Run `nax -v` to check the version and `nax -h` for help:
 
-
-## Install  
-  
-Download and extract the nax installer from [releases](https://github.com/naxlang/nax/releases) (note the correct permissions). Move the extracted nax folder to `/usr/local/` and add the `/usr/local/nax/bin` directory to the system environment variable.  
-  
-> If you need to install into another directory you need to manually set the NAX_ROOT environment variable to the corresponding directory  
-  
-Run the `nax -v` command to check the version, and run the `nax -h` command to check the help  
-  
 ```sh
 > nax -v
-nax vx.x.x - release build 1970-01-01
-```   
-
-create a main.n file  
-  
-```js
-import fmt   
-    
-fn main() {   
-    fmt.printf('hello nax')
-}   
-```   
-
-compile and execute  
-  
-```sh
-> nax build main.n && ./main   
-hello nax 
-```   
-
-Cross-compile a Windows x64 console executable from a supported host:
-
-```sh
-nax build --target windows_amd64 main.n
+nax v0.8.0 - release build 2026-12-30
 ```
 
-This produces `main.exe` using Nax's built-in COFF/PE linker and bundled
-Windows sysroot. Clang, LLD, MSVC, the Windows SDK, MinGW, and Zig are not
-required on the final-user build path.
+Packages can be downloaded from [Releases](https://github.com/naxlang/nax/releases). See [Get started](https://naxlang.org/docs/get-started) for the installation steps.
 
-## Run modes
+## Documentation
 
-Nax has two run modes, chosen by the file suffix. `.n` files run with a GC, and the whole runtime is scheduled through coroutines, which suits most applications. `.x` files run without a GC or coroutines, and memory is managed by hand, which suits performance-critical applications.
+- [中文 README](README_CN.md)
+- [Get started](https://naxlang.org/docs/get-started)
+- [X Syntax](https://naxlang.org/docs/x-syntax)
+- [N Syntax](https://naxlang.org/docs/syntax)
+- [Standard library](https://naxlang.org/stds/co)
+- [Playground](https://naxlang.org/playground)
+- [Syntax examples](https://github.com/naxlang/nax/tree/master/tests/features/cases)
+- [Building from source](DEVELOPMENT.md)
 
-`.n` and `.x` can import each other. `.n` calls `.x` functions directly, while `.x` can only call `.n` through `go`, which starts a coroutine. The future that `go` returns carries the result back to the `.x` code.
+## License
 
-```js
-// util.n
-pub fn sum(int n):int {
-    int total = 0
-    for int i = 1; i <= n; i += 1 {
-        total += i
-    }
-    return total
-}
-```
-
-```js
-// main.x
-import 'util.n'
-
-fn main() {
-    var fu = go util.sum(100)
-    var total = fu.await() catch e {
-        -1
-    }
-    fu.deinit() // a future in .x is freed by hand
-    println(total) // 5050
-}
-```
-
-Built-in cross-platform asm and `inst` custom assembly instructions. The commonly used asm instructions are all built in and can be used directly.
-
-```js
-// main.x
-#target amd64
-inst ROR {
-    (amd64.RAX x, imm n):(amd64.RAX r) -> {
-        return [0x48, 0xc1, 0xc8, n.val as u8]
-    }
-    (amd64.RAX x, amd64.RCX n):(amd64.RAX r) -> {
-        return [0x48, 0xd3, 0xc8]
-    }
-}
-
-asm rotate(u64 x, u64 n):u64 {
-    a = ROR x, n // the count in a register
-    b = ROR a, 8 // the count as an immediate
-    RET b
-}
-
-fn main() {
-    println(rotate(65536, 4))
-}
-```
-
-## Documentation  
-  
-Quick start https://naxlang.org/docs/get-started
-
-Syntax documentation https://naxlang.org/docs/syntax
-
-Standard library documentation https://naxlang.org/stds/co
-
-Try in browser https://naxlang.org/playground  
-  
-## Examples
-
-MySQL/PostgreSQL/Redis drivers https://github.com/weiwenhao/dbdriver
-
-SQLite driver https://github.com/weiwenhao/nature-sqlite
-
-API Framework https://github.com/weiwenhao/emoji-api
-
-Lightweight container packaging tool and runtime https://github.com/weiwenhao/parker
-
-Llama2 inference model implementation https://github.com/weiwenhao/llama.n
-
-Tetris implementation based on raylib https://github.com/weiwenhao/tetris
-
-Nax WebView Package https://github.com/wzzc-dev/nature-webview
-
-More syntax examples https://github.com/naxlang/nax/tree/master/tests/features/cases
-
-
-## Design Philosophy
-
-The Nax programming language is a lightweight, simple, and easy-to-learn programming language that references golang in terms of design philosophy and runtime architecture.
-
-Nax focuses on memory safety in its syntax design, has comprehensive type system support and convenient error handling methods, uses files, or directories declared with `mod`, as module units, and adopts a centralized package management approach based on package.toml.
-
-Nax natively supports concurrency primitive go+select+channel, which has excellent concurrency performance in highly concurrent IO applications. Performance will be further improved when the official version is released.
-
-Nax has a self-developed compiler, assembler, and built-in ELF, Mach-O, and
-COFF/PE linkers, making Nax more flexible and controllable without requiring
-LLVM or a host linker on the ordinary build path. The source code is simple
-without complex third-party dependencies, making it easy to participate in
-contributions and perform highly customized optimizations according to language
-and technology development.
-
-Benefiting from simple syntax design, automated memory management, compile-time static analysis and other features, it brings extremely low coding burden, making the Nax programming language very suitable for AI coding and programming beginners.
-
-As a general-purpose programming language, based on existing language features and standard library implementations, Nax can be used in various fields such as web development, command-line programs, databases, network middleware, container systems, IoT devices, programming education, operating systems, game engines and game development.
-
-## Benchmark
-
-https://github.com/nature-lang/benchmark
-
-Linux Ubuntu VM（Kernel version 6.17.8，aarch64, Mac M4, 9 cores, 8G memory）
-
-**IO: HTTP Server**
-
-`ab -n 100000 -c 1000 http://127.0.0.1:8888/`
-
-| Language | Version | QPS (req/sec) | Mean Response Time |
-|----------|---------|---------------|---------------------|
-| Nax | v0.7.2  | ~104,000 | 9 ms |
-| Go | 1.25.5  | ~90,000 | 11 ms |
-| Node.js | v25.2.0 | ~66,000 | 14 ms |
-
-**Call: Fibonacci(45) time consumed**
-
-| Language | Version | Mean Time |
-|----------|---------|-----------|
-| Nax | weekly.2026.50 | ~482 ms |
-| Rust | 1.100.1 | ~539 ms |
-| C | clang 19.1.7 | ~552 ms |
-| Go | 1.26.1 | ~825 ms |
-
-**CPU: Calculate 1 billion times π**
-
-| Language | Version | Mean Time |
-|----------|---------|-----------|
-| Nax SIMD | weekly.2026.50 | ~139 ms |
-| C SIMD | gcc 13.3.0 | ~204 ms |
-| Rust SIMD | 1.100.1 | ~216 ms |
-| Go | 1.27.4 | ~295 ms |
-
-**FFI: Calling 100 million c fn sqrt time consumed**
-
-| Language | Version | Mean Time |
-|----------|---------|-----------|
-| Nax | v0.7.2  | ~73 ms |
-| Go | 1.25.5  | ~2178 ms |
-
-**Coroutine: 1 Million Coroutine Time/Memory consumed**
-
-| Language | Version | Creation Time | Dispatch Time | Peak Memory |
-|----------|---------|---------------|---------------|-------------|
-| Nax | v0.7.2  | ~559 ms | ~589 ms       | ~969 MB |
-| Go | 1.25.5  | ~1035 ms | ~1047 ms      | ~2580 MB |
-  
-## Contribution Guidelines
-
-Development Guide https://github.com/naxlang/nax/blob/master/DEVELOPMENT.md
-
-Contribution Guide https://naxlang.org/docs/contribute
-
-  
-## License  
-  
-The source code for the compiler frontend, backend, and runtime of this project is restricted by the Apache License (Version 2.0). Nax source files (.n and .x) such as standard libraries included in the current project use the MIT license.
+[Apache License 2.0](LICENSE-APACHE) for the compiler and the runtime, [MIT License](LICENSE-MIT) for the standard library and other Nax source files.
