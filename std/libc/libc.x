@@ -1675,13 +1675,13 @@ pub const X_OK = 1
 #linkid creat
 pub fn creat(cstr pathname, mode_t mode):i32
 
-#linkid fcntl
+#linkid rt_fcntl
 pub fn fcntl(i32 fd, i32 cmd, anyptr flag):i32
 
-#linkid open
+#linkid rt_open
 pub fn open(cstr pathname, i32 flags, u32 mode):i32
 
-#linkid openat
+#linkid rt_openat
 pub fn openat(i32 dirfd, cstr pathname, i32 flags, u32 mode):i32
 
 // POSIX advisory functions
@@ -1800,7 +1800,7 @@ pub fn sigprocmask(i32 how, ref<sigset_t> sigset, ptr<sigset_t> oldset):i32
 #linkid signalfd
 pub fn signalfd(int fd, ref<sigset_t> mask, i32 flags):i32
 
-#linkid prctl
+#linkid rt_prctl
 pub fn prctl(int option, u64 arg2, u64 arg3, u64 arg4, u64 arg5):int
 
 #linkid uv_hrtime

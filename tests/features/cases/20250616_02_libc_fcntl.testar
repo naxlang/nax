@@ -34,6 +34,47 @@ fcntl F_GETFL result >= 0: true
 file is writable: true
 
 
+=== test_variadic_arguments[exclude_os=windows]
+--- main.n
+import libc
+import syscall
+
+fn print_mode(string path) {
+    var stat = syscall.stat(path) catch err {
+        println('stat failed:', err.msg())
+        return
+    }
+    println(path, (stat.mode as int) & 0o777)
+}
+
+fn main():void {
+    // no umask in use takes away the bits of the owner
+    var path = '/tmp/test_open_mode.txt'
+    libc.unlink(path.to_cstr())
+    var fd = libc.open(path.to_cstr(), libc.O_CREAT | libc.O_RDWR, 0o600)
+    print_mode(path)
+    libc.unlink(path.to_cstr())
+
+    path = '/tmp/test_openat_mode.txt'
+    libc.unlink(path.to_cstr())
+    var at_fd = libc.openat(libc.AT_FDCWD, path.to_cstr(), libc.O_CREAT | libc.O_RDWR, 0o700)
+    print_mode(path)
+    libc.unlink(path.to_cstr())
+
+    var dup_fd = libc.fcntl(fd, libc.F_DUPFD, 100)
+    println('F_DUPFD from 100:', dup_fd >= 100)
+
+    libc.close(dup_fd)
+    libc.close(at_fd)
+    libc.close(fd)
+}
+
+--- output.txt
+/tmp/test_open_mode.txt 384
+/tmp/test_openat_mode.txt 448
+F_DUPFD from 100: true
+
+
 === test_fcntl_operations[os=linux]
 --- main.n
 import libc
