@@ -78,14 +78,14 @@ fn main() {
 
 ## Features
 
-- Two run modes chosen by file suffix: `.n` files run with GC and shared-stack coroutines, `.x` files run without GC or runtime and manage memory through allocators, with interop between the two
-- Portable, maintainable, and extensible assembly that mixes variables and registers, with SIMD up to 512 bits and custom machine instructions per CPU architecture via `inst`
-- Compiles directly to machine code without LLVM, with a built-in assembler, linkers, and bundled target sysroots for cross-compilation
-- Built-in concurrency primitives `go`, `future`, `channel`, and `select`, on shared-stack coroutines and libuv network IO, switching millions of times per second
-- High-performance GC and memory allocator with very short STW pauses; follows the system ABI for zero-overhead C FFI
-- Hygienic compile-time macros whose bodies run as code in the compiler
-- Lightweight, concise syntax and complete type system with generics, enum, tagged union, interface, nullable(`?`), and errors as values via `errdef` and `catch`
-- `test` is first-class and written directly in source files, with the `npkg` package manager included
+- Fully self-developed compiler, no LLVM dependency, extremely fast compilation, and cross-platform cross-compilation
+- Portable, maintainable, and extensible assembly that mixes variables and registers, with SIMD up to 512 bits and custom instruction sets per CPU architecture
+- Hybrid run modes: N mode with GC and coroutines, X mode with no GC and manual memory management, and native communication between N and X
+- N mode has a built-in high-performance GC and memory allocator with very short STW pauses
+- N mode has built-in high-performance shared-stack coroutines (million QPS) and concurrency primitives `go`, `future`, `channel`, and `select`
+- Complete type system with generics, enum, tagged union, interface, nullable(`?`), and errable(`!`)
+- `test` is a first-class citizen, written directly in source files, with the `npkg` package manager built in
+- Hygienic macros / zero-overhead C calls / high-performance IO based on libuv / built-in common data structures and standard library / static linking for simple deployment, and more
 
 ## Projects
 
