@@ -353,6 +353,7 @@ static inline rtype_t rtype_interface(type_t t) {
     return rtype;
 }
 
+// The tags follow the hashes of the types: a value holds the tag it was made with.
 static inline rtype_t rtype_tagged_union(type_t t) {
     int64_t tagged_union_size = t.storage_size;
     assert(tagged_union_size > 0);
@@ -372,11 +373,13 @@ static inline rtype_t rtype_tagged_union(type_t t) {
         bitmap_set(CTDATA(rtype.malloc_gc_bits_offset), i);
     }
     if (t.tagged_union->elements->length > 0) {
-        int64_t size = sizeof(int64_t) * t.tagged_union->elements->length;
+        int64_t length = t.tagged_union->elements->length;
+        int64_t size = sizeof(int64_t) * length * 2;
         int64_t *hashes = mallocz(size);
-        for (int i = 0; i < t.tagged_union->elements->length; ++i) {
+        for (int i = 0; i < length; ++i) {
             tagged_union_element_t *element = ct_list_value(t.tagged_union->elements, i);
             hashes[i] = type_hash(element->type);
+            hashes[length + i] = hash_string(element->tag);
         }
         rtype.hashes_offset = data_put((uint8_t *) hashes, size);
     }
@@ -691,7 +694,7 @@ static inline rtype_t rtype_struct(type_t t) {
 }
 
 /**
- * 参考 struct
+ * 参考 struct, the offsets of the elements follow the hashes of their types
  * @param t
  * @return
  */
@@ -699,7 +702,7 @@ static inline rtype_t rtype_tuple(type_t t) {
     int64_t offset = 0;
     int64_t max_align = 0;
 
-    int64_t hashes_offset = data_put(NULL, sizeof(int64_t) * t.tuple->elements->length);
+    int64_t hashes_offset = data_put(NULL, sizeof(int64_t) * t.tuple->elements->length * 2);
     for (int64_t i = 0; i < t.tuple->elements->length; ++i) {
         type_t *element_type = ct_list_value(t.tuple->elements, i);
 
@@ -710,9 +713,10 @@ static inline rtype_t rtype_tuple(type_t t) {
         }
 
         offset = align_up(offset, element_align);
-        offset += element_size;
 
         ((int64_t *) CTDATA(hashes_offset))[i] = type_hash(*element_type);
+        ((int64_t *) CTDATA(hashes_offset))[t.tuple->elements->length + i] = offset;
+        offset += element_size;
     }
     int64_t size = align_up(offset, max_align);
 
@@ -729,6 +733,30 @@ static inline rtype_t rtype_tuple(type_t t) {
     rtype.last_ptr = rtype_tuple_gc_bits(rtype.malloc_gc_bits_offset, &offset, t.tuple);
 
     return rtype;
+}
+
+// Whether two values of t are the same key exactly when their bytes are: scalars and pointers without padding between
+// them, as TFlagRegularMemory of Go
+static inline bool type_regular_memory(type_t t) {
+    int64_t size = 0;
+    if (t.kind == TYPE_STRUCT) {
+        for (int i = 0; i < t.struct_->properties->length; ++i) {
+            struct_property_t *p = ct_list_value(t.struct_->properties, i);
+            if (!type_regular_memory(p->type)) return false;
+            size += p->type.storage_size;
+        }
+        return size == t.storage_size;
+    }
+    if (t.kind == TYPE_TUPLE) {
+        for (int i = 0; i < t.tuple->elements->length; ++i) {
+            type_t *element = ct_list_value(t.tuple->elements, i);
+            if (!type_regular_memory(*element)) return false;
+            size += element->storage_size;
+        }
+        return size == t.storage_size;
+    }
+    if (t.kind == TYPE_ARR) return type_regular_memory(t.array->element_type);
+    return type_storage_kind(t) != STORAGE_KIND_IND;
 }
 
 /**
@@ -798,6 +826,7 @@ static inline rtype_t reflect_type(type_t t) {
 
     rtype.storage_kind = type_storage_kind(t);
     rtype.storage_size = type_storage_size(t);
+    rtype.regular_memory = type_regular_memory(t);
 
     return rtype;
 }
@@ -900,9 +929,11 @@ static inline int64_t type_hash_use(type_t t) {
     return hash;
 }
 
-// the bytes at hashes_offset: the fields of a struct, the hashes of the types within any other
+// the bytes at hashes_offset: the fields of a struct, the hashes of the types within any other, and after them the
+// offsets of a tuple and the tags of a tagged union
 static inline int64_t rtype_hashes_size(rtype_t *rtype) {
     if (rtype->hashes_offset < 0) return 0;
+    if (rtype->kind == TYPE_TUPLE || rtype->kind == TYPE_TAGGED_UNION) return rtype->length * 2 * (int64_t) sizeof(int64_t);
     if (rtype->kind == TYPE_STRUCT) return rtype->length * (int64_t) sizeof(rtype_field_t);
     if (rtype->kind == TYPE_ARR) return sizeof(int64_t); // length counts the elements
     return rtype->length * (int64_t) sizeof(int64_t);
@@ -945,7 +976,8 @@ static inline int64_t *ct_rtypes_collect() {
         for (int64_t j = 0; rtype->kind == TYPE_STRUCT && j < rtype->length; ++j) {
             ct_rtype_collect(todo, ((rtype_field_t *) hashes)[j].hash);
         }
-        for (int64_t j = 0; rtype->kind != TYPE_STRUCT && j < size / (int64_t) sizeof(int64_t); ++j) {
+        int64_t types = size == 0 ? 0 : rtype->kind == TYPE_ARR ? 1 : rtype->length;
+        for (int64_t j = 0; rtype->kind != TYPE_STRUCT && j < types; ++j) {
             ct_rtype_collect(todo, ((int64_t *) hashes)[j]);
         }
     }

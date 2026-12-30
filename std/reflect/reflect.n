@@ -89,6 +89,7 @@ pub type rtype_t = struct{
     i64 malloc_gc_bits_offset
     u64 gc_bits
     u8 align
+    bool regular_memory
     u16 length
     i64 hashes_offset
 }

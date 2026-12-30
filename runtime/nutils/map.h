@@ -3,8 +3,6 @@
 
 #include "utils/type.h"
 
-#define MAP_DEFAULT_CAPACITY 16 // Java HashMap default 16
-
 n_map_t rt_map_new(uint64_t rtype_hash, uint64_t key_rhash, uint64_t value_rhash);
 
 n_map_t *rt_map_alloc(uint64_t rtype_hash, uint64_t key_rhash, uint64_t value_rhash);
@@ -12,8 +10,6 @@ n_map_t *rt_map_alloc(uint64_t rtype_hash, uint64_t key_rhash, uint64_t value_rh
 void rt_map_new_out(n_map_t *out, uint64_t rtype_hash, uint64_t key_rhash, uint64_t value_rhash);
 
 uint64_t rt_map_length(n_map_t *l);
-
-void map_grow(n_map_t *m);
 
 n_anyptr_t rt_map_assign(n_map_t *m, void *key_ref);
 

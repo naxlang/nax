@@ -293,6 +293,7 @@ typedef struct {
     // runtime GC_RTYPE 使用该字段(malloc_gc_bits_offset 中的数据无法再进一步修改)
     uint64_t gc_bits; // 从右到左，每个 bit 代表一个指针的位置，如果为 1，表示该位置是一个指针，需要 gc
     uint8_t align; // struct/list 最终对齐的字节数
+    bool regular_memory; // equal values are equal bytes, a map or set hashes and compares such a key as one region
     uint16_t length; // struct/tuple/array 类型的长度
     int64_t hashes_offset;
 } rtype_t;

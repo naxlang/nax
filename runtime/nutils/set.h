@@ -1,13 +1,7 @@
 #ifndef NAX_SET_H
 #define NAX_SET_H
 
-#include "array.h"
-#include "hash.h"
-#include "runtime/memory.h"
-#include "utils/custom_links.h"
 #include "utils/type.h"
-
-#define SET_DEFAULT_CAPACITY 100
 
 n_set_t rt_set_new(uint64_t rtype_hash, uint64_t key_hash);
 

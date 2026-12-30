@@ -1,0 +1,326 @@
+=== test_key_kinds
+--- main.n
+type point_t = struct {
+    int a
+    int b
+}
+
+type padded_t = struct {
+    u8 a
+    int b
+    i16 c
+}
+
+type named_t = struct {
+    int id
+    string name
+    point_t at
+}
+
+type empty_t = struct {}
+
+type either_t = int|string
+
+type maybe_t = int?
+
+type color_t = enum {
+    RED,
+    GREEN,
+}
+
+type shape_t = union {
+    int circle
+    int square
+    string label
+    point_t at
+    void none
+}
+
+type area_t = interface {
+    fn area():int
+}
+
+type square_t: area_t = struct {
+    int side
+}
+
+fn square_t.area(*self):int {
+    return self.side * self.side
+}
+
+fn one(int a):int {
+    return a + 1
+}
+
+fn two(int a):int {
+    return a + 2
+}
+
+// a string that is at an address of its own
+fn text(string a, string b):string {
+    return a + b
+}
+
+// same equals key, the others do not
+fn check<T>(string what, T key, T same, [T] others) {
+    var m = map<T,int>.new()
+    var s = set<T>.new()
+    m[key] = 1
+    s.add(key)
+    m[same] += 1
+    s.add(same)
+    assert(m.len() == 1 && m[key] == 2 && s.contains(same))
+
+    var n = 0
+    for other in others {
+        assert(!m.contains(other) && !s.contains(other))
+        m[other] = 10 + n
+        s.add(other)
+        n += 1
+    }
+    assert(m.len() == 1 + n && m[same] == 2)
+    for i, other in others {
+        assert(m[other] == 10 + i && s.contains(other))
+    }
+
+    m.del(same)
+    s.del(same)
+    assert(m.len() == n && !m.contains(key) && !s.contains(key))
+    for i, other in others {
+        assert(m[other] == 10 + i && s.contains(other))
+    }
+    println(what, n)
+}
+
+fn main() {
+    check<int>('int', 7, 7, [0, -7, 1 << 40])
+    check<i8>('i8', -1, -1, [1, 0])
+    check<u16>('u16', 65535, 65535, [255, 0])
+    check<bool>('bool', true, true, [false])
+    check<color_t>('enum', color_t.RED, color_t.RED, [color_t.GREEN])
+    check<string>('string', 'a\0b', text('a\0', 'b'), ['a\0c', 'a', '', 'a\0b\0', 'a string longer than 16 bytes', 'a string longer than 16 bytez'])
+
+    f64 zero = 0.0
+    check<f64>('f64', 1.5, 1.5, [2.5, zero])
+    check<f32>('f32', 1.5, 1.5, [2.5, 0.0])
+
+    check<point_t>('struct', point_t{a: 1, b: 2}, point_t{a: 1, b: 2}, [point_t{a: 1, b: 9}, point_t{a: 2, b: 2}, point_t{}])
+    check<padded_t>('padded', padded_t{a: 1, b: 2, c: 3}, padded_t{a: 1, b: 2, c: 3}, [padded_t{a: 1, b: 3, c: 3}, padded_t{a: 1, b: 2}])
+    check<named_t>('struct of string', named_t{name: 'ab', at: point_t{b: 1}}, named_t{name: text('a', 'b'), at: point_t{b: 1}},
+        [named_t{name: 'ab', at: point_t{b: 2}}, named_t{name: 'ac', at: point_t{b: 1}}, named_t{id: 1, name: 'ab', at: point_t{b: 1}}])
+    check<empty_t>('empty struct', empty_t{}, empty_t{}, [])
+
+    check<(int,int)>('tuple', (1, 2), (1, 2), [(1, 3), (0, 2)])
+    check<(u8,string,bool)>('tuple of string', (1, 'ab', true), (1, text('a', 'b'), true), [(1, 'ab', false), (1, 'abc', true), (2, 'ab', true)])
+
+    [int;3] a1 = [1, 0, 3]
+    [int;3] a2 = [1, 0, 3]
+    [int;3] a3 = [1, 0, 4]
+    check<[int;3]>('array', a1, a2, [a3])
+    [string;2] s1 = ['a', 'b']
+    [string;2] s2 = [text('', 'a'), text('b', '')]
+    [string;2] s3 = ['a', 'c']
+    [string;2] s4 = ['ab', '']
+    check<[string;2]>('array of string', s1, s2, [s3, s4])
+
+    check<either_t>('union', 1, 1, [2, 'ab', text('a', 'c')])
+    check<either_t>('union of string', 'ab', text('a', 'b'), [2, 'ac'])
+    check<maybe_t>('nullable', null, null, [0, 1])
+    check<any>('any', 1, 1, [2, 'ab', true, 1.0])
+    check<any>('any of string', 'ab', text('a', 'b'), [2, 'ac'])
+    any p1 = point_t{a: 1, b: 2}
+    any p2 = point_t{a: 1, b: 2}
+    any p3 = point_t{a: 1, b: 3}
+    check<any>('any of struct', p1, p2, [p3])
+    check<shape_t>('tagged union', shape_t.circle(1), shape_t.circle(1),
+        [shape_t.square(1), shape_t.circle(2), shape_t.label('a'), shape_t.at(point_t{a: 1}), shape_t.none()])
+    check<shape_t>('tagged union of string', shape_t.label('ab'), shape_t.label(text('a', 'b')), [shape_t.label('ac'), shape_t.none()])
+    check<shape_t>('tagged union of nothing', shape_t.none(), shape_t.none(), [shape_t.circle(0)])
+
+    var r1 = new square_t(side = 2)
+    var r2 = new square_t(side = 2)
+    check<ref<square_t>>('ref', r1, r1, [r2])
+    area_t i1 = r1
+    area_t i2 = r1
+    area_t i3 = r2
+    check<area_t>('interface', i1, i2, [i3])
+    check<fn(int):int>('fn', one, one, [two])
+    var c1 = chan<int>.new()
+    var c2 = chan<int>.new()
+    check<chan<int>>('chan', c1, c1, [c2])
+    // a vec is the memory it refers to
+    [int] v1 = [1, 2]
+    [int] v2 = [1, 2]
+    check<[int]>('vec', v1, v1, [v2])
+}
+
+--- output.txt
+int 3
+i8 2
+u16 2
+bool 1
+enum 1
+string 6
+f64 2
+f32 2
+struct 3
+padded 2
+struct of string 3
+empty struct 0
+tuple 2
+tuple of string 3
+array 1
+array of string 2
+union 3
+union of string 2
+nullable 2
+any 4
+any of string 2
+any of struct 1
+tagged union 5
+tagged union of string 2
+tagged union of nothing 1
+ref 1
+interface 1
+fn 1
+chan 1
+vec 1
+
+=== test_float_key_bits
+--- main.n
+// a float key is its bits: a nan finds itself, and 0.0 and -0.0 are two keys
+fn main() {
+    f64 zero = 0.0
+    f64 nan = zero / zero
+    var m = map<f64,int>.new()
+    m[nan] = 1
+    m[nan] = 2
+    m[zero] = 3
+    m[zero * -1.0] = 4
+    println(m.len(), m[nan], m[zero])
+}
+
+--- output.txt
+3 2 3
+
+=== test_many_keys
+--- main.n
+import fmt
+
+const N = 20000
+
+fn main() {
+    {int:int} m = {}
+    {int} s = {}
+    {string:int} names = {}
+    for int i = 0; i < N; i += 1 {
+        m[i * 4096] = i
+        s.add(i)
+        names[fmt.sprintf('key%d', i)] = i
+    }
+    for int i = 0; i < N; i += 1 {
+        assert(m[i * 4096] == i && s.contains(i) && names[fmt.sprintf('key%d', i)] == i)
+    }
+    assert(m.len() == N && names.len() == N)
+    assert(!m.contains(1) && !s.contains(N) && !names.contains('key'))
+
+    // the order is that of the inserts
+    int at = 0
+    for k, v in m {
+        assert(k == at * 4096 && v == at)
+        at += 1
+    }
+    assert(at == N)
+
+    // every third key goes, the rest stays
+    for int i = 0; i < N; i += 3 {
+        m.del(i * 4096)
+        s.del(i)
+        names.del(fmt.sprintf('key%d', i))
+        s.del(-1)
+    }
+    int left = 0
+    for int i = 0; i < N; i += 1 {
+        bool there = i % 3 != 0
+        assert(m.contains(i * 4096) == there && s.contains(i) == there)
+        assert(names.contains(fmt.sprintf('key%d', i)) == there)
+        if there {
+            assert(m[i * 4096] == i)
+            left += 1
+        }
+    }
+    assert(m.len() == left && names.len() == left)
+
+    // and they come back
+    for int i = 0; i < N; i += 1 {
+        m[i * 4096] = -i
+        s.add(i)
+    }
+    for int i = 0; i < N; i += 1 {
+        assert(m[i * 4096] == -i && s.contains(i))
+    }
+    println(m.len(), left)
+}
+
+--- output.txt
+20000 13333
+
+=== test_delete_leaves_no_mark
+--- main.n
+// more deletes than the table has slots
+fn main() {
+    {int:int} m = {}
+    {int} s = {}
+    m[-1] = 5
+    s.add(-1)
+    for int i = 0; i < 5000; i += 1 {
+        m[i] = i
+        s.add(i)
+        m.del(i)
+        s.del(i)
+        assert(!m.contains(i) && !s.contains(i))
+    }
+    println(m.len(), m[-1], s.contains(-1), s.contains(0))
+}
+
+--- output.txt
+1 5 true false
+
+=== test_keys_under_gc
+--- main.n
+import co
+import fmt
+import runtime
+
+type key_t = struct {
+    int id
+    string name
+}
+
+fn main():void! {
+    {key_t:string} m = {}
+    var s = set<string>.new()
+    for int i = 0; i < 4000; i += 1 {
+        m[key_t{id: i, name: fmt.sprintf('n%d', i)}] = fmt.sprintf('v%d', i)
+        s.add(fmt.sprintf('s%d', i))
+        if i % 4 == 3 {
+            m.del(key_t{id: i - 1, name: fmt.sprintf('n%d', i - 1)})
+            s.del(fmt.sprintf('s%d', i - 1))
+        }
+        if i % 500 == 0 {
+            runtime.gc()
+            co.yield()
+        }
+    }
+    for int i = 0; i < 4000; i += 1 {
+        bool there = i % 4 != 2
+        assert(s.contains(fmt.sprintf('s%d', i)) == there)
+        if there {
+            assert(m[key_t{id: i, name: fmt.sprintf('n%d', i)}] == fmt.sprintf('v%d', i))
+        }
+    }
+    println(m.len())
+}
+
+--- output.txt
+3000
