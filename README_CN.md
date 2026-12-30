@@ -33,6 +33,8 @@
   <img src="docs/images/benchmark-cn-light.svg" width="100%" alt="Nax 与 Rust、C、Go、Node.js 的性能对比">
 </picture>
 
+<sub>测试环境：Apple M4。测试程序源码：<a href="https://github.com/weiwenhao/cpui-x/blob/main/benchmark/screens.x">Nax</a>、<a href="https://github.com/weiwenhao/cpui-x/tree/main/benchmark/cpui">Rust</a>。数据来源：<a href="https://github.com/weiwenhao/cpui-x/tree/main/benchmark">CPUI-X</a>、<a href="https://github.com/nature-lang/benchmark">benchmark</a></sub>
+
 ## 代码示例
 
 ### X 模式
