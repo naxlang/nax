@@ -5761,7 +5761,7 @@ static bool infer_asm_reg_matches(char *constraint, type_t t) {
         if (!hw) {
             return false;
         }
-        return (hw->flag & FLAG(LIR_FLAG_ALLOC_FLOAT)) ? is_float(t.kind) : infer_asm_int_like(t);
+        return (hw->flag & FLAG(LIR_FLAG_ALLOC_FLOAT)) ? is_float(t.kind) || is_vector(t.kind) : infer_asm_int_like(t);
     }
 
     if (str_equal(constraint, "reg")) {

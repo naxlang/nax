@@ -1593,3 +1593,88 @@ fn main() {
 }
 --- output.txt
 nax-test/main.x:6:38: type inconsistency in macro code, expect=u8, actual=u32
+
+=== test_inst_fixed_float_register[arch=arm64]
+--- main.x
+import arch.arm64
+
+// an f32, an f64 and a vector go into v5 and come out of v6
+#target arm64
+inst COPY(arm64.V5 a):(arm64.V6 d) -> {
+    // mov d.16b, a.16b
+    return 0x4ea01c00 | (a.id << 16) | (a.id << 5) | d.id
+}
+
+#target arm64
+asm single(f32 x, f32 y):f32 {
+    f32 r = COPY x
+    r = FSUB r, y
+    RET r
+}
+
+#target arm64
+asm double(f64 x, f64 y):f64 {
+    f64 r = COPY x
+    r = FSUB r, y
+    RET r
+}
+
+#target arm64
+asm vector(ptr<u8> p) {
+    u8x16 x = VLD [p]
+    u8x16 r = COPY x
+    r = VADD r, x
+    u8x16 arm64.V6 = COPY r
+    [p] = VST arm64.V6
+    RET
+}
+
+fn main() {
+    [u8;16] b = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+    vector(&b[0])
+    println(single(2.5, 1.0), double(4.25, 1.0), b[0], b[7], b[8], b[15])
+}
+--- output.txt
+1.500000 3.250000 2 16 18 32
+
+=== test_inst_fixed_float_register[arch=amd64]
+--- main.x
+import arch.amd64
+
+#target amd64
+inst COPY(amd64.XMM5 a):(amd64.XMM6 d) -> {
+    // movdqa d, a
+    return [0x66 as u8, 0x0f, 0x6f, 0xc0 | (d.id << 3) as u8 | a.id as u8]
+}
+
+#target amd64
+asm single(f32 x, f32 y):f32 {
+    f32 r = COPY x
+    r = FSUB r, y
+    RET r
+}
+
+#target amd64
+asm double(f64 x, f64 y):f64 {
+    f64 r = COPY x
+    r = FSUB r, y
+    RET r
+}
+
+#target amd64
+asm vector(ptr<u8> p) {
+    u8x16 x = VLD [p]
+    u8x16 r = COPY x
+    r = VADD r, x
+    u8x16 amd64.XMM6 = COPY r
+    [p] = VST amd64.XMM6
+    RET
+}
+
+fn main() {
+    [u8;16] b = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+    vector(&b[0])
+    println(single(2.5, 1.0), double(4.25, 1.0), b[0], b[7], b[8], b[15])
+}
+--- output.txt
+1.500000 3.250000 2 16 18 32
