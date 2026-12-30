@@ -327,13 +327,13 @@ asm compare(ptr<[bool;16]> out, i64 a, i64 b, u64 ua, u64 ub, f64 x, f64 y) {
     [out + 4] = ST r
     r = SGE a, b
     [out + 5] = ST r
-    r = ULT ua, ub
+    r = SULT ua, ub
     [out + 6] = ST r
-    r = ULE ua, ub
+    r = SULE ua, ub
     [out + 7] = ST r
-    r = UGT ua, ub
+    r = SUGT ua, ub
     [out + 8] = ST r
-    r = UGE ua, ub
+    r = SUGE ua, ub
     [out + 9] = ST r
     r = FSEQ x, y
     [out + 10] = ST r
