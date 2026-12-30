@@ -138,3 +138,64 @@ pub fn size(string s):int {
 }
 --- output.txt
 nax-test/main.x:4:21: go in .x cannot pass or return gc type 'string'
+
+=== test_x_await_after_error
+--- main.x
+import "util.n"
+
+#linkid sleep
+fn sleep(u32 seconds):u32
+
+fn main() {
+    var fu = go util.div(10, 0)
+    sleep(1)
+    println('main goes on')
+    var q = fu.await() catch e {
+        println('caught', e.msg())
+        -1
+    }
+    fu.deinit()
+    println(q)
+}
+--- util.n
+pub errdef DIVISOR_ZERO 'divisor is zero'
+
+pub fn div(int a, int b):int! {
+    if b == 0 {
+        throw DIVISOR_ZERO
+    }
+    return a / b
+}
+--- output.txt
+main goes on
+caught divisor is zero
+-1
+
+=== test_x_error_nobody_holds
+--- main.x
+import "util.n"
+
+#linkid sleep
+fn sleep(u32 seconds):u32
+
+fn main() {
+    go util.div(10, 0)
+    sleep(1)
+    println('not reached')
+}
+--- util.n
+pub errdef DIVISOR_ZERO 'divisor is zero'
+
+pub fn div(int a, int b):int! {
+    if b == 0 {
+        throw DIVISOR_ZERO
+    }
+    return a / b
+}
+--- output.txt
+coroutine 0 uncaught error: nax-test.util.DIVISOR_ZERO at nax-test/util.n:5:26
+stack backtrace:
+0:	nax-test.util.div
+		at nax-test/util.n:5:26
+1:	main.main
+		at nax-test/main.x:7:16

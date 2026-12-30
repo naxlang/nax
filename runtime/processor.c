@@ -269,13 +269,22 @@ NO_OPTIMIZE static void coroutine_wrapper() {
             co->main, co->flag & FLAG(CO_FLAG_RTFN), errset);
 
 
-    // the future outlives the coroutine, so the error is kept there for await
-    if (errset && co->future) {
-        co->future->error = errset;
+    // without a future nobody can ask for the error
+    if (errset && !co->future) {
+        coroutine_dump_error(co, errset);
+        exit(EXIT_FAILURE);
     }
 
     // co->await_co 可能是随时写入的，所以需要 dead_locker 保证同步
     mutex_lock(&co->dead_locker);
+
+    // the future outlives the coroutine, so the error is kept there for await. a waiter may free the future
+    // as soon as it runs, so this comes first
+    if (co->future) {
+        co->future->error = errset;
+        atomic_store_explicit((_Atomic(void *) *) &co->future->await_co, NULL, memory_order_release);
+    }
+
     if (co->await_co) {
         coroutine_t *await_co = co->await_co;
 
@@ -284,11 +293,6 @@ NO_OPTIMIZE static void coroutine_wrapper() {
     } else if (co->await_cond) {
         // a thread that runs no coroutine (main in .x) waits in rt_coroutine_await
         pthread_cond_signal(co->await_cond);
-    } else {
-        if (errset) {
-            coroutine_dump_error(co, errset);
-            exit(EXIT_FAILURE);
-        }
     }
 
     co_set_status(p, co, CO_STATUS_DEAD);
@@ -1100,36 +1104,37 @@ void rt_coroutine_return(void *result_ptr) {
            *(int64_t *) co->future->result, co->future->size);
 }
 
-// fails with the errset the awaited coroutine failed with
-n_errable_t rt_coroutine_await(n_future_t *fu) {
-    coroutine_t *target_co = fu->await_co;
+// NULL once the coroutine ended
+static coroutine_t *future_coroutine(n_future_t *fu) {
+    return atomic_load_explicit((_Atomic(void *) *) &fu->await_co, memory_order_acquire);
+}
+
+static void future_wait(n_future_t *fu) {
+    coroutine_t *target_co = future_coroutine(fu);
+    if (!target_co) {
+        return;
+    }
+
     mutex_lock(&target_co->dead_locker);
-    coroutine_t *src_co = coroutine_get();
+    if (!future_coroutine(fu)) { // it ended before the lock was taken
+        mutex_unlock(&target_co->dead_locker);
+        return;
+    }
 
     // main in .x awaits on a thread that runs no coroutine, so the thread blocks until coroutine_wrapper wakes it
+    coroutine_t *src_co = coroutine_get();
     if (!src_co) {
         pthread_cond_t cond;
         pthread_cond_init(&cond, NULL);
         target_co->await_cond = &cond;
-        while (target_co->status != CO_STATUS_DEAD) {
+        while (future_coroutine(fu)) {
             pthread_cond_wait(&cond, &target_co->dead_locker.locker);
         }
-        target_co->await_cond = NULL;
         mutex_unlock(&target_co->dead_locker);
         pthread_cond_destroy(&cond);
-
-        // no coroutine carries the errset, so it goes into the errable directly
-        if (fu->error) {
-            return (n_errable_t) {.tag = hash_string(ERRABLE_ERROR_TAG), .errset = fu->error};
-        }
-        return (n_errable_t) {.tag = hash_string(ERRABLE_VALUE_TAG), .value = 0};
+        return;
     }
 
-    if (target_co->status == CO_STATUS_DEAD) {
-        mutex_unlock(&target_co->dead_locker);
-        src_co->errset = fu->error;
-        return rti_errable(0);
-    }
     target_co->await_co = src_co;
     co_set_status(src_co->p, src_co, CO_STATUS_WAITING);
     mutex_unlock(&target_co->dead_locker);
@@ -1139,8 +1144,23 @@ n_errable_t rt_coroutine_await(n_future_t *fu) {
 
     // waiting -> syscall
     co_set_status(src_co->p, src_co, CO_STATUS_TPLCALL);
-    src_co->errset = fu->error;
-    return rti_errable(0);
+}
+
+// fails with the errset the awaited coroutine failed with
+n_errable_t rt_coroutine_await(n_future_t *fu) {
+    future_wait(fu);
+
+    coroutine_t *co = coroutine_get();
+    if (co) {
+        co->errset = fu->error;
+        return rti_errable(0);
+    }
+
+    // no coroutine carries the errset, so it goes into the errable directly
+    if (fu->error) {
+        return (n_errable_t) {.tag = hash_string(ERRABLE_ERROR_TAG), .errset = fu->error};
+    }
+    return (n_errable_t) {.tag = hash_string(ERRABLE_VALUE_TAG), .value = 0};
 }
 
 // global_loop_run 的超时回调函数

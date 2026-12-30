@@ -1,0 +1,295 @@
+=== test_await_after_error
+--- main.n
+import co
+
+errdef BOOM
+
+fn boom():int! {
+    throw BOOM
+}
+
+fn boom_void():void! {
+    throw BOOM
+}
+
+fn main() {
+    // the coroutine failed long before somebody asks for its result
+    var f = go boom()
+    co.sleep(50)
+    println('main goes on')
+    var r = f.await() catch err {
+        println('caught', err)
+        -1
+    }
+    println(r)
+
+    var g = go boom_void()
+    co.sleep(50)
+    g.await_void() catch err {
+        println('caught', err)
+    }
+
+    var h = @async(boom(), co.SAME)
+    co.sleep(50)
+    h.await() catch err {
+        println('caught', err)
+        -1
+    }
+
+    // the error stays in the future
+    f.await() catch err {
+        println('again', err)
+        -1
+    }
+}
+--- output.txt
+main goes on
+caught main.BOOM
+-1
+caught main.BOOM
+caught main.BOOM
+again main.BOOM
+
+=== test_await_many_after_error
+--- main.n
+import co
+
+errdef ODD
+errdef THIRD
+
+fn work(int i):int! {
+    if i % 3 == 0 {
+        throw THIRD
+    }
+    if i % 2 == 1 {
+        throw ODD
+    }
+    return i
+}
+
+fn main() {
+    vec<ref<future_t<int>>> list = []
+    for int i = 0; i < 300; i += 1 {
+        list.push(go work(i))
+    }
+    co.sleep(100)
+
+    int sum = 0
+    int odd = 0
+    int third = 0
+    for int i = 0; i < 300; i += 1 {
+        sum += list[i].await() catch err {
+            if err == ODD {
+                odd += 1
+            }
+            if err == THIRD {
+                third += 1
+            }
+            0
+        }
+    }
+    println(sum, odd, third)
+}
+--- output.txt
+15000 100 100
+
+=== test_await_in_another_coroutine
+--- main.n
+import co
+
+errdef BOOM
+
+fn boom():int! {
+    throw BOOM
+}
+
+fn collect(ref<future_t<int>> f):int {
+    return f.await() catch err {
+        println('caught', err)
+        7
+    }
+}
+
+fn main() {
+    var f = go boom()
+    co.sleep(50)
+    var c = go collect(f)
+    println(c.await())
+}
+--- output.txt
+caught main.BOOM
+7
+
+=== test_error_nobody_holds
+--- main.n
+import co
+
+errdef BOOM
+
+fn boom(int n):int! {
+    throw BOOM
+}
+
+fn main() {
+    // nobody can ever ask for this result
+    go boom(1)
+    co.sleep(1000)
+    println('not reached')
+}
+--- output.txt
+coroutine 1 uncaught error: main.BOOM at nax-test/main.n:6:14
+stack backtrace:
+0:	main.boom
+		at nax-test/main.n:6:14
+1:	main.main
+		at nax-test/main.n:11:12
+
+=== test_error_never_awaited
+--- main.n
+import co
+
+errdef BOOM
+
+fn boom():int! {
+    throw BOOM
+}
+
+fn main() {
+    var f = go boom()
+    co.sleep(50)
+    println('main ends')
+}
+--- output.txt
+main ends
+
+=== test_await_after_gc
+--- main.n
+import co
+import runtime
+import time
+
+errdef BOOM
+
+fn boom():int! {
+    throw BOOM
+}
+
+fn value():int {
+    return 42
+}
+
+fn long() {
+    co.sleep(3000)
+}
+
+fn main() {
+    vec<ref<future_t<int>>> failed = []
+    vec<ref<future_t<int>>> done = []
+    for int i = 0; i < 50; i += 1 {
+        failed.push(go boom())
+        done.push(go value())
+    }
+    co.sleep(50)
+
+    // the memory of the coroutines that ended goes to the ones that start now
+    for int i = 0; i < 3; i += 1 {
+        runtime.gc()
+        co.sleep(50)
+    }
+    for int i = 0; i < 200; i += 1 {
+        go long()
+    }
+
+    var start = co_now()
+    int caught = 0
+    int sum = 0
+    for int i = 0; i < 50; i += 1 {
+        failed[i].await() catch err {
+            caught += 1
+            0
+        }
+        sum += done[i].await()
+    }
+    println(caught, sum, co_now() - start < 1000)
+}
+
+fn co_now():int {
+    return time.now().ms_timestamp()
+}
+--- output.txt
+50 2100 true
+
+=== test_result_of_dropped_future
+--- main.n
+import co
+import runtime
+
+type big_t = struct{
+    [int;16] list
+}
+
+fn work(int n):big_t {
+    co.sleep(600)
+    var b = big_t{}
+    for int i = 0; i < 16; i += 1 {
+        b.list[i] = 0 - 1
+    }
+    return b
+}
+
+fn start() {
+    for int i = 0; i < 2000; i += 1 {
+        var f = go work(1)
+    }
+}
+
+fn main() {
+    start()
+    co.sleep(100)
+
+    // only the running coroutines refer to their futures now, and what is allocated next takes the places of
+    // everything the gc frees
+    for int i = 0; i < 3; i += 1 {
+        runtime.gc()
+        co.sleep(50)
+    }
+    vec<ref<big_t>> mine = []
+    for int i = 0; i < 20000; i += 1 {
+        mine.push(new big_t())
+    }
+    co.sleep(800)
+
+    int changed = 0
+    for int i = 0; i < 20000; i += 1 {
+        for int j = 0; j < 16; j += 1 {
+            if mine[i].list[j] != 0 {
+                changed += 1
+            }
+        }
+    }
+    println(changed)
+}
+--- output.txt
+0
+
+=== test_go_void_as_argument
+--- main.n
+import co
+
+errdef BOOM
+
+fn boom():void! {
+    throw BOOM
+}
+
+fn main() {
+    vec<ref<future_t<void>>> list = []
+    // the go is an argument here, not the statement
+    list.push(go boom())
+    co.sleep(50)
+    list[0].await_void() catch err {
+        println('caught', err)
+    }
+}
+--- output.txt
+caught main.BOOM

@@ -401,7 +401,7 @@ typedef struct n_future_t {
     int64_t size;
     void *result;
     uint32_t error; // the errset the coroutine failed with, 0 if it did not
-    void *await_co;
+    void *await_co; // the coroutine, NULL once it ended: the gc gives its memory to another one
 } n_future_t;
 
 struct coroutine_t {

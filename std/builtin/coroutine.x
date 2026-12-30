@@ -18,12 +18,12 @@ pub fn x_async<T>(anyptr function, int flag):ptr<future_t<T>> {
     var fu = libc.calloc(1, (header + @sizeof(T)) as u64) as ptr<future_t<T>>
     fu.size = @sizeof(T)
     fu.result = (fu as anyptr + header as anyptr) as ptr<T>
-    fu.co = coroutine_async(function, flag, fu as anyptr)
+    coroutine_async(function, flag, fu as anyptr)
     return fu
 }
 
-// a go statement in .x keeps no future, .x code could never free one it does not hold
-pub fn x_go(anyptr function, int flag) {
+// a go statement keeps no future: nobody can await it, so an error of the coroutine ends the program
+pub fn async_detached(anyptr function, int flag) {
     coroutine_async(function, flag, null)
 }
 

@@ -5,7 +5,7 @@ pub type future_t<T> = struct{
     i64 size
     ptr<T> result
     errset_t error // the errset the coroutine failed with, 0 if it did not
-    anyptr co
+    anyptr co // set by the runtime while the coroutine runs
 }
 
 pub fn async<T>(anyptr function, int flag):ref<future_t<T>> {
@@ -16,9 +16,8 @@ pub fn async<T>(anyptr function, int flag):ref<future_t<T>> {
         fu.result = runtime.gc_malloc(hash) as ptr<T>
     }
 
-    // Establish mutually binding relationships, so even if the coroutine exits,
-    // the related result/error will also be bound to the future to prevent being garbage collected.
-    fu.co = utils.coroutine_async(function, flag, fu as anyptr)
+    // the coroutine keeps the future alive until it wrote its result or its error there
+    utils.coroutine_async(function, flag, fu as anyptr)
 
     return fu
 }
