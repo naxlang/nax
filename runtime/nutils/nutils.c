@@ -553,8 +553,7 @@ void throw_index_out_error(n_int_t *index, n_int_t *len) {
 
 // a panic a catch takes never gets here, the runtime call reports it by its return value instead
 uint8_t co_has_panic(char *path, char *fn_name, n_int_t line, n_int_t column) {
-    // x mode has no coroutine, rti_panic keeps the msg in x_panic_msg instead
-    char *panic_msg = user_main_is_fn() ? coroutine_get()->panic_msg : x_panic_msg;
+    char *panic_msg = *rti_panic_msg();
     if (!panic_msg) {
         return 0;
     }

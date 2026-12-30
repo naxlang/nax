@@ -1,0 +1,73 @@
+=== test_slice_on_a_library_thread
+--- main.n
+import 'worker.x'
+
+fn main() {
+    println(worker.run())
+}
+
+--- worker.x
+import libc
+
+#linkid pthread_create
+fn pthread_create(ptr<anyptr> thread, anyptr attr, anyptr start, anyptr arg):i32
+
+#linkid pthread_join
+fn pthread_join(anyptr thread, ptr<anyptr> result):i32
+
+type job_t = struct{
+    string text
+    int count
+}
+
+fn work(anyptr arg):anyptr {
+    var job = arg as ptr<job_t>
+    var part = job.text[1..3]
+    job.count = part.len() + part[0] as int
+    return null
+}
+
+pub fn run():int {
+    var job = job_t{text: 'hello'}
+    anyptr t = 0 as anyptr
+    pthread_create(&t, null, libc.to_cfn(work as anyptr), &job as anyptr)
+    pthread_join(t, null)
+    return job.count
+}
+
+--- output.txt
+103
+
+=== test_panic_on_a_library_thread
+--- main.n
+import 'worker.x'
+
+fn main() {
+    worker.run()
+}
+
+--- worker.x
+import libc
+
+#linkid pthread_create
+fn pthread_create(ptr<anyptr> thread, anyptr attr, anyptr start, anyptr arg):i32
+
+#linkid pthread_join
+fn pthread_join(anyptr thread, ptr<anyptr> result):i32
+
+fn work(anyptr arg):anyptr {
+    var text = *(arg as ptr<string>)
+    var part = text[1..9]
+    println(part.len())
+    return null
+}
+
+pub fn run() {
+    string text = 'hello'
+    anyptr t = 0 as anyptr
+    pthread_create(&t, null, libc.to_cfn(work as anyptr), &text as anyptr)
+    pthread_join(t, null)
+}
+
+--- output.txt
+panic: 'slice [1:9] out of vec with length 5' at nax-test/worker.x:11:24
