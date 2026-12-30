@@ -144,6 +144,10 @@ printf "fn main() { println('release smoke test') }\n" > "${smoke_dir}/compile-t
     NAX_ROOT="${package_root}" "${package_root}/bin/nax" build main.n
     test "$(./main)" = "release smoke test"
     for lib_target in "${lib_targets[@]}"; do
+        # nax links this one with the ld of macOS
+        if [[ "${lib_target}" == darwin_amd64 && "${expected_os}" != Darwin ]]; then
+            continue
+        fi
         NAX_ROOT="${package_root}" "${package_root}/bin/nax" build --target "${lib_target}" -o "main_${lib_target}" main.n
         test -s "main_${lib_target}"
     done
