@@ -50,3 +50,28 @@ fn main() {
 
 --- output.txt
 0
+
+=== test_failed_connect
+--- main.n
+import net.tcp
+import os
+
+fn try(string host, int timeout) {
+    tcp.connect_timeout(host, timeout) catch e {
+        return
+    }
+    println(host, 'no error')
+}
+
+fn main() {
+    try('127.0.0.1:18468', 0) // nobody listens there
+    var before = os.listdir('/dev/fd').len()
+    for i in 0..20 {
+        try('127.0.0.1:18468', 0)
+        try('10.255.255.1:18468', 10) // nobody answers
+    }
+    println(os.listdir('/dev/fd').len() - before)
+}
+
+--- output.txt
+0

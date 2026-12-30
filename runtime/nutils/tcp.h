@@ -314,6 +314,13 @@ n_errable_t rt_uv_tcp_write(n_tcp_conn_t *n_conn, n_vec_t buf) {
     return rti_errable(buf.length);
 }
 
+// Nobody gets a conn that failed to connect, so it goes here. Its last close callback readies the coroutine.
+static inline void tcp_connect_failed(inner_conn_t *conn, char *errset_name) {
+    rti_co_throw(conn->co, errset_name);
+    uv_close((uv_handle_t *) &conn->handle, on_conn_close_handle_cb);
+    uv_close((uv_handle_t *) &conn->timer, on_conn_close_timer_cb);
+}
+
 static inline void on_tcp_connect_cb(uv_connect_t *conn_req, int status) {
     DEBUGF("[on_tcp_connect_cb] start, status %d", status)
     inner_conn_t *conn = CONTAINER_OF(conn_req, inner_conn_t, conn_req);
@@ -329,7 +336,8 @@ static inline void on_tcp_connect_cb(uv_connect_t *conn_req, int status) {
 
     if (status < 0) {
         DEBUGF("[on_tcp_connect_cb] connection failed: %s", uv_strerror(status));
-        rti_co_throw(conn->co, rti_uv_errset(status));
+        tcp_connect_failed(conn, rti_uv_errset(status));
+        return;
     }
 
     co_ready(conn->co);
@@ -341,11 +349,7 @@ static inline void on_tcp_timeout_cb(uv_timer_t *handle) {
     inner_conn_t *conn = CONTAINER_OF(handle, inner_conn_t, timer);
     conn->timeout = true;
 
-    uv_timer_stop(handle);
-    uv_close((uv_handle_t *) handle, on_conn_close_timer_cb);
-
-    rti_co_throw(conn->co, "io.TIMEOUT");
-    co_ready(conn->co);
+    tcp_connect_failed(conn, "io.TIMEOUT");
 }
 
 static void uv_async_tcp_connect(inner_conn_t *conn, struct sockaddr_in *dest, n_int64_t timeout_ms) {
@@ -358,9 +362,7 @@ static void uv_async_tcp_connect(inner_conn_t *conn, struct sockaddr_in *dest, n
     free(dest);
 
     if (result < 0) {
-        rti_co_throw(conn->co, rti_uv_errset(result));
-        uv_close((uv_handle_t *) &conn->handle, on_conn_close_handle_cb);
-        uv_close((uv_handle_t *) &conn->timer, on_conn_close_timer_cb);
+        tcp_connect_failed(conn, rti_uv_errset(result));
         return;
     }
 
