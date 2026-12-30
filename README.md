@@ -117,7 +117,6 @@ Packages can be downloaded from [Releases](https://github.com/naxlang/nax/releas
 
 ## Documentation
 
-- [中文 README](README_CN.md)
 - [Get started](https://naxlang.org/docs/get-started)
 - [X Syntax](https://naxlang.org/docs/x-syntax)
 - [N Syntax](https://naxlang.org/docs/syntax)

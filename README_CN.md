@@ -117,7 +117,6 @@ nax v0.8.0 - release build 2026-12-30
 
 ## 文档
 
-- [English README](README.md)
 - [快速开始](https://naxlang.org/cn/docs/get-started)
 - [X 模式语法](https://naxlang.org/cn/docs/x-syntax)
 - [N 模式语法](https://naxlang.org/cn/docs/syntax)
