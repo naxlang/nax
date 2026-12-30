@@ -61,13 +61,13 @@ pub fn mkdirs(string dir, u32 mode):void! {
     syscall.mkdir(dir, mode)
 }
 
-// use remove file
+// use remove file, a name that does not exist is no error
 pub fn remove(string full_path):void! {
-    if !path.exists(full_path) {
-        return
+    syscall.unlink(full_path) catch err {
+        if err != io.NOT_FOUND {
+            throw err
+        }
     }
-
-    syscall.unlink(full_path)
 }
 
 // Links are removed themselves, never what they point to, as os.RemoveAll of Go does.

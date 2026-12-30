@@ -104,3 +104,39 @@ true true
 true true
 true 3
 true
+
+=== test_remove
+--- main.n
+import fs
+import libc
+import os
+import path
+import syscall
+
+fn main() {
+    os.mkdirs('t/dir', 0o755)
+    var f = fs.open('t/file', syscall.O_WRONLY | syscall.O_CREAT, 0o644)
+    f.close()
+    libc.symlink('nothing'.to_cstr(), 't/dangling'.to_cstr())
+    libc.symlink('file'.to_cstr(), 't/link'.to_cstr())
+
+    os.remove('t/dangling')
+    os.remove('t/link')
+    for name in os.listdir('t') {
+        println(name)
+    }
+
+    os.remove('t/none')
+    os.remove('t/dir') catch e {
+        println('a folder is not removed')
+    }
+    os.remove('t/file')
+    println(path.exists('t/file'), path.exists('t/dir'))
+    os.rmdir('t', true)
+}
+
+--- output.txt
+dir
+file
+a folder is not removed
+false true
