@@ -133,5 +133,3 @@ curl -fsSL https://raw.githubusercontent.com/naxlang/nax/master/INSTALL.sh | bas
 ## 许可证
 
 编译器和 runtime 使用 [Apache License 2.0](LICENSE-APACHE)，标准库等 Nax 源码文件使用 [MIT License](LICENSE-MIT)。
-
-Nax 原名 Nature。

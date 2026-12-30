@@ -133,5 +133,3 @@ Or download a package from [Releases](https://github.com/naxlang/nax/releases). 
 ## License
 
 [Apache License 2.0](LICENSE-APACHE) for the compiler and the runtime, [MIT License](LICENSE-MIT) for the standard library and other Nax source files.
-
-Nax was formerly known as Nature.
