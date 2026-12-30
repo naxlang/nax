@@ -89,7 +89,9 @@ fn main() {
 - [CPUI-X](https://github.com/weiwenhao/cpui-x)：纯 CPU 绘制的跨平台原生桌面 UI 库，46 个界面平均 20,200 FPS
 - [naxui](https://github.com/wzzc-dev/naxui)：原生 GPU 绘制的声明式 UI 框架，支持桌面与 Web
 - [Dbdriver](https://github.com/weiwenhao/dbdriver)：MySQL / PostgreSQL / Redis 数据库驱动
+- [API Framework](https://github.com/weiwenhao/emoji-api)：RESTful API 示例，亦可作为 API 框架使用
 - [Llama.n](https://github.com/weiwenhao/llama.n)：Llama 2 模型推理实现
+- [Tetris Game](https://github.com/weiwenhao/tetris)：俄罗斯方块游戏，适用于 macOS
 - [Playground Server](https://github.com/weiwenhao/playground)：Playground 服务端 API 实现
 
 ## 安装

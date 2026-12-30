@@ -89,7 +89,9 @@ fn main() {
 - [CPUI-X](https://github.com/weiwenhao/cpui-x): cross-platform native desktop UI library rendered on CPU, 20,200 FPS average across 46 screens
 - [naxui](https://github.com/wzzc-dev/naxui): native GPU-rendered declarative UI framework for desktop and Web
 - [Dbdriver](https://github.com/weiwenhao/dbdriver): MySQL, PostgreSQL, and Redis database driver
+- [API Framework](https://github.com/weiwenhao/emoji-api): RESTful API example, also usable as an API framework
 - [Llama.n](https://github.com/weiwenhao/llama.n): Llama 2 model inference implementation
+- [Tetris Game](https://github.com/weiwenhao/tetris): Tetris game, macOS only
 - [Playground Server](https://github.com/weiwenhao/playground): Playground server API implementation
 
 ## Installation
