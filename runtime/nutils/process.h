@@ -60,6 +60,8 @@ void rt_uv_process_close_stdin(process_context_t *ctx);
 
 n_errable_t rt_uv_process_wait(process_context_t *ctx);
 
-n_errable_t rt_uv_process_spawn(command_t *cmd);
+process_context_t *rt_uv_process_new(command_t *cmd);
+
+n_errable_t rt_uv_process_spawn(process_context_t *ctx);
 
 #endif //NAX_PROCESS_H
