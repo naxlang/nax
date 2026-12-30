@@ -43,3 +43,65 @@ fn main() {
 2 3
 7
 7
+
+=== test_for_over_changed_vec
+--- main.x
+import allocator as ac
+
+type big_t = struct {
+    [int; 8] a
+}
+
+fn main() {
+    var list = vec<int>.alloc(&ac.heap, 0, 0)
+    list.push(1)
+    list.push(2)
+    list.push(3)
+    // the loop sees what the body pushes
+    for x in list {
+        if x < 3 {
+            list.push(x + 10)
+        }
+        print(x, ' ')
+    }
+    println(list.len())
+    for i, x in list {
+        if i == 1 {
+            continue
+        }
+        if i == 4 {
+            break
+        }
+        print(i, ' ', x, ' ')
+    }
+    println()
+
+    var bigs = vec<big_t>.alloc(&ac.heap, big_t{}, 3)
+    for i, b in bigs {
+        bigs[i].a[7] = i + 1
+        b.a[7] += 5
+        print(b.a[7], ' ', bigs[i].a[7], ' ')
+    }
+    println()
+
+    for x in list {
+        var p = &x
+        *p += 1
+        print(x, ' ')
+    }
+    println(list[0])
+
+    for c in 'ab' {
+        print(c, ' ')
+    }
+    println()
+    bigs.deinit()
+    list.deinit()
+}
+
+--- output.txt
+1 2 3 11 12 5
+0 1 2 3 3 11 
+5 1 5 2 5 3 
+2 3 4 12 13 1
+97 98 

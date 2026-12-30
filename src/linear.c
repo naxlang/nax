@@ -381,12 +381,6 @@ linear_inline_vec_element_addr_no_check(module_t *m, lir_operand_t *vec_target, 
         vec_target = temp_vec_target;
     }
 
-    // get vec length
-    lir_operand_t *length_target = temp_var_operand(m, type_kind_new(TYPE_INT));
-    lir_operand_t *length_src = vec_part_operand(
-            indirect_addr_operand(m, type_kind_new(TYPE_INT), vec_target, offsetof(n_vec_t, length)), LIR_VEC_LENGTH);
-    OP_PUSH(lir_op_move(length_target, length_src));
-
     lir_operand_t *data_ptr = temp_var_operand(m, type_kind_new(TYPE_ANYPTR));
     lir_operand_t *data_src = vec_part_operand(
             indirect_addr_operand(m, type_kind_new(TYPE_ANYPTR), vec_target, offsetof(n_vec_t, data)), LIR_VEC_DATA);
@@ -2003,33 +1997,115 @@ static void linear_cond_jump(module_t *m, ast_expr_t *cond, lir_operand_t *label
     OP_PUSH(lir_op_new(LIR_OPCODE_BEE, bool_operand(jump_when), condition_target, label));
 }
 
+// a var of a for in is a new one each turn, it takes src as in linear_vardef
+static void linear_for_var(module_t *m, ast_var_decl_t *var_decl, lir_operand_t *src) {
+    lir_operand_t *dst = linear_var_decl(m, var_decl);
+    if (var_decl->type.in_heap && var_decl->type.storage_kind == STORAGE_KIND_IND) {
+        linear_store(m, var_decl->type, dst, src);
+    } else {
+        linear_super_move(m, var_decl->type, dst, src);
+    }
+    linear_bind_local_storage(m, var_decl, false);
+}
+
 /**
- * push_rt_call get count => count
- * for_iterator:
- *  cmp_goto count == 0 to end for
- *  push_rt_call get key => key
- *  push_rt_call get value => value // 可选
+ * for i, v in list, a vec or a string: an index, a compare and a load instead of a call, as Go lowers a range over a
+ * slice. Go reads the header once, here it is read again each turn: the loop sees what the body pushes or removes.
+ *
+ *  cursor = 0
+ *  goto cond
+ * cont:
+ *  v = data[cursor]
  *  ....
- *  sub count, 1 => count
- *  goto for:
- * end_for_iterator:
+ * update:
+ *  cursor += 1
+ * cond:
+ *  if cursor < length goto cont
+ * end:
+ */
+static void linear_for_vec(module_t *m, ast_for_iterator_stmt_t *ast, lir_operand_t *vec_ref) {
+    type_t element_type = ast->iterate.type.kind == TYPE_VEC ? ast->iterate.type.vec->element_type
+                                                             : type_kind_new(TYPE_UINT8);
+    lir_operand_t *cursor = unique_var_operand(m, type_kind_new(TYPE_INT), ITERATOR_CURSOR);
+
+    char *for_start_ident = lir_label_ident(m->current_closure, FOR_ITERATOR_IDENT);
+    char *for_continue_ident = str_connect(for_start_ident, ".cont");
+    char *for_update_ident = str_connect(for_start_ident, ".up");
+    char *for_cond_ident = str_connect(for_start_ident, ".cond");
+    char *for_end_ident = str_connect(for_start_ident, ".end");
+
+    stack_push(m->current_closure->continue_labels, lir_label_operand(for_update_ident, true));
+    stack_push(m->current_closure->break_labels, lir_label_operand(for_end_ident, true));
+
+    OP_PUSH(lir_op_move(cursor, int_operand(0)));
+    OP_PUSH(lir_op_bal(lir_label_operand(for_cond_ident, true)));
+
+    OP_PUSH(lir_op_label(for_continue_ident, true));
+    if (ast->second) {
+        linear_for_var(m, &ast->first, cursor);
+    }
+    bool direct = element_type.storage_kind != STORAGE_KIND_IND;
+    lir_operand_t *element = linear_inline_vec_element_addr_no_check(m, vec_ref, cursor, element_type,
+                                                                     direct ? &element_type : NULL);
+    linear_for_var(m, ast->second ? ast->second : &ast->first, element);
+    linear_body(m, ast->body);
+
+    OP_PUSH(lir_op_label(for_update_ident, true));
+    OP_PUSH(lir_op_new(LIR_OPCODE_ADD, cursor, int_operand(1), cursor));
+
+    OP_PUSH(lir_op_label(for_cond_ident, true));
+    lir_operand_t *length = temp_var_operand(m, type_kind_new(TYPE_INT));
+    OP_PUSH(lir_op_move(length, vec_part_operand(indirect_addr_operand(m, type_kind_new(TYPE_INT), vec_ref,
+                                                                      offsetof(n_vec_t, length)),
+                                                 LIR_VEC_LENGTH)));
+    OP_PUSH(lir_op_new(LIR_OPCODE_BLT, cursor, length, lir_label_operand(for_continue_ident, true)));
+
+    OP_PUSH(lir_op_label(for_end_ident, true));
+
+    stack_pop(m->current_closure->continue_labels);
+    stack_pop(m->current_closure->break_labels);
+}
+
+// a var of a for in the runtime writes to
+static lir_operand_t *linear_for_var_ref(module_t *m, ast_var_decl_t *var_decl) {
+    lir_operand_t *target = linear_var_decl(m, var_decl);
+    if (var_decl->type.storage_kind == STORAGE_KIND_IND) {
+        // target 中已经保存了相关的地址
+        lir_operand_t *ref = temp_var_operand(m, type_kind_new(TYPE_ANYPTR));
+        OP_PUSH(lir_op_move(ref, target));
+        return ref;
+    }
+    OP_PUSH(lir_op_nop_def(target)); // var_decl 没有进行初始化，所以需要进行一下 def 初始化
+    return lea_operand_pointer(m, target);
+}
+
+/**
+ * for over a map or a chan:
+ *  cursor = -1
+ * for_iterator:
+ *  cursor = rt_call next_key(cursor) => key, or next_value for a chan
+ *  if cursor == -1 goto end
+ *  rt_call take_value(cursor) => value // 可选
+ *  ....
+ *  goto for_iterator
+ * end:
  * @param c
  * @param for_in_stmt
  * @return
  */
 static void linear_for_iterator(module_t *m, ast_for_iterator_stmt_t *ast) {
-    // map or list
     lir_operand_t *iterator_target = linear_expr(m, ast->iterate, NULL);
-
-    uint64_t rtype_hash = type_hash_use(ast->iterate.type);
+    iterator_target = linear_lea_builtin_value_struct(m, iterator_target);
+    if (ast->iterate.type.kind == TYPE_VEC || ast->iterate.type.kind == TYPE_STRING) {
+        linear_for_vec(m, ast, iterator_target);
+        return;
+    }
 
     // cursor 初始值
     lir_operand_t *cursor_operand = unique_var_operand(m, type_kind_new(TYPE_INT), ITERATOR_CURSOR);
     OP_PUSH(lir_op_move(cursor_operand, int_operand(-1))); // cursor 初始值 = --
 
     char *for_start_ident = lir_label_ident(m->current_closure, FOR_ITERATOR_IDENT);
-    char *for_update_ident = str_connect(for_start_ident, LABEL_UPDATE_SUFFIX);
-    char *for_continue_ident = str_connect(for_start_ident, LABEL_CONTINUE_SUFFIX);
     char *for_end_ident = str_connect(for_start_ident, LABEL_END_SUFFIX);
 
     // make label
@@ -2042,50 +2118,22 @@ static void linear_for_iterator(module_t *m, ast_for_iterator_stmt_t *ast) {
     // set label
     OP_PUSH(for_start_label);
 
-    // key 和 value 需要进行一次初始化
-    lir_operand_t *first_target = linear_var_decl(m, &ast->first);
-    lir_operand_t *first_ref;
-    if (ast->first.type.storage_kind == STORAGE_KIND_IND) {
-        // first _target 中已经保存了相关的地址，
-        first_ref = temp_var_operand(m, type_kind_new(TYPE_ANYPTR));
-        OP_PUSH(lir_op_move(first_ref, first_target));
+    lir_operand_t *first_ref = linear_for_var_ref(m, &ast->first);
+    if (ast->iterate.type.kind == TYPE_CHAN) {
+        push_rt_call(m, RT_CALL_ITERATOR_NEXT_VALUE, cursor_operand, 2, iterator_target, first_ref);
     } else {
-        OP_PUSH(lir_op_nop_def(first_target)); // var_decl 没有进行初始化，所以需要进行一下 def 初始化
-        first_ref = lea_operand_pointer(m, first_target);
-    }
-
-    iterator_target = linear_lea_builtin_value_struct(m, iterator_target);
-    // iter 单个值的情况下(不存在 second) 的情况下， list/string/chan 使用 next_value, 其他所有情况都时需 next_key
-    if (!ast->second && (ast->iterate.type.kind == TYPE_VEC || ast->iterate.type.kind == TYPE_STRING ||
-                         ast->iterate.type.kind == TYPE_CHAN)) {
-        push_rt_call(m, RT_CALL_ITERATOR_NEXT_VALUE, cursor_operand, 5, iterator_target, int_operand(rtype_hash),
-                     cursor_operand, first_ref, int_operand(ast->first.type.storage_size));
-    } else {
-        push_rt_call(m, RT_CALL_ITERATOR_NEXT_KEY, cursor_operand, 4, iterator_target, int_operand(rtype_hash),
-                     cursor_operand, first_ref);
+        push_rt_call(m, RT_CALL_ITERATOR_NEXT_KEY, cursor_operand, 3, iterator_target, cursor_operand, first_ref);
     }
 
     // 基于 key 已经可以判断迭代是否还有了，下面的 next value 直接根据 cursor_operand 取值即可
     OP_PUSH(lir_op_new(LIR_OPCODE_BEE, int_operand(-1), cursor_operand, lir_copy_label_operand(for_end_label->output)));
-
-    // 添加 continue label
-    OP_PUSH(lir_op_label(for_continue_ident, true));
+    linear_bind_local_storage(m, &ast->first, false);
 
     // gen value
     if (ast->second) {
-        lir_operand_t *second_target = linear_var_decl(m, ast->second);
-        lir_operand_t *second_ref;
-
-        if (ast->second->type.storage_kind == STORAGE_KIND_IND) {
-            second_ref = temp_var_operand(m, type_kind_new(TYPE_ANYPTR));
-            OP_PUSH(lir_op_move(second_ref, second_target));
-        } else {
-            OP_PUSH(lir_op_nop_def(second_target));
-            second_ref = lea_operand_pointer(m, second_target);
-        }
-
-        push_rt_call(m, RT_CALL_ITERATOR_TAKE_VALUE, NULL, 5, iterator_target, int_operand(rtype_hash), cursor_operand,
-                     second_ref, int_operand(ast->second->type.storage_size));
+        lir_operand_t *second_ref = linear_for_var_ref(m, ast->second);
+        push_rt_call(m, RT_CALL_ITERATOR_TAKE_VALUE, NULL, 3, iterator_target, cursor_operand, second_ref);
+        linear_bind_local_storage(m, ast->second, false);
     }
     // block
     linear_body(m, ast->body);

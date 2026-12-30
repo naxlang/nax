@@ -24,8 +24,6 @@
 #define TEMP_LABEL ".L"
 #define ITERATOR_CURSOR "cursor"
 
-#define LABEL_UPDATE_SUFFIX ".update"
-#define LABEL_CONTINUE_SUFFIX ".continue"
 #define LABEL_END_SUFFIX ".end"
 #define LABEL_ERROR_SUFFIX ".error"
 
