@@ -82,23 +82,20 @@ static void on_write_cb(uv_fs_t *req) {
     uv_fs_req_cleanup(&ctx->req);
 }
 
+// An open that waits. It is not from the gc heap: only C holds it meanwhile, and there the collector does not look.
+typedef struct {
+    uv_fs_t req;
+    coroutine_t *co;
+    int flags;
+    int mode;
+    int64_t fd; // or the error of libuv
+} fs_open_t;
+
 static inline void on_open_cb(uv_fs_t *req) {
-    fs_context_t *ctx = CONTAINER_OF(req, fs_context_t, req);
-    if (req->result < 0) {
-        DEBUGF("[on_open_cb] open file failed: %s, co: %p", uv_strerror(req->result), req->data);
-
-        rti_co_throw(req->data, rti_uv_errset(req->result));
-
-        co_ready(req->data);
-        uv_fs_req_cleanup(&ctx->req);
-        return;
-    }
-
-    // 文件打开成功，设置 fd 并返回
-    ctx->fd = req->result;
-    co_ready(req->data);
-
-    uv_fs_req_cleanup(&ctx->req);
+    fs_open_t *request = CONTAINER_OF(req, fs_open_t, req);
+    request->fd = req->result;
+    uv_fs_req_cleanup(req);
+    co_ready(request->co);
 }
 
 static void on_read_cb(uv_fs_t *req) {
@@ -156,44 +153,41 @@ n_errable_t rt_uv_fs_from(n_int_t fd, n_string_t name) {
     return rti_errable((uint64_t) ctx);
 }
 
-static void uv_async_fs_open(fs_context_t *ctx, char *path) {
+static void uv_async_fs_open(fs_open_t *request, char *path) {
 #ifdef __WINDOWS
-    int fd = rt_windows_open_utf8(path, (int) ctx->flags, (int) ctx->mode);
-    if (fd < 0) {
-        rti_co_throw(ctx->req.data, rti_uv_errset(uv_translate_sys_error(errno)));
-    } else {
-        ctx->fd = fd;
-    }
-    co_ready(ctx->req.data);
+    int fd = rt_windows_open_utf8(path, request->flags, request->mode);
+    request->fd = fd < 0 ? uv_translate_sys_error(errno) : fd;
+    co_ready(request->co);
 #else
-    int result = uv_fs_open(&global_loop, &ctx->req, path, (int) ctx->flags,
-                            (int) ctx->mode, on_open_cb);
+    int result = uv_fs_open(&global_loop, &request->req, path, request->flags, request->mode, on_open_cb);
     if (result) {
-        rti_co_throw(ctx->req.data, rti_uv_errset(result));
-        co_ready(ctx->req.data);
+        request->fd = result;
+        co_ready(request->co);
     }
 #endif
 }
 
 n_errable_t rt_uv_fs_open(n_string_t path, int64_t flags, int64_t mode) {
-    // 创建 context, 不需要主动销毁，后续由用户端接手该变量，并由 GC 进行销毁
-    fs_context_t *ctx = rti_gc_malloc(sizeof(fs_context_t), NULL);
-    n_processor_t *p = processor_get();
     coroutine_t *co = coroutine_get();
-    ctx->flags = flags;
-    ctx->mode = mode;
-    ctx->req.data = co;
+    fs_open_t *request = mallocz(sizeof(fs_open_t));
+    request->co = co;
+    request->flags = (int) flags;
+    request->mode = (int) mode;
 
     char *c_path = string_to_cstr(&path);
-    global_waiting_send(uv_async_fs_open, ctx, c_path, 0);
+    global_waiting_send(uv_async_fs_open, request, c_path, 0);
+    int64_t fd = request->fd;
+    free(request);
     free(c_path);
-    if (co->errset) {
-        DEBUGF("[fs_open] open file failed: %s", ERRSET_NAME(co->errset));
+    if (fd < 0) {
+        DEBUGF("[fs_open] open file failed: %s", uv_strerror(fd));
+        rti_co_throw(co, rti_uv_errset(fd));
         return rti_errable(0);
-    } else {
-        DEBUGF("[fs_open] open file success: %s", (char *) rt_string_ref(&path));
     }
 
+    // 创建 context, 不需要主动销毁，后续由用户端接手该变量，并由 GC 进行销毁
+    fs_context_t *ctx = rti_gc_malloc(sizeof(fs_context_t), NULL);
+    ctx->fd = fd;
     return rti_errable((uint64_t) ctx);
 }
 

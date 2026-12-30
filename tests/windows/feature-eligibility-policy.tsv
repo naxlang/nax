@@ -18,3 +18,4 @@
 20261231_13_std_cstrings_process	skip	requires sh and printf of Unix
 20261231_14_std_getcwd	skip	removes the current directory
 20261231_15_std_descriptors	skip	counts the entries of /dev/fd
+20261231_17_gc_open_waits	skip	opens a FIFO, made with mkfifo

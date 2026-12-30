@@ -16,8 +16,6 @@ typedef struct {
 
     uv_fs_t req; // 对同一个文件的所有的操作都共用该 req, 不同文件操作之间通过 fd 进行关联
     uv_buf_t buf;
-    int64_t flags;
-    int64_t mode;
     int64_t offset; // 用于 fallback 时的 pread/pwrite offset
 } fs_context_t;
 
