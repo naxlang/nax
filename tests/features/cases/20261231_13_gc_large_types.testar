@@ -1,0 +1,91 @@
+=== test_pointers_behind_64_kb
+--- main.n
+import runtime
+import fmt
+
+// the last pointer of these is far behind 64 KB, or exactly there
+type names_t = struct {
+    [string;4000] names
+}
+
+type cell_t = struct {
+    int n
+}
+
+type cells_t = struct {
+    [ref<cell_t>;8192] cells
+}
+
+type mixed_t = struct {
+    [[u8;3];50000] bytes
+    string name
+    [(u8, u16);5] pairs
+    ref<cell_t> cell
+}
+
+fn names():ref<names_t> {
+    var b = new names_t()
+    for i in 0..4000 {
+        b.names[i] = fmt.sprintf('name %d', i)
+    }
+    return b
+}
+
+fn cells():ref<cells_t> {
+    var c = new cells_t(cells = [new cell_t(n = 0);8192])
+    for i in 0..8192 {
+        c.cells[i] = new cell_t(n = i)
+    }
+    return c
+}
+
+fn mixed():ref<mixed_t> {
+    return new mixed_t(name = fmt.sprintf('mixed %d', 1), cell = new cell_t(n = 7))
+}
+
+fn main() {
+    var a = names()
+    var b = cells()
+    var c = mixed()
+    for i in 0..3 {
+        runtime.gc()
+        [string] other = []
+        [ref<cell_t>] more = []
+        for k in 0..20000 {
+            other.push(fmt.sprintf('other %d', k))
+            more.push(new cell_t(n = -1))
+        }
+    }
+
+    int wrong = 0
+    for i in 0..4000 {
+        if a.names[i] != fmt.sprintf('name %d', i) {
+            wrong += 1
+        }
+    }
+    for i in 0..8192 {
+        if b.cells[i].n != i {
+            wrong += 1
+        }
+    }
+    println(wrong, c.name, c.cell.n)
+}
+--- output.txt
+0 mixed 1 7
+
+=== test_length_costs_no_compile_time
+--- main.x
+type page_t = struct {
+    ptr<[u8;1073741824]> bytes
+    ptr<[f32;268435456]> floats
+    ptr<[[u16;4];134217728]> quads
+}
+
+fn main() {
+    [u8;16] small = []
+    small[3] = 9
+    var p = page_t{bytes: &small as anyptr as ptr<[u8;1073741824]>}
+    println(p.bytes[3], p.floats == null, p.quads == null)
+}
+--- output.txt
+9 true true

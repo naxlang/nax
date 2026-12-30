@@ -503,12 +503,13 @@ static inline int64_t rtype_value_gc_bits(int64_t gc_bits_offset, int64_t *offse
 
 static inline int64_t rtype_array_gc_bits(int64_t gc_bits_offset, int64_t *offset, type_array_t *t) {
     // offset 已经按照 align 对齐过了，这里不需要重复对齐
+    int64_t start = *offset;
     int64_t last_ptr_offset = 0;
-
-    for (int i = 0; i < t->length; ++i) {
-        int64_t last_ptr_temp_offset = rtype_value_gc_bits(gc_bits_offset, offset, t->element_type);
-        if (last_ptr_temp_offset > last_ptr_offset) {
-            last_ptr_offset = last_ptr_temp_offset;
+    for (int64_t i = 0; i < t->length; ++i) {
+        last_ptr_offset = rtype_value_gc_bits(gc_bits_offset, offset, t->element_type);
+        if (last_ptr_offset == 0) { // no pointer in one element, none in the others
+            *offset = start + (*offset - start) * t->length;
+            break;
         }
     }
 
@@ -678,7 +679,7 @@ static inline rtype_t rtype_struct(type_t t) {
 
     // 假设没有 struct， 可以根据所有 property 计算 gc bits
     offset = 0;
-    uint16_t last_ptr_offset = rtype_struct_gc_bits(gc_bits_offset, &offset, t.struct_);
+    int64_t last_ptr_offset = rtype_struct_gc_bits(gc_bits_offset, &offset, t.struct_);
 
     rtype_t rtype = {
             .gc_heap_size = size,
