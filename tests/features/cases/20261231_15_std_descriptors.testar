@@ -1,0 +1,24 @@
+=== test_process
+--- main.n
+import os
+import process
+
+fn opened():int! {
+    return os.listdir('/dev/fd').len()
+}
+
+fn main() {
+    process.run('true', []) // the event loop opens its own at the first one
+    var before = opened()
+    for i in 0..20 {
+        process.run('true', [])
+        process.command('true', []).spawn().wait()
+    }
+    println(opened() - before)
+
+    println(process.run('cat', []).exit_code) // the input ends at once
+}
+
+--- output.txt
+0
+0
