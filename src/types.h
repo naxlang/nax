@@ -325,8 +325,8 @@ typedef struct {
     bool active;
     bool header;
     bool end;
-    bool index_map[INT8_MAX]; // 默认都是 false
-    int8_t index; // 默认值为 -1， 标识不在循环中 block maybe in multi loops，index is unique number in
+    bool *index_map; // loop index -> the block is in that loop, one entry for each loop of the fn
+    int index; // 默认值为 -1， 标识不在循环中 block maybe in multi loops，index is unique number in
     // innermost(最深的) loop
     uint8_t depth; // block 的嵌套级别,数字越高嵌套的越深
     bool vector; // 是否可以进行向量优化
@@ -727,7 +727,7 @@ typedef struct closure_t {
     void *env_operand; // lir_operand_t
 
     // loop collect
-    int8_t loop_count;
+    int loop_count;
     slice_t *loop_headers;
     slice_t *loop_ends;
 
