@@ -1,0 +1,35 @@
+=== test_go_method_args
+--- main.n
+type point_t = struct{
+    int a
+}
+
+fn point_t.zero(&self):int {
+    return self.a
+}
+
+fn point_t.add(&self, int x, string s):int {
+    return self.a + x + s.len()
+}
+
+fn point_t.sum(&self, int x, ...[int] rest):int {
+    var total = self.a + x
+    for v in rest {
+        total += v
+    }
+    return total
+}
+
+fn main() {
+    var p = new point_t(a = 1)
+    println((go p.zero()).await())
+    println((go p.add(5, 'abc')).await())
+    println((go p.sum(1, 2, 3)).await())
+    println((go p.sum(1, ...[4, 5, 6])).await())
+}
+
+--- output.txt
+1
+9
+7
+17
