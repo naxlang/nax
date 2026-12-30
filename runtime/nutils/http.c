@@ -386,10 +386,11 @@ static void uv_async_http_listen(inner_http_server_t *inner) {
     //    uv_timer_start(timer, test_timer_dump_count_cb, 1000, 1000);
 
     char *ip = string_to_cstr(&server->addr);
-    uv_ip4_addr(ip, server->port, &addr);
+    int result = uv_ip4_addr(ip, server->port, &addr);
     free(ip);
-
-    int result = uv_tcp_bind(&inner->handle, (const struct sockaddr *) &addr, 0);
+    if (result == 0) {
+        result = uv_tcp_bind(&inner->handle, (const struct sockaddr *) &addr, 0);
+    }
     if (result == 0) {
         result = uv_listen((uv_stream_t *) &inner->handle, DEFAULT_BACKLOG, on_http_conn_cb);
     }
