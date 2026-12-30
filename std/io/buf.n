@@ -178,28 +178,50 @@ pub fn reader<T>.read_byte(&self):u8! {
     return b
 }
 
+// A line longer than the buffer makes the buffer grow, as in the Scanner of Go's bufio.
 #where T:io.reader
 pub fn reader<T>.read_line(&self):string! {
     if self.eof {
         throw io.EOF
     }
 
-    var bytes = self.read_until('\n'.char())
-    if self.eof && bytes.len() == 0 {
-        // The underlying descriptor reached EOF with no complete line; the
-        // caller must observe the terminal condition instead of an empty line.
-        throw io.EOF
-    }
+    int len = 0 // the bytes of the line that are buffered
+    for true {
+        for self.r + len < self.w && self.buf[self.r + len] != '\n'.char() {
+            len += 1
+        }
+        if self.r + len < self.w {
+            break
+        }
 
-    // 处理 \r\n
-    if bytes.len() > 0 && bytes[bytes.len() - 1] == '\n'.char() {
-        bytes = bytes.slice(0, bytes.len() - 1)
-        if bytes.len() > 0 && bytes[bytes.len() - 1] == '\r'.char() {
-            bytes = bytes.slice(0, bytes.len() - 1)
+        if self.buffered() == self.buf.len() {
+            var full = self.buf
+            self.buf = vec<u8>.new(0, full.len() * 2)
+            self.buf.copy(full)
+        }
+
+        self.fill() catch e {
+            self.eof = true
+            if len == 0 {
+                throw io.EOF
+            }
+
+            // the last line has no '\n'
+            var last = self.buf.slice(self.r, self.w)
+            self.r = self.w
+            return last as string
         }
     }
 
-    return bytes as string
+    var line = self.buf.slice(self.r, self.r + len)
+    self.r += len + 1
+
+    // 处理 \r\n
+    if len > 0 && line[len - 1] == '\r'.char() {
+        line = line.slice(0, len - 1)
+    }
+
+    return line as string
 }
 
 pub type writer<T>:io.writer = struct{

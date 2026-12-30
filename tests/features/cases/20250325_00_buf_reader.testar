@@ -317,3 +317,32 @@ Read line: ''
 Read line: 'Hello'
 Read line: ''
 catch e: io.EOF
+
+=== test_read_long_line
+--- main.n
+import io
+import io.buf
+
+fn main():void! {
+    var rd = new io.buffer()
+    rd.write(vec<u8>.new('a'.char(), 10000))
+    rd.write("\r\nb\n" as [u8])
+    rd.write(vec<u8>.new('c'.char(), 4096))
+    var br = new buf.reader<ref<io.buffer>>(rd)
+
+    // longer than the buffer, still one line
+    var line = br.read_line()
+    println(line.len(), line[0] as int, line[9999] as int)
+    println(br.read_line())
+    println(br.read_line().len())
+    br.read_line() catch e {
+        println(e)
+        ''
+    }
+}
+
+--- output.txt
+10000 97 97
+b
+4096
+io.EOF
