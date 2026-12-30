@@ -38,7 +38,6 @@
 ### X 模式
 
 ```js
-// main.x
 import allocator.arena
 
 type track_t = struct {
@@ -69,7 +68,6 @@ fn main() {
 ### N 模式
 
 ```js
-// main.n
 import http
 import http.client
 import co
