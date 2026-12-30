@@ -9,7 +9,8 @@
 <p align="center">
   <a href="https://naxlang.org">Website</a> ·
   <a href="https://naxlang.org/docs/get-started">Get started</a> ·
-  <a href="https://naxlang.org/docs/syntax">Documentation</a> ·
+  <a href="https://naxlang.org/docs/x-syntax">X Syntax</a> ·
+  <a href="https://naxlang.org/docs/syntax">N Syntax</a> ·
   <a href="https://naxlang.org/playground">Playground</a> ·
   <a href="README_CN.md">简体中文</a>
 </p>
@@ -28,20 +29,6 @@
   <a href="#installation"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/badge/riscv64.svg?variant=ghost&amp;font=geist-mono&amp;mode=dark&amp;logo=lu:Cpu"><img alt="riscv64" src="https://shieldcn.dev/badge/riscv64.svg?variant=ghost&amp;font=geist-mono&amp;mode=light&amp;logo=lu:Cpu"></picture></a>
 </p>
 
-## Features
-
-- Lightweight, concise, and consistent syntax design, easy to master and get started quickly
-- Strong typing, static analysis and compilation, memory safety, and errors as values with errdef and catch, making it easy to write safe and reliable software
-- Complete type system with generics, enum, tagged union, interface, nullable(?) and errable(!)
-- Two run modes chosen by file suffix: `.n` files run with a GC, `.x` files run without GC or runtime and manage memory through allocators
-- Portable, maintainable, and extensible assembly that mixes variables and registers, with SIMD up to 512 bits and custom instruction sets per CPU architecture
-- Built-in concurrency primitives go, future, channel and select, on shared-stack coroutines that switch millions of times per second
-- High-performance GC and memory allocator, with very short STW pauses and network IO based on libuv
-- High-performance C FFI with zero-overhead calls to C standard library functions
-- Hygienic compile-time macros, with macro bodies that run as code in the compiler
-- Compiles directly to machine code without LLVM, with bundled target sysroots for cross-compilation and simple deployment
-- Tests are first-class and written directly in source files, with the npkg package manager, nax fmt and editor LSP included
-
 ## Benchmarks
 
 <picture>
@@ -49,7 +36,7 @@
   <img src="docs/images/benchmark-light.svg" width="100%" alt="Benchmarks of Nax against Rust, C, Go and Node.js">
 </picture>
 
-<sub>Apple M4. Sources: <a href="https://github.com/nature-lang/benchmark">language benchmarks</a>, <a href="https://github.com/weiwenhao/nacoo/tree/main/benchmark">desktop app</a>, <a href="https://github.com/weiwenhao/cpui-x/tree/main/benchmark">UI library</a></sub>
+<sub>Apple M4. Sources: <a href="https://github.com/weiwenhao/nacoo/tree/main/benchmark">Nacoo</a>, <a href="https://github.com/weiwenhao/cpui-x/tree/main/benchmark">CPUI-X</a>, <a href="https://github.com/nature-lang/benchmark">benchmark</a></sub>
 
 ## Examples
 
@@ -88,6 +75,23 @@ fn main() {
 }
 ```
 
+## Features
+
+- Two run modes chosen by file suffix: `.n` files run with GC and shared-stack coroutines, `.x` files run without GC or runtime and manage memory through allocators, with interop between the two
+- Portable, maintainable, and extensible assembly that mixes variables and registers, with SIMD up to 512 bits and custom machine instructions per CPU architecture via `inst`
+- Compiles directly to machine code without LLVM, with a built-in assembler, linkers, and bundled target sysroots for cross-compilation
+- Built-in concurrency primitives `go`, `future`, `channel`, and `select`, on shared-stack coroutines and libuv network IO, switching millions of times per second
+- High-performance GC and memory allocator with very short STW pauses; follows the system ABI for zero-overhead C FFI
+- Hygienic compile-time macros whose bodies run as code in the compiler
+- Lightweight, concise syntax and complete type system with generics, enum, tagged union, interface, nullable(`?`), and errors as values via `errdef` and `catch`
+- `test` is first-class and written directly in source files, with the `npkg` package manager included
+
+## Projects
+
+- [Nacoo](https://github.com/weiwenhao/nacoo): native macOS launcher built on CPUI-X, 3.7 MB binary, 11.8 MB runtime memory, 1.1 s build
+- [CPUI-X](https://github.com/weiwenhao/cpui-x): cross-platform native desktop UI library rendered on CPU, 20,200 FPS average across 46 screens
+- [Llama.n](https://github.com/weiwenhao/llama.n): Llama 2 model inference implementation
+
 ## Installation
 
 ```sh
@@ -99,7 +103,8 @@ Or download a package from [Releases](https://github.com/naxlang/nax/releases). 
 ## Documentation
 
 - [Get started](https://naxlang.org/docs/get-started)
-- [Syntax](https://naxlang.org/docs/syntax)
+- [X Syntax](https://naxlang.org/docs/x-syntax)
+- [N Syntax](https://naxlang.org/docs/syntax)
 - [Standard library](https://naxlang.org/stds/co)
 - [Playground](https://naxlang.org/playground)
 - [Syntax examples](https://github.com/naxlang/nax/tree/master/tests/features/cases)
