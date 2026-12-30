@@ -484,148 +484,30 @@ void tagged_union_casting(n_tagged_union_t *out, int64_t tag_hash, int64_t value
 }
 
 
-/**
- * @param iterator
- * @param rtype_hash
- * @param cursor
- * @return
- */
-int64_t iterator_next_key(void *iterator, uint64_t rtype_hash, int64_t cursor, void *key_ref) {
-    DEBUGF("[runtime.iterator_next_key] iterator base=%p,rtype_hash=%lu, cursor=%ld", iterator, rtype_hash, cursor);
-
-    // cursor 范围测试
-    assert(cursor >= -1 && cursor < INT32_MAX && "cursor out of range");
-
-    rtype_t *iterator_rtype = rt_find_rtype(rtype_hash);
-
+// for over a map: the key after cursor goes to key_ref. Returns the cursor of that key, -1 at the end.
+int64_t iterator_next_key(n_map_t *map, int64_t cursor, void *key_ref) {
     cursor += 1;
-    if (iterator_rtype->kind == TYPE_VEC || iterator_rtype->kind == TYPE_STRING) {
-        n_vec_t *list = iterator;
-        DEBUGF("[runtime.iterator_next_key] list=%p, kind is vec, len=%lu, cap=%lu, data_base=%p, cursor=%ld", list,
-               list->length,
-               list->capacity, list->data, cursor);
-
-        if (cursor >= list->length) {
-            DEBUGF("[runtime.iterator_next_key] cursor('%ld') == vec.length('%ld') end", cursor, list->length);
-            return -1;
-        }
-
-        DEBUGF("[runtime.iterator_next_key] list mov cursor=%ld < list.length('%ld') to key ref=%p ~ %p", cursor,
-               list->length, key_ref,
-               key_ref + INT_SIZE);
-
-        memmove(key_ref, &cursor, INT_SIZE);
-        return cursor;
+    if (cursor >= map->length) {
+        return -1;
     }
 
-    if (iterator_rtype->kind == TYPE_MAP) {
-        n_map_t *map = iterator;
-        uint64_t key_size = rt_rtype_stack_size(map->key_rtype_hash);
-        DEBUGF("[runtime.iterator_next_key] kind is map, len=%lu, key_base=%p, key_index=%lu, key_size=%lu",
-               map->length, map->key_data,
-               map->key_rtype_hash, key_size);
-
-        if (cursor >= map->length) {
-            DEBUGF("[runtime.iterator_next_key] cursor('%ld') == map.length('%ld') end", cursor, map->length);
-            return -1;
-        }
-
-        memmove(key_ref, map->key_data + key_size * cursor, key_size);
-        return cursor;
-    }
-
-    assert(false && "cannot support iterator type");
-    exit(0);
+    uint64_t key_size = rt_rtype_stack_size(map->key_rtype_hash);
+    memmove(key_ref, map->key_data + key_size * cursor, key_size);
+    return cursor;
 }
 
-int64_t iterator_next_value(void *iterator, int64_t hash, int64_t cursor, void *value_ref, int64_t value_size) {
-    DEBUGF("[runtime.iterator_next_value] iterator base=%p,rtype_hash=%lu, cursor=%lu, kind=%s", iterator, hash,
-           cursor);
-
-    rtype_t *iterator_rtype = rt_find_rtype(hash);
-
-    cursor += 1;
-    if (iterator_rtype->kind == TYPE_VEC || iterator_rtype->kind == TYPE_STRING) {
-        n_vec_t *list = iterator;
-        DEBUGF("[runtime.iterator_next_value] kind is list, len=%lu, cap=%lu, data_base=%p, value_size=%ld, cursor=%ld",
-               list->length,
-               list->capacity, list->data, value_size, cursor);
-
-        if (cursor >= list->length) {
-            return -1;
-        }
-
-        memmove(value_ref, list->data + value_size * cursor, value_size);
-        return cursor;
-    }
-
-    if (iterator_rtype->kind == TYPE_MAP) {
-        n_map_t *map = iterator;
-        DEBUGF("[runtime.iterator_next_value] kind is map, len=%lu, key_base=%p, key_index=%lu, key_size=%lu",
-               map->length, map->key_data,
-               map->key_rtype_hash, value_size);
-
-        if (cursor >= map->length) {
-            return -1;
-        }
-
-        memmove(value_ref, map->value_data + value_size * cursor, value_size);
-        return cursor;
-    }
-
-    if (iterator_rtype->kind == TYPE_CHAN) {
-        n_chan_t *ch = iterator;
-        // auto recv msg assign to value_ref
-        rt_chan_recv(ch, value_ref, false);
-
-        return 1;
-    }
-
-    assert(false && "cannot support iterator type");
-    exit(0);
+// for over a chan: what it receives goes to value_ref, there is no end
+int64_t iterator_next_value(n_chan_t *ch, void *value_ref) {
+    rt_chan_recv(ch, value_ref, false);
+    return 1;
 }
 
-/**
- * 存在 key 的情况下 second 直接使用 take_value, 不会对 cursor 进行递增
- * 已知 cursor 的情况
- * @param hash
- * @param cursor
- * @param value_ref
- * @param value_size
- */
-void iterator_take_value(void *iterator, int64_t hash, int64_t cursor, void *value_ref, int64_t value_size) {
-    DEBUGF("[runtime.iterator_take_value] iterator base=%p,rtype_hash=%lu, cursor=%lu, value_ref=%p", iterator,
-           hash, cursor,
-           value_ref);
+// the value that belongs to the key at cursor
+void iterator_take_value(n_map_t *map, int64_t cursor, void *value_ref) {
+    assert(cursor >= 0 && cursor < map->length);
 
-    assert(cursor != -1 && "cannot iterator value");
-    assert(hash > 0 && "rtype hash is empty");
-
-    rtype_t *iterator_rtype = rt_find_rtype(hash);
-    if (iterator_rtype->kind == TYPE_VEC || iterator_rtype->kind == TYPE_STRING) {
-        n_vec_t *list = iterator;
-        assert(cursor < list->length && "cursor >= list->length");
-
-        memmove(value_ref, list->data + value_size * cursor, value_size);
-        DEBUGF("[runtime.iterator_take_value] iterator=%p, value_ref=%p, value_size=%lu", iterator, value_ref,
-               value_size);
-        return;
-    }
-
-    if (iterator_rtype->kind == TYPE_MAP) {
-        n_map_t *map = iterator;
-        DEBUGF("[runtime.iterator_take_value] kind is map, len=%lu, value_base=%p, value_index=%lu, value_size=%lu",
-               map->length,
-               map->value_data, map->value_rtype_hash, value_size);
-
-        assert(cursor < map->length && "terator_take_value cursor >= map->length");
-
-        memmove(value_ref, map->value_data + value_size * cursor, value_size);
-        return;
-    }
-
-    assert(false && "cannot support iterator type");
-    exit(0);
+    uint64_t value_size = rt_rtype_stack_size(map->value_rtype_hash);
+    memmove(value_ref, map->value_data + value_size * cursor, value_size);
 }
 
 // 基于字符串到快速设置不太需要考虑内存泄漏的问题， raw_string 都是 .data 段中的字符串

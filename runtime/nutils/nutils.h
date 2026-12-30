@@ -45,11 +45,11 @@ void tagged_union_casting(n_tagged_union_t *out, int64_t id, int64_t value_rtype
 
 void interface_casting(n_interface_t *out, n_vtable_t *vtable, void *value_ref);
 
-int64_t iterator_next_key(void *iterator, uint64_t rtype_hash, int64_t cursor, void *key_ref);
+int64_t iterator_next_key(n_map_t *map, int64_t cursor, void *key_ref);
 
-int64_t iterator_next_value(void *iterator, int64_t hash, int64_t cursor, void *value_ref, int64_t value_size);
+int64_t iterator_next_value(n_chan_t *ch, void *value_ref);
 
-void iterator_take_value(void *iterator, int64_t hash, int64_t cursor, void *value_ref, int64_t value_size);
+void iterator_take_value(n_map_t *map, int64_t cursor, void *value_ref);
 
 void co_error_trace(char *path, char *fn_name, n_int_t line, n_int_t column);
 

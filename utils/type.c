@@ -396,6 +396,7 @@ rtype_t *rtype_push(rtype_t rtype) {
     normalized.malloc_gc_bits_offset = rtype.malloc_gc_bits_offset;
     normalized.gc_bits = rtype.gc_bits;
     normalized.align = rtype.align;
+    normalized.regular_memory = rtype.regular_memory;
     normalized.length = rtype.length;
     normalized.hashes_offset = rtype.hashes_offset;
 

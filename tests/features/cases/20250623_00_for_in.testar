@@ -43,3 +43,207 @@ fn main() {
 2
 3
 4
+
+=== test_for_in_changed
+--- main.n
+type big_t = struct {
+    [int;8] a
+}
+
+type holder_t = struct {
+    [int] list
+}
+
+[int] numbers = []
+
+fn main() {
+    // the loop sees what the body pushes, and that the vec got shorter
+    [int] v = [1, 2, 3]
+    for x in v {
+        if x < 3 {
+            v.push(x + 10)
+        }
+        print(x, ' ')
+    }
+    println(v.len())
+
+    [int] w = [1, 2, 3, 4]
+    for i, x in w {
+        if i == 1 {
+            w = w.slice(0, 2)
+        }
+        print(i, ' ', x, ' ')
+    }
+    println(w.len())
+
+    numbers = [1, 2]
+    for x in numbers {
+        if x == 1 {
+            numbers.push(9)
+        }
+        print(x, ' ')
+    }
+    var h = holder_t{list: [1, 2]}
+    var p = &h
+    for x in p.list {
+        if x == 1 {
+            p.list.push(8)
+        }
+        print(x, ' ')
+    }
+    println()
+
+    // an element is a copy, an index too
+    [big_t] list = [big_t{}, big_t{}, big_t{}]
+    list[0].a[7] = 5
+    for i, x in list {
+        list[i].a[7] = 9
+        x.a[7] += 1
+        print(x.a[7], ' ')
+        i += 1
+    }
+    println(list[0].a[7], list[2].a[7])
+
+    for i, c in 'abc' {
+        if i == 1 {
+            continue
+        }
+        print(i, ' ', c, ' ')
+    }
+    for i, _ in 'ab' {
+        print(i, ' ')
+    }
+    for c in '' {
+        println(c)
+    }
+    println()
+
+    [[int]] rows = [[1, 2, 3], [], [4, 5]]
+    for row in rows {
+        for x in row {
+            if x == 2 {
+                break
+            }
+            print(x, ' ')
+        }
+    }
+    println()
+}
+
+--- output.txt
+1 2 3 11 12 5
+0 1 1 2 2
+1 2 9 1 2 8 
+6 1 1 9 9
+0 97 2 99 0 1 
+1 4 5 
+
+=== test_for_in_captured
+--- main.n
+// each turn has vars of its own, also when a closure or a pointer holds them
+fn main() {
+    var ch = chan<int>.new(16)
+    [int] v = [1, 2, 3]
+    for i, x in v {
+        var add = fn():void! {
+            x += 10
+            i += 100
+            ch.send(x + i)
+        }
+        add() catch e {}
+        println(i, x, ch.recv())
+    }
+    for s in ['a', 'b'] {
+        var add = fn():void! {
+            s += 'x'
+        }
+        add() catch e {}
+        println(s)
+    }
+    for x in v {
+        var p = &x
+        *p += 1
+        print(x, ' ')
+    }
+    println(v[0])
+    for k, n in {'a': 1, 'b': 2} {
+        var add = fn():void! {
+            n += 10
+            k += 'y'
+        }
+        add() catch e {}
+        println(k, n)
+    }
+}
+
+--- output.txt
+100 11 111
+101 12 113
+102 13 115
+ax
+bx
+2 3 4 1
+ay 11
+by 12
+
+=== test_for_in_gc
+--- main.n
+import co
+import fmt
+import runtime
+
+type leaf_t = struct {
+    int id
+}
+
+type node_t = struct {
+    int id
+    string name
+    ref<leaf_t> leaf
+}
+
+fn main():void! {
+    [ref<node_t>] refs = []
+    [node_t] nodes = []
+    [string] names = []
+    for i in 0..300 {
+        var name = fmt.sprintf('node %d', i)
+        refs.push(new node_t(id = i, name = name, leaf = new leaf_t(id = -i)))
+        nodes.push(node_t{id: i, name: name, leaf: new leaf_t(id = -i)})
+        names.push(name)
+    }
+
+    // what a turn holds outlives its place in the vec
+    int sum = 0
+    for i, r in refs {
+        refs[i] = refs[0]
+        if i % 50 == 0 {
+            runtime.gc()
+            co.yield()
+        }
+        assert(r.id == i && r.leaf.id == -i && r.name == fmt.sprintf('node %d', i))
+        sum += r.id
+    }
+    for i, n in nodes {
+        nodes[i] = nodes[0]
+        if i % 50 == 0 {
+            runtime.gc()
+            co.yield()
+        }
+        assert(n.id == i && n.leaf.id == -i && n.name == fmt.sprintf('node %d', i))
+    }
+    int i = 0
+    for name in names {
+        names[i] = ''
+        if i % 50 == 0 {
+            runtime.gc()
+            co.yield()
+        }
+        assert(name == fmt.sprintf('node %d', i))
+        i += 1
+    }
+    println(sum, i)
+}
+
+--- output.txt
+44850 300
