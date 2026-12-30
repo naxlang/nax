@@ -2,40 +2,47 @@
 <text x="0.0" y="24.0" font-size="22" font-weight="650" fill="#1f2328" text-anchor="start">Nax CPUI-X vs Rust CPUI</text>
 <text x="0.0" y="68.0" font-size="16" font-weight="500" fill="#1f2328" text-anchor="start">编译时间</text>
 <text x="0.0" y="99.4" font-size="15" font-weight="600" fill="#1f2328" text-anchor="start">Nax</text>
-<path d="M46.0 84.0h1.9a1.9 1.9 0 0 1 1.9 1.9v16.1a1.9 1.9 0 0 1 -1.9 1.9h-1.9z" fill="#ed4845"/>
-<text x="58.9" y="99.4" font-size="15" font-weight="600" fill="#1f2328" text-anchor="start">1.0 s</text>
+<path d="M44.0 84.0h1.5a1.5 1.5 0 0 1 1.5 1.5v17.0a1.5 1.5 0 0 1 -1.5 1.5h-1.5z" fill="#ed4845"/>
+<text x="56.0" y="99.4" font-size="15" font-weight="600" fill="#1f2328" text-anchor="start">1.0 s</text>
 <text x="0.0" y="129.4" font-size="15" font-weight="400" fill="#59636e" text-anchor="start">Rust</text>
-<path d="M46.0 114.0h150.0a4.0 4.0 0 0 1 4.0 4.0v12.0a4.0 4.0 0 0 1 -4.0 4.0h-150.0z" fill="#c9cfd6"/>
-<text x="209.0" y="129.4" font-size="15" font-weight="400" fill="#59636e" text-anchor="start">39.8 s</text>
-<text x="332.0" y="68.0" font-size="16" font-weight="500" fill="#1f2328" text-anchor="start">运行帧率</text>
-<text x="332.0" y="99.4" font-size="15" font-weight="600" fill="#1f2328" text-anchor="start">Nax</text>
-<path d="M378.0 84.0h150.0a4.0 4.0 0 0 1 4.0 4.0v12.0a4.0 4.0 0 0 1 -4.0 4.0h-150.0z" fill="#ed4845"/>
-<text x="541.0" y="99.4" font-size="15" font-weight="600" fill="#1f2328" text-anchor="start">20,200 FPS</text>
-<text x="332.0" y="129.4" font-size="15" font-weight="400" fill="#59636e" text-anchor="start">Rust</text>
-<path d="M378.0 114.0h29.1a4.0 4.0 0 0 1 4.0 4.0v12.0a4.0 4.0 0 0 1 -4.0 4.0h-29.1z" fill="#c9cfd6"/>
-<text x="420.1" y="129.4" font-size="15" font-weight="400" fill="#59636e" text-anchor="start">4,340 FPS</text>
-<text x="664.0" y="68.0" font-size="16" font-weight="500" fill="#1f2328" text-anchor="start">程序体积</text>
-<text x="664.0" y="99.4" font-size="15" font-weight="600" fill="#1f2328" text-anchor="start">Nax</text>
-<path d="M710.0 84.0h122.8a4.0 4.0 0 0 1 4.0 4.0v12.0a4.0 4.0 0 0 1 -4.0 4.0h-122.8z" fill="#ed4845"/>
-<text x="845.8" y="99.4" font-size="15" font-weight="600" fill="#1f2328" text-anchor="start">2.8 MB</text>
-<text x="664.0" y="129.4" font-size="15" font-weight="400" fill="#59636e" text-anchor="start">Rust</text>
-<path d="M710.0 114.0h150.0a4.0 4.0 0 0 1 4.0 4.0v12.0a4.0 4.0 0 0 1 -4.0 4.0h-150.0z" fill="#c9cfd6"/>
-<text x="873.0" y="129.4" font-size="15" font-weight="400" fill="#59636e" text-anchor="start">3.4 MB</text>
+<path d="M44.0 114.0h97.0a4.0 4.0 0 0 1 4.0 4.0v12.0a4.0 4.0 0 0 1 -4.0 4.0h-97.0z" fill="#c9cfd6"/>
+<text x="154.0" y="129.4" font-size="15" font-weight="400" fill="#59636e" text-anchor="start">39.8 s</text>
+<text x="247.0" y="68.0" font-size="16" font-weight="500" fill="#1f2328" text-anchor="start">运行帧率</text>
+<text x="247.0" y="99.4" font-size="15" font-weight="600" fill="#1f2328" text-anchor="start">Nax</text>
+<path d="M291.0 84.0h69.0a4.0 4.0 0 0 1 4.0 4.0v12.0a4.0 4.0 0 0 1 -4.0 4.0h-69.0z" fill="#ed4845"/>
+<text x="373.0" y="99.4" font-size="15" font-weight="600" fill="#1f2328" text-anchor="start">20,200 FPS</text>
+<text x="247.0" y="129.4" font-size="15" font-weight="400" fill="#59636e" text-anchor="start">Rust</text>
+<path d="M291.0 114.0h11.7a4.0 4.0 0 0 1 4.0 4.0v12.0a4.0 4.0 0 0 1 -4.0 4.0h-11.7z" fill="#c9cfd6"/>
+<text x="315.7" y="129.4" font-size="15" font-weight="400" fill="#59636e" text-anchor="start">4,340 FPS</text>
+<text x="494.0" y="68.0" font-size="16" font-weight="500" fill="#1f2328" text-anchor="start">程序体积</text>
+<text x="494.0" y="99.4" font-size="15" font-weight="600" fill="#1f2328" text-anchor="start">Nax</text>
+<path d="M538.0 84.0h79.2a4.0 4.0 0 0 1 4.0 4.0v12.0a4.0 4.0 0 0 1 -4.0 4.0h-79.2z" fill="#ed4845"/>
+<text x="630.2" y="99.4" font-size="15" font-weight="600" fill="#1f2328" text-anchor="start">2.8 MB</text>
+<text x="494.0" y="129.4" font-size="15" font-weight="400" fill="#59636e" text-anchor="start">Rust</text>
+<path d="M538.0 114.0h97.0a4.0 4.0 0 0 1 4.0 4.0v12.0a4.0 4.0 0 0 1 -4.0 4.0h-97.0z" fill="#c9cfd6"/>
+<text x="648.0" y="129.4" font-size="15" font-weight="400" fill="#59636e" text-anchor="start">3.4 MB</text>
+<text x="741.0" y="68.0" font-size="16" font-weight="500" fill="#1f2328" text-anchor="start">内存占用</text>
+<text x="741.0" y="99.4" font-size="15" font-weight="600" fill="#1f2328" text-anchor="start">Nax</text>
+<path d="M785.0 84.0h81.9a4.0 4.0 0 0 1 4.0 4.0v12.0a4.0 4.0 0 0 1 -4.0 4.0h-81.9z" fill="#ed4845"/>
+<text x="879.9" y="99.4" font-size="15" font-weight="600" fill="#1f2328" text-anchor="start">15.4 MB</text>
+<text x="741.0" y="129.4" font-size="15" font-weight="400" fill="#59636e" text-anchor="start">Rust</text>
+<path d="M785.0 114.0h93.0a4.0 4.0 0 0 1 4.0 4.0v12.0a4.0 4.0 0 0 1 -4.0 4.0h-93.0z" fill="#c9cfd6"/>
+<text x="891.0" y="129.4" font-size="15" font-weight="400" fill="#59636e" text-anchor="start">17.4 MB</text>
 <text x="0.0" y="206.0" font-size="22" font-weight="650" fill="#1f2328" text-anchor="start">X 模式</text>
-<text x="0.0" y="250.0" font-size="16" font-weight="500" fill="#1f2328" text-anchor="start">计算 π</text>
-<text x="0.0" y="281.4" font-size="15" font-weight="600" fill="#1f2328" text-anchor="start">Nax</text>
-<path d="M46.0 266.0h154.3a4.0 4.0 0 0 1 4.0 4.0v12.0a4.0 4.0 0 0 1 -4.0 4.0h-154.3z" fill="#ed4845"/>
-<text x="213.3" y="281.4" font-size="15" font-weight="600" fill="#1f2328" text-anchor="start">139 ms</text>
-<text x="0.0" y="311.4" font-size="15" font-weight="400" fill="#59636e" text-anchor="start">C</text>
-<path d="M46.0 296.0h228.4a4.0 4.0 0 0 1 4.0 4.0v12.0a4.0 4.0 0 0 1 -4.0 4.0h-228.4z" fill="#c9cfd6"/>
-<text x="287.4" y="311.4" font-size="15" font-weight="400" fill="#59636e" text-anchor="start">204 ms</text>
-<text x="0.0" y="341.4" font-size="15" font-weight="400" fill="#59636e" text-anchor="start">Rust</text>
-<path d="M46.0 326.0h242.0a4.0 4.0 0 0 1 4.0 4.0v12.0a4.0 4.0 0 0 1 -4.0 4.0h-242.0z" fill="#c9cfd6"/>
-<text x="301.0" y="341.4" font-size="15" font-weight="400" fill="#59636e" text-anchor="start">216 ms</text>
+<text x="0.0" y="250.0" font-size="16" font-weight="500" fill="#1f2328" text-anchor="start">计算 10 亿次 π</text>
+<text x="0.0" y="281.4" font-size="15" font-weight="600" fill="#1f2328" text-anchor="start">Nax SIMD</text>
+<path d="M88.0 266.0h134.5a4.0 4.0 0 0 1 4.0 4.0v12.0a4.0 4.0 0 0 1 -4.0 4.0h-134.5z" fill="#ed4845"/>
+<text x="235.5" y="281.4" font-size="15" font-weight="600" fill="#1f2328" text-anchor="start">139 ms</text>
+<text x="0.0" y="311.4" font-size="15" font-weight="400" fill="#59636e" text-anchor="start">C SIMD</text>
+<path d="M88.0 296.0h199.3a4.0 4.0 0 0 1 4.0 4.0v12.0a4.0 4.0 0 0 1 -4.0 4.0h-199.3z" fill="#c9cfd6"/>
+<text x="300.3" y="311.4" font-size="15" font-weight="400" fill="#59636e" text-anchor="start">204 ms</text>
+<text x="0.0" y="341.4" font-size="15" font-weight="400" fill="#59636e" text-anchor="start">Rust SIMD</text>
+<path d="M88.0 326.0h211.3a4.0 4.0 0 0 1 4.0 4.0v12.0a4.0 4.0 0 0 1 -4.0 4.0h-211.3z" fill="#c9cfd6"/>
+<text x="312.3" y="341.4" font-size="15" font-weight="400" fill="#59636e" text-anchor="start">216 ms</text>
 <text x="0.0" y="371.4" font-size="15" font-weight="400" fill="#59636e" text-anchor="start">Go</text>
-<path d="M46.0 356.0h332.0a4.0 4.0 0 0 1 4.0 4.0v12.0a4.0 4.0 0 0 1 -4.0 4.0h-332.0z" fill="#c9cfd6"/>
+<path d="M88.0 356.0h290.0a4.0 4.0 0 0 1 4.0 4.0v12.0a4.0 4.0 0 0 1 -4.0 4.0h-290.0z" fill="#c9cfd6"/>
 <text x="391.0" y="371.4" font-size="15" font-weight="400" fill="#59636e" text-anchor="start">295 ms</text>
-<text x="498.0" y="250.0" font-size="16" font-weight="500" fill="#1f2328" text-anchor="start">斐波那契</text>
+<text x="498.0" y="250.0" font-size="16" font-weight="500" fill="#1f2328" text-anchor="start">Fibonacci(45)</text>
 <text x="498.0" y="281.4" font-size="15" font-weight="600" fill="#1f2328" text-anchor="start">Nax</text>
 <path d="M544.0 266.0h192.3a4.0 4.0 0 0 1 4.0 4.0v12.0a4.0 4.0 0 0 1 -4.0 4.0h-192.3z" fill="#ed4845"/>
 <text x="749.3" y="281.4" font-size="15" font-weight="600" fill="#1f2328" text-anchor="start">482 ms</text>
