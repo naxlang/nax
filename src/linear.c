@@ -1410,6 +1410,77 @@ static bool linear_expr_repeatable(ast_expr_t *e) {
     }
 }
 
+// Whether e keeps its value while other code of the fn runs: a literal, or a variable that nothing else can write
+static bool linear_expr_fixed(module_t *m, ast_expr_t *e) {
+    if (e->assert_type != AST_EXPR_IDENT) {
+        return e->assert_type == AST_EXPR_LITERAL;
+    }
+    symbol_t *s = linear_symbol(m, ((ast_ident *) e->value)->literal);
+    if (s->type != SYMBOL_VAR || !s->is_local) {
+        return false;
+    }
+    ast_var_decl_t *var = s->ast_value;
+    return !var->shared_capture && !var->address_taken;
+}
+
+// The value of e in a temp, unless e stays what it is
+static ast_expr_t linear_value_once(module_t *m, ast_expr_t e) {
+    if (linear_expr_fixed(m, &e)) {
+        return e;
+    }
+    lir_operand_t *value = temp_var_operand_with_alloc(m, e.type);
+    linear_expr(m, e, value);
+    return *linear_temp_ident_expr(m, e.line, e.column, value, e.type);
+}
+
+static ast_expr_t linear_place_once(module_t *m, ast_expr_t e);
+
+// What a place lies in: a place too, or the pointer to it
+static ast_expr_t linear_base_once(module_t *m, ast_expr_t e) {
+    bool pointer = e.type.kind == TYPE_REF || e.type.kind == TYPE_PTR;
+    return pointer ? linear_value_once(m, e) : linear_place_once(m, e);
+}
+
+// The place e names, for one that is read and then written: the pointer, index or key it is found by is evaluated here.
+// The tree of e stays as it is, others can use it too.
+static ast_expr_t linear_place_once(module_t *m, ast_expr_t e) {
+    switch (e.assert_type) {
+        case AST_EXPR_IDENT:
+        case AST_EXPR_ENV_ACCESS:
+            return e;
+        case AST_EXPR_STRUCT_SELECT: {
+            ast_struct_select_t *select = e.value = COPY_NEW(ast_struct_select_t, e.value);
+            select->instance = linear_base_once(m, select->instance);
+            return e;
+        }
+        case AST_EXPR_TUPLE_ACCESS: {
+            ast_tuple_access_t *access = e.value = COPY_NEW(ast_tuple_access_t, e.value);
+            access->left = linear_base_once(m, access->left);
+            return e;
+        }
+        case AST_EXPR_VEC_ACCESS:
+        case AST_EXPR_ARRAY_ACCESS: {
+            ast_vec_access_t *access = e.value = COPY_NEW(ast_vec_access_t, e.value);
+            access->left = linear_base_once(m, access->left);
+            access->index = linear_value_once(m, access->index);
+            return e;
+        }
+        case AST_EXPR_MAP_ACCESS: {
+            ast_map_access_t *access = e.value = COPY_NEW(ast_map_access_t, e.value);
+            access->left = linear_base_once(m, access->left);
+            access->key = linear_value_once(m, access->key);
+            return e;
+        }
+        case AST_EXPR_UNARY: {
+            ast_unary_expr_t *unary = e.value = COPY_NEW(ast_unary_expr_t, e.value);
+            unary->operand = linear_value_once(m, unary->operand);
+            return e;
+        }
+        default:
+            return linear_value_once(m, e); // a struct a call returns
+    }
+}
+
 /**
  * The right side of an assignment that is built in the place it writes: a struct, tuple or array literal stores its
  * parts there one by one, so a part that reads that place, as in p.a = pt{x: p.a.y, y: p.a.x}, would read what an
@@ -1915,6 +1986,17 @@ static void linear_expr_fake(module_t *m, ast_expr_fake_stmt_t *stmt) {
  * @return
  */
 static void linear_assign(module_t *m, ast_assign_stmt_t *stmt) {
+    // v[f()] += g() reads and writes one place: f runs once, and g does not change which element it is
+    ast_binary_expr_t *binary = stmt->compound ? stmt->right.value : NULL;
+    if (binary && !(linear_expr_repeatable(&stmt->left) && linear_expr_repeatable(&binary->right))) {
+        assert(stmt->right.assert_type == AST_EXPR_BINARY && binary->left.assert_type == stmt->left.assert_type);
+        binary = COPY_NEW(ast_binary_expr_t, binary);
+        stmt = COPY_NEW(ast_assign_stmt_t, stmt);
+        stmt->left = linear_place_once(m, stmt->left);
+        binary->left = stmt->left;
+        stmt->right.value = binary;
+    }
+
     ast_expr_t left = stmt->left;
 
     // map assign list[0] = 1

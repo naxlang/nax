@@ -2185,6 +2185,7 @@ static ast_stmt_t *parser_assign(module_t *m, ast_expr_t left) {
     assign_stmt->right = expr_new(m);
     assign_stmt->right.assert_type = AST_EXPR_BINARY;
     assign_stmt->right.value = binary_expr;
+    assign_stmt->compound = true;
 
     result->assert_type = AST_STMT_ASSIGN;
     result->value = assign_stmt;
