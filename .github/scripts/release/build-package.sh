@@ -75,34 +75,26 @@ else
     jobs="$(sysctl -n hw.ncpu)"
 fi
 
-runtime_build_dir="build-runtime-${target}-release"
 project_build_dir="build-release-${target}"
 release_dir="release"
 toolchain="${PWD}/cmake/${target}-toolchain.cmake"
-lib_target="${target/-/_}"
+# The package builds programs for all of these, so it holds the runtime of each,
+# made by build-runtime.sh.
+lib_targets=(linux_amd64 linux_arm64 linux_riscv64 darwin_amd64 darwin_arm64 windows_amd64)
 
 test -f "${toolchain}"
+for lib_target in "${lib_targets[@]}"; do
+    test -s "lib/${lib_target}/libruntime.a"
+done
 mkdir -p "${release_dir}"
-
-cmake -S runtime -B "${runtime_build_dir}" \
-    -DCMAKE_BUILD_TYPE=Release \
-    -DCMAKE_TOOLCHAIN_FILE="${toolchain}"
-cmake --build "${runtime_build_dir}" \
-    --target runtime \
-    --parallel "${jobs}"
 
 cmake -S . -B "${project_build_dir}" \
     -DBUILD_TESTING=OFF \
     -DCMAKE_BUILD_TYPE=Release \
-    -DCMAKE_C_COMPILER="${project_compiler}" \
+    -DCMAKE_TOOLCHAIN_FILE="${toolchain}" \
     -DNAX_VERSION_OVERRIDE="${release_tag}" \
     -DCPACK_OUTPUT_FILE_PREFIX="${PWD}/${release_dir}"
 cmake --build "${project_build_dir}" --parallel "${jobs}"
-
-test -x "${project_build_dir}/nax"
-test -x "${project_build_dir}/npkg"
-test -x "${project_build_dir}/nls/release/nls"
-test -s "lib/${lib_target}/libruntime.a"
 
 version_output="$("${project_build_dir}/nax" -v)"
 reported_version="$(printf '%s\n' "${version_output}" | awk '{print $2}')"
@@ -127,8 +119,17 @@ test -x "${package_root}/bin/nax"
 test -x "${package_root}/bin/npkg"
 test -x "${package_root}/bin/nls"
 test -d "${package_root}/std/builtin"
-test -s "${package_root}/lib/${lib_target}/libruntime.a"
 test "$(tr -d '\r\n' < "${package_root}/VERSION")" = "${release_tag}"
+
+# The programs start on every Linux: no libc of the system is loaded.
+if [[ "${expected_os}" == Linux ]]; then
+    for program in nax npkg nls; do
+        if readelf -lW "${package_root}/bin/${program}" | grep INTERP; then
+            echo "${program} is not linked statically" >&2
+            exit 1
+        fi
+    done
+fi
 
 packaged_version_output="$("${package_root}/bin/nax" -v)"
 if [[ "${packaged_version_output}" != *"nax ${release_tag} - release build"* ]]; then
@@ -142,6 +143,10 @@ printf "fn main() { println('release smoke test') }\n" > "${smoke_dir}/compile-t
     cd "${smoke_dir}/compile-test"
     NAX_ROOT="${package_root}" "${package_root}/bin/nax" build main.n
     test "$(./main)" = "release smoke test"
+    for lib_target in "${lib_targets[@]}"; do
+        NAX_ROOT="${package_root}" "${package_root}/bin/nax" build --target "${lib_target}" -o "main_${lib_target}" main.n
+        test -s "main_${lib_target}"
+    done
 )
 
 echo "Release package verified: ${archive}"

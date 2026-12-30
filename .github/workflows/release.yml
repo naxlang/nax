@@ -16,7 +16,7 @@ on:
     # runner label surfaces in the pull request instead of on master.
     paths:
       - .github/workflows/release.yml
-      - .github/scripts/release/build-package.sh
+      - .github/scripts/release/**
   push:
     tags:
       - "weekly.*"
@@ -176,32 +176,30 @@ jobs:
             echo "tag=${tag}"
           } >> "${GITHUB_OUTPUT}"
 
-  build:
-    name: Build (${{ matrix.target }})
+  runtime:
+    name: Runtime (${{ matrix.targets }})
     if: needs.resolve.outputs.skip != 'true'
     needs: resolve
     runs-on: ${{ matrix.runs_on }}
-    timeout-minutes: 90
+    timeout-minutes: 30
     strategy:
-      fail-fast: false
       matrix:
         include:
-          - target: linux-amd64
+          - targets: linux-amd64 linux-riscv64 windows-amd64
             runs_on: ubuntu-24.04
             egress_policy: block
-          - target: linux-arm64
+            zig: true
+          - targets: linux-arm64
             runs_on: ubuntu-24.04-arm
             egress_policy: block
-          - target: darwin-amd64
-            runs_on: macos-15-intel
-            # GitHub-hosted macOS runners support Harden Runner in audit mode.
-            egress_policy: audit
-          - target: darwin-arm64
+          - targets: darwin-amd64 darwin-arm64
             runs_on: macos-15
+            # GitHub-hosted macOS runners support Harden Runner in audit mode.
             egress_policy: audit
 
     steps:
-      - name: Harden runner
+      - &harden-runner
+        name: Harden runner
         uses: step-security/harden-runner@f808768d1510423e83855289c910610ca9b43176 # v2.17.0
         with:
           egress-policy: ${{ matrix.egress_policy }}
@@ -209,6 +207,8 @@ jobs:
             *.actions.githubusercontent.com:443
             *.blob.core.windows.net:443
             *.blob.storage.azure.net:443
+            *.ec2.archive.ubuntu.com:80
+            *.ec2.ports.ubuntu.com:80
             api.github.com:443
             archive.ubuntu.com:443
             archive.ubuntu.com:80
@@ -232,26 +232,18 @@ jobs:
             static.rust-lang.org:443
             storage.googleapis.com:443
             sum.golang.org:443
+            ziglang.org:443
 
-      - name: Checkout release commit
+      - &checkout
+        name: Checkout release commit
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 1
           persist-credentials: false
           ref: ${{ needs.resolve.outputs.sha }}
 
-      - name: Setup Go for npkg
-        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
-        with:
-          cache: false
-          go-version: stable
-
-      - name: Setup Rust for nls
-        uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable
-        with:
-          toolchain: stable
-
-      - name: Install Linux build dependencies
+      - &linux-dependencies
+        name: Install Linux build dependencies
         if: runner.os == 'Linux'
         shell: bash
         # The runner image preinstalls Chrome and Microsoft apt repositories, so
@@ -263,6 +255,88 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y musl-tools
+
+      - name: Install Zig for the targets Ubuntu has no compiler for
+        if: matrix.zig
+        shell: bash
+        # The version that made the libraries in lib/windows_amd64.
+        env:
+          ZIG: zig-x86_64-linux-0.14.1
+          ZIG_SHA256: 24aeeec8af16c381934a6cd7d95c807a8cb2cf7df9fa40d359aa884195c4716c
+        run: |
+          curl --fail --location --retry 3 --output "${RUNNER_TEMP}/${ZIG}.tar.xz" \
+            "https://ziglang.org/download/0.14.1/${ZIG}.tar.xz"
+          echo "${ZIG_SHA256}  ${RUNNER_TEMP}/${ZIG}.tar.xz" | sha256sum --check
+          tar -xJf "${RUNNER_TEMP}/${ZIG}.tar.xz" -C "${RUNNER_TEMP}"
+          echo "${RUNNER_TEMP}/${ZIG}" >> "${GITHUB_PATH}"
+
+      - name: Build runtime
+        shell: bash
+        run: |
+          for target in ${{ matrix.targets }}; do
+            .github/scripts/release/build-runtime.sh "${target}"
+          done
+
+      - name: Upload runtime
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          if-no-files-found: error
+          name: runtime-${{ matrix.runs_on }}
+          path: lib/*/libruntime.a
+          retention-days: 1
+
+  build:
+    name: Build (${{ matrix.target }})
+    if: needs.resolve.outputs.skip != 'true'
+    needs: [resolve, runtime]
+    runs-on: ${{ matrix.runs_on }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-amd64
+            rust_target: x86_64-unknown-linux-musl
+            runs_on: ubuntu-24.04
+            egress_policy: block
+          - target: linux-arm64
+            rust_target: aarch64-unknown-linux-musl
+            runs_on: ubuntu-24.04-arm
+            egress_policy: block
+          - target: darwin-amd64
+            rust_target: x86_64-apple-darwin
+            runs_on: macos-15-intel
+            # GitHub-hosted macOS runners support Harden Runner in audit mode.
+            egress_policy: audit
+          - target: darwin-arm64
+            rust_target: aarch64-apple-darwin
+            runs_on: macos-15
+            egress_policy: audit
+
+    steps:
+      - *harden-runner
+      - *checkout
+
+      - name: Setup Go for npkg
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          cache: false
+          go-version: stable
+
+      - name: Setup Rust for nls
+        uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable
+        with:
+          toolchain: stable
+          targets: ${{ matrix.rust_target }}
+
+      - *linux-dependencies
+
+      - name: Download the runtime of every target
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          merge-multiple: true
+          path: lib
+          pattern: runtime-*
 
       - name: Build, package, and smoke test
         shell: bash
