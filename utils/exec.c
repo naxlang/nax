@@ -306,8 +306,21 @@ char *exec(char *work_dir, char *file, slice_t *list, int32_t *pid, int32_t *sta
     }
     close(fd[1]);
 
-    char *buf = mallocz(8192 * 2);
-    full_read(fd[0], buf, 8192 * 2);
+    // Read to the end before waiting: a program that prints more than the pipe holds only exits once it is read.
+    size_t length = 0;
+    size_t capacity = 8192 * 2;
+    char *buf = mallocz(capacity);
+    ssize_t read_size;
+    while ((read_size = read(fd[0], buf + length, capacity - length - 1)) > 0) {
+        length += read_size;
+        if (length == capacity - 1) {
+            capacity *= 2;
+            buf = reallocator(buf, capacity);
+        }
+    }
+    assertf(read_size == 0, "cannot read the output of %s: %s", file, strerror(errno));
+    buf[length] = '\0';
+    close(fd[0]);
 
     int exec_status = 0;
     if (status == NULL) {
