@@ -1,0 +1,77 @@
+=== test_tcp
+--- main.n
+import net.tcp
+import net.tls
+
+fn try(string host) {
+    var s = tcp.listen(host) catch e {
+        println('listen', host, e.msg())
+        return
+    }
+    println('listen', host, 'ok')
+    s.close()
+}
+
+fn try_tls(string host) {
+    tls.connect(host) catch e {
+        println('tls.connect', e.msg())
+        return
+    }
+    println('tls.connect ok')
+}
+
+fn main() {
+    try('localhost:0')
+    try('300.0.0.1:0')
+    try('127.0.0.1:0')
+    try('0.0.0.0:0')
+    try(':0')
+
+    try_tls('localhost:18470')
+}
+
+--- output.txt
+listen localhost:0 other system error
+listen 300.0.0.1:0 other system error
+listen 127.0.0.1:0 ok
+listen 0.0.0.0:0 ok
+listen :0 ok
+tls.connect other system error
+
+=== test_http
+--- main.n
+import co
+import fmt
+import http
+import net.tcp
+
+fn try(string addr, int port) {
+    var s = http.server()
+    s.addr = addr
+    go fn():void! {
+        s.listen(port) catch e {
+            println(addr, e.msg())
+        }
+    }()
+    co.sleep(200)
+    tcp.connect(fmt.sprintf('127.0.0.1:%d', port)) catch e {
+        return
+    }
+    println(addr, 'listens')
+    s.close()
+}
+
+fn main() {
+    println(http.server().addr)
+    try('localhost', 18471)
+    try('', 18472) // all addresses
+    try('0.0.0.0', 18473)
+    try('127.0.0.1', 18474)
+}
+
+--- output.txt
+0.0.0.0
+localhost other system error
+ listens
+0.0.0.0 listens
+127.0.0.1 listens

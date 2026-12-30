@@ -520,10 +520,11 @@ static void uv_async_tcp_listen(n_tcp_server_t *server) {
 
     struct sockaddr_in addr;
     char *ip = string_to_cstr(&server->ip);
-    uv_ip4_addr(ip, (int) server->port, &addr);
+    int result = uv_ip4_addr(ip, (int) server->port, &addr);
     free(ip);
-
-    int result = uv_tcp_bind(&server->inner->handle, (const struct sockaddr *) &addr, 0);
+    if (result == 0) {
+        result = uv_tcp_bind(&server->inner->handle, (const struct sockaddr *) &addr, 0);
+    }
     if (result == 0) {
         result = uv_listen((uv_stream_t *) &server->inner->handle, DEFAULT_BACKLOG, on_tcp_conn_cb);
     }
