@@ -29,8 +29,20 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-/// Default path to the Nax standard library root.
-pub const DEFAULT_NAX_ROOT: &str = "/usr/local/nax";
+/// The directory that holds `std`: `$NAX_ROOT`, or else the installation this program belongs to,
+/// where it is `bin/nls`.
+pub fn nax_root() -> String {
+    if let Ok(root) = std::env::var("NAX_ROOT") {
+        return root;
+    }
+    std::env::current_exe()
+        .and_then(|exe| exe.canonicalize())
+        .ok()
+        .and_then(|exe| Some(exe.parent()?.parent()?.to_path_buf()))
+        .filter(|root| root.join("std").is_dir())
+        .map(|root| root.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "/usr/local/nax".to_string())
+}
 
 // ─── Module ─────────────────────────────────────────────────────────────────────
 
@@ -189,8 +201,7 @@ impl Project {
     /// Loads builtin modules from `$NAX_ROOT/std/builtin/` and parses
     /// `package.toml` if present.
     pub async fn new(project_root: String) -> Self {
-        let nax_root =
-            std::env::var("NAX_ROOT").unwrap_or_else(|_| DEFAULT_NAX_ROOT.to_string());
+        let nax_root = nax_root();
 
         // Collect builtin .n files.
         let mut builtin_list: Vec<String> = Vec::new();

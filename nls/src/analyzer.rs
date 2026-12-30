@@ -18,7 +18,7 @@ use crate::module_index::{
     package_unit_load, strip_source_ext, PackageUnit,
 };
 use crate::package::parse_package;
-use crate::project::{Module, DEFAULT_NAX_ROOT};
+use crate::project::{nax_root, Module};
 use crate::utils::{errors_push, format_global_ident};
 use common::{AnalyzerError, AstNode, ImportStmt, PackageConfig, Stmt};
 use lazy_static::lazy_static;
@@ -92,7 +92,7 @@ fn is_std_package(package: &str) -> bool {
     let mut packages = HashSet::new();
 
     // 扫描 std 目录
-    let std_dir = Path::new(&std::env::var("NAX_ROOT").unwrap_or(DEFAULT_NAX_ROOT.to_string())).join("std");
+    let std_dir = Path::new(&nax_root()).join("std");
 
     if let Ok(entries) = fs::read_dir(&std_dir) {
         for entry in entries {
@@ -178,7 +178,7 @@ fn analyze_import_std(_m: &mut Module, import: &mut ImportStmt) -> Result<(), An
     let package_ident = import.ast_package.as_ref().unwrap()[0].clone();
 
     // 获取标准库目录
-    let std_dir = Path::new(&std::env::var("NAX_ROOT").unwrap_or(DEFAULT_NAX_ROOT.to_string()))
+    let std_dir = Path::new(&nax_root())
         .join("std")
         .join(&package_ident);
 

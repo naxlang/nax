@@ -101,7 +101,7 @@ fn main() {
 ## Installation
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/naxlang/nax/master/INSTALL.sh | bash
+curl -fsSL https://naxlang.org/install | bash
 ```
 
 After installing, restart your terminal. Run `nax -v` to check the version and `nax -h` for help:

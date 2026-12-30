@@ -101,7 +101,7 @@ fn main() {
 ## 安装
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/naxlang/nax/master/INSTALL.sh | bash
+curl -fsSL https://naxlang.org/install | bash
 ```
 
 安装完成后重新打开终端，运行 `nax -v` 查看版本，运行 `nax -h` 查看帮助：
