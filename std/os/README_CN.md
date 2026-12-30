@@ -64,4 +64,4 @@ fn remove(string full_path):void!
 fn rmdir(string dir, bool recursive):void!
 ```
 
-删除目录，可选择递归删除所有内容
+删除目录，可选择递归删除所有内容。符号链接只删除链接自身，它指向的内容不受影响

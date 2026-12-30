@@ -70,20 +70,25 @@ pub fn remove(string full_path):void! {
     syscall.unlink(full_path)
 }
 
+// Links are removed themselves, never what they point to, as os.RemoveAll of Go does.
 pub fn rmdir(string dir, bool recursive):void! {
     if !recursive {
         return syscall.rmdir(dir)
     }
 
-    var list = listdir(dir)
-    for item in list {
+    // with a slash at its end the name of a link means what the link points to
+    dir = dir.rtrim(['/'])
+    if syscall.stat_is_lnk(syscall.lstat(dir).mode) {
+        syscall.unlink(dir)
+        return
+    }
+
+    for item in listdir(dir) {
         var fullpath = path.join(dir, item)
-        var isdir = path.isdir(fullpath)
-        if isdir {
-            rmdir(fullpath, true) // 递归删除其中的所有文件
+        if syscall.stat_is_dir(syscall.lstat(fullpath).mode) {
+            rmdir(fullpath, true)
         } else {
-            // rm file 可能存在权限不足的错误，暂时不做错误判断，直接跳过即可
-            remove(fullpath) catch err {}
+            syscall.unlink(fullpath)
         }
     }
 

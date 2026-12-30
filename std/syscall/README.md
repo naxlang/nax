@@ -549,6 +549,14 @@ fn stat(string filename):stat_t!
 
 Get file status by filename
 
+### fn lstat
+
+```
+fn lstat(string filename):stat_t!
+```
+
+Get file status of a symbolic link itself, not of what it points to
+
 ### fn fstat
 
 ```

@@ -92,6 +92,8 @@ fn windows_close(i32 fd): i32
 fn windows_seek(i32 fd, i64 offset, i32 whence): i64
 #linkid rt_windows_stat_utf8
 fn windows_stat(anyptr filename, ptr<windows_stat64_t> result): i32
+#linkid rt_windows_lstat_utf8
+fn windows_lstat(anyptr filename, ptr<windows_stat64_t> result): i32
 #linkid _fstat64
 fn windows_fstat(i32 fd, ptr<windows_stat64_t> result): i32
 #linkid rt_windows_mkdir_utf8
@@ -211,11 +213,7 @@ pub fn stat_is_lnk(u32 mode): bool {
 pub fn stat_is_sock(u32 mode): bool {
     return (mode & S_IFMT) == S_IFSOCK
 }
-pub fn stat(string filename): stat_t! {
-    var raw = windows_stat64_t {}
-    if windows_stat(filename.ref(), &raw) == -1 {
-        throw io.sys_errset(libc.errno())
-    }
+fn stat_of(ptr<windows_stat64_t> raw): stat_t {
     i64 blocks = 0
     if raw.size > 0 {
         blocks = (raw.size + 511) / 512
@@ -230,24 +228,27 @@ pub fn stat(string filename): stat_t! {
         dev: raw.dev as u64, ino: raw.ino as u64, nlink: raw.nlink as u64, mode: raw.mode as u32, uid: raw.uid as u32, gid: raw.gid as u32, rdev: raw.rdev as u64, size: raw.size, blksize: 0, blocks: blocks, atim: atim, mtim: mtim, ctim: ctim,
     }
 }
+pub fn stat(string filename): stat_t! {
+    var raw = windows_stat64_t {}
+    if windows_stat(filename.ref(), &raw) == -1 {
+        throw io.sys_errset(libc.errno())
+    }
+    return stat_of(&raw)
+}
+// like stat, but of a symbolic link or a junction itself and not of what it points to
+pub fn lstat(string filename): stat_t! {
+    var raw = windows_stat64_t {}
+    if windows_lstat(filename.ref(), &raw) == -1 {
+        throw io.sys_errset(windows_last_error() as int)
+    }
+    return stat_of(&raw)
+}
 pub fn fstat(int fd): stat_t! {
     var raw = windows_stat64_t {}
     if windows_fstat(fd as i32, &raw) == -1 {
         throw io.sys_errset(libc.errno())
     }
-    i64 blocks = 0
-    if raw.size > 0 {
-        blocks = (raw.size + 511) / 512
-    }
-    var atim = timespec_t {}
-    atim.sec = raw.atime
-    var mtim = timespec_t {}
-    mtim.sec = raw.mtime
-    var ctim = timespec_t {}
-    ctim.sec = raw.ctime
-    return stat_t {
-        dev: raw.dev as u64, ino: raw.ino as u64, nlink: raw.nlink as u64, mode: raw.mode as u32, uid: raw.uid as u32, gid: raw.gid as u32, rdev: raw.rdev as u64, size: raw.size, blksize: 0, blocks: blocks, atim: atim, mtim: mtim, ctim: ctim,
-    }
+    return stat_of(&raw)
 }
 pub fn mkdir(string path, u32 mode): void! {
     if windows_mkdir(path.ref()) == -1 {

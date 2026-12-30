@@ -655,6 +655,13 @@ pub fn stat(string filename):stat_t! {
     return st
 }
 
+// like stat, but of a symbolic link itself and not of what it points to
+pub fn lstat(string filename):stat_t! {
+    var st = stat_t{}
+    call6(SYS_LSTAT64, filename.ref(), st as anyptr, 0, 0, 0, 0)
+    return st
+}
+
 pub fn fstat(int fd):stat_t! {
     var st = stat_t{}
     call6(SYS_FSTAT64, fd as anyptr, st as anyptr, 0, 0, 0, 0)

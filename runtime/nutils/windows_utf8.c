@@ -121,6 +121,62 @@ int32_t rt_windows_stat_utf8(const char *path, void *result) {
     return status;
 }
 
+static int64_t rt_windows_unix_seconds(FILETIME time) {
+    int64_t ticks = (int64_t) time.dwHighDateTime << 32 | time.dwLowDateTime; // 100 ns, since 1601
+    return (ticks - 116444736000000000) / 10000000;
+}
+
+// Whether path itself is a symbolic link or a junction, and the information of it and not of what it points to.
+// A link is a reparse point that stands for another name; other reparse points, such as the files of OneDrive, are
+// ordinary files. As os.Lstat of Go does it. -1: it cannot be read, GetLastError says why.
+static int rt_windows_is_link(const wchar_t *path, BY_HANDLE_FILE_INFORMATION *info) {
+    HANDLE handle = CreateFileW(path, FILE_READ_ATTRIBUTES,
+                                FILE_SHARE_READ | FILE_SHARE_WRITE |
+                                        FILE_SHARE_DELETE,
+                                NULL, OPEN_EXISTING,
+                                FILE_FLAG_BACKUP_SEMANTICS |
+                                        FILE_FLAG_OPEN_REPARSE_POINT,
+                                NULL);
+    if (handle == INVALID_HANDLE_VALUE) return -1;
+
+    int result = -1;
+    FILE_ATTRIBUTE_TAG_INFO tag;
+    if (GetFileInformationByHandle(handle, info)) {
+        if (!(info->dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) {
+            result = 0;
+        } else if (GetFileInformationByHandleEx(handle, FileAttributeTagInfo,
+                                                &tag, sizeof(tag))) {
+            result = IsReparseTagNameSurrogate(tag.ReparseTag) ? 1 : 0;
+        }
+    }
+    DWORD error = GetLastError();
+    CloseHandle(handle);
+    SetLastError(error);
+    return result;
+}
+
+int32_t rt_windows_lstat_utf8(const char *path, void *result) {
+    wchar_t *wide = rt_windows_utf8_to_utf16(path);
+    if (!wide) return -1;
+    BY_HANDLE_FILE_INFORMATION info;
+    int link = rt_windows_is_link(wide, &info);
+    int status = -1;
+    if (link == 0) {
+        status = _wstat64(wide, (struct _stat64 *) result);
+    } else if (link == 1) {
+        *(struct _stat64 *) result = (struct _stat64) {
+                .st_mode = 0xa000 | 0777, // S_IFLNK of std/syscall
+                .st_nlink = 1,
+                .st_atime = rt_windows_unix_seconds(info.ftLastAccessTime),
+                .st_mtime = rt_windows_unix_seconds(info.ftLastWriteTime),
+                .st_ctime = rt_windows_unix_seconds(info.ftCreationTime),
+        };
+        status = 0;
+    }
+    free(wide);
+    return status;
+}
+
 int32_t rt_windows_mkdir_utf8(const char *path) {
     wchar_t *wide = rt_windows_utf8_to_utf16(path);
     if (!wide) return -1;
@@ -140,7 +196,15 @@ int32_t rt_windows_rmdir_utf8(const char *path) {
 int32_t rt_windows_unlink_utf8(const char *path) {
     wchar_t *wide = rt_windows_utf8_to_utf16(path);
     if (!wide) return -1;
-    int status = _wunlink(wide);
+    // DeleteFile does not take a link to a directory, RemoveDirectory removes the link. As uv_fs_unlink does it.
+    BY_HANDLE_FILE_INFORMATION info;
+    int link = rt_windows_is_link(wide, &info);
+    int status;
+    if (link == 1 && (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+        status = _wrmdir(wide);
+    } else {
+        status = _wunlink(wide);
+    }
     free(wide);
     return status;
 }

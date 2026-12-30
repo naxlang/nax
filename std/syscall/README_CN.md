@@ -549,6 +549,14 @@ fn stat(string filename):stat_t!
 
 通过文件名获取文件状态
 
+### fn lstat
+
+```
+fn lstat(string filename):stat_t!
+```
+
+获取符号链接自身的文件状态，而不是它指向的文件
+
 ### fn fstat
 
 ```
