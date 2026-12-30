@@ -1,3 +1,7 @@
+# Nax 编程语言
+
+渐进式通用编程语言，从 GC 到可移植汇编，从应用开发到系统编程，以简洁优雅的方式构建高性能、跨平台软件。
+
 <p>
 <a href="https://github.com/naxlang/nax/releases"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/github/release/naxlang/nax.svg?variant=ghost&amp;font=geist-mono&amp;padX=0&amp;mode=dark&amp;label=RELEASE&amp;logo=lu:Tag&amp;valueColor=60A5FA"><img alt="Release" src="https://shieldcn.dev/github/release/naxlang/nax.svg?variant=ghost&amp;font=geist-mono&amp;padX=0&amp;mode=light&amp;label=RELEASE&amp;logo=lu:Tag&amp;valueColor=2563EB"></picture></a>&nbsp;&nbsp;&nbsp;
 <a href="https://github.com/naxlang/nax/actions/workflows/test.yml"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/github/ci/naxlang/nax.svg?variant=ghost&amp;font=geist-mono&amp;padX=0&amp;mode=dark&amp;label=TEST&amp;workflow=test.yml&amp;branch=master&amp;valueColor=4ADE80"><img alt="Test" src="https://shieldcn.dev/github/ci/naxlang/nax.svg?variant=ghost&amp;font=geist-mono&amp;padX=0&amp;mode=light&amp;label=TEST&amp;workflow=test.yml&amp;branch=master&amp;valueColor=16A34A"></picture></a>&nbsp;&nbsp;&nbsp;
@@ -7,10 +11,6 @@
 <a href="#安装"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/badge/Windows.svg?variant=ghost&amp;font=geist-mono&amp;padX=0&amp;mode=dark&amp;logo=lu:Grid2X2"><img alt="Windows" src="https://shieldcn.dev/badge/Windows.svg?variant=ghost&amp;font=geist-mono&amp;padX=0&amp;mode=light&amp;logo=lu:Grid2X2"></picture></a>&nbsp;&nbsp;&nbsp;
 <a href="https://x.com/nax_lang"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/badge/%40nax__lang.svg?variant=ghost&amp;font=geist-mono&amp;padX=0&amp;mode=dark&amp;logo=x"><img alt="X: @nax_lang" src="https://shieldcn.dev/badge/%40nax__lang.svg?variant=ghost&amp;font=geist-mono&amp;padX=0&amp;mode=light&amp;logo=x"></picture></a>
 </p>
-
-# Nax 编程语言
-
-渐进式通用编程语言，从 GC 到可移植汇编，从应用开发到系统编程，以简洁优雅的方式构建高性能、跨平台软件。
 
 ## 基准测试
 
