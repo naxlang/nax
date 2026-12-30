@@ -1,0 +1,48 @@
+=== test_lookups_while_memory_is_collected
+--- main.n
+import co
+import net.dns
+import runtime
+
+[vec<u8>] keep = []
+
+fn work():int! {
+    int wrong = 0
+    for i in 0..50 {
+        var ips = dns.lookup('127.0.0.1')
+        if ips.len() == 0 {
+            wrong += 1
+        }
+        for ip in ips {
+            if ip != '127.0.0.1' {
+                wrong += 1
+            }
+        }
+    }
+    return wrong
+}
+
+fn main() {
+    [ref<future_t<int>>] all = []
+    for i in 0..100 {
+        all.push(go work())
+    }
+
+    // collect, and use again what was freed
+    for i in 0..20 {
+        runtime.gc()
+        co.sleep(5)
+        for j in 0..2000 {
+            keep.push(vec<u8>.new(0xff as u8, 16 + (j % 8) * 16))
+        }
+    }
+
+    int wrong = 0
+    for f in all {
+        wrong += f.await()
+    }
+    println('wrong', wrong)
+}
+
+--- output.txt
+wrong 0
