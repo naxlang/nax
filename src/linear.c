@@ -1367,6 +1367,42 @@ static bool linear_expr_reads_memory(ast_expr_t *e) {
     }
 }
 
+// Whether e gives the same when it is evaluated again and does nothing else: variables, literals and the fields, elements
+// and operators over them. What it does not know, a call above all, is evaluated once.
+static bool linear_expr_repeatable(ast_expr_t *e) {
+    switch (e->assert_type) {
+        case AST_EXPR_LITERAL:
+        case AST_EXPR_IDENT:
+        case AST_EXPR_ENV_ACCESS:
+        case AST_MACRO_EXPR_SIZEOF:
+        case AST_MACRO_EXPR_OFFSETOF:
+            return true;
+        case AST_EXPR_BINARY: {
+            ast_binary_expr_t *b = e->value;
+            return linear_expr_repeatable(&b->left) && linear_expr_repeatable(&b->right);
+        }
+        case AST_EXPR_UNARY:
+            return linear_expr_repeatable(&((ast_unary_expr_t *) e->value)->operand);
+        case AST_EXPR_AS:
+            return linear_expr_repeatable(&((ast_as_expr_t *) e->value)->src);
+        case AST_EXPR_STRUCT_SELECT:
+            return linear_expr_repeatable(&((ast_struct_select_t *) e->value)->instance);
+        case AST_EXPR_TUPLE_ACCESS:
+            return linear_expr_repeatable(&((ast_tuple_access_t *) e->value)->left);
+        case AST_EXPR_VEC_ACCESS:
+        case AST_EXPR_ARRAY_ACCESS: {
+            ast_vec_access_t *a = e->value;
+            return linear_expr_repeatable(&a->left) && linear_expr_repeatable(&a->index);
+        }
+        case AST_EXPR_MAP_ACCESS: {
+            ast_map_access_t *a = e->value;
+            return linear_expr_repeatable(&a->left) && linear_expr_repeatable(&a->key);
+        }
+        default:
+            return false;
+    }
+}
+
 /**
  * The right side of an assignment that is built in the place it writes: a struct, tuple or array literal stores its
  * parts there one by one, so a part that reads that place, as in p.a = pt{x: p.a.y, y: p.a.x}, would read what an
@@ -2269,6 +2305,33 @@ static void linear_return(module_t *m, ast_return_stmt_t *ast) {
     if (c->errable_storage) src = linear_errable_address(m);
     OP_PUSH(lir_op_new(LIR_OPCODE_RETURN, src, NULL, NULL));
     OP_PUSH(lir_op_bal(lir_label_operand(m->current_closure->end_label, false)));
+}
+
+// body with the first stmt, which binds what an `is` tested, `var v = f() as T`, reading source: f() ran for the test.
+// The tree stays as it is, the default value of a struct field is one tree for all that use it.
+static slice_t *linear_bind_source(module_t *m, slice_t *body, lir_operand_t *source, type_t source_type) {
+    assert(body->count > 0);
+    slice_t *result = slice_new();
+    slice_concat(result, body);
+    ast_stmt_t *as_stmt = COPY_NEW(ast_stmt_t, body->take[0]);
+    result->take[0] = as_stmt;
+
+    ast_expr_t *as;
+    if (as_stmt->assert_type == AST_STMT_VARDEF) {
+        ast_vardef_stmt_t *vardef = COPY_NEW(ast_vardef_stmt_t, as_stmt->value);
+        as = vardef->right = COPY_NEW(ast_expr_t, vardef->right);
+        as_stmt->value = vardef;
+    } else {
+        assert(as_stmt->assert_type == AST_STMT_VAR_TUPLE_DESTR);
+        ast_var_tuple_def_stmt_t *tuple_def = COPY_NEW(ast_var_tuple_def_stmt_t, as_stmt->value);
+        as = &tuple_def->right;
+        as_stmt->value = tuple_def;
+    }
+
+    ast_as_expr_t *as_expr = COPY_NEW(ast_as_expr_t, as->value);
+    as_expr->src = *linear_temp_ident_expr(m, as_stmt->line, as_stmt->column, source, source_type);
+    as->value = as_expr;
+    return result;
 }
 
 static void linear_if(module_t *m, ast_if_stmt_t *if_stmt) {
@@ -3675,7 +3738,6 @@ static lir_operand_t *linear_is_expr(module_t *m, ast_expr_t expr, lir_operand_t
 
     lir_operand_t *src_operand = linear_expr(m, *is_expr->src, NULL);
 
-
     if (is_expr->src->type.kind == TYPE_PTR) {
         // is target 只能只能判断是否为 null
         LINEAR_ASSERTF(is_expr->target_type.kind == TYPE_NULL,
@@ -4434,35 +4496,8 @@ static lir_operand_t *linear_match_expr(module_t *m, ast_expr_t expr, lir_operan
         OP_PUSH(lir_op_label(handle->ident, true));
         slice_t *body = match_case->handle_body;
 
-        if (match_expr->subject && match_expr->subject->assert_type == AST_CALL && match_case->insert_auto_as) {
-            assert(match_case->handle_body->count > 0);
-            body = slice_new();
-            slice_concat(body, match_case->handle_body);
-            ast_stmt_t *as_stmt = NEW(ast_stmt_t);
-            *as_stmt = *(ast_stmt_t *) body->take[0];
-            body->take[0] = as_stmt;
-
-            ast_expr_t *new_src_expr = linear_temp_ident_expr(m, as_stmt->line, as_stmt->column, subject_operand,
-                                                              match_expr->subject->type);
-            ast_as_expr_t *as_expr = NEW(ast_as_expr_t);
-            if (as_stmt->assert_type == AST_STMT_VARDEF) {
-                ast_vardef_stmt_t *vardef_stmt = NEW(ast_vardef_stmt_t);
-                *vardef_stmt = *(ast_vardef_stmt_t *) as_stmt->value;
-                ast_expr_t *right = NEW(ast_expr_t);
-                *right = *vardef_stmt->right;
-                *as_expr = *(ast_as_expr_t *) right->value;
-                right->value = as_expr;
-                vardef_stmt->right = right;
-                as_stmt->value = vardef_stmt;
-            } else {
-                assert(as_stmt->assert_type == AST_STMT_VAR_TUPLE_DESTR);
-                ast_var_tuple_def_stmt_t *var_tuple_def_stmt = NEW(ast_var_tuple_def_stmt_t);
-                *var_tuple_def_stmt = *(ast_var_tuple_def_stmt_t *) as_stmt->value;
-                *as_expr = *(ast_as_expr_t *) var_tuple_def_stmt->right.value;
-                var_tuple_def_stmt->right.value = as_expr;
-                as_stmt->value = var_tuple_def_stmt;
-            }
-            as_expr->src = *new_src_expr;
+        if (match_case->insert_auto_as && !linear_expr_repeatable(match_expr->subject)) {
+            body = linear_bind_source(m, body, subject_operand, match_expr->subject->type);
         }
 
         linear_body(m, body);
