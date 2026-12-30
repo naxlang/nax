@@ -3065,10 +3065,7 @@ static bool try_rewrite_tagged_union_call(module_t *m, ast_expr_t *expr, type_t 
     }
 
     ast_tagged_union_t *tagged_new = NEW(ast_tagged_union_t);
-    tagged_new->union_type = type_ident_new(select_left_type.ident, TYPE_IDENT_TAGGER_UNION);
-    if (select_left_type.args) {
-        tagged_new->union_type.args = select_left_type.args;
-    }
+    tagged_new->union_type = select_left_type;
     tagged_new->tagged_name = select->key;
     tagged_new->arg = NULL;
 
@@ -3118,10 +3115,7 @@ static bool try_rewrite_tagged_union_select(module_t *m, ast_expr_t *expr, type_
     }
 
     ast_tagged_union_t *tagged_new = NEW(ast_tagged_union_t);
-    tagged_new->union_type = type_ident_new(select_left_type.ident, TYPE_IDENT_TAGGER_UNION);
-    if (select_left_type.args) {
-        tagged_new->union_type.args = select_left_type.args;
-    }
+    tagged_new->union_type = select_left_type;
     tagged_new->tagged_name = select->key;
     tagged_new->arg = NULL;
 
