@@ -33,7 +33,7 @@
   <img src="docs/images/benchmark-light.svg" width="100%" alt="Benchmarks of Nax against Rust, C, Go and Node.js">
 </picture>
 
-<sub>Apple M4. Sources: <a href="https://github.com/weiwenhao/nacoo/tree/main/benchmark">Nacoo</a>, <a href="https://github.com/weiwenhao/cpui-x/tree/main/benchmark">CPUI-X</a>, <a href="https://github.com/nature-lang/benchmark">benchmark</a></sub>
+<sub>Apple M4. Desktop app: <a href="https://github.com/weiwenhao/nacoo/tree/main/src">Nax source</a>, <a href="https://github.com/weiwenhao/nacoo/tree/main/benchmark/cpui">Rust source</a>. Data: <a href="https://github.com/weiwenhao/nacoo/tree/main/benchmark">Nacoo</a>, <a href="https://github.com/nature-lang/benchmark">benchmark</a></sub>
 
 ## Examples
 
