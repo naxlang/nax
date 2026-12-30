@@ -1,4 +1,5 @@
 #include "http.h"
+#include "runtime/nutils/string.h"
 #include "runtime/processor.h"
 #include "runtime/rt_mutex.h"
 #include "runtime/runtime.h"
@@ -380,7 +381,9 @@ static void uv_async_http_listen(inner_http_server_t *inner) {
     //    timer->data = inner;
     //    uv_timer_start(timer, test_timer_dump_count_cb, 1000, 1000);
 
-    uv_ip4_addr(rt_string_ref(&server->addr), server->port, &addr);
+    char *ip = string_to_cstr(&server->addr);
+    uv_ip4_addr(ip, server->port, &addr);
+    free(ip);
     uv_tcp_bind(&inner->handle, (const struct sockaddr *) &addr, 0);
 
     int result = uv_listen((uv_stream_t *) &inner->handle, DEFAULT_BACKLOG, on_http_conn_cb);

@@ -1,4 +1,5 @@
 #include "process.h"
+#include "string.h"
 
 #define WRITER_METHOD_INDEX 0
 
@@ -147,10 +148,11 @@ static void uv_async_process_spawn(process_context_t *ctx, coroutine_t *co) {
 
     uv_process_options_t options = {0};
     options.exit_cb = on_exit_cb;
-    options.file = rt_string_ref(&ctx->cmd.name);
+    options.file = ctx->args[0];
     options.args = ctx->args;
     options.env = ctx->envs;
-    options.cwd = ctx->cmd.cwd.length ? rt_string_ref(&ctx->cmd.cwd) : NULL;
+    char *cwd = ctx->cmd.cwd.length ? string_to_cstr(&ctx->cmd.cwd) : NULL;
+    options.cwd = cwd;
 
     // 将子进程的标准流连接到父进程 pipe
     uv_stdio_container_t stdio[3];
@@ -165,6 +167,7 @@ static void uv_async_process_spawn(process_context_t *ctx, coroutine_t *co) {
     options.stdio_count = 3;
 
     int result = uv_spawn(&global_loop, &ctx->req, &options);
+    free(cwd);
     if (result) {
         close_pipe(&ctx->stdin_pipe);
         close_pipe(&ctx->stdout_pipe);
@@ -202,27 +205,9 @@ n_errable_t rt_uv_process_spawn(command_t *cmd) {
     ctx->stderr_pipe.name = "stderr";
     ctx->stdout_pipe.name = "stdout";
 
-    int64_t arg_count = cmd->args.length + 2; // name + null
-    ctx->args = mallocz(sizeof(char *) * arg_count);
-
-    ctx->args[0] = rt_string_ref(&cmd->name);
-    for (int i = 0; i < cmd->args.length; ++i) {
-        n_string_t arg = {0};
-        rti_vec_access(&cmd->args, i, &arg, sizeof(arg));
-        ctx->args[i + 1] = rt_string_ref(&arg);
-    }
-    ctx->args[arg_count - 1] = NULL;
-
-
+    ctx->args = strings_to_cstrs(&cmd->name, &cmd->args);
     if (cmd->env.length) {
-        ctx->envs = mallocz(sizeof(char *) * (cmd->env.length + 1)); // +1 is null
-
-        for (int i = 0; i < cmd->env.length; ++i) {
-            n_string_t env = {0};
-            rti_vec_access(&cmd->env, i, &env, sizeof(env));
-            ctx->envs[i] = rt_string_ref(&env);
-        }
-        ctx->envs[cmd->env.length] = NULL;
+        ctx->envs = strings_to_cstrs(NULL, &cmd->env);
     }
 
     global_waiting_send(uv_async_process_spawn, ctx, co, 0);

@@ -258,6 +258,14 @@ fn close(int fd):void!
 
 关闭文件描述符
 
+## fn cstr_of
+
+```
+fn cstr_of(string s):anyptr
+```
+
+复制字符串并在结尾加上零字节，用于传给 C 函数或系统调用。`s[..4]` 这样的切片结尾没有零字节
+
 ## fn unlink
 
 ```

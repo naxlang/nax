@@ -1,4 +1,5 @@
 #include "fs.h"
+#include "string.h"
 #include <errno.h>
 #ifdef __WINDOWS
 #include "windows_utf8.h"
@@ -183,7 +184,9 @@ n_errable_t rt_uv_fs_open(n_string_t path, int64_t flags, int64_t mode) {
     ctx->mode = mode;
     ctx->req.data = co;
 
-    global_waiting_send(uv_async_fs_open, ctx, rt_string_ref(&path), 0);
+    char *c_path = string_to_cstr(&path);
+    global_waiting_send(uv_async_fs_open, ctx, c_path, 0);
+    free(c_path);
     if (co->errset) {
         DEBUGF("[fs_open] open file failed: %s", ERRSET_NAME(co->errset));
         return rti_errable(0);

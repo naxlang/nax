@@ -11,6 +11,12 @@ n_string_t rti_string_alloc(int64_t length);
 
 n_string_t string_new(void *raw_string, int64_t length);
 
+// a copy that ends with a zero byte, the caller frees it
+char *string_to_cstr(n_string_t *src);
+
+// the strings of list, after first if that is not null, as an array that ends with a null pointer, one free frees it all
+char **strings_to_cstrs(n_string_t *first, n_vec_t *list);
+
 n_string_t string_concat(n_string_t *a, n_string_t *b);
 
 n_int_t rt_string_find_after(n_string_t *self, n_string_t *sub, n_int_t after);

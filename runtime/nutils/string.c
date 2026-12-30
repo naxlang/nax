@@ -55,6 +55,41 @@ n_string_t string_new(void *raw_string, int64_t length) {
     return str;
 }
 
+// A string that is a slice of another one goes on behind its end, so what C reads up to a zero byte has to be a copy.
+// The copy is not gc memory: while a coroutine waits, the gc does not look at its C frames.
+char *string_to_cstr(n_string_t *src) {
+    char *result = malloc(src->length + 1);
+    if (src->length > 0) {
+        memcpy(result, src->data, src->length);
+    }
+    result[src->length] = '\0';
+    return result;
+}
+
+// One block for the pointers and all the bytes, as syscall.SlicePtrFromStrings of Go
+char **strings_to_cstrs(n_string_t *first, n_vec_t *list) {
+    n_string_t *items = (n_string_t *) list->data;
+    int64_t count = list->length + (first ? 1 : 0);
+    size_t size = (count + 1) * sizeof(char *) + (first ? first->length + 1 : 0);
+    for (int64_t i = 0; i < list->length; ++i) {
+        size += items[i].length + 1;
+    }
+
+    char **result = malloc(size);
+    char *cursor = (char *) (result + count + 1);
+    for (int64_t i = 0; i < count; ++i) {
+        n_string_t *item = !first ? &items[i] : i == 0 ? first : &items[i - 1];
+        if (item->length > 0) {
+            memcpy(cursor, item->data, item->length);
+        }
+        cursor[item->length] = '\0';
+        result[i] = cursor;
+        cursor += item->length + 1;
+    }
+    result[count] = NULL;
+    return result;
+}
+
 n_string_t string_concat(n_string_t *a, n_string_t *b) {
     DEBUGF("[runtime.string_concat] a=%s, b=%s", a->data, b->data);
 

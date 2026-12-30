@@ -1,4 +1,5 @@
 import libc
+import syscall
 
 pub fn split_host(string host):(string, int)! {
     var list = host.split(':')
@@ -11,5 +12,5 @@ pub fn split_host(string host):(string, int)! {
 
 pub fn is_ipv4(string ip):bool {
     u32 in_addr = 0
-    return libc.inet_pton(libc.AF_INET, ip.ref(), &in_addr as anyptr) == 1
+    return libc.inet_pton(libc.AF_INET, syscall.cstr_of(ip), &in_addr as anyptr) == 1
 }

@@ -15,3 +15,4 @@
 20261229_12_arena_taken	skip	takes the addresses with mmap
 20261231_07_library_thread	skip	starts its thread with pthread_create
 20261231_10_std_remove_links	skip	makes links with symlink and takes rights away with chmod
+20261231_13_std_cstrings_process	skip	requires sh and printf of Unix

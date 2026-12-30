@@ -1,0 +1,102 @@
+=== test_fs
+--- main.n
+import fs
+import io
+import os
+import path
+import syscall
+
+// every name here is a slice, its text goes on behind its end
+fn main() {
+    os.mkdirs('dirXYZ'[..3], 0o755)
+    println(path.exists('dir'), path.exists('dirXYZ'), path.exists('dirXYZ'[..3]), path.isdir('dirXYZ'[..3]))
+
+    var f = fs.open('dir/fileXYZ'[..8], syscall.O_WRONLY | syscall.O_CREAT, 0o644)
+    f.write('text' as [u8])
+    f.close()
+    println(os.listdir('dirXYZ'[..3])[0], syscall.stat('dir/fileXYZ'[..8]).size, syscall.lstat('dir/fileXYZ'[..8]).size)
+    println(fs.open('dir/fileXYZ'[..8], syscall.O_RDONLY, 0).content())
+
+    var fd = syscall.open('dir/fileXYZ'[..8], syscall.O_RDONLY, 0)
+    syscall.close(fd)
+    syscall.rename('dir/fileXYZ'[..8], 'dir/otherXYZ'[..9])
+    println(path.exists('dir/other'))
+    syscall.chmod('dir/otherXYZ'[..9], 0o600)
+    os.remove('dir/otherXYZ'[..9])
+    println(path.exists('dir/other'))
+
+    var home = syscall.getcwd()
+    syscall.chdir('dirXYZ'[..3])
+    println(syscall.getcwd() != home)
+    syscall.chdir('..XYZ'[..2])
+    os.rmdir('dirXYZ'[..3], false)
+    println(path.exists('dir'))
+
+    fs.open('noneXYZ'[..4], syscall.O_RDONLY, 0) catch e {
+        println(e == io.NOT_FOUND)
+        return
+    }
+}
+
+--- output.txt
+true false true true
+file 4 4
+text
+true
+false
+true
+false
+true
+
+=== test_env
+--- main.n
+import syscall
+
+fn main() {
+    syscall.set_env('NAX_KEYXYZ'[..7], 'valueXYZ'[..5])
+    println(syscall.get_env('NAX_KEY'), syscall.get_env('NAX_KEYXYZ'[..7]), syscall.get_env('NAX_KEYXYZ') == '')
+}
+
+--- output.txt
+value value true
+
+=== test_net
+--- main.n
+import http
+import net.dns
+import net.tcp
+import net.udp
+import net.utils
+import co
+
+fn main() {
+    println(utils.is_ipv4('127.0.0.1XYZ'[..9]), utils.is_ipv4('127.0.0.1XYZ'))
+    println(dns.lookup('127.0.0.1XYZ'[..9])[0])
+
+    var a = udp.bind('127.0.0.1:0XYZ'[..11])
+    println(a.addr.ip())
+    a.close()
+
+    var s = http.server()
+    s.addr = '127.0.0.1XYZ'[..9]
+    go s.listen(18431)
+    co.sleep(200)
+    var conn = tcp.connect('127.0.0.1:18431XYZ'[..15])
+    conn.close()
+    println('connected')
+}
+
+--- output.txt
+true false
+127.0.0.1
+127.0.0.1
+connected
+
+=== test_panic
+--- main.n
+fn main() {
+    panic('a sliceXYZ'[..7])
+}
+
+--- output.txt
+panic: 'a slice' at nax-test/main.n:2:24

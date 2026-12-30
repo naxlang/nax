@@ -550,7 +550,7 @@ fn getenv(anyptr key):anyptr
 fn setenv(anyptr key, anyptr value, i32 overwrite):i32
 
 pub fn open(string filename, int flags, int perm):int! {
-    return call6(SYS_OPEN, filename.ref(), flags as anyptr, perm as anyptr, 0, 0, 0)
+    return call6(SYS_OPEN, cstr_of(filename), flags as anyptr, perm as anyptr, 0, 0, 0)
 }
 
 pub fn read(int fd, anyptr buf, int len):int! {
@@ -558,7 +558,7 @@ pub fn read(int fd, anyptr buf, int len):int! {
 }
 
 pub fn readlink(string file, [u8] buf):int! {
-    return call6(SYS_READLINK, file.ref(), buf.ref(), buf.len() as anyptr, 0, 0, 0)
+    return call6(SYS_READLINK, cstr_of(file), buf.ref(), buf.len() as anyptr, 0, 0, 0)
 }
 
 pub fn write(int fd, anyptr buf, int len):int! {
@@ -570,7 +570,7 @@ pub fn close(int fd):void! {
 }
 
 pub fn unlink(string path):void! {
-    call6(SYS_UNLINK, path.ref(), 0, 0, 0, 0, 0)
+    call6(SYS_UNLINK, cstr_of(path), 0, 0, 0, 0, 0)
 }
 
 pub fn seek(int fd, int offset, int whence):int! {
@@ -651,14 +651,14 @@ pub fn stat_is_sock(u16 mode):bool {
 }
 pub fn stat(string filename):stat_t! {
     var st = stat_t{}
-    call6(SYS_STAT64, filename.ref(), st as anyptr, 0, 0, 0, 0)
+    call6(SYS_STAT64, cstr_of(filename), st as anyptr, 0, 0, 0, 0)
     return st
 }
 
 // like stat, but of a symbolic link itself and not of what it points to
 pub fn lstat(string filename):stat_t! {
     var st = stat_t{}
-    call6(SYS_LSTAT64, filename.ref(), st as anyptr, 0, 0, 0, 0)
+    call6(SYS_LSTAT64, cstr_of(filename), st as anyptr, 0, 0, 0, 0)
     return st
 }
 
@@ -669,15 +669,15 @@ pub fn fstat(int fd):stat_t! {
 }
 
 pub fn mkdir(string path, u32 mode):void! {
-    call6(SYS_MKDIR, path.ref(), mode as anyptr, 0, 0, 0, 0)
+    call6(SYS_MKDIR, cstr_of(path), mode as anyptr, 0, 0, 0, 0)
 }
 
 pub fn rmdir(string path):void! {
-    call6(SYS_RMDIR, path.ref(), 0, 0, 0, 0, 0)
+    call6(SYS_RMDIR, cstr_of(path), 0, 0, 0, 0, 0)
 }
 
 pub fn rename(string oldpath, string newpath):void! {
-    call6(SYS_RENAME, oldpath.ref(), newpath.ref(), 0, 0, 0, 0)
+    call6(SYS_RENAME, cstr_of(oldpath), cstr_of(newpath), 0, 0, 0, 0)
 }
 
 pub fn exit(int status):void! {
@@ -716,19 +716,19 @@ pub fn wait(int pid, int option):(int, int)! {
 }
 
 pub fn chdir(string path):void! {
-    call6(SYS_CHDIR, path.ref(), 0, 0, 0, 0, 0)
+    call6(SYS_CHDIR, cstr_of(path), 0, 0, 0, 0, 0)
 }
 
 pub fn chroot(string path):void! {
-    call6(SYS_CHROOT, path.ref(), 0, 0, 0, 0, 0)
+    call6(SYS_CHROOT, cstr_of(path), 0, 0, 0, 0, 0)
 }
 
 pub fn chown(string path, u32 uid, u32 gid):void! {
-    call6(SYS_CHOWN, path.ref(), uid as anyptr, gid as anyptr, 0, 0, 0)
+    call6(SYS_CHOWN, cstr_of(path), uid as anyptr, gid as anyptr, 0, 0, 0)
 }
 
 pub fn chmod(string path, u32 mode):void! {
-    call6(SYS_CHMOD, path.ref(), mode as anyptr, 0, 0, 0, 0)
+    call6(SYS_CHMOD, cstr_of(path), mode as anyptr, 0, 0, 0, 0)
 }
 
 pub type timeval_t = struct {
@@ -813,7 +813,7 @@ pub fn sendto(int sockfd, [u8] buf, int flags):int! {
 pub fn get_envs():[string]
 
 pub fn get_env(string key):string {
-    anyptr ref = getenv(key.ref())
+    anyptr ref = getenv(cstr_of(key))
     if ref == 0 {
         return ''
     }
@@ -821,7 +821,7 @@ pub fn get_env(string key):string {
 }
 
 pub fn set_env(string key, string value):void! {
-    var result = setenv(key.ref(), value.ref(), 1)
+    var result = setenv(cstr_of(key), cstr_of(value), 1)
     if result != 0 {
         throw io.sys_errset(libc.errno())
     }
@@ -829,10 +829,10 @@ pub fn set_env(string key, string value):void! {
 
 // data is the argument struct of the file system, see mount(2)
 pub fn mount(string fs_type, string target, u32 flags, anyptr data):void! {
-    call6(SYS_MOUNT, fs_type.ref(), target.ref(), flags as anyptr, data, 0, 0)
+    call6(SYS_MOUNT, cstr_of(fs_type), cstr_of(target), flags as anyptr, data, 0, 0)
 }
 
 pub fn umount(string target, u32 flags):void! {
     // Darwin 使用 SYS_UNMOUNT 而不是 SYS_UMOUNT2
-    call6(SYS_UNMOUNT, target.ref(), flags as anyptr, 0, 0, 0, 0)
+    call6(SYS_UNMOUNT, cstr_of(target), flags as anyptr, 0, 0, 0, 0)
 }

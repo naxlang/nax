@@ -4,6 +4,7 @@ import co.types
 import net.utils
 import libc
 import runtime
+import syscall
 import fmt
 
 pub type addr_t = struct{
@@ -42,7 +43,7 @@ pub fn bind(string host):ref<socket_t>! {
         family = libc.AF_INET6
     }
 
-    libc.inet_pton(family, ip.ref(), &addr.data as anyptr)
+    libc.inet_pton(family, syscall.cstr_of(ip), &addr.data as anyptr)
     var s = new socket_t(addr)
     uv_udp_bind(s)
 
@@ -77,7 +78,7 @@ pub fn socket_t.sendto(&self, [u8] buf, string host):int! {
     if !addr.v4 {
         family = libc.AF_INET6
     }
-    libc.inet_pton(family, ip.ref(), &addr.data as anyptr)
+    libc.inet_pton(family, syscall.cstr_of(ip), &addr.data as anyptr)
 
     return uv_sendto(self, buf, addr)
 }
@@ -97,7 +98,7 @@ pub fn socket_t.connect(&self, string host):ref<conn_t>! {
         family = libc.AF_INET6
     }
 
-    libc.inet_pton(family, ip.ref(), &addr.data as anyptr)
+    libc.inet_pton(family, syscall.cstr_of(ip), &addr.data as anyptr)
 
     var conn = new conn_t(socket = self, remote_addr = addr)
     return conn

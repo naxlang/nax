@@ -10,6 +10,7 @@
 #include "mbedtls/ssl.h"
 #include "mbedtls/ssl_cache.h"
 #include "mbedtls/x509_crt.h"
+#include "runtime/nutils/string.h"
 #include "runtime/nutils/tls_roots.h"
 #include "runtime/nutils/tls_write.h"
 #include "runtime/processor.h"
@@ -263,7 +264,9 @@ static inline int tls_init_ssl_context(inner_tls_conn_t *conn, n_string_t *serve
     }
 
     // the name that is sent to the server (SNI), and that its certificate has to be for
-    ret = mbedtls_ssl_set_hostname(&conn->ssl, rt_string_ref(server_name));
+    char *hostname = string_to_cstr(server_name);
+    ret = mbedtls_ssl_set_hostname(&conn->ssl, hostname);
+    free(hostname);
     if (ret != 0) {
         DEBUGF("[tls_init_ssl_context] mbedtls_ssl_set_hostname failed: -0x%x", -ret);
         return ret;
@@ -370,7 +373,9 @@ n_errable_t rt_uv_tls_connect(n_tls_conn_t *n_conn, n_string_t addr, n_int64_t p
     }
 
     struct sockaddr_in *dest = malloc(sizeof(struct sockaddr_in));
-    ret = uv_ip4_addr(rt_string_ref(&addr), (int) port, dest);
+    char *ip = string_to_cstr(&addr);
+    ret = uv_ip4_addr(ip, (int) port, dest);
+    free(ip);
     if (ret != 0) {
         rti_co_throw(co, rti_uv_errset(ret));
         free(dest);
