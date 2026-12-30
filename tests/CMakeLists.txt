@@ -197,6 +197,11 @@ if (NOT WIN32)
     target_link_libraries(test_signal_handler_deadlock m pthread)
     add_test(test_signal_handler_deadlock test_signal_handler_deadlock)
     set_tests_properties(test_signal_handler_deadlock PROPERTIES TIMEOUT 5)
+
+    add_executable(test_exec test_exec.c)
+    target_link_libraries(test_exec nax_common_test m)
+    add_test(test_exec test_exec)
+    set_tests_properties(test_exec PROPERTIES TIMEOUT 5)
 endif ()
 
 add_executable(test_archive_writer test_archive_writer.c)
