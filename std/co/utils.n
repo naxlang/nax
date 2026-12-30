@@ -8,7 +8,7 @@ pub fn coroutine_async(anyptr function, int flag, anyptr future):anyptr
 fn coroutine_dispatch(anyptr co)
 
 #linkid rt_coroutine_return
-pub fn coroutine_return(anyptr result)
+pub fn coroutine_return(anyptr result, i64 rtype_hash)
 
 #linkid rt_coroutine_await
 pub fn coroutine_await(anyptr future):void!

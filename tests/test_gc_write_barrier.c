@@ -203,6 +203,22 @@ static void check_vec_barrier(coroutine_t *coroutine, void *first, void *second,
     expect_empty(&global_gc_worklist);
 }
 
+// a coroutine that returns while its stack was not scanned yet: nothing but the future refers to its result then
+static void check_result_barrier(coroutine_t *coroutine, void *pointer) {
+    rtype_t rtype = GC_RTYPE(TYPE_PTR, 1, TYPE_GC_SCAN);
+    sc_map_put_64v(&rt_rtype_map, rtype.hash, &rtype);
+    void *result = NULL;
+    n_future_t future = {.size = sizeof(void *), .result = &result};
+    coroutine->future = &future;
+    coroutine->gc_black = 0;
+    gc_barrier_start();
+    rt_coroutine_return(&pointer, rtype.hash);
+    check(result == pointer, "result was not stored");
+    expect_pointer(&global_gc_worklist, pointer);
+    expect_empty(&global_gc_worklist);
+    gc_barrier_stop();
+}
+
 #ifdef __DARWIN
 void test_main(void) __asm("_main.main");
 #else
@@ -230,5 +246,6 @@ void test_main(void) {
     check_pointer_barrier(processor, &coroutine, first, second, marked);
     check_typed_barrier(&coroutine, first, second, third);
     check_vec_barrier(&coroutine, first, second, third);
+    check_result_barrier(&coroutine, first);
     puts("hybrid write barrier checks passed");
 }

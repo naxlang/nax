@@ -1092,14 +1092,15 @@ void processor_set_status(n_processor_t *p, p_status_t status) {
     }
 }
 
-void rt_coroutine_return(void *result_ptr) {
+void rt_coroutine_return(void *result_ptr, int64_t rtype_hash) {
     coroutine_t *co = coroutine_get();
     DEBUGF("[runtime.rt_coroutine_return] co=%p, fu=%p, size=%ld", co, co->future, co->future->size);
 
     assert(co->future);
     assert(co->future->size > 0);
 
-    memmove(co->future->result, result_ptr, co->future->size);
+    // the coroutine ends here, so the gc may never scan its stack and see what the result refers to
+    write_barrier_rtype(co->future->result, result_ptr, co->future->size, rtype_hash);
     DEBUGF("[runtime.rt_coroutine_return] co=%p, result=%p, int_result=%ld, result_size=%ld", co, co->future->result,
            *(int64_t *) co->future->result, co->future->size);
 }

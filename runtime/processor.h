@@ -268,7 +268,7 @@ coroutine_t *rt_coroutine_async(void *fn, int64_t flag, n_future_t *fu);
 
 void rt_coroutine_async2(void *fn, int64_t flag);
 
-void rt_coroutine_return(void *result_ptr);
+void rt_coroutine_return(void *result_ptr, int64_t rtype_hash);
 
 /**
  * 为 coroutine 选择合适的 processor 绑定，如果是独享 coroutine 则创建一个 solo processor

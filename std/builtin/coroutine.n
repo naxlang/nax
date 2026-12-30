@@ -23,7 +23,7 @@ pub fn async<T>(anyptr function, int flag):ref<future_t<T>> {
 }
 
 pub fn co_return<T>(ptr<T> result) {
-    utils.coroutine_return(result as anyptr)
+    utils.coroutine_return(result as anyptr, @reflect_hash(T))
 }
 
 // await and await_void are in coroutine.x, so a future can be awaited from .n and .x alike
