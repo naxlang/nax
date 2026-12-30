@@ -1,0 +1,33 @@
+=== test_whole_path
+--- main.n
+import os
+import syscall
+
+fn main() {
+    os.mkdirs('one', 0o755)
+    syscall.chdir('one')
+    println(syscall.getcwd().ends_with('/one'))
+}
+
+--- output.txt
+true
+
+=== test_directory_is_gone
+--- main.n
+import io
+import os
+import syscall
+
+fn main() {
+    os.mkdirs('one', 0o755)
+    syscall.chdir('one')
+    syscall.rmdir('../one')
+    var path = syscall.getcwd() catch e {
+        println(e == io.NOT_FOUND)
+        return
+    }
+    println(path)
+}
+
+--- output.txt
+true

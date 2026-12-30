@@ -695,11 +695,12 @@ pub fn getppid():int! {
 pub fn getcwd():string! {
     var buf = vec<u8>.new(0, 1024) // 1024 是 path max
 
-    libc.cstr raw_path = libc.getcwd(buf.ref() as libc.cstr, buf.len() as uint)
-    var len = libc.strlen(raw_path) as i64
+    libc.cstr path = libc.getcwd(buf.ref() as libc.cstr, buf.len() as uint)
+    if path == 0 {
+        throw io.sys_errset(libc.errno())
+    }
 
-    buf = buf.slice(0, len - 1) // -1 is remove '\0'
-    return buf as string
+    return buf.slice(0, libc.strlen(path) as int) as string
 }
 
 pub fn kill(int pid, int sig):void! {
