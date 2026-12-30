@@ -19,3 +19,4 @@
 20261231_14_std_getcwd	skip	removes the current directory
 20261231_15_std_descriptors	skip	counts the entries of /dev/fd
 20261231_17_gc_open_waits	skip	opens a FIFO, made with mkfifo
+20261231_20_std_large_offsets	skip	leaves a hole of 4 GB in a file, which NTFS fills with zeros

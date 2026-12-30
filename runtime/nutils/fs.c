@@ -195,11 +195,11 @@ n_errable_t rt_uv_fs_read(fs_context_t *ctx, n_vec_t buf) {
     return rt_uv_fs_read_at(ctx, buf, -1);
 }
 
-static void uv_async_fs_read_at(fs_context_t *ctx, int offset) {
-    uv_fs_read(&global_loop, &ctx->req, ctx->fd, &ctx->buf, 1, offset, on_read_cb);
+static void uv_async_fs_read_at(fs_context_t *ctx) {
+    uv_fs_read(&global_loop, &ctx->req, ctx->fd, &ctx->buf, 1, ctx->offset, on_read_cb);
 }
 
-n_errable_t rt_uv_fs_read_at(fs_context_t *ctx, n_vec_t buf, int offset) {
+n_errable_t rt_uv_fs_read_at(fs_context_t *ctx, n_vec_t buf, int64_t offset) {
     coroutine_t *co = coroutine_get();
     n_processor_t *p = processor_get();
     DEBUGF("[rt_uv_fs_read] read file: %ld", ctx->fd);
@@ -215,10 +215,10 @@ n_errable_t rt_uv_fs_read_at(fs_context_t *ctx, n_vec_t buf, int offset) {
     ctx->data = (char *) buf.data;
     ctx->buf = uv_buf_init(ctx->data, buf.length);
     ctx->req.data = co;
-    ctx->offset = offset; // 保存 offset 用于 fallback
+    ctx->offset = offset;
 
     // 基于 fd offset 进行读取
-    global_waiting_send(uv_async_fs_read_at, ctx, (void *) offset, 0);
+    global_waiting_send(uv_async_fs_read_at, ctx, 0, 0);
 
     if (co->errset) {
         DEBUGF("[rt_uv_fs_read] read file failed: %s", ERRSET_NAME(co->errset));
@@ -236,7 +236,7 @@ static void uv_async_fs_write_at(fs_context_t *ctx) {
     uv_fs_write(&global_loop, &ctx->req, ctx->fd, &ctx->buf, 1, ctx->offset, on_write_cb);
 }
 
-n_errable_t rt_uv_fs_write_at(fs_context_t *ctx, n_vec_t buf, int offset) {
+n_errable_t rt_uv_fs_write_at(fs_context_t *ctx, n_vec_t buf, int64_t offset) {
     coroutine_t *co = coroutine_get();
     n_processor_t *p = processor_get();
 
@@ -245,7 +245,7 @@ n_errable_t rt_uv_fs_write_at(fs_context_t *ctx, n_vec_t buf, int offset) {
         return rti_errable(0);
     }
 
-    DEBUGF("[fs_write_at] write file: %ld, offset: %d, data_len: %ld", ctx->fd, offset, buf.length);
+    DEBUGF("[fs_write_at] write file: %ld, offset: %ld, data_len: %ld", ctx->fd, offset, buf.length);
     ctx->req.data = co;
     // The coroutines of a processor share one stack: while this one waits, buf is not there.
     ctx->buf = uv_buf_init((char *) buf.data, buf.length);

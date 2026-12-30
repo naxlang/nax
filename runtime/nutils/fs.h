@@ -16,7 +16,7 @@ typedef struct {
 
     uv_fs_t req; // 对同一个文件的所有的操作都共用该 req, 不同文件操作之间通过 fd 进行关联
     uv_buf_t buf;
-    int64_t offset; // 用于 fallback 时的 pread/pwrite offset
+    int64_t offset; // of the read or write that runs, -1: where the file is
 } fs_context_t;
 
 // errable<T,errset_t> of a stat, see n_errable_t
@@ -36,9 +36,9 @@ n_errable_t rt_uv_fs_write(fs_context_t *ctx, n_vec_t buf);
 
 void rt_uv_fs_close(fs_context_t *ctx);
 
-n_errable_t rt_uv_fs_read_at(fs_context_t *ctx, n_vec_t buf, int offset);
+n_errable_t rt_uv_fs_read_at(fs_context_t *ctx, n_vec_t buf, int64_t offset);
 
-n_errable_t rt_uv_fs_write_at(fs_context_t *ctx, n_vec_t buf, int offset);
+n_errable_t rt_uv_fs_write_at(fs_context_t *ctx, n_vec_t buf, int64_t offset);
 
 n_errable_stat_t rt_uv_fs_stat(fs_context_t *ctx);
 
