@@ -1,236 +1,217 @@
 <p align="center"><img src="nls/assets/nax-lang-icon.svg" width="120" alt="Nax logo"></p>
 
-# nax 编程语言
-  
-通用系统型编程语言与编译器，期望用**简洁优雅**的方式构建高性能、安全可靠、跨平台软件。
+<h1 align="center">Nax</h1>
 
-## 特性
+<p align="center">
+  <b>自带可移植汇编的系统编程语言</b><br>
+  SIMD 只写一次，NEON、SSE、AVX2、AVX-512 都能跑。<br>
+  其余代码用同一门语言写：可以带 GC 和协程，也可以完全没有运行时。
+</p>
 
-- 轻量、简洁、一致性的语法设计，轻松掌握并快速上手使用
-- 强类型、静态分析与编译、内存安全，用 errdef 与 catch 把错误当作值来处理，轻松编写安全可靠的软件
-- 内置并发原语 go/future/channel/select
-- 完善的类型系统，支持 generics、enum、tagged union、interface、nullable(?)、errable(!)
-- 直接编译为目标平台的机器码，不依赖 LLVM，并支持交叉编译
-- 部署简单，高效编译，内置各目标平台的 sysroot，并静态链接第三方运行时
-- 高性能 C FFI 实现，无性能损耗调用 C 标准库函数
-- 高性能 GC 实现，具有非常短暂的 STW (Stop The World)
-- 通过文件后缀选择运行模式，`.n` 文件使用 GC，`.x` 文件不使用 GC 和 runtime，通过分配器管理内存
-- 高性能内存分配器实现，参考 tcmalloc
-- 高性能共享栈协程实现，每秒能够进行数百万次的协程切换
-- 基于 libuv 实现的高性能 IO
-- 纯 C 实现的高性能 runtime 和编译器
-- 内置数据结构 vec/string/map/set/tup 和常用标准库实现
-- test 是一等公民，直接在源码文件中编写测试
-- 集中式包管理系统 npkg
-- 编辑器 lsp 支持
-  
-## 概况
+<p align="center">
+  <a href="https://github.com/naxlang/nax/releases"><img src="https://img.shields.io/github/v/release/naxlang/nax?label=release" alt="Latest release"></a>
+  <a href="https://github.com/naxlang/nax/actions/workflows/test.yml"><img src="https://github.com/naxlang/nax/actions/workflows/test.yml/badge.svg?branch=master" alt="Tests"></a>
+  <a href="https://github.com/naxlang/nax"><img src="https://img.shields.io/github/stars/naxlang/nax?style=flat" alt="GitHub stars"></a>
+</p>
 
-> nax 原名 nature，现已更名为 nax。
+<p align="center">
+  <a href="https://naxlang.org/cn">官网</a> ·
+  <a href="https://naxlang.org/cn/playground"><b>在线试用</b></a> ·
+  <a href="https://naxlang.org/cn/docs/get-started">快速开始</a> ·
+  <a href="https://naxlang.org/cn/docs/syntax">语法文档</a> ·
+  <a href="README.md">English</a>
+</p>
 
-nax 编程语言已经达到早期可用版本，核心语法已添加完成。`.x` 文件不使用 GC 的运行模式已完成第一版。待完成的关键特性有 LLM 编码适配、C target 和 WASM 3.0 target。
+## 同样 46 个界面，帧率 4.7 倍
 
-当前版本编译目标架构包含 linux_amd64、linux_arm64、linux_riscv64、darwin_amd64、darwin_arm64、windows_amd64。
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/frames-dark.svg">
+    <img src="docs/images/frames-light.svg" width="720" alt="画 10,000 帧所需时间：Nax 0.50 秒，Rust 2.30 秒">
+  </picture>
+</p>
 
-nax 包含一组测试用例和标准库用来测试基本功能和语法的可用性，包含一组中小型项目测试整体可用性，还未经过大型的项目测试。
- 
-官网 https://naxlang.org/cn
+[CPUI](https://github.com/DEEIX-AI/cpui) 是用 Rust 写的 UI 库，[CPUI-X](https://github.com/weiwenhao/cpui-x) 把它带到了 Nax。我们用两边逐行写了同样的 46 个界面，包括表格、编辑器、图表和对话框：
 
-## 安装  
-  
-从 [releases](https://github.com/naxlang/nax/releases) 中下载并解压 nax 安装包(注意权限是否正确)。将解压后的 nax 文件夹移动到 `/usr/local/` 下，并将 `/usr/local/nax/bin` 目录加入到系统环境变量。 
+| | CPUI (Rust) | CPUI-X (Nax) | |
+|---|---:|---:|---:|
+| 帧率，Apple M4 | 4,340 FPS | **20,200 FPS** | **4.7×** |
+| 帧率，Core i5-10500 | 1,700 FPS | **7,910 FPS** | **4.7×** |
+| 启动时间 | 8.7 ms | **4.0 ms** | 2.2× |
+| 60 FPS 时的 CPU 占用 | 10.2% | **5.1%** | 2.0× |
+| 完整编译 | 39.8 s | **1.0 s** | 40× |
 
-> 如果需要安装到其他目录中需要手动设置 NAX_ROOT 环境变量到对应目录
+<sub>未注明的均为 Apple M4。<a href="https://github.com/weiwenhao/cpui-x/tree/main/benchmark">测试方法和完整结果</a></sub>
 
-运行 `nax -v` 命令查看版本，运行 `nax -h` 命令查看帮助
+CPUI-X 里只有不到 7% 的代码是汇编，用在真正需要的循环里，其余都是普通的 Nax 代码。同一门语言，一条命令全部编译。
 
-```sh
-> nax -v
-nax vx.x.x - release build 1970-01-01
-```
+[Nacoo](https://github.com/weiwenhao/nacoo) 是基于 CPUI-X 的一个完整 macOS 启动器，程序 3.7 MB，打开时占用 11.8 MB 内存，`nax build` 只要 1.1 秒：
 
-创建一个 main.n 文件  
-  
-```js  
-import fmt  
-  
-fn main() {  
-    fmt.printf('hello nax')
-}  
-```
+<p align="center"><a href="https://github.com/weiwenhao/nacoo"><img src="https://raw.githubusercontent.com/weiwenhao/nacoo/main/docs/images/launcher.jpg" width="720" alt="Nacoo，用 Nax 写的 macOS 启动器"></a></p>
 
-编译并执行 
-  
-```sh  
-> nax build main.n && ./main  
+## 安装
 
-hello nax
-```
-
-在支持的主机上交叉编译 Windows x64 控制台程序：
+macOS 和 Linux：
 
 ```sh
-nax build --target windows_amd64 main.n
+curl -fsSL https://raw.githubusercontent.com/naxlang/nax/master/INSTALL.sh | bash
 ```
 
-这会使用 nax 内置的 COFF/PE 链接器和自带的 Windows sysroot 生成 `main.exe`，最终用户的构建过程不需要 Clang、LLD、MSVC、Windows SDK、MinGW 或 Zig。
-
-## 运行模式
-
-nax 有两种运行模式，通过文件后缀区分，`.n` 文件包含 GC，整个运行时都在协程调度中，大多数应用场景都使用该模式，`.x` 文件则不使用 GC 和协程，需要手动管理内存分配，适用于高性能应用场景。
-
-`.n` 和 `.x` 可以相互 import，`.n` 可以直接调用 `.x` 中的函数，`.x` 调用 `.n` 则只能通过 go 启动协程，go 返回的 future 用于 `.n` 与 `.x` 之间的通信。
+也可以从 [releases](https://github.com/naxlang/nax/releases) 下载安装包，把 `nax` 文件夹移到 `/usr/local/`，再把 `/usr/local/nax/bin` 加入 `PATH`。
 
 ```js
-// util.n
-pub fn sum(int n):int {
-    int total = 0
-    for int i = 1; i <= n; i += 1 {
-        total += i
-    }
-    return total
+// hello.n
+fn main() {
+    println('hello nax')
 }
 ```
 
+```sh
+nax build -o hello hello.n && ./hello
+```
+
+## 只写一次的汇编
+
 ```js
-// main.x
-import 'util.n'
+// simd.x
+pub asm mul(ptr<f32> a, ptr<f32> b, i64 n) {
+loop:
+    f32x16 x = VLD [a]
+    f32x16 y = VLD [b]
+    x = VMUL x, y
+    [a] = VST x
+    a = ADD a, 64
+    b = ADD b, 64
+    n = SUB n, 16
+    BGT n, 0, loop
+    RET
+}
+```
+
+变量有类型，寄存器分配和调用约定由编译器处理。这一条 `VMUL` 在不同 CPU 上会编译成各自最合适的指令：
+
+| arm64 NEON | amd64 SSE | amd64 AVX2 | amd64 AVX-512 |
+|:---:|:---:|:---:|:---:|
+| 4 × `fmul.4s` | 4 × `mulps xmm` | 2 × `vmulps ymm` | 1 × `vmulps zmm` |
+
+调用它只需要一个 import，不用构建脚本，不用 intrinsics 头文件，也不用第二套工具链：
+
+```js
+// main.n
+import 'simd.x'
 
 fn main() {
-    var fu = go util.sum(100)
-    var total = fu.await() catch e {
-        -1
-    }
-    fu.deinit() // .x 中的 future 需要手动释放
-    println(total) // 5050
+    [f32;16] a = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+    [f32;16] b = [2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2]
+
+    simd.mul(&a[0], &b[0], 16)
+    println(a[0], a[15]) // 2.000000 32.000000
 }
 ```
 
-内置跨平台 asm 和 inst 自定义汇编指令，常用 asm 指令都已内置可以直接使用。
+需要 Nax 还没有的指令？用 `inst` 自己定义，用起来和内置指令一样。
+
+## 一门语言，两种模式
+
+运行方式由文件后缀决定，两种文件可以互相 import。
+
+| | `.n` | `.x` |
+|---|---|---|
+| 内存 | GC 自动管理 | 通过分配器自己管理 |
+| 运行时 | 协程、channel、异步 IO | 无 |
+| hello world 体积，macOS arm64 | 166 KB | 59 KB |
+| 适合 | 服务端、工具、应用 | 引擎、UI、热点循环 |
+
+先用 `.n` 写。哪个循环需要榨干 CPU，就只把那个循环挪到 `.x`，其他代码不用动。
+
+用 `.n` 写一个 JSON API，只靠标准库：
 
 ```js
-// main.x
-#target amd64
-inst ROR {
-    (amd64.RAX x, imm n):(amd64.RAX r) -> {
-        return [0x48, 0xc1, 0xc8, n.val as u8]
-    }
-    (amd64.RAX x, amd64.RCX n):(amd64.RAX r) -> {
-        return [0x48, 0xd3, 0xc8]
-    }
+// api.n
+import http
+import json
+
+errdef NOT_FOUND 'user not found'
+
+type user_t = struct{
+    int id
+    string name
 }
 
-asm rotate(u64 x, u64 n):u64 {
-    a = ROR x, n // the count in a register
-    b = ROR a, 8 // the count as an immediate
-    RET b
+fn find_user(string query):user_t! {
+    if query != 'id=1' {
+        throw NOT_FOUND
+    }
+    return user_t{id: 1, name: 'Ada'}
 }
 
 fn main() {
-    println(rotate(65536, 4))
+    var app = http.server()
+
+    app.get('/user', fn(http.request_t req, ref<http.response_t> res):void! {
+        var user = find_user(req.query) catch err {
+            res.status = 404
+            res.send(err.msg())
+            return
+        }
+        res.send(json.serialize(user))
+    })
+
+    app.listen(8888)
 }
 ```
 
-## 文档  
+## 还有这些
 
-快速开始 https://naxlang.org/cn/docs/get-started
+- **独立的编译器。** 代码生成、汇编器和 ELF、Mach-O、COFF/PE 链接器都是自己的，不依赖 LLVM。
+- **一个参数完成交叉编译。** `nax build --target linux_arm64 main.n`。支持 Linux（amd64、arm64、riscv64）、macOS（amd64、arm64）和 Windows（amd64）。
+- **调用 C 没有额外开销。** 函数遵循系统 ABI，调用 C 就是一次普通调用，也可以链接任何语言编译的静态库。
+- **不会漏掉的错误处理。** `T!` 表示函数可能出错，编译器要求调用方用 `catch` 处理，或者继续向上抛。
+- **现代的类型系统。** 泛型、枚举、tagged union、接口、可空类型和模式匹配。
+- **卫生宏。** 宏的函数体就是在编译器里运行的普通代码。
+- **工具齐全。** 测试直接写在源码里，用 `nax test` 运行；`nax fmt` 格式化，`npkg` 管理包，`nls` 提供编辑器支持。
 
-语法文档 https://naxlang.org/cn/docs/syntax
+## 性能
 
-标准库文档 https://naxlang.org/cn/stds/co
+可移植 asm。各语言使用相同的算法，其中 π 的 C 版用 NEON intrinsics，Rust 版用 `std::simd`：
 
-在线试用 https://naxlang.org/cn/playground
+| | Nax asm | Rust | C | Go |
+|---|---:|---:|---:|---:|
+| Fibonacci(45) | **482 ms** | 539 ms | 552 ms | 825 ms |
+| π，10 亿轮 | **139 ms** | 216 ms | 204 ms | 295 ms |
 
+`.n` 模式，带 GC 和协程：
 
-## 示例
+| | Nax | Go |
+|---|---:|---:|
+| HTTP 服务 | **104,000 req/s** | 90,000 req/s |
+| 创建 100 万个协程 | **559 ms** | 1,035 ms |
+| 100 万个协程的内存峰值 | **969 MB** | 2,580 MB |
+| 调用 C 函数 1 亿次 | **73 ms** | 2,178 ms |
 
-mysql/postgresql/redis 驱动 https://github.com/weiwenhao/dbdriver
+<sub>Apple M4 上的 Linux arm64。<a href="https://github.com/nature-lang/benchmark">源码、版本和测试方法</a></sub>
 
-sqlite 驱动 https://github.com/weiwenhao/nature-sqlite
+## 用 Nax 写的项目
 
-API 框架 https://github.com/weiwenhao/emoji-api
+- [CPUI-X](https://github.com/weiwenhao/cpui-x)：纯 CPU 渲染的原生桌面 UI 库，支持 macOS、Linux 和 Windows
+- [Nacoo](https://github.com/weiwenhao/nacoo)：macOS 启动器，支持剪贴板历史、文件搜索和 emoji
+- [NaxUI](https://github.com/wzzc-dev/naxui)：GPU 渲染的声明式 UI 框架
+- [parker](https://github.com/weiwenhao/parker)：把文件夹打包成轻量容器，单个文件直接运行
+- [llama.n](https://github.com/weiwenhao/llama.n)：单文件实现的 Llama 2 推理
+- [dbdriver](https://github.com/weiwenhao/dbdriver)：MySQL、PostgreSQL 和 Redis 驱动
+- [emoji-api](https://github.com/weiwenhao/emoji-api)：RESTful API 示例，可以直接拿来当起点
+- [tetris](https://github.com/weiwenhao/tetris)：基于 raylib 的俄罗斯方块
 
-轻量级容器打包工具与运行时 https://github.com/weiwenhao/parker
+你也写了一个？提个 PR 加到这里。
 
-Llama2 推理模型实现 https://github.com/weiwenhao/llama.n
+## 参与进来
 
-基于 raylib 实现的俄罗斯方块 https://github.com/weiwenhao/tetris
+编译器和运行时用纯 C 实现，依赖很少，读得懂，几分钟就能编完，也容易改。可以从[开发指南](DEVELOPMENT.md)和[贡献指南](https://naxlang.org/cn/docs/contribute)开始。接下来要做的是 C 目标和 WASM 3.0 目标。
 
-Nax WebView 库 https://github.com/wzzc-dev/nature-webview
+**如果你也希望汇编能写得这么舒服，给 Nax 点个 ⭐ 吧。** 这能让更多人看到它。
 
-更多语法示例 https://github.com/naxlang/nax/tree/master/tests/features/cases
+## 许可证
 
-## 设计理念
+编译器和运行时使用 [Apache License 2.0](LICENSE-APACHE)。标准库等 Nax 源码文件（`.n` 和 `.x`）使用 [MIT License](LICENSE-MIT)。
 
-nax 编程语言是一款轻量简单，易于学习的编程语言，在设计理念和 runtime 架构上参考了 golang。
-
-nax 在语法设计上注重内存安全，有着完善的类型系统支持以及方便的错误处理方式，以文件（或用 `mod` 声明的目录）作为 module 单位，采用基于 package.toml 的集中式包管理方式。
-
-nax 原生支持并发原语 go+select+channel，在高并发 IO 应用上有着非常优秀的并发表现。正式版本发布时性能将会得到进一步提升。
-
-nax 有着完全自研的编译器、汇编器、链接器，这让 nax 更加灵活可控，源码简单且没有复杂的第三方依赖，可以轻松地参与贡献，并根据语言和技术发展进行高度定制与优化。
-
-得益于简单的语法设计、自动化内存管理、编译时静态分析等特性，带来了极低的编码负担，使得 nax 编程语言非常适合 AI 编码及编程新手使用。
-
-nax 作为通用编程语言，基于现有的语言特性和标准库实现，可以用于 WEB 开发、命令行程序、数据库、网络中间件、容器系统、IOT 设备、编程教学、操作系统、游戏引擎与游戏开发等各种领域。
-
-## 基准测试
-
-https://github.com/nature-lang/benchmark
-
-Linux Ubuntu 虚拟机（内核版本 6.17.8，aarch64 架构, Mac M4 芯片, 9 核, 8G）
-
-**IO: HTTP Server**
-
-`ab -n 100000 -c 1000 http://127.0.0.1:8888/`
-
-| Language | Version | QPS (req/sec) | Mean Response Time |
-|----------|---------|---------------|---------------------|
-| Nax | v0.7.2  | ~104,000 | 9 ms |
-| Go | 1.25.5  | ~90,000 | 11 ms |
-| Node.js | v25.2.0 | ~66,000 | 14 ms |
-
-**Call: Fibonacci(45) time consumed**
-
-| Language | Version | Mean Time |
-|----------|---------|-----------|
-| Nax | weekly.2026.50 | ~482 ms |
-| Rust | 1.100.1 | ~539 ms |
-| C | clang 19.1.7 | ~552 ms |
-| Go | 1.26.1 | ~825 ms |
-
-**CPU: Calculate 1 billion times π**
-
-| Language | Version | Mean Time |
-|----------|---------|-----------|
-| Nax SIMD | weekly.2026.50 | ~139 ms |
-| C SIMD | gcc 13.3.0 | ~204 ms |
-| Rust SIMD | 1.100.1 | ~216 ms |
-| Go | 1.27.4 | ~295 ms |
-
-**FFI: Calling 100 million c fn sqrt time consumed**
-
-| Language | Version | Mean Time |
-|----------|---------|-----------|
-| Nax | v0.7.2  | ~73 ms |
-| Go | 1.25.5  | ~2178 ms |
-
-**Coroutine: 1 Million Coroutine Time/Memory consumed**
-
-| Language | Version | Creation Time | Dispatch Time | Peak Memory |
-|----------|---------|---------------|---------------|-------------|
-| Nax | v0.7.2  | ~559 ms | ~589 ms       | ~969 MB |
-| Go | 1.25.5  | ~1035 ms | ~1047 ms      | ~2580 MB |
-
-
-## 贡献指南
-
-部署指南 https://github.com/naxlang/nax/blob/master/DEVELOPMENT.md
-
-贡献指南 https://naxlang.org/cn/docs/contribute
-
-
-
-## License  
-  
-本项目的编译器前端、后端、runtime 等项目源码受 Apache License (Version 2.0) 保护。当前项目中包含的 nax 源码文件(.n 和 .x) 如标准库等使用 MIT 许可证。
+<sub>Nax 原名 Nature，2026 年 10 月更名。</sub>
