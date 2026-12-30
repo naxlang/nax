@@ -12,8 +12,8 @@ not copied or required here. The wire definitions in `macho_format.h` and
 `elf_format.h` are deliberately self-contained so every backend can be
 compiled and used on non-native hosts.
 
-The translation is behavioral rather than a mechanical preservation of every
-Zig rank value.  In particular, that Zig revision ranks a strong dylib export
+Symbol ranks follow linker behavior rather than preserving every Zig rank
+value.  In particular, that Zig revision ranks a strong dylib export
 ahead of a weak definition in an already-loaded object.  `zig cc -lc++` avoids
 the practical conflict by linking Zig's bundled static libc++, whereas Nax
 links the Darwin SDK's dynamic libc++ for ordinary C++ package inputs.  Nax
@@ -184,8 +184,7 @@ as a linker-defined strong reference, so an entry point that exists only in an
 archive member is extracted as it is by Zig's `LinkerDefined.entry` symbol.
 Zig commit `738d2be9` supplies the ordinary archive traversal and name-table
 model but has no complete thin archive decoder; the thin wire rules were
-therefore checked against GNU ar/ld 2.42 instead of being presented as a direct
-Zig translation. GNU linker scripts are intentionally limited to library
+therefore checked against GNU ar/ld 2.42. GNU linker scripts are intentionally limited to library
 wrappers rather than general `SECTIONS` layout programs. For the current
 static-only backend, `AS_NEEDED` inputs are registered in their written order
 and archives are already extracted only when an unresolved symbol requires a
@@ -240,8 +239,7 @@ diagnostics. Multiple complete notes may occur in one relocatable object
 a repeated type in a later note or property section is validated and ignored
 for that object, while distinct objects still use the ABI merge operation.
 Zig commit `738d2be9` does not implement GNU property processing, so this
-piece follows the GNU ELF ABI and was behavior-checked against GNU ld rather
-than being presented as a Zig translation.
+piece follows the GNU ELF ABI and was behavior-checked against GNU ld.
 The writable segment begins with a GNU RELRO prefix containing initialized
 TLS data, preinit/init/fini arrays, `.data.rel.ro`, `.bss.rel.ro`, and the GOT.
 The following ordinary writable section starts on the next target page, and a
@@ -263,7 +261,7 @@ to dependent link-order sections to a fixed point. Pure link-order output
 sections retain `SHF_LINK_ORDER` and point `sh_link` at the associated output
 section. Zig commit `738d2be9` only formats the `L` flag and has no equivalent
 layout implementation, so this behavior follows the ELF gABI and was checked
-against GNU ld rather than being described as a Zig translation.
+against GNU ld.
 Static AArch64 links also relax the four-instruction
 TLSDESC sequence emitted by GCC and Clang for PIC TLS into Zig-style
 local-exec `nop`/`movz`/`movk` instructions. The synthetic `.got` has distinct
@@ -289,8 +287,8 @@ the checked, 8-byte-aligned 15-bit offset from `Page(GOT)`; Zig commit
 `738d2be9` scans this relocation but omits its resolve arm, so the final field
 encoding follows the AArch64 ELF ABI. Static x86_64, AArch64, and RISC-V64
 IFUNC references use `.plt.got`
-plus `R_*_IRELATIVE` entries in `.rela.dyn`. The x86_64/AArch64 encoders are
-translated from Zig commit `738d2be9`; that revision leaves RISC-V as a TODO,
+plus `R_*_IRELATIVE` entries in `.rela.dyn`. The x86_64/AArch64 encoders
+follow Zig commit `738d2be9`; that revision leaves RISC-V as a TODO,
 so its `AUIPC/LD/JALR/NOP` PLT-GOT sequence follows the RISC-V psABI and was
 checked against GNU ld 2.42 output.
 AArch64 `CALL26` and `JUMP26` use fixed-point 5 MiB placement groups and
@@ -307,8 +305,7 @@ bounds and instruction opcodes are checked before the implicit addend is
 decoded; the downstream linker then handles REL and RELA identically. Zig
 commit `738d2be9` lists `SHT_REL` in its object-section switch, but
 `preadRelocsAlloc` still reads every such section as 24-byte `Elf64_Rela`, so
-the standard REL decoder is a corrective implementation rather than a direct
-translation of a complete Zig path. RISC-V `ALIGN`, additive/subtractive
+the standard REL decoder is a corrective implementation. RISC-V `ALIGN`, additive/subtractive
 field operations, and subtractive ULEB relocations are rejected in REL form:
 their existing field is an independent operand and cannot also be recovered
 as one unambiguous implicit addend. Their ordinary RELA forms remain
