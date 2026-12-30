@@ -488,6 +488,7 @@ typedef struct {
     ast_expr_t left; // a  或 foo.bar.car 或者 d[0] 或者 (xx, xx, xx)
     ast_expr_t right;
     ast_var_decl_t *var_decl; // ref global var decl
+    bool compound; // a += b, the left of the binary expr in right is the left here
 } ast_global_assign_stmt_t, ast_assign_stmt_t;
 
 // 包含了声明与赋值，所以统称为定义

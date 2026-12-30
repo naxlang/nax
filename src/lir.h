@@ -1457,7 +1457,6 @@ static inline basic_block_t *lir_new_block(char *name, uint64_t label_index) {
     basic_block->df = slice_new();
     basic_block->imm_domees = slice_new();
     basic_block->loop.index = -1;
-    memset(basic_block->loop.index_map, 0, sizeof(basic_block->loop.index_map));
     basic_block->loop.depth = 0;
     basic_block->loop.visited = false;
     basic_block->loop.active = false;

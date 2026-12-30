@@ -314,7 +314,7 @@ static void loop_mark(closure_t *c) {
         basic_block_t *header = end->succs->take[0];
         assert(header->loop.header);
         assert(header->loop.index >= 0);
-        int8_t loop_index = header->loop.index;
+        int loop_index = header->loop.index;
 
         linked_push(work_list, end);
         end->loop.index_map[loop_index] = true;
@@ -370,7 +370,7 @@ static void loop_assign_depth(closure_t *c) {
         basic_block_t *block = c->blocks->take[i];
         assert(block->loop.depth == 0);
         int max_depth = 0;
-        int8_t min_index = -1;
+        int min_index = -1;
         for (int j = c->loop_count - 1; j >= 0; --j) {
             if (!block->loop.index_map[j]) {
                 continue;
@@ -388,6 +388,14 @@ static void loop_assign_depth(closure_t *c) {
 
 static void loop_detect(closure_t *c) {
     loop_header_detect(c, c->entry, NULL);
+    if (c->loop_count == 0) {
+        return;
+    }
+
+    for (int i = 0; i < c->blocks->count; ++i) {
+        basic_block_t *block = c->blocks->take[i];
+        block->loop.index_map = mallocz(sizeof(bool) * c->loop_count);
+    }
     loop_mark(c);
     loop_assign_depth(c);
 }
@@ -952,7 +960,7 @@ void interval_build(closure_t *c) {
         // ssa, not those lower adds) a var spilled on some paths of the loop gets no store on the edges of the others,
         // and the load on the back edge reads a slot nothing wrote.
         if (block->loop.header) {
-            int8_t loop_index = block->loop.index;
+            int loop_index = block->loop.index;
             for (int j = 0; j < c->blocks->count; ++j) {
                 basic_block_t *inner = c->blocks->take[j];
                 if (inner == block || !inner->alloc_live_in || !inner->loop.index_map[loop_index]) {
@@ -1289,7 +1297,7 @@ int interval_find_optimal_split_pos(closure_t *c, interval_t *current, int befor
     }
 
     // 如果循环中存在 call 指令导致 break 所有寄存器，则没有必要进行循环提取操作
-    int8_t loop_index = b->loop.index;
+    int loop_index = b->loop.index;
     if (loop_index >= 0 && !current->is_const_float) { // const_float 依旧提取到循环的外部
         basic_block_t *header = c->loop_headers->take[loop_index];
         if (header->loop.has_call) {

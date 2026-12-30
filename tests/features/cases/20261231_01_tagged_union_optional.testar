@@ -1,0 +1,56 @@
+=== test_member_as_optional
+--- main.n
+type event_t = union{
+    int started
+    string failed
+    void idle
+}
+
+type box_t<T> = union{
+    T some
+    void none
+}
+
+fn show(event_t? e) {
+    if e is event_t v {
+        match v {
+            is event_t.started n -> println('started', n)
+            is event_t.failed s -> println('failed', s)
+            is event_t.idle -> println('idle')
+        }
+    } else {
+        println('null')
+    }
+}
+
+fn give():event_t? {
+    return event_t.failed('x')
+}
+
+fn main() {
+    event_t? e = event_t.started(3)
+    println(e is null, e is event_t)
+    show(e)
+    show(event_t.started(4))
+    show(event_t.idle)
+    show(give())
+    show(null)
+
+    any a = event_t.started(5)
+    println(a is event_t)
+    show(a as event_t)
+
+    box_t<int>? b = box_t<int>.some(6)
+    println(b is box_t<int>, b is null)
+}
+
+--- output.txt
+false true
+started 3
+started 4
+idle
+failed x
+null
+true
+started 5
+true false

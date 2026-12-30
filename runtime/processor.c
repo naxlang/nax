@@ -635,18 +635,18 @@ coroutine_t *coroutine_get() {
     return uv_key_get(&tls_coroutine_key);
 }
 
-char *x_panic_msg = NULL;
+static char *x_panic_msg = NULL; // the panic of code that runs outside a coroutine
+
+char **rti_panic_msg() {
+    // x mode never creates the coroutine tls key, so there is no coroutine to read
+    coroutine_t *co = user_main_is_fn() ? coroutine_get() : NULL;
+    return co ? &co->panic_msg : &x_panic_msg;
+}
 
 // a panic msg can live in a reused tls buffer, so it is copied until co_has_panic reports it
 void rti_panic(char *msg) {
     DEBUGF("[runtime.rti_panic] msg=%s", msg);
-    // x mode never creates the coroutine tls key, so there is no coroutine to read
-    if (!user_main_is_fn()) {
-        x_panic_msg = strdup(msg);
-        return;
-    }
-
-    coroutine_get()->panic_msg = strdup(msg);
+    *rti_panic_msg() = strdup(msg);
 }
 
 void rti_throw(char *errset_name) {

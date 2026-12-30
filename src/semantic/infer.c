@@ -1688,12 +1688,13 @@ static type_t infer_async(module_t *m, ast_expr_t *expr, type_t target_type) {
         }
     }
 
+    int self_count = origin->inject_self_arg ? 1 : 0; // the receiver of a method, the copies are of the args after it
     for (int i = 0; i < co_expr->args_copy_stmts->count; ++i) {
         ast_stmt_t *stmt = co_expr->args_copy_stmts->take[i];
         assert(stmt->assert_type == AST_STMT_VARDEF);
         ast_vardef_stmt_t *vardef = stmt->value;
-        bool is_spread = origin->spread && (i == origin->args->length - 1);
-        type_t *arg_type = select_fn_param(type_fn, i, is_spread);
+        bool is_spread = origin->spread && (i + self_count == origin->args->length - 1);
+        type_t *arg_type = select_fn_param(type_fn, i + self_count, is_spread);
         vardef->var_decl.type = *arg_type;
     }
 
@@ -3064,10 +3065,7 @@ static bool try_rewrite_tagged_union_call(module_t *m, ast_expr_t *expr, type_t 
     }
 
     ast_tagged_union_t *tagged_new = NEW(ast_tagged_union_t);
-    tagged_new->union_type = type_ident_new(select_left_type.ident, TYPE_IDENT_TAGGER_UNION);
-    if (select_left_type.args) {
-        tagged_new->union_type.args = select_left_type.args;
-    }
+    tagged_new->union_type = select_left_type;
     tagged_new->tagged_name = select->key;
     tagged_new->arg = NULL;
 
@@ -3117,10 +3115,7 @@ static bool try_rewrite_tagged_union_select(module_t *m, ast_expr_t *expr, type_
     }
 
     ast_tagged_union_t *tagged_new = NEW(ast_tagged_union_t);
-    tagged_new->union_type = type_ident_new(select_left_type.ident, TYPE_IDENT_TAGGER_UNION);
-    if (select_left_type.args) {
-        tagged_new->union_type.args = select_left_type.args;
-    }
+    tagged_new->union_type = select_left_type;
     tagged_new->tagged_name = select->key;
     tagged_new->arg = NULL;
 

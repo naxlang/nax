@@ -1,0 +1,121 @@
+=== test_compound_assign
+--- main.n
+type point_t = struct{
+    int x
+    [int;3] a
+    (int, int) t
+    {string:int} m
+    string s
+}
+
+int calls = 0
+int at = 0
+[ref<point_t>] all = []
+
+fn one():int {
+    calls += 1
+    return 1
+}
+
+fn point():ref<point_t> {
+    calls += 1
+    return all[0]
+}
+
+fn x_of():ptr<int> {
+    calls += 1
+    var p = all[0]
+    return &p.x
+}
+
+fn key():string {
+    calls += 1
+    return 'a'
+}
+
+fn move():int {
+    at += 1
+    return 10
+}
+
+fn main() {
+    var p = new point_t(a = [1, 2, 3], t = (1, 2), m = {'a': 1}, s = 'q')
+    all.push(p)
+    point().x += 1
+    println(p.x, calls)
+    point().a[one()] += 5
+    println(p.a[1], calls)
+    point().t[1] += 5
+    println(p.t[1], calls)
+    point().m[key()] += 5
+    println(p.m['a'], calls)
+    point().s += 'z'
+    println(p.s, calls)
+    *x_of() += 7
+    println(p.x, calls)
+
+    calls = 0
+    [[int]] v = [[1, 2], [3, 4]]
+    v[one()][one()] <<= 2
+    println(v[1][1], calls)
+    [string] names = ['a', 'b']
+    names[one()] += 'x'
+    println(names[1], calls)
+    var f = fn() {
+        v[one()][0] -= 9
+    }
+    f()
+    println(v[1][0], calls)
+
+    // the element read is the one written, whatever the right side does
+    [int] w = [1, 2, 3]
+    w[at] += move()
+    println(w[0], w[1], at)
+}
+
+--- output.txt
+1 1
+7 3
+7 4
+6 6
+qz 7
+8 8
+16 2
+bx 3
+-6 4
+11 2 1
+
+=== test_compound_assign_x
+--- main.x
+type point_t = struct{
+    int x
+    [int;3] a
+}
+
+int calls = 0
+point_t p = point_t{}
+
+fn one():int {
+    calls += 1
+    return 1
+}
+
+fn point():ptr<point_t> {
+    calls += 1
+    return &p
+}
+
+fn x_of():ptr<int> {
+    calls += 1
+    return &p.x
+}
+
+fn main() {
+    point().x += 1
+    point().a[one()] += 5
+    *x_of() += 7
+    println(p.x, p.a[1], calls)
+}
+
+--- output.txt
+8 5 4

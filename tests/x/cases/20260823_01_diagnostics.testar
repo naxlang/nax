@@ -204,3 +204,36 @@ fn main() {
 
 --- output.txt
 nax-test/main.x:2:13: vec<u8> as string is not supported in .x, use string.alloc with an allocator
+
+=== test_new
+--- main.x
+type point_t = struct{
+    int x
+}
+
+fn main() {
+    var p = new point_t(x = 1)
+    println(p.x)
+}
+
+--- output.txt
+nax-test/main.x:6:15: new is not supported in .x, use the new of an allocator
+
+=== test_map_literal
+--- main.x
+fn main() {
+    {int:int} m = {}
+    m[1] = 2
+}
+
+--- output.txt
+nax-test/main.x:2:19: map literal is not supported in .x
+
+=== test_set_literal
+--- main.x
+fn main() {
+    {int} s = {1, 2}
+}
+
+--- output.txt
+nax-test/main.x:2:15: set literal is not supported in .x

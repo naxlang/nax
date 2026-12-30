@@ -30,3 +30,15 @@ endfunction()
 
 check_exit_status(1 "1 passed; 0 skipped; 1 failed.")
 check_exit_status(0 "1 passed; 1 skipped; 0 failed." --skip "intentional failure")
+
+# a file that is no .n gets a message, not an assert
+execute_process(
+        COMMAND "${CMAKE_COMMAND}" -E env "NAX_ROOT=${NAX_ROOT}" "${NAX_BIN}" test main.x
+        WORKING_DIRECTORY "${fixture_dir}"
+        RESULT_VARIABLE status
+        OUTPUT_VARIABLE stdout
+        ERROR_VARIABLE stderr)
+if (NOT status STREQUAL "1" OR
+        NOT stdout STREQUAL "must specify the compile target with suffix n, example: nax test main.n\n")
+    message(FATAL_ERROR "Unexpected result of nax test main.x: ${status}\n${stdout}${stderr}")
+endif ()
