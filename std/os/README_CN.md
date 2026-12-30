@@ -32,7 +32,7 @@ fn exe():string!
 fn dirs_sort([string] dirs)
 ```
 
-使用冒泡排序按字母顺序对目录条目进行排序
+按字母顺序对目录条目进行排序
 
 ## fn listdir
 

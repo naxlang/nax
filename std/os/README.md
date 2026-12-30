@@ -32,7 +32,7 @@ Get the path of the current executable
 fn dirs_sort([string] dirs)
 ```
 
-Sort directory entries in alphabetical order using bubble sort
+Sort directory entries in alphabetical order
 
 ## fn listdir
 
