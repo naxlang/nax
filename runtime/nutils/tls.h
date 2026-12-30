@@ -10,6 +10,7 @@
 #include "mbedtls/ssl.h"
 #include "mbedtls/ssl_cache.h"
 #include "mbedtls/x509_crt.h"
+#include "runtime/nutils/tls_roots.h"
 #include "runtime/nutils/tls_write.h"
 #include "runtime/processor.h"
 #include "runtime/uv_compat.h"
@@ -41,7 +42,6 @@ typedef struct {
     mbedtls_ssl_config conf;
     mbedtls_entropy_context entropy;
     mbedtls_ctr_drbg_context ctr_drbg;
-    mbedtls_x509_crt cacert;
 
     // handshake 读写缓冲区
     uv_buf_t buf;
@@ -219,7 +219,7 @@ static int mbedtls_recv_cb(void *ctx, unsigned char *buf, size_t len) {
     return (int) conn->read_len;
 }
 
-static inline int tls_init_ssl_context(inner_tls_conn_t *conn, n_string_t *addr) {
+static inline int tls_init_ssl_context(inner_tls_conn_t *conn, n_string_t *server_name, bool insecure) {
     int ret;
 
     // 初始化 mbedTLS 上下文
@@ -227,7 +227,6 @@ static inline int tls_init_ssl_context(inner_tls_conn_t *conn, n_string_t *addr)
     mbedtls_ssl_config_init(&conn->conf);
     mbedtls_entropy_init(&conn->entropy);
     mbedtls_ctr_drbg_init(&conn->ctr_drbg);
-    mbedtls_x509_crt_init(&conn->cacert);
 
     // 初始化随机数生成器
     const char *pers = "nax_tls_client";
@@ -246,8 +245,12 @@ static inline int tls_init_ssl_context(inner_tls_conn_t *conn, n_string_t *addr)
         return ret;
     }
 
-    // 设置证书验证模式（可选）
-    mbedtls_ssl_conf_authmode(&conn->conf, MBEDTLS_SSL_VERIFY_OPTIONAL);
+    if (insecure) {
+        mbedtls_ssl_conf_authmode(&conn->conf, MBEDTLS_SSL_VERIFY_NONE);
+    } else {
+        mbedtls_ssl_conf_authmode(&conn->conf, MBEDTLS_SSL_VERIFY_REQUIRED);
+        mbedtls_ssl_conf_ca_chain(&conn->conf, tls_system_roots(), NULL);
+    }
     // 设置随机数生成器
     mbedtls_ssl_conf_rng(&conn->conf, mbedtls_ctr_drbg_random, &conn->ctr_drbg);
 
@@ -259,10 +262,11 @@ static inline int tls_init_ssl_context(inner_tls_conn_t *conn, n_string_t *addr)
         return ret;
     }
 
-    // 设置服务器名称（SNI）
-    ret = mbedtls_ssl_set_hostname(&conn->ssl, rt_string_ref(addr));
+    // the name that is sent to the server (SNI), and that its certificate has to be for
+    ret = mbedtls_ssl_set_hostname(&conn->ssl, rt_string_ref(server_name));
     if (ret != 0) {
-        DEBUGF("[rt_uv_tls_connect] mbedtls_ssl_set_hostname failed: -0x%x", -ret);
+        DEBUGF("[tls_init_ssl_context] mbedtls_ssl_set_hostname failed: -0x%x", -ret);
+        return ret;
     }
 
     // 设置 BIO 回调函数, 用于数据加密与解密
@@ -276,7 +280,6 @@ static void tls_cleanup_ssl_context(inner_tls_conn_t *conn) {
     mbedtls_ssl_config_free(&conn->conf);
     mbedtls_entropy_free(&conn->entropy);
     mbedtls_ctr_drbg_free(&conn->ctr_drbg);
-    mbedtls_x509_crt_free(&conn->cacert);
 }
 
 static inline void on_tls_connect_cb(uv_connect_t *conn_req, int status) {
@@ -330,7 +333,8 @@ static void uv_async_tls_connect(inner_tls_conn_t *conn, struct sockaddr_in *des
     }
 }
 
-n_errable_t rt_uv_tls_connect(n_tls_conn_t *n_conn, n_string_t addr, n_int64_t port, n_int64_t timeout_ms) {
+n_errable_t rt_uv_tls_connect(n_tls_conn_t *n_conn, n_string_t addr, n_int64_t port, n_int64_t timeout_ms,
+                              n_string_t server_name, n_bool_t insecure) {
     DEBUGF("[rt_uv_tls_connect] start, addr %s, port %ld, timeout_ms %ld", (char *) rt_string_ref(&addr), port,
            timeout_ms)
 
@@ -354,7 +358,7 @@ n_errable_t rt_uv_tls_connect(n_tls_conn_t *n_conn, n_string_t addr, n_int64_t p
     DEBUGF("[rt_uv_tls_connect] malloc new conn=%p, connect_co=%p, p_index=%d", conn, conn->connect_co, p->index);
 
     // 初始化 TLS 上下文
-    int ret = tls_init_ssl_context(conn, &addr);
+    int ret = tls_init_ssl_context(conn, &server_name, insecure);
     if (ret != 0) {
         rti_co_throw(co, "net.tls.HANDSHAKE_FAILED");
 
@@ -398,7 +402,8 @@ n_errable_t rt_uv_tls_connect(n_tls_conn_t *n_conn, n_string_t addr, n_int64_t p
             // handshake more data
             continue;
         } else {
-            rti_co_throw(conn->connect_co, "net.tls.HANDSHAKE_FAILED");
+            rti_co_throw(conn->connect_co, ret == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED ? "net.tls.BAD_CERTIFICATE"
+                                                                                      : "net.tls.HANDSHAKE_FAILED");
             n_conn->closed = true;
             global_async_send(uv_async_conn_close, conn, 0, 0);
             tls_release_conn(conn);

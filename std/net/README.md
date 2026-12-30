@@ -144,7 +144,7 @@ TLS/SSL secure networking for encrypted connections
 ## fn uv_tls_connect
 
 ```
-fn uv_tls_connect(ref<conn_t> conn, string ip, int port, int timeout):void!
+fn uv_tls_connect(ref<conn_t> conn, string ip, int port, int timeout, string server_name, bool insecure):void!
 ```
 
 Low-level TLS connection establishment using libuv backend
@@ -164,6 +164,27 @@ fn connect_timeout(string host, int timeout):ref<conn_t>!
 ```
 
 Establish a TLS connection with specified timeout
+
+## fn connect_config
+
+```
+fn connect_config(string host, int timeout, config_t c):ref<conn_t>!
+```
+
+Establish a TLS connection and say how the certificate of the server is checked
+
+## type config_t
+
+```
+type config_t = struct{
+    string server_name
+    bool insecure
+}
+```
+
+`server_name` is sent to the server, whose certificate has to be for it; the default is the host of the connection. `insecure` takes any certificate.
+
+Certificates are checked with the root certificates of the system, or with those in the PEM file that the environment variable `SSL_CERT_FILE` names. A connection fails with `tls.BAD_CERTIFICATE` if the check does.
 
 ## type conn_t
 

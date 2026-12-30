@@ -144,7 +144,7 @@ TLS/SSL安全网络，用于加密连接
 ## fn uv_tls_connect
 
 ```
-fn uv_tls_connect(ref<conn_t> conn, string ip, int port, int timeout):void!
+fn uv_tls_connect(ref<conn_t> conn, string ip, int port, int timeout, string server_name, bool insecure):void!
 ```
 
 使用libuv后端的底层TLS连接建立
@@ -164,6 +164,27 @@ fn connect_timeout(string host, int timeout):ref<conn_t>!
 ```
 
 建立带有指定超时的TLS连接
+
+## fn connect_config
+
+```
+fn connect_config(string host, int timeout, config_t c):ref<conn_t>!
+```
+
+建立 TLS 连接，并指定证书检查的方式
+
+## type config_t
+
+```
+type config_t = struct{
+    string server_name
+    bool insecure
+}
+```
+
+`server_name` 会发送给服务器，服务器的证书必须属于该名称，默认是连接的 host。`insecure` 表示接受任何证书。
+
+证书由系统的根证书检查，也可以用环境变量 `SSL_CERT_FILE` 指定一个 PEM 文件。检查不通过时以 `tls.BAD_CERTIFICATE` 失败。
 
 ## type conn_t
 

@@ -13,7 +13,7 @@ fn read_pending(ref<tls.conn_t> conn, chan<bool> started, chan<bool> done):void!
 }
 
 fn main():void! {
-    var conn = tls.connect_timeout('34.160.111.145:443', 5000)
+    var conn = tls.connect_config('34.160.111.145:443', 5000, tls.config_t{server_name: 'ifconfig.me'})
     var started = chan<bool>.new(1)
     var done = chan<bool>.new(1)
 

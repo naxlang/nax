@@ -14,27 +14,33 @@ endif ()
 message("LIBC_STATIC: ${LIBC_STATIC}")
 
 if (CMAKE_SYSTEM_NAME STREQUAL "darwin" OR CMAKE_SYSTEM_NAME STREQUAL "linux")
-    add_executable(test_gc_write_barrier test_gc_write_barrier.c)
-    target_compile_definitions(test_gc_write_barrier PRIVATE RUNTIME)
-    target_include_directories(test_gc_write_barrier PRIVATE ${CMAKE_SOURCE_DIR})
-    set(GC_BARRIER_LIB_DIR "${CMAKE_SOURCE_DIR}/lib/${CMAKE_SYSTEM_NAME}_${CMAKE_SYSTEM_PROCESSOR}")
-    if (CMAKE_SYSTEM_NAME STREQUAL "linux")
-        # This test links against the bundled musl libc, which lacks glibc's fortified stdio symbols.
-        target_compile_options(test_gc_write_barrier PRIVATE -U_FORTIFY_SOURCE)
-        target_link_options(test_gc_write_barrier PRIVATE -static -nostdlib -no-pie)
-        target_link_libraries(test_gc_write_barrier PRIVATE "${GC_BARRIER_LIB_DIR}/crt1.o")
-    endif ()
-    target_link_libraries(test_gc_write_barrier PRIVATE
-            "${GC_BARRIER_LIB_DIR}/libruntime.a" "${GC_BARRIER_LIB_DIR}/libuv.a")
-    if (CMAKE_SYSTEM_NAME STREQUAL "linux")
-        target_link_libraries(test_gc_write_barrier PRIVATE
-                -Wl,--start-group "${GC_BARRIER_LIB_DIR}/libc.a"
-                "${GC_BARRIER_LIB_DIR}/libgcc.a" -Wl,--end-group)
-    else ()
-        target_link_libraries(test_gc_write_barrier PRIVATE m pthread dl)
-    endif ()
+    # programs of the host that use libruntime.a
+    set(RUNTIME_LIB_DIR "${CMAKE_SOURCE_DIR}/lib/${CMAKE_SYSTEM_NAME}_${CMAKE_SYSTEM_PROCESSOR}")
+    foreach (RUNTIME_TEST test_gc_write_barrier test_tls_certificates)
+        add_executable(${RUNTIME_TEST} ${RUNTIME_TEST}.c)
+        target_compile_definitions(${RUNTIME_TEST} PRIVATE RUNTIME)
+        target_include_directories(${RUNTIME_TEST} PRIVATE ${CMAKE_SOURCE_DIR})
+        if (CMAKE_SYSTEM_NAME STREQUAL "linux")
+            # They link against the bundled musl libc, which lacks glibc's fortified stdio symbols.
+            target_compile_options(${RUNTIME_TEST} PRIVATE -U_FORTIFY_SOURCE)
+            target_link_options(${RUNTIME_TEST} PRIVATE -static -nostdlib -no-pie)
+            target_link_libraries(${RUNTIME_TEST} PRIVATE "${RUNTIME_LIB_DIR}/crt1.o")
+        endif ()
+        target_link_libraries(${RUNTIME_TEST} PRIVATE
+                "${RUNTIME_LIB_DIR}/libruntime.a" "${RUNTIME_LIB_DIR}/libuv.a")
+        if (CMAKE_SYSTEM_NAME STREQUAL "linux")
+            target_link_libraries(${RUNTIME_TEST} PRIVATE
+                    -Wl,--start-group "${RUNTIME_LIB_DIR}/libc.a"
+                    "${RUNTIME_LIB_DIR}/libgcc.a" -Wl,--end-group)
+        else ()
+            target_link_libraries(${RUNTIME_TEST} PRIVATE m pthread dl)
+        endif ()
+    endforeach ()
     add_test(NAME test_gc_write_barrier COMMAND test_gc_write_barrier)
-    set_tests_properties(test_gc_write_barrier PROPERTIES TIMEOUT 20)
+    add_test(NAME test_tls_certificates COMMAND test_tls_certificates
+            "$<TARGET_FILE:nax>" "${CMAKE_CURRENT_SOURCE_DIR}/tls_certificates.n")
+    set_property(TEST test_tls_certificates PROPERTY ENVIRONMENT "NAX_ROOT=${CMAKE_SOURCE_DIR}")
+    set_tests_properties(test_gc_write_barrier test_tls_certificates PROPERTIES TIMEOUT 20)
 endif ()
 
 # 创建静态库，避免重复编译
