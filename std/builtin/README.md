@@ -168,7 +168,9 @@ Future type for asynchronous operations.
 fn future_t.await():T!
 ```
 
-Wait for the future to complete and return the result.
+Wait for the future to complete and return the result. If the coroutine failed, `await` throws its error, no matter how long ago that was.
+
+The error of a `go f()` whose future nobody takes ends the program.
 
 ### future_t.await (void)
 

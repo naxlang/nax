@@ -168,7 +168,9 @@ type future_t<T> = struct{
 fn future_t.await():T!
 ```
 
-等待 future 完成并返回结果。
+等待 future 完成并返回结果。如果协程出错，`await` 会抛出该错误，不论错误发生在 `await` 之前多久。
+
+没有接住 future 的 `go f()` 出错时，程序会退出。
 
 ### future_t.await (void)
 

@@ -853,6 +853,11 @@ static void gc_work() {
             insert_gc_worklist(&share_p->gc_worklist, wait_co->arg);
         }
 
+        // the coroutine writes its result and its error there, also when nobody else holds the future any more
+        if (span_of((addr_t) wait_co->future)) {
+            insert_gc_worklist(&share_p->gc_worklist, wait_co->future);
+        }
+
         // Once a chan op pops the linkco of a waiting coroutine, only the coroutine refers to it until it runs
         // again: through co->waiting (select chains the rest by waitlink) and its C frames, which scan_stack
         // skips. Without this the linkco could be swept and reused, and the wakeup misread as a closed chan.

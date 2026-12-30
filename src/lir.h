@@ -156,7 +156,7 @@
 #define BUILTIN_CALL_ASYNC "async"
 #define BUILTIN_CALL_CO_RETURN "co_return"
 #define BUILTIN_CALL_X_ASYNC "x_async" // go in .x, std/builtin/coroutine.x
-#define BUILTIN_CALL_X_GO "x_go" // go statement in .x, no future
+#define BUILTIN_CALL_ASYNC_DETACHED "async_detached" // go statement, no future
 
 #define BUILTIN_CALL_VEC_NEW "vec_new"
 

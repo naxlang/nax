@@ -1718,9 +1718,12 @@ static type_t infer_async(module_t *m, ast_expr_t *expr, type_t target_type) {
         co_expr->return_type = errable_value_type(co_expr->return_type);
     }
 
+    // a go statement: nobody holds the future, so there is none
+    bool detached = m->fake_stmt_expr == expr;
+
     // 快速线路: 无参数，无返回值处理，无挟持外部变量，可以作为纯函数进行快速 coroutine 触发
     ast_expr_t *callee = &origin->left;
-    if (m->fake_stmt_expr && is_errable_void && origin->args->length == 0 &&
+    if (detached && is_errable_void && origin->args->length == 0 &&
         callee->assert_type == AST_EXPR_IDENT &&
         symbol_table_get(((ast_ident *) callee->value)->literal)->type == SYMBOL_FN) {
         return type_kind_new(TYPE_UNKNOWN);
@@ -1728,11 +1731,8 @@ static type_t infer_async(module_t *m, ast_expr_t *expr, type_t target_type) {
 
     // -------------------------------------------- 消除 ast_async_t, 直接改造成 call async----------------------------------------------------------
 
-    // a go statement in .x keeps no future, .x code could never free one it does not hold
-    bool x_stmt = m->is_x && m->fake_stmt_expr == expr;
-
     // Only coroutine entries cross the runtime boundary with a code pointer.
-    bool discard = co_expr->return_type.kind == TYPE_VOID || x_stmt;
+    bool discard = co_expr->return_type.kind == TYPE_VOID || detached;
     ast_fndef_t *entry = discard ? co_expr->closure_fn_void : co_expr->closure_fn;
     infer_fn_decl(m, entry, type_kind_new(TYPE_UNKNOWN));
     infer_captures(m, entry);
@@ -1743,8 +1743,8 @@ static type_t infer_async(module_t *m, ast_expr_t *expr, type_t target_type) {
         .type = type_kind_new(TYPE_ANYPTR),
         .value = entry,
     };
-    char *async_ident = BUILTIN_CALL_ASYNC;
-    if (m->is_x) async_ident = x_stmt ? BUILTIN_CALL_X_GO : BUILTIN_CALL_X_ASYNC;
+    char *async_ident = m->is_x ? BUILTIN_CALL_X_ASYNC : BUILTIN_CALL_ASYNC;
+    if (detached) async_ident = BUILTIN_CALL_ASYNC_DETACHED;
 
     ast_call_t *call_expr = NEW(ast_call_t);
     call_expr->left = *ast_ident_expr(expr->line, expr->column, async_ident);
@@ -1754,7 +1754,7 @@ static type_t infer_async(module_t *m, ast_expr_t *expr, type_t target_type) {
     ct_list_push(call_expr->args, co_expr->flag_expr);
 
     // 泛型参数
-    if (!x_stmt) {
+    if (!detached) {
         call_expr->generics_args = ct_list_new(sizeof(type_t));
         ct_list_push(call_expr->generics_args, &co_expr->return_type);
     }
