@@ -19,15 +19,14 @@
 
 ## Features
 
-- **Portable assembly**: typed variables, automatic register allocation and SIMD up to 512 bits, from one source for arm64 and amd64
-- **Two modes**: X mode (`.x`) has no runtime and manages memory by hand, N mode (`.n`) has a GC and coroutines
-- **Concurrency**: `go`, future, channel and `select`
-- **Type system**: generics, enums, tagged unions, interfaces, nullable types and pattern matching
-- **Error handling**: `T!` and `catch`, checked at compile time
-- **C interop**: C functions are called with zero overhead
-- **Macros**: hygienic, expanded at compile time
-- **Native toolchain**: its own assembler and linkers, no LLVM, cross-compiles to Linux, macOS and Windows
-- **Tooling**: testing, formatting, package manager and language server
+- **Portable assembly**: one assembly source builds for arm64 and amd64, with typed variables, automatic register allocation, vectors up to 512 bits and custom machine instructions through `inst`
+- **Two modes**: X mode (`.x`) has no GC and no scheduler, for performance-critical code. N mode (`.n`) has a GC and coroutines, for applications. One project can mix both
+- **Compiles in a second**: source goes straight to machine code, without LLVM. The same UI library takes 1.0 s to compile in Nax and 39.8 s in Rust
+- **Millions of coroutines**: shared-stack coroutines with `go`, `channel`, `select` and `future`. Creating 1 million takes 0.56 s
+- **Zero-overhead C FFI**: calls C functions directly and links static libraries. 100 million calls take 73 ms, against 2,178 ms in Go
+- **Type safety**: null (`T?`) and errors (`T!`) are part of the type system and checked at compile time, along with generics, interfaces, tagged unions and pattern matching
+- **Compile-time metaprogramming**: hygienic macros are written in Nax, run in the compiler and generate code
+- **Complete toolchain**: assembler, linkers, package manager, formatter, test runner and language server included, with cross-compilation to Linux, macOS and Windows
 
 ## Benchmarks
 
