@@ -106,6 +106,13 @@ curl -fsSL https://raw.githubusercontent.com/naxlang/nax/master/INSTALL.sh | bas
 
 安装包可在 [Releases](https://github.com/naxlang/nax/releases) 下载，安装步骤见[快速开始](https://naxlang.org/cn/docs/get-started)。
 
+安装完成后重新打开终端，运行 `nax -v` 查看版本，运行 `nax -h` 查看帮助：
+
+```sh
+> nax -v
+nax v0.8.0 - release build 2026-12-30
+```
+
 ## 文档
 
 - [English README](README.md)
