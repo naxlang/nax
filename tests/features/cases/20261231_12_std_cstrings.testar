@@ -15,7 +15,9 @@ fn main() {
     f.write('text' as [u8])
     f.close()
     println(os.listdir('dirXYZ'[..3])[0], syscall.stat('dir/fileXYZ'[..8]).size, syscall.lstat('dir/fileXYZ'[..8]).size)
-    println(fs.open('dir/fileXYZ'[..8], syscall.O_RDONLY, 0).content())
+    f = fs.open('dir/fileXYZ'[..8], syscall.O_RDONLY, 0)
+    println(f.content())
+    f.close()
 
     var fd = syscall.open('dir/fileXYZ'[..8], syscall.O_RDONLY, 0)
     syscall.close(fd)
