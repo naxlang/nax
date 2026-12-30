@@ -347,6 +347,10 @@ static inline void on_server_close_cb(uv_handle_t *handle) {
 }
 
 static void uv_async_http_close(n_http_server_t *server) {
+    if (!server->inner) {
+        return; // it never listened
+    }
+
     uv_close((uv_handle_t *) &server->inner->handle, on_server_close_cb);
 }
 
@@ -384,12 +388,16 @@ static void uv_async_http_listen(inner_http_server_t *inner) {
     char *ip = string_to_cstr(&server->addr);
     uv_ip4_addr(ip, server->port, &addr);
     free(ip);
-    uv_tcp_bind(&inner->handle, (const struct sockaddr *) &addr, 0);
 
-    int result = uv_listen((uv_stream_t *) &inner->handle, DEFAULT_BACKLOG, on_http_conn_cb);
+    int result = uv_tcp_bind(&inner->handle, (const struct sockaddr *) &addr, 0);
+    if (result == 0) {
+        result = uv_listen((uv_stream_t *) &inner->handle, DEFAULT_BACKLOG, on_http_conn_cb);
+    }
+
     if (result) {
         rti_co_throw(inner->listen_co, rti_uv_errset(result));
-        co_ready(inner->listen_co);
+        server->inner = NULL;
+        uv_close((uv_handle_t *) &inner->handle, on_server_close_cb); // frees inner, readies the coroutine
     }
 }
 

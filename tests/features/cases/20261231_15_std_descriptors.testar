@@ -22,3 +22,31 @@ fn main() {
 --- output.txt
 0
 0
+
+=== test_failed_listen
+--- main.n
+import net.tcp
+import net.udp
+import os
+
+fn main() {
+    var server = tcp.listen('127.0.0.1:18467')
+    var socket = udp.bind('127.0.0.1:18467')
+    var before = os.listdir('/dev/fd').len()
+    for i in 0..20 {
+        tcp.listen('127.0.0.1:18467') catch e {
+            continue
+        }
+    }
+    for i in 0..20 {
+        udp.bind('127.0.0.1:18467') catch e {
+            continue
+        }
+    }
+    println(os.listdir('/dev/fd').len() - before)
+    socket.close()
+    server.close()
+}
+
+--- output.txt
+0

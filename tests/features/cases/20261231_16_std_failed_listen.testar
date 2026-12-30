@@ -1,0 +1,93 @@
+=== test_tcp
+--- main.n
+import io
+import net.tcp
+
+fn try(string host) {
+    tcp.listen(host) catch e {
+        println(host, e == io.ADDR_IN_USE)
+        return
+    }
+    println(host, 'no error')
+}
+
+fn main() {
+    var first = tcp.listen('127.0.0.1:18461')
+    try('127.0.0.1:18461')
+    try('192.0.2.1:18462') // an address no machine has
+
+    // the one that listens is still fine
+    var conn = tcp.connect('127.0.0.1:18461')
+    first.accept().close()
+    conn.close()
+    first.close()
+}
+
+--- output.txt
+127.0.0.1:18461 true
+192.0.2.1:18462 false
+
+=== test_http
+--- main.n
+import http
+import io
+import net.tcp
+
+fn main() {
+    var first = tcp.listen('0.0.0.0:18463')
+    var server = http.server()
+    server.listen(18463) catch e {
+        println(e == io.ADDR_IN_USE)
+    }
+    server.close()
+
+    server.addr = '192.0.2.1'
+    server.listen(18464) catch e {
+        println('no such address')
+    }
+    server.close()
+    first.close()
+}
+
+--- output.txt
+true
+no such address
+
+=== test_udp
+--- main.n
+import io
+import net.udp
+
+fn try(string host) {
+    udp.bind(host) catch e {
+        println(host, e == io.ADDR_IN_USE)
+        return
+    }
+    println(host, 'no error')
+}
+
+fn main() {
+    var first = udp.bind('127.0.0.1:18465')
+    try('127.0.0.1:18465')
+    try('192.0.2.1:18466')
+    first.close()
+}
+
+--- output.txt
+127.0.0.1:18465 true
+192.0.2.1:18466 false
+
+=== test_tls_connect
+--- main.n
+import net.tls
+
+fn main() {
+    tls.connect('255.255.255.255:443') catch e {
+        println('thrown')
+        return
+    }
+    println('no error')
+}
+
+--- output.txt
+thrown

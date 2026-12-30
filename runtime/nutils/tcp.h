@@ -520,16 +520,21 @@ static void uv_async_tcp_listen(n_tcp_server_t *server) {
     char *ip = string_to_cstr(&server->ip);
     uv_ip4_addr(ip, (int) server->port, &addr);
     free(ip);
-    uv_tcp_bind(&server->inner->handle, (const struct sockaddr *) &addr, 0);
 
-    int result = uv_listen((uv_stream_t *) &server->inner->handle, DEFAULT_BACKLOG, on_tcp_conn_cb);
-    if (result) {
-        // 端口占用等错误
-        rti_co_throw(server->inner->listen_co, rti_uv_errset(result));
-        return;
+    int result = uv_tcp_bind(&server->inner->handle, (const struct sockaddr *) &addr, 0);
+    if (result == 0) {
+        result = uv_listen((uv_stream_t *) &server->inner->handle, DEFAULT_BACKLOG, on_tcp_conn_cb);
     }
 
-    co_ready(server->inner->listen_co);
+    coroutine_t *co = server->inner->listen_co;
+    if (result) {
+        // 端口占用等错误
+        rti_co_throw(co, rti_uv_errset(result));
+        uv_close((uv_handle_t *) &server->inner->handle, on_tcp_close_cb); // frees inner
+        server->inner = NULL;
+    }
+
+    co_ready(co);
 }
 
 n_errable_t rt_uv_tcp_listen(n_tcp_server_t *server) {
@@ -543,11 +548,11 @@ n_errable_t rt_uv_tcp_listen(n_tcp_server_t *server) {
     pthread_mutex_init(&server->inner->accept_locker, NULL);
     co->data = server;
     server->inner->listen_co = co;
+    init_conn(server->inner);
 
     global_waiting_send(uv_async_tcp_listen, server, 0, 0);
 
-    init_conn(server->inner);
-    DEBUGF("[rt_uv_tcp_listen] listen success, will return")
+    DEBUGF("[rt_uv_tcp_listen] listen completed, will return")
     return rti_errable(0);
 }
 

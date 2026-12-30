@@ -200,19 +200,18 @@ static void uv_async_udp_bind(n_udp_socket_t *s) {
         assert(false);
     };
 
+    uv_os_fd_t os_fd;
     int result = uv_udp_bind(s->handle, (const struct sockaddr *) &addr, 0);
+    if (result == 0) {
+        result = uv_fileno((uv_handle_t *) s->handle, &os_fd);
+    }
     if (result) {
         DEBUGF("[uv_async_udp_bind] bind failed: %s", uv_strerror(result));
         rti_co_throw(s->co, rti_uv_errset(result));
-    }
-
-    uv_os_fd_t os_fd;
-    int fileno_result = uv_fileno((uv_handle_t *) s->handle, &os_fd);
-    if (fileno_result < 0) {
-        rti_co_throw(s->co, rti_uv_errset(fileno_result));
-        co_ready(s->co);
+        uv_close((uv_handle_t *) s->handle, on_udp_close_cb); // frees the handle, readies the coroutine
         return;
     }
+
     s->fd = (uintptr_t) os_fd;
 #ifndef __WINDOWS
     int flags = fcntl((int) s->fd, F_GETFL, 0);

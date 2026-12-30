@@ -328,9 +328,18 @@ static void uv_async_tls_connect(inner_tls_conn_t *conn, struct sockaddr_in *des
     uv_tcp_init(&global_loop, &conn->handle);
     uv_timer_init(&global_loop, &conn->timer);
 
-    uv_tcp_connect(&conn->conn_req, &conn->handle, (const struct sockaddr *) dest, on_tls_connect_cb);
+    int result = uv_tcp_connect(&conn->conn_req, &conn->handle, (const struct sockaddr *) dest, on_tls_connect_cb);
 
     free(dest);
+
+    if (result < 0) {
+        rti_co_throw(conn->connect_co, rti_uv_errset(result));
+        uv_close((uv_handle_t *) &conn->handle, on_tls_close_cb);
+        uv_close((uv_handle_t *) &conn->timer, on_tls_timer_close_cb);
+        co_ready(conn->connect_co);
+        return;
+    }
+
     if (timeout_ms > 0) {
         uv_timer_start(&conn->timer, on_tls_timeout_cb, timeout_ms, 0);
     }
