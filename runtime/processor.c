@@ -1294,13 +1294,11 @@ void global_async_weak_cb(uv_async_t *handle) {
 
 void global_async_queue_process_cb(uv_async_t *handle) {
     DEBUGF("[runtime.global_async_queue_process_cb] processing async queue");
-    if (global.async_queue == NULL) {
-        return;
-    }
 
     async_handle_t *tasks = NULL;
 
-    // 获取所有待处理任务
+    // The lock is taken even if the queue looks empty. uv_async_send does nothing while an earlier send is pending, and
+    // without the lock the push before it may not be visible here yet: the task would wait for the next send.
     pthread_mutex_lock(&global.async_lock);
     tasks = global.async_queue;
     global.async_queue = NULL;
