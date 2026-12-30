@@ -18,10 +18,11 @@
 #include "utils/type.h"
 
 
-#ifdef __LINUX
-#define ATOMIC
-#else
+// clang takes only _Atomic objects in the functions of stdatomic.h, gcc takes any
+#ifdef __clang__
 #define ATOMIC _Atomic
+#else
+#define ATOMIC
 #endif
 
 /**
