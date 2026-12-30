@@ -17,6 +17,30 @@
   <a href="README.md">English</a>
 </p>
 
+## 特性
+
+- 在 `.x` 文件中直接写汇编，自动分配寄存器，支持最高 512 位 SIMD，同一份源码可构建 arm64 与 amd64
+- 两种运行模式：X 模式（`.x`）无 GC、无运行时开销，N 模式（`.n`）使用 GC 与共享栈协程，两者可以互相 import
+- 内置并发原语 go、future、channel、select，每秒能够进行数百万次协程切换
+- 完善的类型系统，支持 generics、enum、tagged union、interface、nullable(?)、errable(!)
+- 直接编译为机器码，不依赖 LLVM，自带汇编器和链接器，支持交叉编译
+- 零开销 C FFI，可以链接任意语言构建的静态库
+- 编译期卫生宏
+- 自带包管理 npkg、格式化 nax fmt 和编辑器 LSP，测试直接写在源码文件中
+
+## 基准测试
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/benchmark-cn-dark.svg">
+  <img src="docs/images/benchmark-cn-light.svg" width="100%" alt="Nax 与 Rust、C、Go、Node.js 的性能对比">
+</picture>
+
+<sub>测试环境：Apple M4。数据来源：<a href="https://github.com/nature-lang/benchmark">benchmark</a>、<a href="https://github.com/weiwenhao/nacoo/tree/main/benchmark">桌面应用</a>、<a href="https://github.com/weiwenhao/cpui-x/tree/main/benchmark">UI 库</a></sub>
+
+## 代码示例
+
+### X 模式
+
 ```js
 // main.x
 asm mul(ptr<f32> a, ptr<f32> b, i64 n) {
@@ -33,6 +57,8 @@ loop:
 }
 ```
 
+### N 模式
+
 ```js
 // main.n
 import http
@@ -48,26 +74,6 @@ fn main() {
 }
 ```
 
-## 基准测试
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/benchmark-cn-dark.svg">
-  <img src="docs/images/benchmark-cn-light.svg" width="100%" alt="Nax 与 Rust、C、Go、Node.js 的性能对比">
-</picture>
-
-<sub>测试环境：Apple M4。数据来源：<a href="https://github.com/nature-lang/benchmark">benchmark</a>、<a href="https://github.com/weiwenhao/nacoo/tree/main/benchmark">桌面应用</a>、<a href="https://github.com/weiwenhao/cpui-x/tree/main/benchmark">UI 库</a></sub>
-
-## 特性
-
-- 在 `.x` 文件中直接写汇编，自动分配寄存器，支持最高 512 位 SIMD，同一份源码可构建 arm64 与 amd64
-- 两种运行模式：`.n` 使用 GC 与共享栈协程，`.x` 无 GC、无运行时开销，两者可以互相 import
-- 内置并发原语 go、future、channel、select，每秒能够进行数百万次协程切换
-- 完善的类型系统，支持 generics、enum、tagged union、interface、nullable(?)、errable(!)
-- 直接编译为机器码，不依赖 LLVM，自带汇编器和链接器，支持交叉编译
-- 零开销 C FFI，可以链接任意语言构建的静态库
-- 编译期卫生宏
-- 自带包管理 npkg、格式化 nax fmt 和编辑器 LSP，测试直接写在源码文件中
-
 ## 安装
 
 ```sh
@@ -76,9 +82,14 @@ curl -fsSL https://raw.githubusercontent.com/naxlang/nax/master/INSTALL.sh | bas
 
 也可以到 [Releases](https://github.com/naxlang/nax/releases) 下载安装包，安装步骤见[快速开始](https://naxlang.org/cn/docs/get-started)。
 
-## 参与贡献
+## 文档
 
-欢迎提交 issue 和 PR，动手前可以先看[开发指南](DEVELOPMENT.md)和[贡献指南](https://naxlang.org/cn/docs/contribute)。
+- [快速开始](https://naxlang.org/cn/docs/get-started)
+- [语法文档](https://naxlang.org/cn/docs/syntax)
+- [标准库文档](https://naxlang.org/cn/stds/co)
+- [Playground](https://naxlang.org/cn/playground)
+- [语法示例](https://github.com/naxlang/nax/tree/master/tests/features/cases)
+- [从源码构建](DEVELOPMENT.md)
 
 ## 许可证
 
