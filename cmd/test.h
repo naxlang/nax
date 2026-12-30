@@ -41,7 +41,7 @@ int cmd_test_entry(int argc, char **argv) {
     const char *build_file = argv[optind];
 
     if (!build_file || !ends_with(build_file, ".n")) {
-        assertf(false, "must specify the compile target with suffix n, example: nax test main.n");
+        printf("must specify the compile target with suffix n, example: nax test main.n\n");
         return EXIT_FAILURE;
     }
 
