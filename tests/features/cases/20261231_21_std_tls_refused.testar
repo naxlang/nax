@@ -1,0 +1,34 @@
+=== test_memory_goes_back
+--- main.n
+import fmt
+import net.tls
+import process
+import syscall
+
+fn try() {
+    tls.connect('127.0.0.1:18469') catch e { // nobody listens there
+        return
+    }
+    println('no error')
+}
+
+// in KB
+fn used():int! {
+    var r = process.run('ps', ['-o', 'rss=', '-p', fmt.sprintf('%d', syscall.getpid())])
+    return r.stdout.trim([' ', '\n']).to_int()
+}
+
+fn main() {
+    for i in 0..100 {
+        try()
+    }
+    var before = used()
+    for i in 0..1000 {
+        try()
+    }
+    var grown = used() - before
+    println(grown < 16 * 1024)
+}
+
+--- output.txt
+true
