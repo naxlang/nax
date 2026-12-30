@@ -90,6 +90,7 @@ fn main() {
 - [naxui](https://github.com/wzzc-dev/naxui): native GPU-rendered declarative UI framework for desktop and Web
 - [Dbdriver](https://github.com/weiwenhao/dbdriver): MySQL, PostgreSQL, and Redis database driver
 - [Llama.n](https://github.com/weiwenhao/llama.n): Llama 2 model inference implementation
+- [Playground Server](https://github.com/weiwenhao/playground): Playground server API implementation
 
 ## Installation
 

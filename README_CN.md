@@ -90,6 +90,7 @@ fn main() {
 - [naxui](https://github.com/wzzc-dev/naxui)：原生 GPU 绘制的声明式 UI 框架，支持桌面与 Web
 - [Dbdriver](https://github.com/weiwenhao/dbdriver)：MySQL / PostgreSQL / Redis 数据库驱动
 - [Llama.n](https://github.com/weiwenhao/llama.n)：Llama 2 模型推理实现
+- [Playground Server](https://github.com/weiwenhao/playground)：Playground 服务端 API 实现
 
 ## 安装
 
