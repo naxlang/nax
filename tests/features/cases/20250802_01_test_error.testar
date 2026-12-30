@@ -396,17 +396,26 @@ fn main() {
 --- output.txt
 nax-test/main.n:2:39: fn with both named and unnamed formal parameters
 
-=== test_c_variadic_target[exclude_os=windows]
+=== test_rest_param_missing_type
 --- main.n
-#linkid c_variadic
-fn c_variadic(i32 fixed, ...):i32
+#linkid printf
+fn printf(cstr format, ...):i32
 
 fn main() {
-    c_variadic(1, 2)
+    printf('hello'.to_cstr())
 }
 
 --- output.txt
-nax-test/main.n:2:30: C variadic calls are currently supported only for windows_amd64
+nax-test/main.n:2:27: '...' is missing type
+
+=== test_type_fn_rest_param_missing_type
+--- main.n
+fn main() {
+    fn(cstr, ...):i32 print = null
+}
+
+--- output.txt
+nax-test/main.n:2:17: '...' is missing type
 
 === test_union_failed
 --- main.n

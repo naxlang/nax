@@ -78,10 +78,6 @@ static table_t *parser_clone_type_params_table(table_t *source) {
     return target;
 }
 
-static bool parser_c_variadic_supported(void) {
-    return BUILD_OS == OS_WINDOWS && BUILD_ARCH == ARCH_AMD64;
-}
-
 static token_t *parser_advance(module_t *m) {
     assert(m->p_cursor.current->succ != NULL && "next token_t is null");
     token_t *t = m->p_cursor.current->value;
@@ -466,14 +462,7 @@ static inline type_fn_t *parser_type_fn(module_t *m) {
         // 包含参数类型
         do {
             if (parser_consume(m, TOKEN_ELLIPSIS)) {
-                if (parser_consume(m, TOKEN_RIGHT_PAREN)) {
-                    PARSER_ASSERTF(
-                            parser_c_variadic_supported(),
-                            "C variadic calls are currently supported only "
-                            "for windows_amd64");
-                    type_fn->is_c_variadic = true;
-                    goto PARAMS_DONE;
-                }
+                PARSER_ASSERTF(!parser_is(m, TOKEN_RIGHT_PAREN), "'...' is missing type");
                 type_fn->is_rest = true;
             }
 
@@ -493,9 +482,6 @@ static inline type_fn_t *parser_type_fn(module_t *m) {
 
         parser_must(m, TOKEN_RIGHT_PAREN);
     }
-
-PARAMS_DONE:
-
 
     PARSER_ASSERTF(name_param_count == 0 || name_param_count == type_fn->param_types->length,
                    "fn with both named and unnamed formal parameters")
@@ -1257,14 +1243,7 @@ static void parser_params(module_t *m, ast_fndef_t *fndef) {
 
     do {
         if (parser_consume(m, TOKEN_ELLIPSIS)) {
-            if (parser_consume(m, TOKEN_RIGHT_PAREN)) {
-                PARSER_ASSERTF(
-                        parser_c_variadic_supported(),
-                        "C variadic calls are currently supported only for "
-                        "windows_amd64");
-                fndef->c_variadic = true;
-                return;
-            }
+            PARSER_ASSERTF(!parser_is(m, TOKEN_RIGHT_PAREN), "'...' is missing type");
             fndef->rest_param = true;
         }
 
@@ -3167,9 +3146,6 @@ static ast_stmt_t *parser_fndef_stmt(module_t *m, ast_fndef_t *fndef) {
         m->parser_type_params_table = NULL;
         return result;
     }
-
-    PARSER_ASSERTF(!fndef->c_variadic,
-                   "C variadic functions can only be external declarations");
 
     fndef->body = parser_body(m, false);
 

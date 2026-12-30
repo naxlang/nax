@@ -1,5 +1,4 @@
 #include <stdint.h>
-#include <stdarg.h>
 #include <string.h>
 
 typedef struct {
@@ -19,20 +18,6 @@ int64_t c_mixed_slots(int64_t a, double b, int64_t c, double d, int64_t e,
                       double f, int64_t g, double h) {
     return a + (int64_t) b + c + (int64_t) d + e + (int64_t) f + g +
            (int64_t) h;
-}
-
-int64_t c_variadic_mixed(int32_t count, ...) {
-    va_list arguments;
-    va_start(arguments, count);
-    int64_t result = 0;
-    for (int32_t i = 0; i < count; i++) {
-        if ((i & 1) == 0)
-            result += (int64_t) va_arg(arguments, double);
-        else
-            result += va_arg(arguments, int64_t);
-    }
-    va_end(arguments);
-    return result;
 }
 
 int64_t c_pair32(pair32_t value) {
