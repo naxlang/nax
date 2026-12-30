@@ -91,7 +91,7 @@ fn main() {
 
 - [Nacoo](https://github.com/weiwenhao/nacoo): native macOS launcher built on CPUI-X, 3.7 MB binary, 11.8 MB runtime memory, 1.1 s build
 - [CPUI-X](https://github.com/weiwenhao/cpui-x): cross-platform native desktop UI library rendered on CPU, 20,200 FPS average across 46 screens
-- [Naxui](https://github.com/wzzc-dev/naxui): native GPU-rendered declarative UI framework for desktop and Web
+- [NaxUI](https://github.com/wzzc-dev/naxui): native GPU-rendered declarative UI framework for desktop and Web
 - [Dbdriver](https://github.com/weiwenhao/dbdriver): MySQL, PostgreSQL, and Redis database driver
 - [API Framework](https://github.com/weiwenhao/emoji-api): RESTful API example, also usable as an API framework
 - [Llama.n](https://github.com/weiwenhao/llama.n): Llama 2 model inference implementation

@@ -91,7 +91,7 @@ fn main() {
 
 - [Nacoo](https://github.com/weiwenhao/nacoo)：基于 CPUI-X 的 macOS 原生启动器，程序体积 3.7 MB，运行内存 11.8 MB，全量编译 1.1 s
 - [CPUI-X](https://github.com/weiwenhao/cpui-x)：纯 CPU 绘制的跨平台原生桌面 UI 库，46 个界面平均 20,200 FPS
-- [Naxui](https://github.com/wzzc-dev/naxui)：原生 GPU 绘制的声明式 UI 框架，支持桌面与 Web
+- [NaxUI](https://github.com/wzzc-dev/naxui)：原生 GPU 绘制的声明式 UI 框架，支持桌面与 Web
 - [Dbdriver](https://github.com/weiwenhao/dbdriver)：MySQL / PostgreSQL / Redis 数据库驱动
 - [API Framework](https://github.com/weiwenhao/emoji-api)：RESTful API 示例，亦可作为 API 框架使用
 - [Llama.n](https://github.com/weiwenhao/llama.n)：Llama 2 模型推理实现
