@@ -3244,6 +3244,7 @@ static lir_operand_t *linear_map_access(module_t *m, ast_expr_t expr, lir_operan
  * @return
  */
 static lir_operand_t *linear_set_new(module_t *m, ast_expr_t expr, lir_operand_t *target) {
+    LINEAR_ASSERTF(!m->is_x, "set literal is not supported in .x");
     ast_set_new_t *ast = expr.value;
     type_t t = expr.type;
 
@@ -3269,6 +3270,7 @@ static lir_operand_t *linear_set_new(module_t *m, ast_expr_t expr, lir_operand_t
  * @return
  */
 static lir_operand_t *linear_map_new(module_t *m, ast_expr_t expr, lir_operand_t *target) {
+    LINEAR_ASSERTF(!m->is_x, "map literal is not supported in .x");
     ast_map_new_t *ast = expr.value;
     type_t map_type = expr.type;
 
@@ -3533,6 +3535,7 @@ static lir_operand_t *linear_tagged_union_new(module_t *m, ast_expr_t expr, lir_
 }
 
 static lir_operand_t *linear_new_expr(module_t *m, ast_expr_t expr, lir_operand_t *target) {
+    LINEAR_ASSERTF(!m->is_x, "new is not supported in .x, use the new of an allocator");
     // 调用 runtime_malloc 进行内存申请，并将申请的结果返回，其中返回的类型是一个 pointer 结构
     if (!target) {
         target = temp_var_operand(m, expr.type); // 必定是一个指针类型
