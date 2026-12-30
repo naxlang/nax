@@ -34,12 +34,13 @@ type track_t = struct {
 }
 
 asm amplify(ptr<track_t> t, i64 n) {
+    i64 R0 = n // R0 is a physical register; t, n and v are variables
 loop:
-    n = SUB n, 16
-    f32x16 v = VLD [t + n * 4]
+    R0 = SUB R0, 16
+    f32x16 v = VLD [t + R0 * 4]
     v = VADD v, v
-    [t + n * 4] = VST v
-    BGT n, 0, loop
+    [t + R0 * 4] = VST v
+    BGT R0, 0, loop
     RET
 }
 
