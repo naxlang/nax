@@ -231,13 +231,9 @@ n_errable_t rt_uv_fs_read_at(fs_context_t *ctx, n_vec_t buf, int offset) {
     return rti_errable(ctx->data_len);
 }
 
-static void uv_async_fs_write_at(fs_context_t *ctx, n_vec_t *buf, int offset) {
-    // 配置写入缓冲区并保存到 ctx 用于 fallback
-    ctx->buf = uv_buf_init((char *) buf->data, buf->length);
-    ctx->offset = offset; // 保存 offset 用于 fallback
-
+static void uv_async_fs_write_at(fs_context_t *ctx) {
     // 发起异步写入请求，指定偏移量
-    uv_fs_write(&global_loop, &ctx->req, ctx->fd, &ctx->buf, 1, offset, on_write_cb);
+    uv_fs_write(&global_loop, &ctx->req, ctx->fd, &ctx->buf, 1, ctx->offset, on_write_cb);
 }
 
 n_errable_t rt_uv_fs_write_at(fs_context_t *ctx, n_vec_t buf, int offset) {
@@ -251,8 +247,11 @@ n_errable_t rt_uv_fs_write_at(fs_context_t *ctx, n_vec_t buf, int offset) {
 
     DEBUGF("[fs_write_at] write file: %ld, offset: %d, data_len: %ld", ctx->fd, offset, buf.length);
     ctx->req.data = co;
+    // The coroutines of a processor share one stack: while this one waits, buf is not there.
+    ctx->buf = uv_buf_init((char *) buf.data, buf.length);
+    ctx->offset = offset;
 
-    global_waiting_send(uv_async_fs_write_at, ctx, &buf, (void *) (int64_t) offset);
+    global_waiting_send(uv_async_fs_write_at, ctx, 0, 0);
 
     if (co->errset) {
         DEBUGF("[fs_write_at] write file failed: %s", ERRSET_NAME(co->errset));

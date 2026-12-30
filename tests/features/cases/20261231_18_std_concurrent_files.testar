@@ -1,0 +1,39 @@
+=== test_each_its_own_file
+--- main.n
+import fmt
+import fs
+import os
+import syscall
+
+fn work(int id):int! {
+    var name = fmt.sprintf('file_%d', id)
+    int wrong = 0
+    for i in 0..200 {
+        var text = fmt.sprintf('%d %d', id, i * i)
+        var f = fs.open(name, syscall.O_RDWR | syscall.O_CREAT | syscall.O_TRUNC, 0o644)
+        f.write(text as [u8])
+        f.write_at('0123456789'[..id % 10] as [u8], text.len())
+        if f.content() != text + '0123456789'[..id % 10] {
+            wrong += 1
+        }
+        f.close()
+    }
+    os.remove(name)
+    return wrong
+}
+
+fn main() {
+    [ref<future_t<int>>] all = []
+    for id in 0..20 {
+        all.push(go work(id))
+    }
+
+    int wrong = 0
+    for f in all {
+        wrong += f.await()
+    }
+    println('wrong', wrong)
+}
+
+--- output.txt
+wrong 0
