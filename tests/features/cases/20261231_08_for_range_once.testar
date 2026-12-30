@@ -1,0 +1,137 @@
+=== test_end_is_evaluated_once
+--- main.n
+int calls = 0
+
+fn count(string name, int n):int {
+    calls += 1
+    print(name, ' ')
+    return n
+}
+
+type holder_t = struct {
+    int n
+}
+
+fn main() {
+    // the start first, then the end, once each
+    var rounds = 0
+    for i in count('start', 1)..count('end', 4) {
+        rounds += i
+    }
+    println(rounds, calls)
+
+    // also for a loop that has no round
+    for i in count('start', 3)..count('end', 3) {
+        println('never', i)
+    }
+    println(calls)
+
+    // what the body does to the vec, the variable or the field does not move the end
+    [int] v = [1, 2, 3]
+    for i in 0..v.len() {
+        v.push(i)
+    }
+    println(v.len())
+
+    var n = 3
+    for i in 0..n {
+        n += 1
+        n = n - i
+    }
+    println(n)
+
+    var h = holder_t{n: 2}
+    var p = &h
+    for i in 0..h.n {
+        p.n += 5
+    }
+    println(h.n)
+
+    // each loop of an inner range evaluates it anew
+    var sum = 0
+    for i in 0..3 {
+        for j in i..count('inner', 3) {
+            sum += j
+        }
+    }
+    println(sum)
+}
+
+--- output.txt
+start end 6 2
+start end 4
+6
+3
+12
+inner inner inner 8
+
+=== test_the_body_writes_the_variable
+--- main.n
+fn main() {
+    for i in 0..10 {
+        if i == 2 {
+            i = 7
+            continue
+        }
+        if i == 9 {
+            break
+        }
+        print(i, ' ')
+    }
+    println()
+
+    // a closure holds the variable
+    var total = 0
+    for i in 0..8 {
+        var skip = fn():void! {
+            i += 1
+        }
+        skip()
+        total += i
+    }
+    println(total)
+}
+
+--- output.txt
+0 1 8 
+16
+
+=== test_types_and_generics
+--- main.n
+#where T:numeric
+fn sum<T>(T start, T end):T {
+    T total = 0
+    for i in start..end {
+        total += i
+        end = start
+    }
+    return total
+}
+
+fn main() {
+    println(sum(1, 5), sum<u8>(250, 255), sum<i32>(-3, 1))
+
+    // unsigned: the end is above the highest signed value
+    var n = 0
+    u8 low = 126
+    u8 high = 130
+    for i in low..high {
+        n += i as int
+    }
+    println(n)
+    u64 from = 0xfffffffffffffffd
+    u64 to = 0xffffffffffffffff
+    n = 0
+    for i in from..to {
+        n += 1
+    }
+    for i in 3..1 {
+        n += 100
+    }
+    println(n)
+}
+
+--- output.txt
+10 236 -6
+510
+2

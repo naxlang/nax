@@ -2334,6 +2334,58 @@ static void linear_for_tradition(module_t *m, ast_for_tradition_stmt_t *ast) {
     stack_pop(m->current_closure->break_labels);
 }
 
+/**
+ * for i in start..end: start and end are evaluated once, before the first round, as Rust does with a range and Go with
+ * the n of `for i := range n`. The body can write i.
+ *
+ *  i = start
+ *  limit = end
+ *  goto cond
+ * cont:
+ *  ....
+ * update:
+ *  i += 1
+ * cond:
+ *  if i < limit goto cont
+ * end:
+ */
+static void linear_for_range(module_t *m, ast_for_iterator_stmt_t *ast) {
+    type_t type = ast->first.type;
+    linear_for_var(m, &ast->first, linear_expr(m, ast->range_start, NULL));
+    lir_operand_t *limit = temp_var_operand(m, type);
+    linear_expr(m, ast->range_end, limit);
+    ast_expr_t *var = ast_ident_expr(ast->range_end.line, ast->range_end.column, ast->first.ident);
+    var->type = type;
+
+    char *for_start_ident = lir_label_ident(m->current_closure, FOR_ITERATOR_IDENT);
+    char *for_continue_ident = str_connect(for_start_ident, ".cont");
+    char *for_update_ident = str_connect(for_start_ident, ".up");
+    char *for_cond_ident = str_connect(for_start_ident, ".cond");
+    char *for_end_ident = str_connect(for_start_ident, ".end");
+
+    stack_push(m->current_closure->continue_labels, lir_label_operand(for_update_ident, true));
+    stack_push(m->current_closure->break_labels, lir_label_operand(for_end_ident, true));
+
+    OP_PUSH(lir_op_bal(lir_label_operand(for_cond_ident, true)));
+
+    OP_PUSH(lir_op_label(for_continue_ident, true));
+    linear_body(m, ast->body);
+
+    OP_PUSH(lir_op_label(for_update_ident, true));
+    lir_operand_t *next = temp_var_operand(m, type);
+    OP_PUSH(lir_op_new(LIR_OPCODE_ADD, linear_ident(m, *var, NULL), integer_operand(1, type.kind), next));
+    OP_PUSH(lir_op_move(linear_ident(m, *var, NULL), next));
+
+    OP_PUSH(lir_op_label(for_cond_ident, true));
+    OP_PUSH(lir_op_new(is_unsigned(type.kind) ? LIR_OPCODE_BULT : LIR_OPCODE_BLT, linear_ident(m, *var, NULL), limit,
+                       lir_label_operand(for_continue_ident, true)));
+
+    OP_PUSH(lir_op_label(for_end_ident, true));
+
+    stack_pop(m->current_closure->continue_labels);
+    stack_pop(m->current_closure->break_labels);
+}
+
 static void linear_continue(module_t *m) {
     LINEAR_ASSERTF(m->current_closure->continue_labels->count > 0, "continue must use in for stmt")
     uint16_t continue_depth = m->current_closure->continue_labels->count;
@@ -4914,7 +4966,8 @@ static void linear_stmt(module_t *m, ast_stmt_t *stmt) {
             return linear_if(m, stmt->value);
         }
         case AST_STMT_FOR_ITERATOR: {
-            return linear_for_iterator(m, stmt->value);
+            ast_for_iterator_stmt_t *for_iter = stmt->value;
+            return for_iter->is_range ? linear_for_range(m, for_iter) : linear_for_iterator(m, for_iter);
         }
         case AST_STMT_FOR_COND: {
             return linear_for_cond(m, stmt->value);
