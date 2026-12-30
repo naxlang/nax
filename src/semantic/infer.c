@@ -7,7 +7,6 @@
 
 #include "analyzer.h"
 #include "global_eval.h"
-#include "src/astgen.h"
 #include "src/debug/debug.h"
 #include "src/error.h"
 #include "src/parallel.h"
@@ -3612,17 +3611,16 @@ static void infer_for_cond_stmt(module_t *m, ast_for_cond_stmt_t *stmt) {
     infer_body(m, stmt->body);
 }
 
-static void infer_for_iterator_range_rewrite(module_t *m, ast_stmt_t *stmt) {
-    ast_for_iterator_stmt_t *for_iter = stmt->value;
-    INFER_ASSERTF(for_iter->second == NULL, "for range only supports one iterator variable");
+// for i in start..end: i has the type of the end
+static void infer_for_range(module_t *m, ast_for_iterator_stmt_t *stmt) {
+    type_t type = infer_right_expr(m, &stmt->range_end, type_kind_new(TYPE_UNKNOWN));
+    INFER_ASSERTF(is_integer(type.kind), "for range end type must be integer, actual=%s", type_format(type));
 
-    type_t range_end_type = infer_right_expr(m, ast_expr_copy(m, &for_iter->range_end), type_kind_new(TYPE_UNKNOWN));
-    INFER_ASSERTF(is_integer(range_end_type.kind),
-                  "for range end type must be integer, actual=%s", type_format(range_end_type));
-    for_iter->first.type = range_end_type;
+    rewrite_var_decl(m, &stmt->first);
+    stmt->first.type = type;
+    infer_right_expr(m, &stmt->range_start, type);
 
-    stmt->assert_type = AST_STMT_FOR_TRADITION;
-    stmt->value = astgen_for_range_rewrite(for_iter);
+    infer_body(m, stmt->body);
 }
 
 /**
@@ -3964,8 +3962,7 @@ static void infer_stmt(module_t *m, ast_stmt_t *stmt) {
         case AST_STMT_FOR_ITERATOR: {
             ast_for_iterator_stmt_t *for_iter = stmt->value;
             if (for_iter->is_range) {
-                infer_for_iterator_range_rewrite(m, stmt);
-                return infer_for_tradition(m, stmt->value);
+                return infer_for_range(m, for_iter);
             }
             return infer_for_iterator(m, for_iter);
         }
