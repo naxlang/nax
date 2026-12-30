@@ -111,7 +111,7 @@ After installing, restart your terminal. Run `nax -v` to check the version and `
 nax v0.8.0 - release build 2026-12-30
 ```
 
-Or download a package from [Releases](https://github.com/naxlang/nax/releases). See [Get started](https://naxlang.org/docs/get-started).
+Packages can be downloaded from [Releases](https://github.com/naxlang/nax/releases). See [Get started](https://naxlang.org/docs/get-started) for the installation steps.
 
 ## Documentation
 
