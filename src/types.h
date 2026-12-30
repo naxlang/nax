@@ -692,6 +692,7 @@ typedef struct closure_t {
     char *end_label; // 函数的结束地址 label
     char *error_label; // 遇到表达式错误时需要调整到的目标 label
 
+    struct is_source_t *is_source; // the condition of an if being linearized, see linear_if
     char *catch_panic_label; // the catch right after the expression being linearized takes its panic
     lir_operand_t *errable_storage; // the errable<T,E> this fn returns, in its stack frame
 

@@ -9,6 +9,13 @@
 #include "src/parallel.h"
 #include "utils/linked.h"
 
+// the `is` whose value the body of an if binds: linear_is_expr evaluates it into value when there is one
+typedef struct is_source_t {
+    ast_is_expr_t *is_expr;
+    lir_operand_t *value;
+    struct is_source_t *outer; // an if inside the condition has its own
+} is_source_t;
+
 /**
  * linear runs on all closures at the same time: what it finds out about a var stays in the closure, the symbol table
  * and the syntax tree are only read.
@@ -2334,6 +2341,20 @@ static slice_t *linear_bind_source(module_t *m, slice_t *body, lir_operand_t *so
     return result;
 }
 
+// the `is` of a condition that binds a variable, NULL for none. There is one `is` at most, see extract_is_expr
+static ast_is_expr_t *linear_binding_is(ast_expr_t *cond) {
+    if (cond->assert_type == AST_EXPR_IS) {
+        ast_is_expr_t *is_expr = cond->value;
+        return is_expr->binding ? is_expr : NULL;
+    }
+    if (cond->assert_type == AST_EXPR_BINARY && ((ast_binary_expr_t *) cond->value)->op == AST_OP_AND_AND) {
+        ast_binary_expr_t *binary = cond->value;
+        ast_is_expr_t *left = linear_binding_is(&binary->left);
+        return left ? left : linear_binding_is(&binary->right);
+    }
+    return NULL;
+}
+
 static void linear_if(module_t *m, ast_if_stmt_t *if_stmt) {
     // 编译 condition
     char *if_label_ident = lir_label_ident(m->current_closure, IF_IDENT);
@@ -2347,12 +2368,23 @@ static void linear_if(module_t *m, ast_if_stmt_t *if_stmt) {
         cmp_target_label = lir_label_operand(alternate_label_ident, true);
     }
 
+    // if f() is T v: the test keeps the value of f() for v
+    is_source_t source = {.is_expr = linear_binding_is(&if_stmt->condition), .outer = m->current_closure->is_source};
+    if (source.is_expr && !linear_expr_repeatable(source.is_expr->src)) {
+        source.value = temp_var_operand_with_alloc(m, source.is_expr->src->type);
+    }
+    m->current_closure->is_source = &source;
     linear_cond_jump(m, &if_stmt->condition, cmp_target_label, false);
+    m->current_closure->is_source = source.outer;
 
     OP_PUSH(lir_op_label(str_connect(if_label_ident, IF_CONTINUE_IDENT), true));
 
     // 编译 consequent block
-    linear_body(m, if_stmt->consequent);
+    slice_t *consequent = if_stmt->consequent;
+    if (source.value) {
+        consequent = linear_bind_source(m, consequent, source.value, source.is_expr->src->type);
+    }
+    linear_body(m, consequent);
     OP_PUSH(lir_op_bal(lir_label_operand(end_label_ident, true)));
 
     // 编译 alternate block
@@ -3736,7 +3768,8 @@ static lir_operand_t *linear_is_expr(module_t *m, ast_expr_t expr, lir_operand_t
         target = temp_var_operand_with_alloc(m, expr.type);
     }
 
-    lir_operand_t *src_operand = linear_expr(m, *is_expr->src, NULL);
+    is_source_t *source = m->current_closure->is_source;
+    lir_operand_t *src_operand = linear_expr(m, *is_expr->src, source && source->is_expr == is_expr ? source->value : NULL);
 
     if (is_expr->src->type.kind == TYPE_PTR) {
         // is target 只能只能判断是否为 null
