@@ -9,7 +9,8 @@
 <p align="center">
   <a href="https://naxlang.org/cn">官网</a> ·
   <a href="https://naxlang.org/cn/docs/get-started">快速开始</a> ·
-  <a href="https://naxlang.org/cn/docs/syntax">文档</a> ·
+  <a href="https://naxlang.org/cn/docs/x-syntax">X 模式语法</a> ·
+  <a href="https://naxlang.org/cn/docs/syntax">N 模式语法</a> ·
   <a href="https://naxlang.org/cn/playground">Playground</a> ·
   <a href="README.md">English</a>
 </p>
@@ -23,24 +24,7 @@
   <a href="#安装"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/badge/macOS.svg?variant=ghost&amp;font=geist-mono&amp;mode=dark&amp;logo=apple"><img alt="macOS" src="https://shieldcn.dev/badge/macOS.svg?variant=ghost&amp;font=geist-mono&amp;mode=light&amp;logo=apple"></picture></a>
   <a href="#安装"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/badge/Linux.svg?variant=ghost&amp;font=geist-mono&amp;mode=dark&amp;logo=linux"><img alt="Linux" src="https://shieldcn.dev/badge/Linux.svg?variant=ghost&amp;font=geist-mono&amp;mode=light&amp;logo=linux"></picture></a>
   <a href="#安装"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/badge/Windows.svg?variant=ghost&amp;font=geist-mono&amp;mode=dark&amp;logo=lu:Grid2X2"><img alt="Windows" src="https://shieldcn.dev/badge/Windows.svg?variant=ghost&amp;font=geist-mono&amp;mode=light&amp;logo=lu:Grid2X2"></picture></a>
-  <a href="#安装"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/badge/arm64.svg?variant=ghost&amp;font=geist-mono&amp;mode=dark&amp;logo=lu:Cpu"><img alt="arm64" src="https://shieldcn.dev/badge/arm64.svg?variant=ghost&amp;font=geist-mono&amp;mode=light&amp;logo=lu:Cpu"></picture></a>
-  <a href="#安装"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/badge/amd64.svg?variant=ghost&amp;font=geist-mono&amp;mode=dark&amp;logo=lu:Cpu"><img alt="amd64" src="https://shieldcn.dev/badge/amd64.svg?variant=ghost&amp;font=geist-mono&amp;mode=light&amp;logo=lu:Cpu"></picture></a>
-  <a href="#安装"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/badge/riscv64.svg?variant=ghost&amp;font=geist-mono&amp;mode=dark&amp;logo=lu:Cpu"><img alt="riscv64" src="https://shieldcn.dev/badge/riscv64.svg?variant=ghost&amp;font=geist-mono&amp;mode=light&amp;logo=lu:Cpu"></picture></a>
 </p>
-
-## 特性
-
-- 轻量、简洁、一致性的语法设计，轻松掌握并快速上手使用
-- 强类型、静态分析与编译、内存安全，用 errdef 与 catch 把错误当作值来处理，轻松编写安全可靠的软件
-- 完善的类型系统，支持 generics、enum、tagged union、interface、nullable(?)、errable(!)
-- 通过文件后缀选择运行模式，`.n` 文件使用 GC，`.x` 文件不使用 GC 和 runtime，通过分配器管理内存
-- 可移植、可维护、可扩展的汇编，支持变量与寄存器混合使用，支持最高 512 位 SIMD，可按 CPU 架构自定义指令集
-- 内置并发原语 go、future、channel、select，基于共享栈协程，每秒能够进行数百万次协程切换
-- 高性能 GC 与内存分配器，STW 非常短暂，网络 IO 基于 libuv 实现
-- 高性能 C FFI，无性能损耗调用 C 标准库函数
-- 编译期卫生宏，宏体可以作为编译期代码运行
-- 直接编译为目标平台的机器码，不依赖 LLVM，内置各目标平台的 sysroot，支持交叉编译，部署简单
-- test 是一等公民，直接在源码文件中编写测试，自带包管理 npkg、格式化 nax fmt 和编辑器 LSP
 
 ## 基准测试
 
@@ -49,7 +33,7 @@
   <img src="docs/images/benchmark-cn-light.svg" width="100%" alt="Nax 与 Rust、C、Go、Node.js 的性能对比">
 </picture>
 
-<sub>测试环境：Apple M4。数据来源：<a href="https://github.com/nature-lang/benchmark">benchmark</a>、<a href="https://github.com/weiwenhao/nacoo/tree/main/benchmark">桌面应用</a>、<a href="https://github.com/weiwenhao/cpui-x/tree/main/benchmark">UI 库</a></sub>
+<sub>测试环境：Apple M4。数据来源：<a href="https://github.com/weiwenhao/nacoo/tree/main/benchmark">Nacoo</a>、<a href="https://github.com/weiwenhao/cpui-x/tree/main/benchmark">CPUI-X</a>、<a href="https://github.com/nature-lang/benchmark">benchmark</a></sub>
 
 ## 代码示例
 
@@ -110,6 +94,28 @@ fn main() {
 }
 ```
 
+## 特性
+
+- 通过文件后缀选择运行模式：`.n` 使用 GC 与共享栈协程，`.x` 不使用 GC 与 runtime，通过分配器显式管理内存，两种模块支持互调
+- 可移植、可维护、可扩展的汇编，支持变量与寄存器混用、最高 512 位 SIMD，并可通过 `inst` 按 CPU 架构自定义机器指令
+- 直接编译为目标平台机器码，不依赖 LLVM，内置汇编器、链接器与各平台 sysroot，支持跨平台交叉编译
+- 内置并发原语 `go`、`future`、`channel`、`select`，基于共享栈协程与 libuv 网络 IO，每秒可完成数百万次协程切换
+- 高性能 GC 与内存分配器，STW 极短；遵循系统 ABI，零性能损耗调用 C 函数
+- 编译期卫生宏，宏体可在编译期作为代码执行
+- 轻量简洁的语法与完善的类型系统，支持 generics、enum、tagged union、interface、nullable(`?`)，以 `errdef` 和 `catch` 处理错误
+- `test` 为一等公民，支持在源码文件中直接编写测试，自带包管理 `npkg`
+
+## 项目
+
+- [Nacoo](https://github.com/weiwenhao/nacoo)：基于 CPUI-X 的 macOS 原生启动器，程序体积 3.7 MB，运行内存 11.8 MB，全量编译 1.1 s
+- [CPUI-X](https://github.com/weiwenhao/cpui-x)：纯 CPU 绘制的跨平台原生桌面 UI 库，46 个界面平均 20,200 FPS
+- [naxui](https://github.com/wzzc-dev/naxui)：原生 GPU 绘制的声明式 UI 框架，支持桌面与 Web
+- [Dbdriver](https://github.com/weiwenhao/dbdriver)：MySQL / PostgreSQL / Redis 数据库驱动
+- [API Framework](https://github.com/weiwenhao/emoji-api)：RESTful API 示例，亦可作为 API 框架使用
+- [Llama.n](https://github.com/weiwenhao/llama.n)：Llama 2 模型推理实现
+- [Tetris Game](https://github.com/weiwenhao/tetris)：俄罗斯方块游戏，适用于 macOS
+- [Playground Server](https://github.com/weiwenhao/playground)：Playground 服务端 API 实现
+
 ## 安装
 
 ```sh
@@ -121,7 +127,8 @@ curl -fsSL https://raw.githubusercontent.com/naxlang/nax/master/INSTALL.sh | bas
 ## 文档
 
 - [快速开始](https://naxlang.org/cn/docs/get-started)
-- [语法文档](https://naxlang.org/cn/docs/syntax)
+- [X 模式语法](https://naxlang.org/cn/docs/x-syntax)
+- [N 模式语法](https://naxlang.org/cn/docs/syntax)
 - [标准库文档](https://naxlang.org/cn/stds/co)
 - [Playground](https://naxlang.org/cn/playground)
 - [语法示例](https://github.com/naxlang/nax/tree/master/tests/features/cases)
