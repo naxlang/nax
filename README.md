@@ -3,8 +3,7 @@
 <h1 align="center">The Nax Programming Language</h1>
 
 <p align="center">
-  <strong>The productivity of Go, the performance of hand-written assembly</strong><br>
-  A general-purpose systems language with portable assembly, a GC and coroutines, compiled in seconds
+  A general-purpose system programming language and compiler, designed to build high-performance, safe, and reliable cross-platform software in a <strong>concise and elegant</strong> way.
 </p>
 
 <p align="center">
@@ -31,14 +30,17 @@
 
 ## Features
 
-- **Portable assembly**: one assembly source builds for arm64 and amd64, with typed variables, automatic register allocation, vectors up to 512 bits and custom machine instructions through `inst`
-- **Two modes**: X mode (`.x`) has no GC and no scheduler, for performance-critical code. N mode (`.n`) has a GC and coroutines, for applications. One project can mix both
-- **Compiles in a second**: source goes straight to machine code, without LLVM. The same UI library takes 1.0 s to compile in Nax and 39.8 s in Rust
-- **Millions of coroutines**: shared-stack coroutines with `go`, `channel`, `select` and `future`. Creating 1 million takes 0.56 s
-- **Zero-overhead C FFI**: calls C functions directly and links static libraries. 100 million calls take 73 ms, against 2,178 ms in Go
-- **Type safety**: null (`T?`) and errors (`T!`) are part of the type system and checked at compile time, along with generics, interfaces, tagged unions and pattern matching
-- **Compile-time metaprogramming**: hygienic macros are written in Nax, run in the compiler and generate code
-- **Complete toolchain**: assembler, linkers, package manager, formatter, test runner and language server included, with cross-compilation to Linux, macOS and Windows
+- Lightweight, concise, and consistent syntax design, easy to master and get started quickly
+- Strong typing, static analysis and compilation, memory safety, and errors as values with errdef and catch, making it easy to write safe and reliable software
+- Complete type system with generics, enum, tagged union, interface, nullable(?) and errable(!)
+- Two run modes chosen by file suffix: `.n` files run with a GC, `.x` files run without GC or runtime and manage memory through allocators
+- Portable, maintainable, and extensible assembly that mixes variables and registers, with SIMD up to 512 bits and custom instruction sets per CPU architecture
+- Built-in concurrency primitives go, future, channel and select, on shared-stack coroutines that switch millions of times per second
+- High-performance GC with very short STW and memory allocator, network IO based on libuv
+- High-performance C FFI with zero-overhead calls to C standard library functions
+- Hygienic compile-time macros, with macro bodies that run as code in the compiler
+- Compiles directly to machine code without LLVM, with bundled target sysroots for cross-compilation and simple deployment
+- Tests are first-class and written directly in source files, with the npkg package manager, nax fmt and editor LSP included
 
 ## Benchmarks
 
