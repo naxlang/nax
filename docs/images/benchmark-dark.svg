@@ -1,38 +1,47 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="960" height="675" viewBox="0 0 960 675" role="img">
-<style>text{font:13px -apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",Helvetica,Arial,"PingFang SC","Microsoft YaHei",sans-serif;fill:#f0f6fc}.g{font-size:17px;font-weight:600}.t{font-size:14px;font-weight:600}.b{font-weight:600}.m{fill:#9198a1}.v{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px}</style>
-<path d="M0 2H960" stroke="#f0f6fc" stroke-width="1.5"/><text x="0" y="32" class="g">X mode</text>
-<rect x=".5" y="52.5" width="959" height="136" rx="8" fill="none" stroke="#3d444d"/><path d="M.5 90V60.5a8 8 0 0 1 8-8H951.5a8 8 0 0 1 8 8V90z" fill="#1c2128"/><path d="M0 90H960" stroke="#3d444d"/><text x="20" y="77" class="t">The same program, written in Nax and in Rust</text><text x="940" y="77" class="m" text-anchor="end">46 desktop UI screens, on CPUI-X (Nax) and CPUI (Rust)</text>
-<text x="20" y="116" class="t">Compile time</text>
-<text x="20" y="141" class="b">Nax</text><rect x="64" y="132" width="159" height="10" fill="#1c2128"/><rect x="64" y="132" width="4.0" height="10" fill="#f04747"/><text x="305" y="141" class="v b" text-anchor="end">1.0 s</text>
-<text x="20" y="166" class="m">Rust</text><rect x="64" y="157" width="159" height="10" fill="#1c2128"/><rect x="64" y="157" width="159.3" height="10" fill="#656c76"/><text x="305" y="166" class="v m" text-anchor="end">39.8 s</text>
-<text x="337" y="116" class="t">Frame rate</text>
-<text x="337" y="141" class="b">Nax</text><rect x="381" y="132" width="159" height="10" fill="#1c2128"/><rect x="381" y="132" width="159.3" height="10" fill="#f04747"/><text x="623" y="141" class="v b" text-anchor="end">20,200 FPS</text>
-<text x="337" y="166" class="m">Rust</text><rect x="381" y="157" width="159" height="10" fill="#1c2128"/><rect x="381" y="157" width="34.2" height="10" fill="#656c76"/><text x="623" y="166" class="v m" text-anchor="end">4,340 FPS</text>
-<text x="655" y="116" class="t">Binary size</text>
-<text x="655" y="141" class="b">Nax</text><rect x="699" y="132" width="159" height="10" fill="#1c2128"/><rect x="699" y="132" width="131.2" height="10" fill="#f04747"/><text x="940" y="141" class="v b" text-anchor="end">2.8 MB</text>
-<text x="655" y="166" class="m">Rust</text><rect x="699" y="157" width="159" height="10" fill="#1c2128"/><rect x="699" y="157" width="159.3" height="10" fill="#656c76"/><text x="940" y="166" class="v m" text-anchor="end">3.4 MB</text>
-<path d="M0 210h462" stroke="#3d444d"/><text x="0" y="236" class="t">Fibonacci(45)</text>
-<text x="0" y="263" class="b">Nax asm</text><rect x="66" y="254" width="318" height="10" fill="#1c2128"/><rect x="66" y="254" width="185.8" height="10" fill="#f04747"/><text x="462" y="263" class="v b" text-anchor="end">482 ms</text>
-<text x="0" y="288" class="m">Rust</text><rect x="66" y="279" width="318" height="10" fill="#1c2128"/><rect x="66" y="279" width="207.8" height="10" fill="#656c76"/><text x="462" y="288" class="v m" text-anchor="end">539 ms</text>
-<text x="0" y="313" class="m">C</text><rect x="66" y="304" width="318" height="10" fill="#1c2128"/><rect x="66" y="304" width="212.8" height="10" fill="#656c76"/><text x="462" y="313" class="v m" text-anchor="end">552 ms</text>
-<text x="0" y="338" class="m">Go</text><rect x="66" y="329" width="318" height="10" fill="#1c2128"/><rect x="66" y="329" width="318.0" height="10" fill="#656c76"/><text x="462" y="338" class="v m" text-anchor="end">825 ms</text>
-<path d="M498 210h462" stroke="#3d444d"/><text x="498" y="236" class="t">π, 1 billion iterations (SIMD)</text>
-<text x="498" y="263" class="b">Nax asm</text><rect x="564" y="254" width="318" height="10" fill="#1c2128"/><rect x="564" y="254" width="149.8" height="10" fill="#f04747"/><text x="960" y="263" class="v b" text-anchor="end">139 ms</text>
-<text x="498" y="288" class="m">C</text><rect x="564" y="279" width="318" height="10" fill="#1c2128"/><rect x="564" y="279" width="219.9" height="10" fill="#656c76"/><text x="960" y="288" class="v m" text-anchor="end">204 ms</text>
-<text x="498" y="313" class="m">Rust</text><rect x="564" y="304" width="318" height="10" fill="#1c2128"/><rect x="564" y="304" width="232.8" height="10" fill="#656c76"/><text x="960" y="313" class="v m" text-anchor="end">216 ms</text>
-<text x="498" y="338" class="m">Go</text><rect x="564" y="329" width="318" height="10" fill="#1c2128"/><rect x="564" y="329" width="318.0" height="10" fill="#656c76"/><text x="960" y="338" class="v m" text-anchor="end">295 ms</text>
-<path d="M0 380H960" stroke="#f0f6fc" stroke-width="1.5"/><text x="0" y="410" class="g">N mode</text>
-<path d="M0 430h462" stroke="#3d444d"/><text x="0" y="456" class="t">HTTP server (req/s)</text>
-<text x="0" y="483" class="b">Nax</text><rect x="66" y="474" width="318" height="10" fill="#1c2128"/><rect x="66" y="474" width="318.0" height="10" fill="#f04747"/><text x="462" y="483" class="v b" text-anchor="end">104,000</text>
-<text x="0" y="508" class="m">Go</text><rect x="66" y="499" width="318" height="10" fill="#1c2128"/><rect x="66" y="499" width="275.2" height="10" fill="#656c76"/><text x="462" y="508" class="v m" text-anchor="end">90,000</text>
-<text x="0" y="533" class="m">Node.js</text><rect x="66" y="524" width="318" height="10" fill="#1c2128"/><rect x="66" y="524" width="201.8" height="10" fill="#656c76"/><text x="462" y="533" class="v m" text-anchor="end">66,000</text>
-<path d="M498 430h462" stroke="#3d444d"/><text x="498" y="456" class="t">1 million coroutines: creation time</text>
-<text x="498" y="483" class="b">Nax</text><rect x="564" y="474" width="318" height="10" fill="#1c2128"/><rect x="564" y="474" width="171.8" height="10" fill="#f04747"/><text x="960" y="483" class="v b" text-anchor="end">559 ms</text>
-<text x="498" y="508" class="m">Go</text><rect x="564" y="499" width="318" height="10" fill="#1c2128"/><rect x="564" y="499" width="318.0" height="10" fill="#656c76"/><text x="960" y="508" class="v m" text-anchor="end">1,035 ms</text>
-<path d="M0 569h462" stroke="#3d444d"/><text x="0" y="595" class="t">1 million coroutines: peak memory</text>
-<text x="0" y="622" class="b">Nax</text><rect x="66" y="613" width="318" height="10" fill="#1c2128"/><rect x="66" y="613" width="119.4" height="10" fill="#f04747"/><text x="462" y="622" class="v b" text-anchor="end">969 MB</text>
-<text x="0" y="647" class="m">Go</text><rect x="66" y="638" width="318" height="10" fill="#1c2128"/><rect x="66" y="638" width="318.0" height="10" fill="#656c76"/><text x="462" y="647" class="v m" text-anchor="end">2,580 MB</text>
-<path d="M498 569h462" stroke="#3d444d"/><text x="498" y="595" class="t">100 million C function calls</text>
-<text x="498" y="622" class="b">Nax</text><rect x="564" y="613" width="318" height="10" fill="#1c2128"/><rect x="564" y="613" width="10.7" height="10" fill="#f04747"/><text x="960" y="622" class="v b" text-anchor="end">73 ms</text>
-<text x="498" y="647" class="m">Go</text><rect x="564" y="638" width="318" height="10" fill="#1c2128"/><rect x="564" y="638" width="318.0" height="10" fill="#656c76"/><text x="960" y="647" class="v m" text-anchor="end">2,178 ms</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="442" viewBox="0 0 960 442" role="img" font-family='-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei","Noto Sans",Helvetica,Arial,sans-serif'>
+<text x="0.0" y="24.0" font-size="22" font-weight="650" fill="#f0f6fc" text-anchor="start">CPUI-X (Nax) vs CPUI (Rust)</text>
+<text x="0.0" y="81.0" font-size="17" font-weight="500" fill="#f0f6fc" text-anchor="start">Compile time</text>
+<text x="170.0" y="66.4" font-size="15" font-weight="600" fill="#f0f6fc" text-anchor="end">Nax</text>
+<path d="M182.0 52.0h12.9a4.0 4.0 0 0 1 4.0 4.0v10.0a4.0 4.0 0 0 1 -4.0 4.0h-12.9z" fill="#f2555a"/>
+<text x="207.9" y="66.4" font-size="15" font-weight="600" fill="#f0f6fc" text-anchor="start">1.0 s</text>
+<text x="170.0" y="94.4" font-size="15" font-weight="400" fill="#9198a1" text-anchor="end">Rust</text>
+<path d="M182.0 80.0h670.0a4.0 4.0 0 0 1 4.0 4.0v10.0a4.0 4.0 0 0 1 -4.0 4.0h-670.0z" fill="#4b535d"/>
+<text x="865.0" y="94.4" font-size="15" font-weight="400" fill="#9198a1" text-anchor="start">39.8 s</text>
+<text x="0.0" y="153.0" font-size="17" font-weight="500" fill="#f0f6fc" text-anchor="start">Frame rate</text>
+<text x="170.0" y="138.4" font-size="15" font-weight="600" fill="#f0f6fc" text-anchor="end">Nax</text>
+<path d="M182.0 124.0h670.0a4.0 4.0 0 0 1 4.0 4.0v10.0a4.0 4.0 0 0 1 -4.0 4.0h-670.0z" fill="#f2555a"/>
+<text x="865.0" y="138.4" font-size="15" font-weight="600" fill="#f0f6fc" text-anchor="start">20,200 FPS</text>
+<text x="170.0" y="166.4" font-size="15" font-weight="400" fill="#9198a1" text-anchor="end">Rust</text>
+<path d="M182.0 152.0h140.8a4.0 4.0 0 0 1 4.0 4.0v10.0a4.0 4.0 0 0 1 -4.0 4.0h-140.8z" fill="#4b535d"/>
+<text x="335.8" y="166.4" font-size="15" font-weight="400" fill="#9198a1" text-anchor="start">4,340 FPS</text>
+<text x="0.0" y="225.0" font-size="17" font-weight="500" fill="#f0f6fc" text-anchor="start">Binary size</text>
+<text x="170.0" y="210.4" font-size="15" font-weight="600" fill="#f0f6fc" text-anchor="end">Nax</text>
+<path d="M182.0 196.0h551.1a4.0 4.0 0 0 1 4.0 4.0v10.0a4.0 4.0 0 0 1 -4.0 4.0h-551.1z" fill="#f2555a"/>
+<text x="746.1" y="210.4" font-size="15" font-weight="600" fill="#f0f6fc" text-anchor="start">2.8 MB</text>
+<text x="170.0" y="238.4" font-size="15" font-weight="400" fill="#9198a1" text-anchor="end">Rust</text>
+<path d="M182.0 224.0h670.0a4.0 4.0 0 0 1 4.0 4.0v10.0a4.0 4.0 0 0 1 -4.0 4.0h-670.0z" fill="#4b535d"/>
+<text x="865.0" y="238.4" font-size="15" font-weight="400" fill="#9198a1" text-anchor="start">3.4 MB</text>
+<text x="0.0" y="310.0" font-size="22" font-weight="650" fill="#f0f6fc" text-anchor="start">Computing π</text>
+<text x="54.0" y="350.4" font-size="15" font-weight="600" fill="#f0f6fc" text-anchor="end">Nax</text>
+<path d="M66.0 336.0h141.1a4.0 4.0 0 0 1 4.0 4.0v10.0a4.0 4.0 0 0 1 -4.0 4.0h-141.1z" fill="#f2555a"/>
+<text x="220.1" y="350.4" font-size="15" font-weight="600" fill="#f0f6fc" text-anchor="start">139 ms</text>
+<text x="54.0" y="378.4" font-size="15" font-weight="400" fill="#9198a1" text-anchor="end">C</text>
+<path d="M66.0 364.0h209.0a4.0 4.0 0 0 1 4.0 4.0v10.0a4.0 4.0 0 0 1 -4.0 4.0h-209.0z" fill="#4b535d"/>
+<text x="288.0" y="378.4" font-size="15" font-weight="400" fill="#9198a1" text-anchor="start">204 ms</text>
+<text x="54.0" y="406.4" font-size="15" font-weight="400" fill="#9198a1" text-anchor="end">Rust</text>
+<path d="M66.0 392.0h221.5a4.0 4.0 0 0 1 4.0 4.0v10.0a4.0 4.0 0 0 1 -4.0 4.0h-221.5z" fill="#4b535d"/>
+<text x="300.5" y="406.4" font-size="15" font-weight="400" fill="#9198a1" text-anchor="start">216 ms</text>
+<text x="54.0" y="434.4" font-size="15" font-weight="400" fill="#9198a1" text-anchor="end">Go</text>
+<path d="M66.0 420.0h304.0a4.0 4.0 0 0 1 4.0 4.0v10.0a4.0 4.0 0 0 1 -4.0 4.0h-304.0z" fill="#4b535d"/>
+<text x="383.0" y="434.4" font-size="15" font-weight="400" fill="#9198a1" text-anchor="start">295 ms</text>
+<text x="508.0" y="310.0" font-size="22" font-weight="650" fill="#f0f6fc" text-anchor="start">HTTP server</text>
+<text x="562.0" y="350.4" font-size="15" font-weight="600" fill="#f0f6fc" text-anchor="end">Nax</text>
+<path d="M574.0 336.0h260.0a4.0 4.0 0 0 1 4.0 4.0v10.0a4.0 4.0 0 0 1 -4.0 4.0h-260.0z" fill="#f2555a"/>
+<text x="847.0" y="350.4" font-size="15" font-weight="600" fill="#f0f6fc" text-anchor="start">104,000 req/s</text>
+<text x="562.0" y="378.4" font-size="15" font-weight="400" fill="#9198a1" text-anchor="end">Go</text>
+<path d="M574.0 364.0h224.5a4.0 4.0 0 0 1 4.0 4.0v10.0a4.0 4.0 0 0 1 -4.0 4.0h-224.5z" fill="#4b535d"/>
+<text x="811.5" y="378.4" font-size="15" font-weight="400" fill="#9198a1" text-anchor="start">90,000 req/s</text>
+<text x="562.0" y="406.4" font-size="15" font-weight="400" fill="#9198a1" text-anchor="end">Node.js</text>
+<path d="M574.0 392.0h163.5a4.0 4.0 0 0 1 4.0 4.0v10.0a4.0 4.0 0 0 1 -4.0 4.0h-163.5z" fill="#4b535d"/>
+<text x="750.5" y="406.4" font-size="15" font-weight="400" fill="#9198a1" text-anchor="start">66,000 req/s</text>
 </svg>
