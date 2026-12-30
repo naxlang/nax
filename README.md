@@ -36,7 +36,7 @@
 - Two run modes chosen by file suffix: `.n` files run with a GC, `.x` files run without GC or runtime and manage memory through allocators
 - Portable, maintainable, and extensible assembly that mixes variables and registers, with SIMD up to 512 bits and custom instruction sets per CPU architecture
 - Built-in concurrency primitives go, future, channel and select, on shared-stack coroutines that switch millions of times per second
-- High-performance GC with very short STW and memory allocator, network IO based on libuv
+- High-performance GC and memory allocator, with very short STW pauses and network IO based on libuv
 - High-performance C FFI with zero-overhead calls to C standard library functions
 - Hygienic compile-time macros, with macro bodies that run as code in the compiler
 - Compiles directly to machine code without LLVM, with bundled target sysroots for cross-compilation and simple deployment
