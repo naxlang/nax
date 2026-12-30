@@ -4,6 +4,7 @@ import reflect
 import fmt
 import unsafe
 import runtime
+import libc
 
 errdef SYNTAX 'invalid JSON'
 errdef TOO_LARGE 'JSON input is too large'
@@ -292,6 +293,44 @@ pub fn deserialize<T>(string s):T! {
     return val
 }
 
+// Turns zeroed memory into the default of t, as @default(T) gives it: a union and an any hold null, a map and a set
+// know their types
+fn fill_default(anyptr p, ref<reflect.type_t> t):void! {
+    match t.kind {
+        reflect.UNION | reflect.ANY -> {
+            var rv = p as ptr<reflect.union_t>
+            rv.rtype = reflect.typeof_hash(null_hash).r
+        }
+        reflect.MAP -> {
+            var rv = p as ptr<reflect.map_t>
+            rv.key_hash = t.hashes[0]
+            rv.value_hash = t.hashes[1]
+        }
+        reflect.SET -> {
+            var rv = p as ptr<reflect.set_t>
+            rv.key_hash = t.hashes[0]
+        }
+        reflect.STRUCT -> {
+            for field in t.fields {
+                fill_default(p + field.offset as anyptr, reflect.typeof_hash(field.hash))
+            }
+        }
+        reflect.ARR -> {
+            for i,hash in t.hashes {
+                var element_type = reflect.typeof_hash(hash)
+                fill_default(p + (i * element_type.size) as anyptr, element_type)
+            }
+        }
+        _ -> {}
+    }
+}
+
+fn default_bytes(ref<reflect.type_t> t):[u8]! {
+    var bytes = vec<u8>.new(0, t.size)
+    fill_default(bytes.ref(), t)
+    return bytes
+}
+
 fn deserialize_t.parser(&self, anyptr p, ref<reflect.type_t> t):void! {
     if p == 0 {
         throw UNSUPPORTED_TYPE
@@ -427,13 +466,16 @@ fn deserialize_t.parser_vec(&self, anyptr p, ref<reflect.type_t> t):void! {
     }
 
     var element_type = reflect.typeof_hash(t.hashes[0])
+    var element_default = default_bytes(element_type)
     for true {
         if  rv.length == rv.capacity {
             runtime.vec_grow(p, t.hashes[0], 0)
         }
 
         assert(rv.length < rv.capacity)
-        self.parser(rv.data + (rv.length * element_type.size) as anyptr, element_type)
+        var element_p = rv.data + (rv.length * element_type.size) as anyptr
+        libc.memmove(element_p, element_default.ref(), element_type.size as u64)
+        self.parser(element_p, element_type)
         rv.length += 1
 
         if self.consume(']') {
@@ -455,11 +497,16 @@ fn deserialize_t.parser_map(&self, anyptr p, ref<reflect.type_t> t):void! {
     }
     
     var val_type = reflect.typeof_hash(t.hashes[1])
+    var val_default = default_bytes(val_type)
 
     for true {
         // parser key(type is string) 
         string key = self.parser_string()
+        var length = rv.length
         var val_p = runtime.map_assign(p, &key as anyptr)
+        if rv.length != length { // a new key, a repeated one is read into the value it has
+            libc.memmove(val_p, val_default.ref(), val_type.size as u64)
+        }
         self.must(':')
         self.parser(val_p, val_type)
 
@@ -714,7 +761,12 @@ fn deserialize_t.parser_nullable(&self, anyptr p, ref<reflect.type_t> t):void! {
         reflect.STRING -> {
             runtime.vec_new_out(&rv.value as anyptr, @reflect_hash(u8), 0)
         }
-        _ -> {}
+        _ -> {
+            // a repeated key is read into the value it has
+            if rv.rtype != target_type.r {
+                fill_default(&rv.value as anyptr, target_type)
+            }
+        }
     }
 
     var target_p = &rv.value as anyptr

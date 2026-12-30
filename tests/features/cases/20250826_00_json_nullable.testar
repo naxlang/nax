@@ -52,3 +52,52 @@ fn main() {
 
 --- output.txt
 null hello 1 2 3
+
+=== test_nullable_in_elements
+--- main.n
+import json
+
+type tag_t = struct{
+    string? name
+    [int?;2] sizes
+}
+
+type item_t = struct{
+    int id
+    string? note
+    any extra
+    {string:int} counts
+    tag_t tag
+    tag_t? other
+}
+
+fn main() {
+    // an element of a vec or a map starts as the default of its type: what the input leaves out is null or empty
+    var l = json.deserialize<[item_t]>(`[{"id": 1}, {"id": 2, "note": null, "other": {}}, {"note": "x", "counts": {"a": 3}}]`)
+    println(l.len(), l[0].id, l[0].note is null, l[0].extra is null, l[0].counts.len(), l[0].other is null)
+    println(l[0].tag.name is null, l[0].tag.sizes[1] is null)
+    println(l[1].note is null, (l[1].other as tag_t).name is null)
+    println(l[2].note as string, l[2].counts['a'])
+    l[0].counts['b'] = 4
+    println(l[0].counts['b'])
+
+    var m = json.deserialize<{string:item_t}>(`{"a": {"id": 7}, "a": {"note": "y"}}`)
+    println(m['a'].id, m['a'].note as string, m['a'].extra is null)
+    var o = json.deserialize<{string:item_t?}>(`{"a": {"note": "z"}, "a": {"id": 8}}`)
+    println((o['a'] as item_t).id, (o['a'] as item_t).note as string, (o['a'] as item_t).other is null)
+
+    var n = json.deserialize<[int?]>('[1, null]')
+    println(n[0] as int, n[1] is null)
+    println(json.deserialize<[{string:int}]>('[{"a": 1}]')[0]['a'])
+}
+
+--- output.txt
+3 1 true true 0 true
+true true
+true true
+x 3
+4
+7 y true
+8 z true
+1 true
+1
