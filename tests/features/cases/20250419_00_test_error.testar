@@ -158,3 +158,23 @@ fn main() {
 
 --- output.txt
 nax-test/main.n:3:12: expected '=' found 'as'
+
+=== test_not_before_is
+--- main.n
+fn main() {
+    int? a = null
+    if a !is null {}
+}
+
+--- output.txt
+nax-test/main.n:3:10: expected '{' found '!'
+
+=== test_tilde_after_operand
+--- main.n
+fn main() {
+    int a = 1
+    if a ~ 3 {}
+}
+
+--- output.txt
+nax-test/main.n:3:10: expected '{' found '~'
