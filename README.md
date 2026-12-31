@@ -125,7 +125,7 @@ Packages can be downloaded from [Releases](https://github.com/naxlang/nax/releas
 - [Syntax examples](https://github.com/naxlang/nax/tree/master/tests/features/cases)
 - [Building from source](DEVELOPMENT.md)
 
-## Recommended communities
+## Friends
 
 <table>
 <tr>
