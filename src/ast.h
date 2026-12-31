@@ -351,6 +351,11 @@ typedef struct {
 
 asm_inst_t *asm_inst_find(char *name);
 
+// UEXT and SEXT take [memory] as u8 too, one load that extends
+static inline bool asm_inst_extends(asm_inst_t *inst) {
+    return inst->code == LIR_OPCODE_UEXT || inst->code == LIR_OPCODE_SEXT;
+}
+
 // R5 = CALL f(R5, arm64.X8), or without the results JMP f(R5, arm64.X8), as the signature of #naked asm f writes it
 char *ast_naked_call(ast_fndef_t *fn, char *inst);
 
@@ -371,6 +376,7 @@ typedef struct {
     uint8_t scale;
     int64_t disp;
     slice_t *layouts; // ast_expr_t*, the @offsetof and @sizeof terms: infer adds them to disp
+    type_t type; // what UEXT and SEXT read there, the u8 of [p] as u8
 } ast_asm_mem_t;
 
 typedef struct {

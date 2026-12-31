@@ -1533,6 +1533,193 @@ fn main() {
 --- output.txt
 nax-test/main.x:2:17: SULT expects integer operands, actual=f64
 
+=== test_asm_load_extend
+--- main.x
+type rec_t = struct {
+    u32 a
+    i16 b
+    u8 c
+}
+
+type byte_t = u8
+
+// UEXT and SEXT of memory read as much as the type says and extend it in one load
+asm widths(ptr<u8> p, ptr<[i64;6]> out) {
+    u64 a = UEXT [p] as u8
+    [out] = ST a
+    a = UEXT [p + 2] as u16
+    [out + 8] = ST a
+    a = UEXT [p + 4] as u32
+    [out + 16] = ST a
+    i64 b = SEXT [p] as i8
+    [out + 24] = ST b
+    b = SEXT [p + 2] as i16
+    [out + 32] = ST b
+    b = SEXT [p + 4] as i32
+    [out + 40] = ST b
+    RET
+}
+
+// the instruction has the sign, the type only the width
+asm signs(ptr<u8> p, ptr<[i64;6]> out) {
+    i32 a = SEXT [p] as byte_t
+    i64 x = SEXT a
+    [out] = ST x
+    u32 b = UEXT [p + 2] as i16
+    x = UEXT b
+    [out + 8] = ST x
+    u16 c = SEXT [p] as i8
+    x = UEXT c
+    [out + 16] = ST x
+    i16 d = UEXT [p] as i8
+    x = SEXT d
+    [out + 24] = ST x
+    u32 e = UEXT [p + 1] as bool
+    x = UEXT e
+    [out + 32] = ST x
+    R1 = p
+    x = SEXT [R1 + 3] as i8
+    [out + 40] = ST x
+    RET
+}
+
+asm places(ptr<u8> p, i64 i, ptr<rec_t> r, ptr<[i64;8]> out) {
+    i64 x = SEXT [p + i] as i8
+    [out] = ST x
+    x = UEXT [p + i * 2] as u16
+    [out + 8] = ST x
+    x = SEXT [p + i * 4 + 20000] as i32
+    [out + 16] = ST x
+    x = SEXT [p + 40001] as i16
+    [out + 24] = ST x
+    q = ADD p, 1000
+    x = UEXT [q - 1000] as u32
+    [out + 32] = ST x
+    x = SEXT [r + @offsetof(rec_t, b)] as i16
+    [out + 40] = ST x
+    x = UEXT [r + @offsetof(rec_t, c)] as u8
+    [out + 48] = ST x
+    slot = ALLOCA [i32;4]
+    i32 v = NEG 9
+    [slot + 12] = ST v
+    x = SEXT [slot + 12] as i32
+    [out + 56] = ST x
+    RET
+}
+
+asm narrow(ptr<[i64;6]> out, u64 v) {
+    u8 a = TRUNC v
+    i64 x = UEXT a
+    [out] = ST x
+    i8 b = TRUNC v
+    x = SEXT b
+    [out + 8] = ST x
+    u16 c = TRUNC v
+    x = UEXT c
+    [out + 16] = ST x
+    i16 d = TRUNC v
+    x = SEXT d
+    [out + 24] = ST x
+    u32 e = TRUNC v
+    x = UEXT e
+    [out + 32] = ST x
+    i32 f = TRUNC v
+    x = SEXT f
+    [out + 40] = ST x
+    RET
+}
+
+fn show(ptr<[i64;6]> out) {
+    println(out[0], out[1], out[2], out[3], out[4], out[5])
+}
+
+fn main() {
+    [u8;8] bytes = [200, 1, 0xfe, 0xff, 5, 0, 0, 0x80]
+    [i64;6] out = [0, 0, 0, 0, 0, 0]
+    widths(&bytes[0], &out)
+    show(&out)
+    signs(&bytes[0], &out)
+    show(&out)
+    narrow(&out, 0x123456789abcdef0)
+    show(&out)
+
+    [u8;40008] far = [0;40008]
+    far[3] = 0x90
+    far[6] = 0x34
+    far[7] = 0xf2
+    far[20012] = 0xfd
+    far[20013] = 0xff
+    far[20014] = 0xff
+    far[20015] = 0xff
+    far[40001] = 0xfc
+    far[40002] = 0xff
+    var rec = rec_t{a: 1, b: -300, c: 250}
+    [i64;8] at = [0;8]
+    places(&far[0], 3, &rec, &at)
+    println(at[0], at[1], at[2], at[3], at[4], at[5], at[6], at[7])
+}
+--- output.txt
+200 65534 2147483653 -56 -2 -2147483643
+-56 65534 65480 200 1 -1
+240 -16 57072 -8464 2596069104 -1698898192
+-112 62004 -3 -4 2415919104 -300 250 -9
+
+=== test_asm_load_extend_no_type
+--- main.x
+asm load(ptr<u8> p): u64 {
+    u64 r = UEXT [p]
+    RET r
+}
+
+fn main() {
+    u8 a = 1
+    println(load(&a))
+}
+--- output.txt
+nax-test/main.x:2:22: UEXT reads memory with its type, such as UEXT [p] as u8
+
+=== test_asm_load_extend_same_width
+--- main.x
+asm load(ptr<u32> p): u32 {
+    u32 r = SEXT [p + 4] as u32
+    RET r
+}
+
+fn main() {
+    [u32;2] a = [1, 2]
+    println(load(&a[0]))
+}
+--- output.txt
+nax-test/main.x:2:16: SEXT converts an integer to a wider one, actual=u32 to u32
+
+=== test_asm_load_extend_float
+--- main.x
+asm load(ptr<f32> p): u64 {
+    u64 r = UEXT [p] as f32
+    RET r
+}
+
+fn main() {
+    f32 a = 1.0
+    println(load(&a))
+}
+--- output.txt
+nax-test/main.x:2:16: UEXT converts an integer to a wider one, actual=f32 to u64
+
+=== test_asm_load_extend_trunc
+--- main.x
+asm load(ptr<u64> p): u8 {
+    u8 r = TRUNC [p]
+    RET r
+}
+
+fn main() {
+    u64 a = 1
+    println(load(&a))
+}
+--- output.txt
+nax-test/main.x:2:18: memory operand is only allowed in LD, ST, LEA, UEXT and SEXT
+
 === test_asm_convert_int_as_float
 --- main.x
 asm convert(i64 a): i64 {
@@ -1597,7 +1784,7 @@ fn main() {
     println(first(&list))
 }
 --- output.txt
-nax-test/main.x:2:13: memory operand is only allowed in LD, ST and LEA
+nax-test/main.x:2:13: memory operand is only allowed in LD, ST, LEA, UEXT and SEXT
 
 === test_asm_type_int
 --- main.x

@@ -307,6 +307,8 @@ static uint32_t asm_4r(arm64_asm_inst_t *inst) {
 // allows, takes the unscaled ldur and stur
 static int64_t arm64_ldst_unit(int opcode, uint32_t sz) {
     switch (opcode) {
+        case LDRSW:
+            return 4;
         case LDRB:
         case LDRSB:
         case STRB:
@@ -321,9 +323,11 @@ static int64_t arm64_ldst_unit(int opcode, uint32_t sz) {
 }
 
 // the size field of a load: a byte or a halfword whatever the register, ldr 32 or 64 bits as its register is; the 64-bit
-// register of ldrb or ldrh holds the zero extended value, ldrsb and ldrsh extend the sign to 64 bits with opc 10
+// register of ldrb or ldrh holds the zero extended value, ldrsb, ldrsh and ldrsw extend the sign to 64 bits with opc 10
 static uint32_t arm64_ld_size(int opcode, uint32_t sz) {
     switch (opcode) {
+        case LDRSW:
+            return 2;
         case LDRB:
         case LDRSB:
             return 0;
@@ -347,6 +351,10 @@ static uint32_t arm64_st_size(int opcode, uint32_t sz) {
     }
 }
 
+static bool arm64_ld_signed(int opcode) {
+    return opcode == LDRSB || opcode == LDRSH || opcode == LDRSW;
+}
+
 static uint32_t asm_ldrstr_any(arm64_asm_inst_t *inst) {
     arm64_asm_operand_t *opr1 = inst->operands[0];
     uint32_t sz = opr1->reg.size == QWORD ? 1 : 0;
@@ -360,7 +368,7 @@ static uint32_t asm_ldrstr_any(arm64_asm_inst_t *inst) {
             // 实际的符号重定位会在汇编器阶段处理
             uint32_t base = opr2->indirect.reg->index;
             uint32_t b = arm64_ld_size(inst->opcode, sz);
-            uint32_t s = inst->opcode == LDRSB || inst->opcode == LDRSH;
+            uint32_t s = arm64_ld_signed(inst->opcode);
 
             return W_LDR_UIMM(b, s, opr1->reg.index, 0, base);
             // 其他指令类型如果需要支持符号重定位，可以在这里添加
@@ -380,15 +388,12 @@ static uint32_t asm_ldrstr_any(arm64_asm_inst_t *inst) {
             case LDRH:
             case LDR:
             case LDRSB:
-            case LDRSH: {
-                uint32_t b = arm64_ld_size(inst->opcode, sz), s = inst->opcode == LDRSB || inst->opcode == LDRSH;
+            case LDRSH:
+            case LDRSW: {
+                uint32_t b = arm64_ld_size(inst->opcode, sz), s = arm64_ld_signed(inst->opcode);
                 if (opr2->indirect.prepost == 0) {
                     if (offset >= 0 && offset % arm64_ldst_unit(inst->opcode, sz) == 0) {
-                        if (inst->opcode == LDR) {
-                            offset = offset >> (2 + sz);
-                        } else if (inst->opcode == LDRH || inst->opcode == LDRSH) {
-                            offset = offset >> 1;
-                        }
+                        offset /= arm64_ldst_unit(inst->opcode, sz);
 
                         return W_LDR_UIMM(b, s, opr1->reg.index, offset, base);
                     } else {
@@ -435,8 +440,9 @@ static uint32_t asm_ldrstr_any(arm64_asm_inst_t *inst) {
             case LDRH:
             case LDR:
             case LDRSB:
-            case LDRSH: {
-                uint32_t b = arm64_ld_size(inst->opcode, sz), s = inst->opcode == LDRSB || inst->opcode == LDRSH;
+            case LDRSH:
+            case LDRSW: {
+                uint32_t b = arm64_ld_size(inst->opcode, sz), s = arm64_ld_signed(inst->opcode);
 
                 int64_t scale = opr2->reg_offset.scale;
                 assert(scale == 0 || scale == b);
@@ -461,10 +467,10 @@ static uint32_t asm_ldrstr_any(arm64_asm_inst_t *inst) {
     }
 }
 
-// ldrsb and ldrsh into a 64-bit register sign extend to 64 bits: opc 10, bit 22 clear, the 32-bit form is opc 11
+// ldrsb, ldrsh and ldrsw into a 64-bit register sign extend to 64 bits: opc 10, bit 22 clear, the 32-bit form is opc 11
 static uint32_t asm_ldrstr(arm64_asm_inst_t *inst) {
     uint32_t result = asm_ldrstr_any(inst);
-    if ((inst->opcode == LDRSB || inst->opcode == LDRSH) && inst->operands[0]->reg.size == QWORD) {
+    if (arm64_ld_signed(inst->opcode) && inst->operands[0]->reg.size == QWORD) {
         result &= ~(1U << 22);
     }
     return result;
@@ -1031,6 +1037,7 @@ arm64_opr_flags_list arm64_opcode_map[] = {
                       }},
         [R_LDRSB] = {1, (arm64_opr_flags *[]) {&(arm64_opr_flags) {LDRSB, {R32 | R64, IND | ROI}}}},
         [R_LDRSH] = {1, (arm64_opr_flags *[]) {&(arm64_opr_flags) {LDRSH, {R32 | R64, IND | ROI}}}},
+        [R_LDRSW] = {1, (arm64_opr_flags *[]) {&(arm64_opr_flags) {LDRSW, {R64, IND | ROI}}}},
         [R_STRB] = {1, (arm64_opr_flags *[]) {&(arm64_opr_flags) {STRB, {R32, IND | ROI}}}},
         [R_STRH] = {1, (arm64_opr_flags *[]) {&(arm64_opr_flags) {STRH, {R32, IND | ROI}}}},
         [R_STR] = {3, (arm64_opr_flags *[]) {

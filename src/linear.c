@@ -5402,8 +5402,10 @@ static void linear_asm_compute(module_t *m, lir_opcode_t code, type_kind line, l
 
     type_kind out_kind = lir_operand_type(out).map_imm_kind;
     type_kind result_kind = linear_asm_read_kind(code, out_kind, line);
-    if (lir_same_extension(out_kind, result_kind)) {
-        OP_PUSH(lir_op_new(code, a, b, out));
+    lir_op_t *op = lir_op_new(code, a, b, out);
+    // a compare gives 0 or 1, the same in either sign
+    if (lir_op_scc(op) || lir_same_extension(out_kind, result_kind)) {
+        OP_PUSH(op);
         return;
     }
     lir_operand_t *result = temp_var_operand(m, type_kind_new(result_kind));

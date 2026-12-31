@@ -520,6 +520,23 @@ static void amd64_lower_ftou64(closure_t *c, linked_t *operations, linked_node *
     }
 }
 
+/**
+ * The operand of a conversion as it is, without a copy. An asm line converts in the registers it names, and a load that
+ * extends takes its memory. Not a narrow integer converted from or to a float: the native widens that in place, and the
+ * bits above it are not of the line
+ */
+static bool amd64_convert_takes(closure_t *c, lir_op_t *op, lir_operand_t *operand) {
+    if (operand->assert_type == LIR_OPERAND_VAR || !c->fndef->is_asm) {
+        return operand->assert_type == LIR_OPERAND_VAR;
+    }
+    if (operand->assert_type != LIR_OPERAND_REG) {
+        return operand == op->first && lir_op_extend_load(op);
+    }
+    type_kind kind = lir_operand_type(operand).map_imm_kind;
+    return op->code == LIR_OPCODE_UEXT || op->code == LIR_OPCODE_SEXT || op->code == LIR_OPCODE_TRUNC ||
+           is_float(kind) || type_kind_sizeof(kind) >= DWORD;
+}
+
 static void amd64_lower_block(closure_t *c, basic_block_t *block) {
     if (!c->fndef->is_asm) {
         lir_merge_zero_stores(c, block);
@@ -688,20 +705,13 @@ static void amd64_lower_block(closure_t *c, basic_block_t *block) {
         }
 
         if (lir_op_convert(op) || lir_op_fmath(op)) {
-            if (op->code == LIR_OPCODE_UITOF) {
-                lir_operand_t *ax_operand = lir_reg_operand(rax->index, lir_operand_type(op->first));
-                linked_push(operations, lir_op_move(ax_operand, op->first));
-                op->first = lir_reset_operand(ax_operand, LIR_FLAG_FIRST);
-                linked_push(operations, op);
-            } else if (op->first->assert_type != LIR_OPERAND_VAR) {
+            // the native of UITOF writes its source, so that is a copy
+            if (op->code == LIR_OPCODE_UITOF || !amd64_convert_takes(c, op, op->first)) {
                 op->first = amd64_convert_first_to_temp(c, operations, op->first);
-                linked_push(operations, op);
-            } else {
-                linked_push(operations, op);
             }
+            linked_push(operations, op);
 
-
-            if (op->output->assert_type != LIR_OPERAND_VAR) {
+            if (!amd64_convert_takes(c, op, op->output)) {
                 lir_operand_t *temp = temp_var_operand_with_alloc(c->module, lir_operand_type(op->output));
                 lir_operand_t *output = op->output;
                 op->output = lir_reset_operand(temp, op->output->pos); // replace output

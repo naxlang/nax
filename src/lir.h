@@ -1595,6 +1595,12 @@ static inline bool lir_op_convert(lir_op_t *op) {
            op->code == LIR_OPCODE_UITOF;
 }
 
+// an integer of memory extended, in asm one load does it
+static inline bool lir_op_extend_load(lir_op_t *op) {
+    return (op->code == LIR_OPCODE_UEXT || op->code == LIR_OPCODE_SEXT) &&
+           op->first->assert_type == LIR_OPERAND_INDIRECT_ADDR;
+}
+
 static inline bool lir_op_like_move(lir_op_t *op) {
     return op->code == LIR_OPCODE_MOVE || lir_op_convert(op);
 }

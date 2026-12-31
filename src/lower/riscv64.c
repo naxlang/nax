@@ -176,7 +176,7 @@ static linked_t *riscv64_lower_ternary(closure_t *c, lir_op_t *op) {
     linked_t *list = linked_new();
 
     // 确保操作数在寄存器中
-    if (!lir_operand_in_reg(op->first)) {
+    if (!lir_operand_in_reg(op->first) && !(c->fndef->is_asm && lir_op_extend_load(op))) {
         op->first = riscv64_convert_use_var(c, list, op->first);
     }
 

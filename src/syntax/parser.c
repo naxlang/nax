@@ -3375,7 +3375,14 @@ static ast_stmt_t *parser_asm_inst(module_t *m, ast_stmt_t *stmt, slice_t *dsts)
         value->slot = parser_type(m);
     } else if (!parser_asm_is_end(m)) {
         do {
-            slice_push(value->srcs, parser_asm_operand(m, false));
+            ast_expr_t *src = parser_asm_operand(m, false);
+            // the address does not say how much there is to extend
+            if (src->assert_type == AST_EXPR_ASM_MEM && asm_inst_extends(inst)) {
+                PARSER_ASSERTF(parser_consume(m, TOKEN_AS), "%s reads memory with its type, such as %s [p] as u8",
+                               inst->name, inst->name);
+                ((ast_asm_mem_t *) src->value)->type = parser_asm_type(m);
+            }
+            slice_push(value->srcs, src);
         } while (parser_consume(m, TOKEN_COMMA));
     }
     PARSER_ASSERTF(parser_asm_is_end(m), "expected end of instruction, found '%s'", parser_peek(m)->literal);

@@ -1201,6 +1201,9 @@ static void analyzer_asm_operand(module_t *m, ast_fndef_t *fndef, ast_expr_t *ex
 static void analyzer_asm_mem(module_t *m, ast_expr_t *expr) {
     ast_asm_mem_t *mem = expr->value;
     ast_fndef_t *fndef = m->analyzer_current->fndef;
+    if (mem->type.kind) {
+        analyzer_type(m, &mem->type);
+    }
     analyzer_asm_operand(m, fndef, mem->base);
 
     for (int i = 0; i < mem->terms->count; ++i) {
@@ -1261,6 +1264,14 @@ static void analyzer_asm_operand(module_t *m, ast_fndef_t *fndef, ast_expr_t *ex
                 return;
             }
             break;
+        case AST_EXPR_BINARY: {
+            // a scaled arch register, [R0 + arm64.X1 * 4]
+            ast_binary_expr_t *binary = expr->value;
+            if (binary->left.assert_type == AST_EXPR_SELECT) {
+                analyzer_asm_arch_reg(m, &binary->left, fndef->target_arch);
+            }
+            break;
+        }
         case AST_CALL: {
             // an arch register passed to a fn, CALL f(arm64.X0), the generic ones the parser already found
             ast_call_t *call = expr->value;

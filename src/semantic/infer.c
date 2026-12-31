@@ -5624,7 +5624,7 @@ static type_t infer_asm_default_type(module_t *m, ast_asm_inst_t *inst) {
     return type_kind_new(TYPE_UINT64);
 }
 
-// memory is reached through LD, ST and LEA only
+// memory is reached through LD, ST and LEA, and through the loads that UEXT and SEXT are
 static void infer_asm_mem_check(module_t *m, ast_asm_inst_t *inst) {
     asm_kind_t kind = inst->inst->kind;
     for (int i = 0; i < inst->dsts->count; ++i) {
@@ -5633,7 +5633,7 @@ static void infer_asm_mem_check(module_t *m, ast_asm_inst_t *inst) {
         if (kind == ASM_ST) {
             INFER_ASSERTF(expr->assert_type == AST_EXPR_ASM_MEM, "ST expects a memory destination");
         } else {
-            INFER_ASSERTF(expr->assert_type != AST_EXPR_ASM_MEM, "memory operand is only allowed in LD, ST and LEA");
+            INFER_ASSERTF(expr->assert_type != AST_EXPR_ASM_MEM, "a memory destination is only allowed in ST");
         }
     }
 
@@ -5642,8 +5642,9 @@ static void infer_asm_mem_check(module_t *m, ast_asm_inst_t *inst) {
         SET_LINE_COLUMN(expr);
         if (kind == ASM_LD) {
             INFER_ASSERTF(expr->assert_type == AST_EXPR_ASM_MEM, "LD expects a memory operand");
-        } else if (kind != ASM_LEA) {
-            INFER_ASSERTF(expr->assert_type != AST_EXPR_ASM_MEM, "memory operand is only allowed in LD, ST and LEA");
+        } else if (kind != ASM_LEA && !asm_inst_extends(inst->inst)) {
+            INFER_ASSERTF(expr->assert_type != AST_EXPR_ASM_MEM,
+                          "memory operand is only allowed in LD, ST, LEA, UEXT and SEXT");
         }
     }
 }
@@ -5781,7 +5782,9 @@ static void infer_asm_inst(module_t *m, ast_fndef_t *fn, ast_asm_inst_t *inst) {
         case ASM_CONVERT:
         case ASM_BITCAST: {
             ast_expr_t *src = inst->srcs->take[0];
-            infer_asm_operand(m, src, infer_asm_known_type(m, src));
+            infer_asm_operand(m, src, src->assert_type == AST_EXPR_ASM_MEM
+                                              ? reduction_type(m, ((ast_asm_mem_t *) src->value)->type)
+                                              : infer_asm_known_type(m, src));
 
             m->current_line = inst->line;
             m->current_column = inst->column;

@@ -237,7 +237,7 @@ static linked_t *arm64_lower_ternary(closure_t *c, lir_op_t *op) {
     linked_t *list = linked_new();
 
     // 所有的三元运算的 output 和 first 必须是 var, 这样才能分配到寄存器
-    if (!lir_operand_in_reg(op->first)) {
+    if (!lir_operand_in_reg(op->first) && !(c->fndef->is_asm && lir_op_extend_load(op))) {
         op->first = arm64_convert_use_var(c, list, op->first);
     }
 

@@ -148,10 +148,10 @@ static bool arm64_unsigned_reach(int64_t offset, int64_t mem_size, int64_t unit)
     return offset >= 0 && offset % mem_size == 0 && offset / unit <= 4095;
 }
 
-// a load or store that takes an unsigned offset scaled by its size: a MOVE, a CLV (a store of the zero register), or
-// a memory second of any other op, which convert_operand_to_free_reg loads with the same ldr
+// a load or store that takes an unsigned offset scaled by its size: a MOVE, a load that extends, a CLV (a store of the
+// zero register), or a memory second of any other op, which convert_operand_to_free_reg loads with the same ldr
 static bool arm64_scaled_reach(lir_op_t *op, lir_operand_t *operand, bool is_stack, int64_t mem_size) {
-    return (op->code == LIR_OPCODE_MOVE || op->code == LIR_OPCODE_CLV ||
+    return (op->code == LIR_OPCODE_MOVE || op->code == LIR_OPCODE_CLV || lir_op_extend_load(op) ||
             (operand->pos == LIR_FLAG_SECOND && !is_stack)) &&
            (op->code == LIR_OPCODE_CLV ||
             (!lir_operand_vector_reg(op->first) && !lir_operand_vector_reg(op->output))) &&
@@ -270,7 +270,8 @@ lir_operand_trans_arm64(closure_t *c, lir_op_t *op, lir_operand_t *operand, slic
 
         // a load or store of 1, 2, 4, 8 or 16 bytes takes [base, index, lsl #k] itself, the scale 1 or the size. The
         // scale is 8 at most, so a vector takes it for the scale 1 only
-        bool access = op->code == LIR_OPCODE_MOVE || op->code == LIR_OPCODE_VLOAD || op->code == LIR_OPCODE_VSTORE;
+        bool access = op->code == LIR_OPCODE_MOVE || op->code == LIR_OPCODE_VLOAD || op->code == LIR_OPCODE_VSTORE ||
+                      lir_op_extend_load(op);
         if (indirect->index && indirect->offset == 0 && access &&
             (mem_size == 1 || mem_size == 2 || mem_size == 4 || mem_size == 8 || mem_size == OWORD) &&
             (indirect->scale == 1 || indirect->scale == mem_size)) {
@@ -425,26 +426,15 @@ static slice_t *arm64_native_trunc(closure_t *c, lir_op_t *op) {
     arm64_asm_operand_t *w_result = ARM64_REG(reg_select(result->reg.index, TYPE_INT32));
     arm64_asm_operand_t *w_source = ARM64_REG(reg_select(source->reg.index, TYPE_INT32));
 
-    if (source_size == QWORD && result_size == DWORD) {
-        // 64位到32位：确保使用W寄存器，这会自动截断高32位
-        // 如果result已经是W寄存器，直接移动；否则需要转换
-        slice_push(operations, ARM64_INST(R_MOV, w_result, w_source));
+    // the bits above the width of the result go, a narrow result is extended from its own width
+    bool sign = is_signed(lir_operand_type(op->output).map_imm_kind);
+    arm64_asm_raw_opcode_t code = R_MOV;
+    if (result_size == BYTE) {
+        code = sign ? R_SXTB : R_UXTB;
     } else if (result_size == WORD) {
-        // 截断到16位：使用AND掩码
-        arm64_asm_operand_t *temp_reg = ARM64_REG(arm64_scratch(c, LIR_FLAG_ALLOC_INT, DWORD));
-        slice_push(operations, ARM64_INST(R_MOV, temp_reg, ARM64_IMM(0xFFFF)));
-        slice_push(operations, ARM64_INST(R_AND, w_result, w_source, temp_reg));
-    } else if (result_size == BYTE) {
-        // 截断到8位：使用AND掩码
-        arm64_asm_operand_t *temp_reg = ARM64_REG(arm64_scratch(c, LIR_FLAG_ALLOC_INT, DWORD));
-        slice_push(operations, ARM64_INST(R_MOV, temp_reg, ARM64_IMM(0xFF)));
-        slice_push(operations, ARM64_INST(R_AND, w_result, w_source, temp_reg));
+        code = sign ? R_SXTH : R_UXTH;
     }
-
-    // the mask zero extends, a signed result is extended from its own width
-    if (result_size < DWORD && is_signed(lir_operand_type(op->output).map_imm_kind)) {
-        arm64_extend_narrow(op, operations, w_result);
-    }
+    slice_push(operations, ARM64_INST(code, w_result, w_source));
 
     return operations;
 }
@@ -459,15 +449,16 @@ static slice_t *arm64_native_sext(closure_t *c, lir_op_t *op) {
     arm64_asm_operand_t *result = lir_operand_trans_arm64(c, op, op->output, operations);
 
     int64_t result_size = op->output->size;
-    int64_t source_size = op->first->size;
+    bool load = lir_op_extend_load(op);
+    int64_t source_size = load ? source->size : op->first->size;
 
     // the width of the source decides, the bits above it may hold anything
     if (source_size == BYTE) {
-        slice_push(operations, ARM64_INST(R_SXTB, result, source));
+        slice_push(operations, ARM64_INST(load ? R_LDRSB : R_SXTB, result, source));
     } else if (source_size == WORD) {
-        slice_push(operations, ARM64_INST(R_SXTH, result, source));
+        slice_push(operations, ARM64_INST(load ? R_LDRSH : R_SXTH, result, source));
     } else if (source_size == DWORD && result_size == QWORD) {
-        slice_push(operations, ARM64_INST(R_SXTW, result, source));
+        slice_push(operations, ARM64_INST(load ? R_LDRSW : R_SXTW, result, source));
     } else {
         slice_push(operations, ARM64_INST(R_MOV, result, source));
     }
@@ -488,10 +479,15 @@ static slice_t *arm64_native_uext(closure_t *c, lir_op_t *op) {
     arm64_asm_operand_t *result = lir_operand_trans_arm64(c, op, op->output, operations);
 
     int64_t result_size = op->output->size;
-    int64_t source_size = op->first->size;
+    bool load = lir_op_extend_load(op);
+    int64_t source_size = load ? source->size : op->first->size;
 
     // the width of the source decides, the bits above it may hold anything
-    if (source_size == BYTE) {
+    if (load) {
+        // a load into a w register clears the bits above
+        arm64_asm_raw_opcode_t code = source_size == BYTE ? R_LDRB : (source_size == WORD ? R_LDRH : R_LDR);
+        slice_push(operations, ARM64_INST(code, ARM64_REG(reg_select(result->reg.index, TYPE_UINT32)), source));
+    } else if (source_size == BYTE) {
         slice_push(operations, ARM64_INST(R_UXTB, result, source));
     } else if (source_size == WORD) {
         slice_push(operations, ARM64_INST(R_UXTH, result, source));

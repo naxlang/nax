@@ -50,7 +50,8 @@ static bool riscv64_is_integer_operand(lir_operand_t *operand) {
 // narrow result, and a right shift, a division or a comparison reads them, so the result is extended from its own width
 // in place. A narrow value in a register is always extended, signed ones with their sign and unsigned ones with zeros,
 // as the loads (lw/lwu and the like) do.
-static void riscv64_extend_narrow(lir_op_t *op, slice_t *operations, riscv64_asm_operand_t *result) {
+static void riscv64_extend_into(lir_op_t *op, slice_t *operations, riscv64_asm_operand_t *result,
+                                riscv64_asm_operand_t *source) {
     if (result->type != RISCV64_ASM_OPERAND_REG || !riscv64_is_integer_operand(op->output)) {
         return;
     }
@@ -69,7 +70,11 @@ static void riscv64_extend_narrow(lir_op_t *op, slice_t *operations, riscv64_asm
     } else {
         extend = sign ? RV_SEXT_W : RV_ZEXT_W;
     }
-    slice_push(operations, RISCV64_INST(extend, result, result));
+    slice_push(operations, RISCV64_INST(extend, result, source));
+}
+
+static void riscv64_extend_narrow(lir_op_t *op, slice_t *operations, riscv64_asm_operand_t *result) {
+    riscv64_extend_into(op, operations, result, result);
 }
 
 /**
@@ -1300,19 +1305,21 @@ static slice_t *riscv64_native_ext(closure_t *c, lir_op_t *op) {
     riscv64_asm_operand_t *source = lir_operand_trans_riscv64(c, op, op->first, operations);
     riscv64_asm_operand_t *result = lir_operand_trans_riscv64(c, op, op->output, operations);
 
-    int64_t source_size = op->first->size;
+    bool load = lir_op_extend_load(op);
+    int64_t source_size = load ? source->size : op->first->size;
     bool sign = op->code == LIR_OPCODE_SEXT;
     riscv64_asm_raw_opcode_t extend = RV_MV;
     if (source_size == BYTE) {
-        extend = sign ? RV_SEXT_B : RV_ZEXT_B;
+        extend = load ? (sign ? RV_LB : RV_LBU) : (sign ? RV_SEXT_B : RV_ZEXT_B);
     } else if (source_size == WORD) {
-        extend = sign ? RV_SEXT_H : RV_ZEXT_H;
+        extend = load ? (sign ? RV_LH : RV_LHU) : (sign ? RV_SEXT_H : RV_ZEXT_H);
     } else if (source_size == DWORD) {
-        extend = sign ? RV_SEXT_W : RV_ZEXT_W;
+        extend = load ? (sign ? RV_LW : RV_LWU) : (sign ? RV_SEXT_W : RV_ZEXT_W);
     }
     slice_push(operations, RISCV64_INST(extend, result, source));
     // a signed source in a narrow unsigned result still has its sign above the width of the result
-    if (sign || op->output->size < source_size) {
+    if (op->output->size < source_size ||
+        (sign && op->output->size < QWORD && !is_signed(lir_operand_type(op->output).map_imm_kind))) {
         riscv64_extend_narrow(op, operations, result);
     }
 
@@ -1331,10 +1338,7 @@ static slice_t *riscv64_native_trunc(closure_t *c, lir_op_t *op) {
     riscv64_asm_operand_t *source = lir_operand_trans_riscv64(c, op, op->first, operations);
     riscv64_asm_operand_t *result = lir_operand_trans_riscv64(c, op, op->output, operations);
 
-    if (result->reg.index != source->reg.index) {
-        slice_push(operations, RISCV64_INST(RV_MV, result, source));
-    }
-    riscv64_extend_narrow(op, operations, result);
+    riscv64_extend_into(op, operations, result, source);
 
     return operations;
 }

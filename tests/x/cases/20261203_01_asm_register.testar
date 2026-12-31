@@ -1482,6 +1482,94 @@ fn main() {
 --- output.txt
 nax-test/main.x:2:22: SP cannot be an index register on arm64
 
+=== test_register_convert
+--- main.x
+import arch.amd64
+import arch.arm64
+import arch.riscv64
+
+// a conversion works in the registers the line names, one of the arch is an index with a scale too
+#target amd64
+asm load(ptr<u8> p): i64 {
+    amd64.RCX = UEXT [p] as u8
+    amd64.RDX = SEXT [p + 1] as i8
+    amd64.RAX = SEXT [p + amd64.RCX * 4 + 4] as i32
+    amd64.RAX = ADD amd64.RAX, amd64.RDX
+    amd64.R8 = UEXT amd64.CL
+    amd64.RAX = SUB amd64.RAX, amd64.R8
+    RET amd64.RAX
+}
+
+#target arm64
+asm load(ptr<u8> p): i64 {
+    arm64.X9 = UEXT [p] as u8
+    arm64.X10 = SEXT [p + 1] as i8
+    arm64.X0 = SEXT [p + arm64.X9 * 4 + 4] as i32
+    arm64.X0 = ADD arm64.X0, arm64.X10
+    arm64.X0 = SUB arm64.X0, arm64.X9
+    RET arm64.X0
+}
+
+#target riscv64
+asm load(ptr<u8> p): i64 {
+    riscv64.T0 = UEXT [p] as u8
+    riscv64.T1 = SEXT [p + 1] as i8
+    riscv64.A0 = SEXT [p + riscv64.T0 * 4 + 4] as i32
+    riscv64.A0 = ADD riscv64.A0, riscv64.T1
+    riscv64.A0 = SUB riscv64.A0, riscv64.T0
+    RET riscv64.A0
+}
+
+fn main() {
+    [u8;12] a = [1, 0xf0, 0, 0, 7, 0, 0, 0, 0, 0xff, 0xff, 0xff]
+    println(load(&a[0]))
+}
+--- output.txt
+-273
+
+=== test_register_convert_float[arch=amd64]
+--- main.x
+import arch.amd64
+
+// a conversion leaves the registers the line does not name, and the bits of a narrow one above it
+#target amd64
+asm keep(u64 a): u64 {
+    amd64.RAX = 5
+    f64 x = UTOF a
+    u64 y = FTOU x
+    y = ADD y, amd64.RAX
+    RET y
+}
+
+#target amd64
+asm source(u64 a): u64 {
+    amd64.RCX = a
+    f64 x = UTOF amd64.ECX
+    f64 y = STOF amd64.CX
+    x = FADD x, y
+    i64 r = FTOS x
+    r = ADD r, amd64.RCX
+    RET r
+}
+
+#target amd64
+asm both(f64 v): i64 {
+    amd64.XMM3 = v
+    amd64.R9 = FTOS amd64.XMM3
+    amd64.XMM4 = STOF amd64.R9
+    amd64.XMM3 = FSUB amd64.XMM3, amd64.XMM4
+    amd64.XMM3 = FMUL amd64.XMM3, 100.0
+    amd64.R10 = FTOS amd64.XMM3
+    amd64.R10 = ADD amd64.R10, amd64.R9
+    RET amd64.R10
+}
+
+fn main() {
+    println(keep(100), source(0x100000003), both(7.5))
+}
+--- output.txt
+105 4294967305 57
+
 === test_register_three_operand[arch=amd64]
 --- main.x
 import arch.amd64
