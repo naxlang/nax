@@ -11,6 +11,34 @@ fn main() {
 --- output.txt
 42
 
+=== test_asm_copy_of_a_constant_expression
+--- main.x
+const K = 2
+const HALF = 0.5
+
+asm ints(): i64 {
+    a = K * 4
+    i64 b = 100 - K
+    i32 c = -K * 3
+    R0 = @sizeof(i64) * K
+    i64 d = SEXT c
+    r = ADD a, b
+    r = ADD r, d
+    r = ADD r, R0
+    RET r
+}
+
+asm floats(): f64 {
+    f64 a = HALF * 3.0
+    RET a
+}
+
+fn main() {
+    println(ints(), floats())
+}
+--- output.txt
+116 1.500000
+
 === test_asm_memory
 --- main.x
 // every load uses another addressing form, the elements are powers of two so the sum names the loads
@@ -1233,7 +1261,7 @@ fn main() {
     println(inc(1))
 }
 --- output.txt
-nax-test/main.x:2:11: expected end of instruction, found '+'
+nax-test/main.x:2:11: an operand is a variable, a register or a constant, compute it on a line of its own
 
 === test_asm_float_instruction_on_int
 --- main.x

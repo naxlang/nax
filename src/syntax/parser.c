@@ -3666,7 +3666,7 @@ static ast_stmt_t *parser_asm_stmt(module_t *m) {
     }
 
     // dst = operand is MOV
-    ast_expr_t *src = parser_asm_operand(m, true);
+    ast_expr_t *src = parser_asm_operand(m, false);
     if (!parser_asm_is_end(m)) {
         if (src->assert_type == AST_EXPR_IDENT && parser_asm_is_upper(((ast_ident *) src->value)->literal)) {
             dump_errorf(m, CT_STAGE_PARSER, src->line, src->column, "unknown instruction '%s'",
