@@ -2337,3 +2337,50 @@ fn main() {
 }
 --- output.txt
 nax-test/main.x:4:10: register 'amd64.RAX' is only allowed under #target amd64
+
+=== test_asm_operands_by_name
+--- main.x
+import "util.x".{counter, twice}
+
+asm bump(i64 n): i64 {
+    p = LEA counter
+    i64 v = LD [p]
+    v = ADD v, n
+    [p] = ST v
+    RET v
+}
+
+asm code(): anyptr {
+    f = LEA twice
+    RET f
+}
+
+asm masks(u64 n): u64 {
+    u64 none = AND n, 0
+    u64 all = AND n, 0xffffffffffffffff
+    r = OR none, all
+    RET r
+}
+
+asm nothing(): ptr<i64> {
+    ptr<i64> p = null
+    RET p
+}
+
+asm back(i64 n): i64 {
+    r = ADD n, -@sizeof(i64)
+    RET r
+}
+
+fn main() {
+    println(bump(1), counter, code() != null)
+    println(masks(77), nothing() == null, back(20))
+}
+--- util.x
+pub int counter = 41
+pub fn twice(i64 a): i64 {
+    return a * 2
+}
+--- output.txt
+42 42 true
+77 true 12

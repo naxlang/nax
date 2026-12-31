@@ -1746,3 +1746,46 @@ fn main() {
 --- output.txt
 nax-test/main.x:2:10: i64 does not fit register 'F0'
 
+=== test_naked_result_abi_mixed
+--- main.x
+#naked
+asm two(): (i64 R5, f64 F5) {
+    R5 = 1
+    F5 = 2.0
+    RET
+}
+fn main() {
+    var (a, b) = two()
+    println(a, b)
+}
+--- output.txt
+nax-test/main.x:8:21: #naked asm 'two' has other registers than a call, it is called as R5, F5 = CALL two()
+
+=== test_naked_result_abi_one
+--- main.x
+#naked
+asm one(): i64 R5 {
+    R5 = 1
+    RET
+}
+fn main() {
+    println(one())
+}
+--- output.txt
+nax-test/main.x:7:16: #naked asm 'one' has other registers than a call, it is called as R5 = CALL one()
+
+=== test_naked_result_abi_three
+--- main.x
+#naked
+asm three(): (i64 R0, i64 R1, i64 R2) {
+    R0 = 1
+    R1 = 2
+    R2 = 3
+    RET
+}
+fn main() {
+    var (a, b, c) = three()
+    println(a, b, c)
+}
+--- output.txt
+nax-test/main.x:9:26: #naked asm 'three' has other registers than a call, it is called as R0, R1, R2 = CALL three()

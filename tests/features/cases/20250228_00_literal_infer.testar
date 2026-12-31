@@ -173,3 +173,11 @@ fn main() {
 }
 --- output.txt
 nax-test/main.n:2:19: shift count 64 out of range for type 'i64'
+
+=== test_shift_count_of_literal_right
+--- main.n
+fn main() {
+    println(1 >> 64)
+}
+--- output.txt
+nax-test/main.n:2:19: shift count 64 out of range for type 'i64'

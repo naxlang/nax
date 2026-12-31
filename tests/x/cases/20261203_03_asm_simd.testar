@@ -1011,3 +1011,36 @@ fn main() {
 }
 --- output.txt
 nax-test/main.x:2:17: f32x4 is not supported on riscv64
+
+=== test_inst_vreg_result_type[exclude_arch=riscv64]
+--- main.x
+#target arm64
+inst V_XOR(vreg a, vreg b): (vreg r) -> {
+    return 0x6e201c00 | b.id << 16 | a.id << 5 | r.id
+}
+
+#target amd64
+inst V_XOR(vreg a, vreg b): (vreg r) -> {
+    // vpxor r, a, b
+    u8 x = r.id as u8
+    u8 y = a.id as u8
+    u8 z = b.id as u8
+    return [0xc4, 0x41 | (x >> 3 ^ 1) << 7 | (z >> 3 ^ 1) << 5, 0x01 | (y ^ 15) << 3, 0xef, 0xc0 | (x & 7) << 3 | z & 7]
+}
+
+asm xor16(ptr<[u8;16]> p, ptr<[u8;16]> q) {
+    u8x16 a = VLD [p]
+    u8x16 b = VLD [q]
+    r = V_XOR a, b // no type written, a vreg gives a u8x16
+    [q] = VST r
+    RET
+}
+
+fn main() {
+    [u8;16] a = [1, 2, 3]
+    [u8;16] b = [5, 5, 5, 5]
+    xor16(&a, &b)
+    println(b[0], b[1], b[2], b[3], b[15])
+}
+--- output.txt
+4 7 6 5 0
