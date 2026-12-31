@@ -486,11 +486,12 @@ fn main() {
 
 === test_macro_unknown_kind
 --- main.x
+// the types are not known yet where a macro is expanded, reg64 is a kind of an inst only
 macro m {
     (reg a) -> quote {
         $a = 1
     }
-    (reg a, ...[regg] b) -> quote {
+    (reg a, ...[reg64] b) -> quote {
         $a = 2
     }
 }
@@ -498,7 +499,7 @@ macro m {
 fn main() {
 }
 --- output.txt
-nax-test/main.x:5:16: unknown kind 'regg' of macro 'm'
+nax-test/main.x:6:16: unknown kind 'reg64' of macro 'm'
 
 === test_inst
 --- main.x

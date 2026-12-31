@@ -5089,8 +5089,8 @@ static ast_macro_arm_t *parser_macro_arm(module_t *m, bool is_inst) {
  * A mistake in the kinds of a macro is reported there and not at the calls
  */
 static void parser_macro_signature(module_t *m, ast_macrodef_t *def) {
-    char *kinds[] = {"expr", "ident", "block", "stmt", "pat", "ty", "literal", "tt", "item", "reg", "reg32",
-                     "reg64", "freg", "freg32", "freg64", "vreg", "imm", "mem", "label", "sym"};
+    char *kinds[] = {"expr", "ident", "block", "stmt", "pat", "ty", "literal",
+                     "tt",   "item",  "reg",   "imm",  "mem", "label"};
     int count = sizeof(kinds) / sizeof(kinds[0]);
     for (int i = 0; i < def->arms->count; ++i) {
         ast_macro_arm_t *arm = def->arms->take[i];

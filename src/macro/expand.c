@@ -224,12 +224,10 @@ static bool macro_arg_matches(char *constraint, slice_t *tokens) {
     if (str_equal(constraint, "imm")) {
         return macro_arg_imm(tokens);
     }
-    if (str_equal(constraint, "reg") || str_equal(constraint, "reg32") || str_equal(constraint, "reg64") ||
-        str_equal(constraint, "freg") || str_equal(constraint, "freg32") || str_equal(constraint, "freg64") ||
-        str_equal(constraint, "vreg")) {
+    if (str_equal(constraint, "reg")) {
         return is_reg;
     }
-    if (str_equal(constraint, "label") || str_equal(constraint, "sym")) {
+    if (str_equal(constraint, "label")) {
         return single_ident;
     }
 
