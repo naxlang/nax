@@ -15,8 +15,8 @@ asm dot_f32(ptr<[f32;4]> a, ptr<[f32;4]> b, u64 n): f32 {
 
 loop:
     BUGE R0, n, done
-    f32 F1 = LD [a + R0 * 4]
-    f32 F2 = LD [b + R0 * 4]
+    f32 F1 = LD [a + R0*4]
+    f32 F2 = LD [b + R0*4]
     F3 = FMUL F1, F2
     F0 = FADD F0, F3
     R0 = ADD R0, 1
@@ -62,11 +62,11 @@ fn churn(i64 n): i64 {
     return total
 }
 
-// S11 is outside the register table of every target, it becomes a virtual register.
+// S8 is outside the register table of amd64, it becomes a virtual register there.
 // twenty values stay live across the call, more than any target has callee-saved registers
 asm pressure(i64 seed): i64 {
     i64 x = ADD seed, 21
-    i64 S11 = ADD seed, 22
+    i64 S8 = ADD seed, 22
     f64 f = STOF seed
     i64 v1 = ADD seed, 1
     i64 v2 = ADD seed, 2
@@ -109,7 +109,7 @@ asm pressure(i64 seed): i64 {
     r = ADD r, v19
     r = ADD r, v20
     r = ADD r, x
-    r = ADD r, S11
+    r = ADD r, S8
     r = ADD r, t
     i64 g = FTOS f
     r = ADD r, g
@@ -200,7 +200,7 @@ fn main() {
     println(total, narrow, s.len())
 }
 --- regs.x
-// S0..S10 cover r14 on amd64, x27 on arm64 and s11 on riscv64, the coroutine registers of .n code
+// S0..S8 cover r14 on amd64 and x27 on arm64, the coroutine registers of .n code
 pub asm use_saved(i64 x): i64 {
     i64 S0 = ADD x, 0
     i64 S1 = ADD x, 1
@@ -211,8 +211,6 @@ pub asm use_saved(i64 x): i64 {
     i64 S6 = ADD x, 6
     i64 S7 = ADD x, 7
     i64 S8 = ADD x, 8
-    i64 S9 = ADD x, 9
-    i64 S10 = ADD x, 10
     r = ADD S0, S1
     r = ADD r, S2
     r = ADD r, S3
@@ -221,8 +219,6 @@ pub asm use_saved(i64 x): i64 {
     r = ADD r, S6
     r = ADD r, S7
     r = ADD r, S8
-    r = ADD r, S9
-    r = ADD r, S10
     RET r
 }
 
@@ -237,8 +233,6 @@ pub asm use_saved32(u32 x): u32 {
     u32 S6 = ADD x, 6
     u32 S7 = ADD x, 7
     u32 S8 = ADD x, 8
-    u32 S9 = ADD x, 9
-    u32 S10 = ADD x, 10
     r = ADD S0, S1
     r = ADD r, S2
     r = ADD r, S3
@@ -247,12 +241,10 @@ pub asm use_saved32(u32 x): u32 {
     r = ADD r, S6
     r = ADD r, S7
     r = ADD r, S8
-    r = ADD r, S9
-    r = ADD r, S10
     RET r
 }
 --- output.txt
-176 176 1000
+126 126 1000
 
 === test_register_sp
 --- main.x
@@ -896,11 +888,11 @@ fn main() {
 --- output.txt
 nax-test/main.x:3:5: #naked asm has no frame for ALLOCA
 
-=== test_naked_register_outside_table
+=== test_naked_register_outside_table[arch=amd64]
 --- main.x
 #naked
 asm f() {
-    S11 = 1
+    S8 = 1
     RET
 }
 
@@ -908,12 +900,12 @@ fn main() {
     f()
 }
 --- output.txt
-nax-test/main.x:3:7: register 'S11' is outside the register table, not allowed in #naked asm
+nax-test/main.x:3:6: register 'S8' is outside the register table, not allowed in #naked asm
 
 === test_sp_index[arch=amd64]
 --- main.x
 asm f(ptr<[i64;2]> p): i64 {
-    i64 v = LD [p + SP * 8]
+    i64 v = LD [p + SP*8]
     RET v
 }
 
@@ -923,6 +915,20 @@ fn main() {
 }
 --- output.txt
 nax-test/main.x:2:22: SP cannot be an index register on amd64
+
+=== test_sp_index[arch=arm64]
+--- main.x
+asm f(ptr<[i64;2]> p): i64 {
+    i64 v = LD [p + SP*8]
+    RET v
+}
+
+fn main() {
+    [i64;2] list = [1, 2]
+    println(f(&list))
+}
+--- output.txt
+nax-test/main.x:2:22: SP cannot be an index register on arm64
 
 === test_register_three_operand[arch=amd64]
 --- main.x
@@ -1022,6 +1028,70 @@ fn main() {
 }
 --- output.txt
 nax-test/main.x:3:10: S0 is declared with another type
+
+=== test_register_number_r
+--- main.x
+asm f(i64 a): i64 {
+    R9 = ADD a, 1
+    RET a
+}
+
+fn main() {
+    println(f(1))
+}
+--- output.txt
+nax-test/main.x:2:6: no register 'R9', there are R0 to R8
+
+=== test_register_number_s
+--- main.x
+asm f(i64 a): i64 {
+    i64 S9 = ADD a, 1
+    RET a
+}
+
+fn main() {
+    println(f(1))
+}
+--- output.txt
+nax-test/main.x:2:10: no register 'S9', there are S0 to S8
+
+=== test_register_number_f
+--- main.x
+asm f(i64 a): i64 {
+    f64 F12 = 1.0
+    RET a
+}
+
+fn main() {
+    println(f(1))
+}
+--- output.txt
+nax-test/main.x:2:11: no register 'F12', there are F0 to F11
+
+=== test_register_number_operand
+--- main.x
+asm f(i64 a): i64 {
+    a = ADD a, R32
+    RET a
+}
+
+fn main() {
+    println(f(1))
+}
+--- output.txt
+nax-test/main.x:2:18: no register 'R32', there are R0 to R8
+
+=== test_register_number_param
+--- main.x
+asm f(i64 R9): i64 {
+    RET 1
+}
+
+fn main() {
+    println(f(1))
+}
+--- output.txt
+nax-test/main.x:1:10: no register 'R9', there are R0 to R8
 
 === test_register_kind
 --- main.x

@@ -3195,9 +3195,10 @@ static ast_stmt_t *parser_test_stmt(module_t *m) {
 }
 
 /**
- * R0..R11, S0..S11, F0..F11, V0..V11, SP and FP are the generic registers of an asm body
+ * R0..R8, S0..S8, F0..F11, V0..V11, SP and FP are the generic registers of an asm body. A higher number is an error,
+ * it would be a variable that looks like a register
  */
-static bool parser_asm_is_reg_name(char *name) {
+static bool parser_asm_is_reg_name(module_t *m, char *name, int line, int column) {
     if (str_equal(name, "SP") || str_equal(name, "FP")) {
         return true;
     }
@@ -3207,17 +3208,16 @@ static bool parser_asm_is_reg_name(char *name) {
     }
 
     size_t len = strlen(name);
-    if (len < 2 || len > 3 || (len == 3 && name[1] == '0')) {
+    if (len < 2 || strspn(name + 1, "0123456789") != len - 1) {
         return false;
     }
 
-    for (int i = 1; i < len; ++i) {
-        if (name[i] < '0' || name[i] > '9') {
-            return false;
-        }
+    int last = name[0] == 'R' || name[0] == 'S' ? 8 : 11;
+    if (len > 3 || (len == 3 && name[1] == '0') || atoi(name + 1) > last) {
+        dump_errorf(m, CT_STAGE_PARSER, line, column, "no register '%s', there are %c0 to %c%d", name, name[0], name[0],
+                    last);
     }
-
-    return atoi(name + 1) < 12;
+    return true;
 }
 
 static bool parser_asm_is_upper(char *name) {
@@ -3255,7 +3255,7 @@ static void parser_asm_regs(module_t *m, ast_expr_t *expr) {
     switch (expr->assert_type) {
         case AST_EXPR_IDENT: {
             ast_ident *ident = expr->value;
-            if (parser_asm_is_reg_name(ident->literal)) {
+            if (parser_asm_is_reg_name(m, ident->literal, expr->line, expr->column)) {
                 ast_asm_reg_t *reg = NEW(ast_asm_reg_t);
                 reg->name = ident->literal;
                 expr->assert_type = AST_EXPR_ASM_REG;
@@ -3631,8 +3631,9 @@ static ast_stmt_t *parser_asm_stmt(module_t *m) {
         type_t type = parser_asm_type(m);
 
         // `T REG =` gives a register its type, a generic register such as F0 or an arch register such as amd64.RAX
-        if (parser_is(m, TOKEN_IDENT) &&
-            (parser_asm_is_reg_name(parser_peek(m)->literal) || parser_next_is(m, 1, TOKEN_DOT))) {
+        token_t *next = parser_peek(m);
+        if (next->type == TOKEN_IDENT && (parser_next_is(m, 1, TOKEN_DOT) ||
+                                           parser_asm_is_reg_name(m, next->literal, next->line, next->column))) {
             ast_asm_dst_t *dst = NEW(ast_asm_dst_t);
             dst->expr = parser_asm_operand(m, true);
             dst->is_reg_decl = true;
@@ -3808,7 +3809,7 @@ static ast_stmt_t *parser_asm_fndef_stmt(module_t *m, ast_fndef_t *fndef) {
             ast_var_decl_t *param = ct_list_value(fndef->params, i);
             parser_asm_type_check(m, param->type);
             // the body reads the register, never the parameter
-            if (parser_asm_is_reg_name(param->ident)) {
+            if (parser_asm_is_reg_name(m, param->ident, param->type.line, param->type.column)) {
                 dump_errorf(m, CT_STAGE_PARSER, param->type.line, param->type.column,
                             "param '%s' has the name of a register", param->ident);
             }
