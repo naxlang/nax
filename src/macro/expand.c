@@ -353,7 +353,7 @@ static slice_t *macro_eval(module_t *m, ast_macro_call_t *call, ast_macrodef_t *
     ct_ctx_t ctx = {
             .m = m,
             .scopes = scopes,
-            .const_fns = ((source_file_t *) def->source)->module->const_fn_table,
+            .source = def->source,
             .mark = mark,
             .call_rel_path = m->rel_path,
             .call_line = call->line,
@@ -744,7 +744,7 @@ uint8_t *macro_encode(lir_op_t *op, int64_t label_offset, uint64_t *count) {
     ct_ctx_t ctx = {
             .m = m,
             .scopes = scopes,
-            .const_fns = def_source->module->const_fn_table,
+            .source = def_source,
             .call_rel_path = raw->rel_path,
             .call_line = raw->line,
             .call_column = raw->column,

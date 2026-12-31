@@ -548,6 +548,160 @@ fn main() {
 --- output.txt
 1234
 
+=== test_macro_reads_a_const
+--- main.x
+import "util.x"
+import "util.x".{STEP}
+
+const K = SIZE / 2
+const SIZE = 8
+
+const fn nth(i64 i): i64 {
+    return i * SIZE
+}
+
+// the loop runs in the compiler, K times
+macro sum_k(reg r, reg p) -> {
+    [syntax_t] lines = []
+    for int i = 0; i < K; i += 1 {
+        lines.push(quote {
+            x = LD [$p + $(nth(i))]
+            $r = ADD $r, x
+        })
+    }
+    return lines
+}
+
+macro add_consts(reg r) -> {
+    if util.WIDTH == 16 && K != SIZE {
+        return quote { $r = ADD $r, $(util.WIDTH * 100 + STEP) }
+    }
+    return quote { $r = 0 }
+}
+
+// a variable of the macro hides the const
+macro hides(reg r) -> {
+    int K = 1
+    return quote { $r = ADD $r, $(K) }
+}
+
+asm sum(ptr<i64> p): i64 {
+    i64 r = 0
+    @sum_k(r, p)
+    @add_consts(r)
+    @hides(r)
+    RET r
+}
+
+asm from_util(i64 a): i64 {
+    @util_twice(a)
+    a = util.ADD_OWN a
+    RET a
+}
+
+macro util_twice(reg a) -> quote {
+    util.@add_own($a)
+    util.@add_own($a)
+}
+
+fn main() {
+    [i64;4] a = [10, 20, 30, 40]
+    println(sum(&a[0]), from_util(0))
+}
+--- util.x
+pub const WIDTH = 16
+pub const STEP = 3
+const K = 7
+
+// K is the one of this file
+pub macro add_own(reg a) -> quote {
+    $a = ADD $a, $(K * 10)
+}
+
+#target arm64
+pub inst ADD_OWN(reg a):(reg r) -> {
+    // add r, a, #K
+    return 0x91000000 as u32 | (K << 10) | (a.id << 5) | r.id
+}
+
+#target amd64
+pub inst ADD_OWN(reg64 a):(reg64 r) -> {
+    // lea r, [a + K]
+    u8 rex = (0x48 | ((r.id >> 3) << 2) | (a.id >> 3)) as u8
+    u8 modrm = (0x84 | ((r.id & 7) << 3)) as u8
+    u8 sib = (0x20 | (a.id & 7)) as u8
+    return [rex, 0x8d, modrm, sib, K, 0, 0, 0]
+}
+
+#target riscv64
+pub inst ADD_OWN(reg a):(reg r) -> {
+    // addi r, a, K
+    return (K as u32 << 20) | (a.id << 15) | (r.id << 7) | 0x13
+}
+--- output.txt
+1704 147
+
+=== test_macro_const_is_not_pub
+--- main.x
+import "util.x"
+
+macro m(reg a) -> quote {
+    $a = $(util.K)
+}
+
+asm f(i64 a): i64 {
+    @m(a)
+    RET a
+}
+
+fn main() {
+    println(f(1))
+}
+--- util.x
+const K = 7
+--- output.txt
+nax-test/main.x:4:16: 'K' is not pub
+
+=== test_macro_const_is_assigned
+--- main.x
+const K = 7
+
+macro m(reg a) -> {
+    K = 8
+    return quote { $a = $(K) }
+}
+
+asm f(i64 a): i64 {
+    @m(a)
+    RET a
+}
+
+fn main() {
+    println(f(1))
+}
+--- output.txt
+nax-test/main.x:4:5: const 'K' cannot be assigned
+
+=== test_macro_const_cycle
+--- main.x
+const A = B
+const B = A
+
+macro m(reg a) -> quote {
+    $a = $(A)
+}
+
+asm f(i64 a): i64 {
+    @m(a)
+    RET a
+}
+
+fn main() {
+    println(f(1))
+}
+--- output.txt
+nax-test/main.x:2:11: const initialization cycle
+
 === test_macro_unknown_kind
 --- main.x
 // the types are not known yet where a macro is expanded, reg64 is a kind of an inst only

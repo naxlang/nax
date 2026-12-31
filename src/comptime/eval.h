@@ -37,7 +37,7 @@ typedef struct {
 typedef struct {
     module_t *m;
     slice_t *scopes; // table_t* (ident -> ct_value_t*) per block, the innermost last
-    table_t *const_fns; // ident -> ast_fndef_t*, the const fns of the module that defines the macro
+    source_file_t *source; // the file that defines the macro, its consts, const fns and imports are found there
     uint32_t mark; // hygiene mark given to the template tokens of this expansion
 
     // the macro call, where a failed @assert is reported: it rejects the caller's arguments
