@@ -19,9 +19,9 @@ asm load_forms(ptr<[i64;8]> nums, i64 idx): i64 {
     i64 b = LD [nums + 16]
     i64 off = 24
     i64 c = LD [nums + off]
-    i64 d = LD [nums + idx * 8]
-    i64 e = LD [nums + idx * 8 + 8]
-    anyptr p = LEA [nums + idx * 8 + 24]
+    i64 d = LD [nums + idx*8]
+    i64 e = LD [nums + idx*8 + 8]
+    anyptr p = LEA [nums + idx*8 + 24]
     i64 f = LD [p - 8]
     i64 g = LD [p]
     i64 h = MOV g
@@ -39,10 +39,10 @@ asm load_forms(ptr<[i64;8]> nums, i64 idx): i64 {
 // immediate that an add cannot hold
 asm far_forms(ptr<[i64;1024]> nums, i64 idx): i64 {
     anyptr S1 = ADD nums, 8000
-    i64 a = LD [S1 + idx * 8 - 4800]
-    i64 b = LD [S1 + idx * 8 + 16]
+    i64 a = LD [S1 + idx*8 - 4800]
+    i64 b = LD [S1 + idx*8 + 16]
     i64 c = LD [S1 - 5000]
-    i64 d = LD [nums + idx * 8 + 5000]
+    i64 d = LD [nums + idx*8 + 5000]
     sum = ADD a, b
     sum = ADD sum, c
     sum = ADD sum, d
@@ -91,6 +91,61 @@ fn main() {
 73187
 255 -1 4660 -2
 7 52 18
+
+=== test_asm_memory_index
+--- main.x
+// an index with every scale, a displacement near, below and far from the base, a base that is SP
+asm sum(ptr<[i64;4]> list, i64 one): i64 {
+    i64 total = 0
+    i32 half = LD [list + one*4 + 4]
+    i64 wide = SEXT half
+    total = ADD total, wide
+    i64 two = ADD one, one
+    i64 a = LD [list + two*8 + 8]
+    total = ADD total, a
+    a = LD [list + two*2 + 4]
+    total = ADD total, a
+    p = LEA [list + 8000]
+    a = LD [p + two*8 - 8000]
+    total = ADD total, a
+    p = SUB list, 8000
+    a = LD [p + two*8 + 8000]
+    total = ADD total, a
+    RET total
+}
+
+asm on_stack(i64 one): i64 {
+    SP = SUB SP, 32
+    [SP + 8] = ST 5
+    [SP + one*8 + 8] = ST 70
+    i64 a = LD [SP + one*8]
+    i64 b = LD [SP + one*8 + 8]
+    p = LEA [SP + one*8 + 8]
+    i64 c = LD [p]
+    SP = ADD SP, 32
+    r = ADD a, b
+    r = ADD r, c
+    RET r
+}
+
+// the result may take the register of the base or of the index
+asm distances(i64 base, i64 index): i64 {
+    i64 S0 = MOV base
+    i64 S1 = MOV index
+    i64 S2 = LEA [S0 + S1*8]
+    S0 = LEA [S0 + S1*4 + 16]
+    S1 = LEA [S2 + S1*2 - 5000]
+    r = ADD S0, S1
+    r = ADD r, S2
+    RET r
+}
+
+fn main() {
+    [i64;4] list = [10, 200, 3000, 40000]
+    println(sum(&list, 1), on_stack(1), distances(1000, 7))
+}
+--- output.txt
+46400 145 -1830
 
 === test_asm_memory_layout
 --- main.x
@@ -603,8 +658,8 @@ asm dot_f32(ptr<[f32;4]> a, ptr<[f32;4]> b, u64 n): f32 {
 
 loop:
     BUGE i, n, done
-    f32 va = LD [a + i * 4]
-    f32 vb = LD [b + i * 4]
+    f32 va = LD [a + i*4]
+    f32 vb = LD [b + i*4]
     prod = FMUL va, vb
     acc = FADD acc, prod
     i = ADD i, 1
@@ -768,7 +823,7 @@ asm next(): i64 {
 
 asm pick(i64 i): i32 {
     p = LEA table
-    i32 r = LD [p + i * 4]
+    i32 r = LD [p + i*4]
     RET r
 }
 
@@ -1706,7 +1761,7 @@ nax-test/main.x:2:14: ALLOCA needs a type with a size, actual=void
 --- main.x
 asm f(i64 n, anyptr p): i64 {
     i32 i = 1
-    i64 x = LD [p + i * 8]
+    i64 x = LD [p + i*8]
     RET 1
 }
 

@@ -1239,8 +1239,9 @@ static void analyzer_asm_mem(module_t *m, ast_expr_t *expr) {
         ANALYZER_ASSERTF(!mem->index, "memory operand has more than one index");
         ANALYZER_ASSERTF(scale == 1 || scale == 2 || scale == 4 || scale == 8,
                          "memory index scale must be 1, 2, 4 or 8");
-        ANALYZER_ASSERTF(BUILD_ARCH != ARCH_AMD64 || !analyzer_asm_is_sp(index),
-                         "SP cannot be an index register on amd64");
+        // the encoding has no sp there: none on amd64, the zero register on arm64
+        ANALYZER_ASSERTF(BUILD_ARCH == ARCH_RISCV64 || !analyzer_asm_is_sp(index), "SP cannot be an index register on %s",
+                         BUILD_ARCH == ARCH_AMD64 ? "amd64" : "arm64");
 
         mem->index = index;
         mem->scale = scale;

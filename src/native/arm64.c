@@ -279,29 +279,29 @@ lir_operand_trans_arm64(closure_t *c, lir_op_t *op, lir_operand_t *operand, slic
             return ARM64_REG_OFFSET(reg, index_reg, shift, 3, mem_size);
         }
 
-        // [base + index * scale + disp]: the scratch register takes base + index * scale
+        // [base + index * scale + disp]: one add gives base + index * scale, in the scratch register or in the output
+        // of a LEA
         if (indirect->index) {
-            reg_t *tmp = arm64_scratch(c, LIR_FLAG_ALLOC_INT, QWORD);
             assert(indirect->index->assert_type == LIR_OPERAND_REG);
             reg_t *index_reg = reg_select(((reg_t *) indirect->index->value)->index, TYPE_UINT64);
-            arm64_asm_operand_t *index_operand = ARM64_REG(index_reg);
             int64_t shift = indirect->scale == 2 ? 1 : (indirect->scale == 4 ? 2 : (indirect->scale == 8 ? 3 : 0));
-            if (indirect->offset < -4095 || indirect->offset > 4095) {
+            int64_t disp = indirect->offset;
+            bool is_lea = op->code == LIR_OPCODE_LEA;
+            reg_t *sum = is_lea ? op->output->value : arm64_scratch(c, LIR_FLAG_ALLOC_INT, QWORD);
+            if (!arm64_imm_fits(disp)) {
                 // a displacement that does not fit an add takes the scratch register itself, so it goes in first and
                 // the shifted index is added last
-                arm64_mov_imm(op, operations, ARM64_REG(tmp), indirect->offset);
+                reg_t *tmp = is_lea ? arm64_scratch(c, LIR_FLAG_ALLOC_INT, QWORD) : sum;
+                arm64_mov_imm(op, operations, ARM64_REG(tmp), disp);
                 slice_push(operations, ARM64_INST(R_ADD, ARM64_REG(tmp), ARM64_REG(reg), ARM64_REG(tmp)));
-                slice_push(operations, ARM64_INST(R_ADD, ARM64_REG(tmp), ARM64_REG(tmp), index_operand,
-                                                  ARM64_EXTEND(8, shift)));
-                result = ARM64_INDIRECT(tmp, 0, 0, mem_size);
-            } else {
-                if (indirect->scale > 1) {
-                    slice_push(operations, ARM64_INST(R_LSL, ARM64_REG(tmp), index_operand, ARM64_IMM(shift)));
-                    index_operand = ARM64_REG(tmp);
-                }
-                slice_push(operations, ARM64_INST(R_ADD, ARM64_REG(tmp), ARM64_REG(reg), index_operand));
-                result = ARM64_INDIRECT(tmp, indirect->offset, 0, mem_size);
+                reg = tmp;
+                disp = 0;
             }
+            // 8 is lsl of the shifted form. sp is no register of that form, 3 is lsl of the extended form
+            int64_t option = reg->index == sp->index ? 3 : 8;
+            slice_push(operations, ARM64_INST(R_ADD, ARM64_REG(sum), ARM64_REG(reg), ARM64_REG(index_reg),
+                                              ARM64_EXTEND(option, shift)));
+            result = ARM64_INDIRECT(sum, disp, 0, mem_size);
         }
     }
 
@@ -320,7 +320,7 @@ lir_operand_trans_arm64(closure_t *c, lir_op_t *op, lir_operand_t *operand, slic
     if (result && result->type == ARM64_ASM_OPERAND_INDIRECT &&
         (is_stack || operand->assert_type == LIR_OPERAND_INDIRECT_ADDR)) {
         // arm64_native_lea adds the offset to the base itself (x29 and the slot for a frame slot)
-        arm64_offset_in_reach = (op->code == LIR_OPCODE_LEA && no_index) ||
+        arm64_offset_in_reach = op->code == LIR_OPCODE_LEA ||
                                 (scaled && arm64_unsigned_reach(result->indirect.offset, mem_size, unit));
     }
     if (result && result->type == ARM64_ASM_OPERAND_INDIRECT && !arm64_offset_in_reach && (
@@ -1506,10 +1506,13 @@ static slice_t *arm64_native_lea(closure_t *c, lir_op_t *op) {
             base = mem->base->value;
             offset = mem->offset;
 
-            // with an index, translating first already put base + index * scale in its register
+            // with an index, translating first already put base + index * scale in the result
             if (mem->index) {
                 base = first->indirect.reg;
                 offset = first->indirect.offset;
+                if (offset == 0) {
+                    return operations;
+                }
             }
         }
 

@@ -1243,7 +1243,7 @@ inst LDX(mem m):(reg64 rd) -> {
 
 asm load(ptr<[u64;4]> a, u64 i): u64 {
     u64 x = LDX [a + 16]
-    u64 y = LDX [a + i * 8]
+    u64 y = LDX [a + i*8]
     r = ADD x, y
     RET r
 }
