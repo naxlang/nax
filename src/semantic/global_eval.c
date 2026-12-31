@@ -432,10 +432,6 @@ static void global_eval_write_expr(module_t *m, type_t target_type, ast_expr_t *
             INFER_ASSERTF(target_type.kind == TYPE_ARR, "array literal target type mismatch, expect '%s'",
                           type_format(target_type));
             ast_array_new_t *array_new = expr->value;
-            INFER_ASSERTF(array_new->elements->length <= target_type.array->length,
-                          "array literal length overflow, expect=%ld, actual=%ld",
-                          target_type.array->length, array_new->elements->length);
-
             global_eval_write_default(target_type, dst);
             int64_t element_size = target_type.array->element_type.storage_size;
             for (int64_t i = 0; i < array_new->elements->length; ++i) {

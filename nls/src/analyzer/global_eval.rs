@@ -209,16 +209,9 @@ impl<'a> GlobalEval<'a> {
             }
             AstNode::MacroDefault(..) | AstNode::MacroReflectHash(..) => Ok(()),
             AstNode::ArrayNew(elements) => {
-                let TypeKind::Arr(_, expected_length, element_type) = &target_type.kind else {
+                let TypeKind::Arr(_, _, element_type) = &target_type.kind else {
                     return Err(Self::expr_error(expr, format!("array literal target type mismatch, expect '{}'", target_type)));
                 };
-
-                if elements.len() as u64 > *expected_length {
-                    return Err(Self::expr_error(
-                        expr,
-                        format!("array literal length overflow, expect={}, actual={}", expected_length, elements.len()),
-                    ));
-                }
 
                 for item in elements {
                     Self::validate_initializer_layout(element_type.as_ref(), item.as_ref())?;

@@ -2287,6 +2287,9 @@ static type_t infer_vec_new(module_t *m, ast_expr_t *expr, type_t target_type, t
         result.ident_kind = target_type.ident_kind;
         result.args = target_type.args;
 
+        INFER_ASSERTF(vec_new->elements->length <= type_array->length,
+                      "array literal length overflow, expect=%ld, actual=%ld", type_array->length,
+                      vec_new->elements->length);
         if (vec_new->elements->length == 0) {
             return reduction_type(m, result);
         }
