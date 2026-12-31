@@ -5006,7 +5006,7 @@ static ast_expr_t parser_quote_expr(module_t *m) {
     return result;
 }
 
-// the constraint of a macro parameter: a word such as expr or reg, fn, or a fixed register such as amd64.RAX
+// the constraint of a parameter: a kind such as expr or reg, or the fixed register of an inst such as amd64.RAX
 static char *parser_macro_constraint(module_t *m) {
     char *constraint = parser_must(m, TOKEN_IDENT)->literal;
     if (parser_consume(m, TOKEN_DOT)) {
@@ -5083,6 +5083,29 @@ static ast_macro_arm_t *parser_macro_arm(module_t *m, bool is_inst) {
     m->parser_in_macro = false;
 
     return arm;
+}
+
+/**
+ * A mistake in the kinds of a macro is reported there and not at the calls
+ */
+static void parser_macro_signature(module_t *m, ast_macrodef_t *def) {
+    char *kinds[] = {"expr", "ident", "block", "stmt", "pat", "ty", "literal", "tt", "item", "reg", "reg32",
+                     "reg64", "freg", "freg32", "freg64", "vreg", "imm", "mem", "label", "sym"};
+    int count = sizeof(kinds) / sizeof(kinds[0]);
+    for (int i = 0; i < def->arms->count; ++i) {
+        ast_macro_arm_t *arm = def->arms->take[i];
+        for (int j = 0; j < arm->params->count; ++j) {
+            ast_macro_param_t *param = arm->params->take[j];
+            int index = 0;
+            while (index < count && !str_equal(param->constraint, kinds[index])) {
+                index++;
+            }
+            if (index == count) {
+                dump_errorf(m, CT_STAGE_PARSER, param->line, param->column, "unknown kind '%s' of macro '%s'",
+                            param->constraint, def->ident);
+            }
+        }
+    }
 }
 
 /**
@@ -5168,6 +5191,8 @@ static void parser_macro_register(module_t *m, ast_macrodef_t *def) {
 
     if (def->is_inst) {
         parser_inst_signature(m, def);
+    } else {
+        parser_macro_signature(m, def);
     }
 
     PARSER_ASSERTF(!table_exist(m->macro_table, def->ident), "%s '%s' redeclared", kind, def->ident);
@@ -5226,7 +5251,7 @@ void parser_macro_arg(module_t *m, linked_t *token_list, char *kind) {
     int call_count = m->macro_calls->count;
     parser_cursor_init(m, token_list);
 
-    if (str_equal(kind, "expr")) {
+    if (str_equal(kind, "expr") || str_equal(kind, "imm")) {
         parser_expr(m);
     } else if (str_equal(kind, "stmt")) {
         parser_local_stmt(m);

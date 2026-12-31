@@ -379,6 +379,127 @@ fn main() {
 --- output.txt
 22 36
 
+=== test_macro_imm_is_a_constant
+--- main.x
+import "util.x"
+
+const K = 2
+
+macro add_n(reg x, imm n) -> quote {
+    $x = ADD $x, $n
+}
+
+macro load_at(reg x, reg p, imm at) -> quote {
+    $x = LD [$p + $at]
+}
+
+macro load_nth(reg x, reg p, imm n) -> quote {
+    $x = LD [$p + $n * 8]
+}
+
+// the number goes through two macros, a negative one too
+macro add_val(reg x, imm n) -> quote {
+    $x = ADD $x, $(n.val)
+}
+
+macro pass(reg x, imm n) -> quote {
+    @add_val($x, $n)
+}
+
+asm constants(i64 a): i64 {
+    @add_n(a, K * 4)
+    @add_n(a, util.SIZE)
+    @add_n(a, util.SIZE * 2 - 1)
+    @add_n(a, @sizeof(i64))
+    @add_n(a, 7 as i64)
+    @add_n(a, -K)
+    RET a
+}
+
+asm loads(ptr<[i64;4]> p): i64 {
+    i64 a = 0
+    i64 b = 0
+    i64 c = 0
+    @load_at(a, p, K * 4)
+    @load_at(b, p, util.SIZE + 8)
+    @load_nth(c, p, K + 1)
+    b = MUL b, 100
+    c = MUL c, 10000
+    r = ADD a, b
+    r = ADD r, c
+    RET r
+}
+
+asm passed(i64 a): i64 {
+    @pass(a, -5)
+    @pass(a, 20)
+    RET a
+}
+
+fn main() {
+    [i64;4] list = [7, 9, 11, 13]
+    println(constants(0), loads(&list), passed(1))
+}
+--- util.x
+pub const SIZE = 8
+--- output.txt
+44 131109 16
+
+=== test_macro_imm_is_no_register[arch=arm64]
+--- main.x
+import arch.arm64
+
+const K = 2
+
+macro kind {
+    (reg r, imm a) -> quote { $r = 1 }
+    (reg r, reg a) -> quote { $r = 2 }
+    (reg r, mem a) -> quote { $r = 3 }
+    (reg r, literal a) -> quote { $r = 4 }
+}
+
+#target arm64
+asm kinds(ptr<i64> p): i64 {
+    i64 a = 0
+    i64 b = 0
+    i64 c = 0
+    i64 d = 0
+    @kind(a, K * 4)
+    @kind(b, arm64.X9)
+    @kind(c, [p + 8])
+    @kind(d, 1.5)
+    a = MUL a, 1000
+    b = MUL b, 100
+    c = MUL c, 10
+    a = ADD a, b
+    a = ADD a, c
+    a = ADD a, d
+    RET a
+}
+
+fn main() {
+    i64 v = 0
+    println(kinds(&v))
+}
+--- output.txt
+1234
+
+=== test_macro_unknown_kind
+--- main.x
+macro m {
+    (reg a) -> quote {
+        $a = 1
+    }
+    (reg a, ...[regg] b) -> quote {
+        $a = 2
+    }
+}
+
+fn main() {
+}
+--- output.txt
+nax-test/main.x:5:16: unknown kind 'regg' of macro 'm'
+
 === test_inst
 --- main.x
 import arch.amd64

@@ -164,10 +164,32 @@ static bool macro_literal(slice_t *tokens) {
 }
 
 /**
- * Matches an argument against a kind by its first tokens, to choose the arm. The chosen arm then parses its expr,
- * stmt, pat, ty and item arguments, see macro_parse_args
+ * An imm argument: an integer, the name of a constant or an expression of them such as K * 4 or @sizeof(T). The
+ * expansion comes before the constants are known, so what is no number is reported where the instruction uses it
  */
-static bool macro_arg_matches(module_t *m, ast_macro_call_t *call, char *constraint, slice_t *tokens) {
+static bool macro_arg_imm(slice_t *tokens) {
+    token_t *first = tokens->take[0];
+    int64_t value;
+    if (macro_literal(tokens)) {
+        return macro_arg_int(tokens, &value);
+    }
+    if (tokens->count == 1) {
+        return first->type == TOKEN_IDENT;
+    }
+    if (first->type == TOKEN_LEFT_SQUARE || first->type == TOKEN_LEFT_CURLY) {
+        return false;
+    }
+
+    // util.K is a constant, arm64.X9 a register
+    return !(tokens->count == 3 && first->type == TOKEN_IDENT && macro_token_is(tokens, 1, TOKEN_DOT) &&
+             arch_to_uint8(first->literal));
+}
+
+/**
+ * Matches an argument against a kind by its first tokens, to choose the arm. The chosen arm then parses its expr,
+ * imm, stmt, pat, ty and item arguments, see macro_parse_args
+ */
+static bool macro_arg_matches(char *constraint, slice_t *tokens) {
     if (tokens->count == 0) {
         return false;
     }
@@ -196,13 +218,11 @@ static bool macro_arg_matches(module_t *m, ast_macro_call_t *call, char *constra
     }
 
     // asm operands: [...] is memory, an identifier names a register, a variable or a label
-    int64_t value;
-    bool is_imm = single_ident || macro_arg_int(tokens, &value);
     bool is_mem = first->type == TOKEN_LEFT_SQUARE;
     bool is_reg = single_ident || (tokens->count == 3 && first->type == TOKEN_IDENT &&
                                    macro_token_is(tokens, 1, TOKEN_DOT) && macro_token_is(tokens, 2, TOKEN_IDENT));
     if (str_equal(constraint, "imm")) {
-        return is_imm;
+        return macro_arg_imm(tokens);
     }
     if (str_equal(constraint, "reg") || str_equal(constraint, "reg32") || str_equal(constraint, "reg64") ||
         str_equal(constraint, "freg") || str_equal(constraint, "freg32") || str_equal(constraint, "freg64") ||
@@ -212,12 +232,10 @@ static bool macro_arg_matches(module_t *m, ast_macro_call_t *call, char *constra
     if (str_equal(constraint, "label") || str_equal(constraint, "sym")) {
         return single_ident;
     }
-    if (str_equal(constraint, "mem")) {
-        return is_mem;
-    }
 
-    MACRO_ASSERTF(false, call, "unknown macro constraint '%s'", constraint);
-    return false;
+    // the parser refused any other kind
+    assert(str_equal(constraint, "mem"));
+    return is_mem;
 }
 
 static ct_value_t *macro_arg_value(slice_t *tokens, char *constraint) {
@@ -237,7 +255,8 @@ static ct_value_t *macro_arg_value(slice_t *tokens, char *constraint) {
     }
 
     value->has_val = macro_arg_int(tokens, &value->val);
-    value->group = str_equal(constraint, "expr");
+    // a negative number stays as it is, a macro that gets it from this one can read its .val
+    value->group = str_equal(constraint, "expr") || (str_equal(constraint, "imm") && !value->has_val);
 
     // a function has f.name, f.signature up to the body and f.body, the statements inside its braces
     int keyword = str_equal(constraint, "item") ? macro_fn_keyword(tokens) : -1;
@@ -277,7 +296,7 @@ static table_t *macro_match_arm(module_t *m, ast_macro_call_t *call, ast_macro_a
     for (int i = 0; i < fixed; ++i) {
         ast_macro_param_t *param = arm->params->take[i];
         slice_t *tokens = call->args->take[i];
-        if (!macro_arg_matches(m, call, param->constraint, tokens)) {
+        if (!macro_arg_matches(param->constraint, tokens)) {
             return NULL;
         }
         table_set(env, param->ident, macro_arg_value(tokens, param->constraint));
@@ -288,7 +307,7 @@ static table_t *macro_match_arm(module_t *m, ast_macro_call_t *call, ast_macro_a
         items->items = slice_new();
         for (int i = fixed; i < call->args->count; ++i) {
             slice_t *tokens = call->args->take[i];
-            if (!macro_arg_matches(m, call, rest->constraint, tokens)) {
+            if (!macro_arg_matches(rest->constraint, tokens)) {
                 return NULL;
             }
             slice_push(items->items, macro_arg_value(tokens, rest->constraint));
@@ -302,14 +321,14 @@ static table_t *macro_match_arm(module_t *m, ast_macro_call_t *call, ast_macro_a
 static linked_t *macro_token_list(slice_t *tokens, ast_macro_call_t *call);
 
 /**
- * Parses the expr, stmt, pat, ty and item arguments of the chosen arm. Like Rust, the arm is not given up when one
+ * Parses the expr, imm, stmt, pat, ty and item arguments of the chosen arm. Like Rust, the arm is not given up when one
  * does not parse: the mistake is reported in that argument
  */
 static void macro_parse_args(module_t *m, ast_macro_call_t *call, ast_macro_arm_t *arm) {
     for (int i = 0; i < call->args->count; ++i) {
         // the arguments past the last parameter belong to the rest parameter
         ast_macro_param_t *param = arm->params->take[i < arm->params->count ? i : arm->params->count - 1];
-        if (macro_parsed_kind(param->constraint)) {
+        if (macro_parsed_kind(param->constraint) || str_equal(param->constraint, "imm")) {
             parser_macro_arg(m, macro_token_list(call->args->take[i], call), param->constraint);
         }
     }
