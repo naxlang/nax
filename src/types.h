@@ -752,6 +752,7 @@ typedef struct closure_t {
     int label_count;
     int child_count; // the parts intervals were split into
     int memcpy_count; // the loops native made for copies
+    int float_eq_count; // the labels native made for float == and !=
 
     linked_t *temp_ops; // MIR pass 中需要插入到 first_block 开头的指令
     module_t *module;

@@ -929,6 +929,11 @@ static inline type_kind uint_kind_of(int64_t size) {
     return size == 8 ? TYPE_UINT64 : size == 4 ? TYPE_UINT32 : size == 2 ? TYPE_UINT16 : TYPE_UINT8;
 }
 
+// the signed integer of 1, 2, 4 or 8 bytes
+static inline type_kind int_kind_of(int64_t size) {
+    return size == 8 ? TYPE_INT64 : size == 4 ? TYPE_INT32 : size == 2 ? TYPE_INT16 : TYPE_INT8;
+}
+
 // the type of one lane of a vector, 0 for v128, v256 and v512
 static inline type_kind vector_lane_kind(type_kind kind) {
     static type_kind lanes[] = {

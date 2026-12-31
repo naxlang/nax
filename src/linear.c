@@ -5311,7 +5311,109 @@ static void linear_asm_vector_parts(module_t *m, ast_asm_inst_t *inst) {
 }
 
 /**
- * One asm line is one lir op
+ * The integer kind an asm instruction reads an operand in, line is the type of the line. A compare, a division, a right
+ * shift and a conversion between int and float have their sign in the name, whatever sign the variable has
+ */
+static type_kind linear_asm_read_kind(lir_opcode_t code, type_kind own, type_kind line) {
+    if (!is_integer(own)) {
+        return own;
+    }
+    switch (code) {
+        case LIR_OPCODE_SDIV:
+        case LIR_OPCODE_SREM:
+        case LIR_OPCODE_SSHR:
+        case LIR_OPCODE_SLT:
+        case LIR_OPCODE_SLE:
+        case LIR_OPCODE_SGT:
+        case LIR_OPCODE_SGE:
+        case LIR_OPCODE_BLT:
+        case LIR_OPCODE_BLE:
+        case LIR_OPCODE_BGT:
+        case LIR_OPCODE_BGE:
+        case LIR_OPCODE_SITOF:
+        case LIR_OPCODE_FTOSI:
+            return int_kind_of(type_kind_sizeof(own));
+        case LIR_OPCODE_UDIV:
+        case LIR_OPCODE_UREM:
+        case LIR_OPCODE_USHR:
+        case LIR_OPCODE_UITOF:
+        case LIR_OPCODE_FTOUI:
+            return uint_kind_of(type_kind_sizeof(own));
+        case LIR_OPCODE_SEE:
+        case LIR_OPCODE_SNE:
+        case LIR_OPCODE_BEE:
+        case LIR_OPCODE_BNE:
+        case LIR_OPCODE_AND:
+        case LIR_OPCODE_OR:
+        case LIR_OPCODE_XOR:
+            // no sign, but both operands have to be extended alike
+            return line;
+        default:
+            // the others read no bit above the width and extend their result
+            return lir_unsigned_cmp(code) ? uint_kind_of(type_kind_sizeof(own)) : own;
+    }
+}
+
+/**
+ * The integer a read as kind, which is as wide. Where a register keeps a narrow integer extended by its own sign
+ * (lir_same_extension), one of the other sign is extended again, into target when there is one
+ */
+static lir_operand_t *linear_asm_as_kind(module_t *m, lir_operand_t *a, type_kind kind, lir_operand_t *target) {
+    if (lir_same_extension(lir_operand_type(a).map_imm_kind, kind)) {
+        return a;
+    }
+    if (a->assert_type == LIR_OPERAND_IMM) {
+        int above = 64 - (int) type_kind_sizeof(kind) * 8;
+        uint64_t bits = (uint64_t) ((lir_imm_t *) a->value)->int_value << above;
+        return integer_operand(is_signed(kind) ? (int64_t) bits >> above : (int64_t) (bits >> above), kind);
+    }
+    if (!target) {
+        target = temp_var_operand(m, type_kind_new(kind));
+    }
+    OP_PUSH(is_signed(kind) ? lir_op_sext(target, a) : lir_op_uext(target, a));
+    return target;
+}
+
+static void linear_asm_move(module_t *m, lir_operand_t *dst, lir_operand_t *src) {
+    src = linear_asm_as_kind(m, src, lir_operand_type(dst).map_imm_kind, dst);
+    if (src != dst) {
+        OP_PUSH(lir_op_move(dst, src));
+    }
+}
+
+/**
+ * An instruction that computes, compares or converts. b is NULL for one operand, a branch has its label in out
+ */
+static void linear_asm_compute(module_t *m, lir_opcode_t code, type_kind line, lir_operand_t *a, lir_operand_t *b,
+                               lir_operand_t *out) {
+    // a compare with a NaN is false, see float_cmp_canonical
+    if (is_float(line) && (code == LIR_OPCODE_SLT || code == LIR_OPCODE_SLE || code == LIR_OPCODE_BLT ||
+                           code == LIR_OPCODE_BLE)) {
+        lir_operand_t *t = a;
+        a = b;
+        b = t;
+        code = lir_cmp_mirror(code);
+    }
+
+    a = linear_asm_as_kind(m, a, linear_asm_read_kind(code, lir_operand_type(a).map_imm_kind, line), NULL);
+    // a shift count is read by its low bits
+    if (b && code != LIR_OPCODE_USHR && code != LIR_OPCODE_SSHR) {
+        b = linear_asm_as_kind(m, b, linear_asm_read_kind(code, lir_operand_type(b).map_imm_kind, line), NULL);
+    }
+
+    type_kind out_kind = lir_operand_type(out).map_imm_kind;
+    type_kind result_kind = linear_asm_read_kind(code, out_kind, line);
+    if (lir_same_extension(out_kind, result_kind)) {
+        OP_PUSH(lir_op_new(code, a, b, out));
+        return;
+    }
+    lir_operand_t *result = temp_var_operand(m, type_kind_new(result_kind));
+    OP_PUSH(lir_op_new(code, a, b, result));
+    linear_asm_move(m, out, result);
+}
+
+/**
+ * One asm line is one lir op, and the extensions of the narrow integers it reads or writes in the other sign
  */
 static void linear_asm_inst(module_t *m, ast_asm_inst_t *inst) {
     m->current_line = inst->line;
@@ -5343,7 +5445,8 @@ static void linear_asm_inst(module_t *m, ast_asm_inst_t *inst) {
         case ASM_BRANCH: {
             lir_operand_t *a = linear_asm_operand(m, srcs->take[0]);
             lir_operand_t *b = linear_asm_operand(m, srcs->take[1]);
-            OP_PUSH(lir_op_new(def->code, a, b, lir_label_operand(linear_asm_label(srcs->take[2]), true)));
+            linear_asm_compute(m, def->code, inst->type.map_imm_kind, a, b,
+                               lir_label_operand(linear_asm_label(srcs->take[2]), true));
             return;
         }
         case ASM_RET: {
@@ -5359,7 +5462,10 @@ static void linear_asm_inst(module_t *m, ast_asm_inst_t *inst) {
                 return;
             }
 
-            lir_operand_t *src = srcs->count > 0 ? linear_asm_operand(m, srcs->take[0]) : NULL;
+            lir_operand_t *src = NULL;
+            if (srcs->count > 0) {
+                src = linear_asm_as_kind(m, linear_asm_operand(m, srcs->take[0]), inst->type.map_imm_kind, NULL);
+            }
             OP_PUSH(lir_op_new(LIR_OPCODE_RETURN, src, NULL, NULL));
             OP_PUSH(lir_op_bal(lir_label_operand(c->end_label, false)));
             return;
@@ -5375,11 +5481,12 @@ static void linear_asm_inst(module_t *m, ast_asm_inst_t *inst) {
             lir_op_t *last = OP(linked_last(c->operations));
             if (out->assert_type == LIR_OPERAND_REG && last->code == LIR_OPCODE_CALL && last->output &&
                 last->output->assert_type == LIR_OPERAND_VAR && result->assert_type == LIR_OPERAND_VAR &&
-                str_equal(((lir_var_t *) last->output->value)->ident, ((lir_var_t *) result->value)->ident)) {
+                str_equal(((lir_var_t *) last->output->value)->ident, ((lir_var_t *) result->value)->ident) &&
+                lir_same_extension(lir_operand_type(out).map_imm_kind, lir_operand_type(result).map_imm_kind)) {
                 last->output = lir_reset_operand(out, LIR_FLAG_OUTPUT);
                 return;
             }
-            OP_PUSH(lir_op_move(out, result));
+            linear_asm_move(m, out, result);
             return;
         }
         case ASM_RAW_CALL: {
@@ -5417,9 +5524,14 @@ static void linear_asm_inst(module_t *m, ast_asm_inst_t *inst) {
             return;
         }
         case ASM_BITCAST: {
-            // the source is in a register, a literal goes into a variable first
             ast_expr_t *src = srcs->take[0];
             lir_operand_t *a = linear_asm_operand(m, src);
+            // the same bits as an integer of the other sign
+            if (is_integer(src->type.map_imm_kind) && is_integer(inst->type.map_imm_kind)) {
+                linear_asm_move(m, out, a);
+                return;
+            }
+            // the source is in a register, a literal goes into a variable first
             if (!lir_operand_in_reg(a)) {
                 lir_operand_t *temp = temp_var_operand(m, src->type);
                 OP_PUSH(lir_op_move(temp, a));
@@ -5443,18 +5555,23 @@ static void linear_asm_inst(module_t *m, ast_asm_inst_t *inst) {
                 OP_PUSH(lir_op_new(def->code, linear_asm_operand(m, src), NULL, out));
                 return;
             }
+            // memory has the type of the line, so only MOV meets the other sign
+            if (def->kind == ASM_MOV) {
+                linear_asm_move(m, out, linear_asm_operand(m, src));
+                return;
+            }
             OP_PUSH(lir_op_move(out, linear_asm_operand(m, src)));
             return;
         }
         case ASM_UNARY:
         case ASM_CONVERT:
-            OP_PUSH(lir_op_new(def->code, linear_asm_operand(m, srcs->take[0]), NULL, out));
+            linear_asm_compute(m, def->code, inst->type.map_imm_kind, linear_asm_operand(m, srcs->take[0]), NULL, out);
             return;
         case ASM_BINARY:
         case ASM_SET: {
             lir_operand_t *a = linear_asm_operand(m, srcs->take[0]);
             lir_operand_t *b = linear_asm_operand(m, srcs->take[1]);
-            OP_PUSH(lir_op_new(def->code, a, b, out));
+            linear_asm_compute(m, def->code, inst->type.map_imm_kind, a, b, out);
             return;
         }
     }

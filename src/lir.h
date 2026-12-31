@@ -1595,6 +1595,11 @@ static inline bool lir_op_contain_cmp(lir_op_t *op) {
     return (lir_op_branch_cmp(op) || lir_op_scc(op));
 }
 
+static inline bool lir_unsigned_cmp(lir_opcode_t code) {
+    return code == LIR_OPCODE_BULT || code == LIR_OPCODE_BULE || code == LIR_OPCODE_BUGT || code == LIR_OPCODE_BUGE ||
+           code == LIR_OPCODE_USLT || code == LIR_OPCODE_USLE || code == LIR_OPCODE_USGT || code == LIR_OPCODE_USGE;
+}
+
 /**
  * The opcode that compares the operands in the other order: `a < b` is `b > a`. 0 when the opcode has none.
  */

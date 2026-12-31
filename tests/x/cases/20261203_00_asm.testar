@@ -335,17 +335,17 @@ asm compare(ptr<[bool;16]> out, i64 a, i64 b, u64 ua, u64 ub, f64 x, f64 y) {
     [out + 8] = ST r
     r = SUGE ua, ub
     [out + 9] = ST r
-    r = FSEQ x, y
+    r = SEQ x, y
     [out + 10] = ST r
-    r = FSNE x, y
+    r = SNE x, y
     [out + 11] = ST r
-    r = FSLT x, y
+    r = SLT x, y
     [out + 12] = ST r
-    r = FSLE x, y
+    r = SLE x, y
     [out + 13] = ST r
-    r = FSGT x, y
+    r = SGT x, y
     [out + 14] = ST r
-    r = FSGE x, y
+    r = SGE x, y
     [out + 15] = ST r
     RET
 }
@@ -383,22 +383,22 @@ l9:
     BUGE ua, ub, l10
     m = OR m, 0x200
 l10:
-    FBEQ x, y, l11
+    BEQ x, y, l11
     m = OR m, 0x400
 l11:
-    FBNE x, y, l12
+    BNE x, y, l12
     m = OR m, 0x800
 l12:
-    FBLT x, y, l13
+    BLT x, y, l13
     m = OR m, 0x1000
 l13:
-    FBLE x, y, l14
+    BLE x, y, l14
     m = OR m, 0x2000
 l14:
-    FBGT x, y, l15
+    BGT x, y, l15
     m = OR m, 0x4000
 l15:
-    FBGE x, y, l16
+    BGE x, y, l16
     m = OR m, 0x8000
 l16:
     JMP skip
@@ -423,6 +423,177 @@ false true true true false false
 false false true true
 false true true true false false
 50417
+
+=== test_asm_narrow_sign
+--- main.x
+// the sign is in the name of the instruction, not in the type of the variable: every line reads or writes a narrow
+// integer in the other sign, and == compares the whole register
+asm narrow(i8 a, u8 b, i16 c, u16 d): i64 {
+    i64 m = 0
+    i8 s8 = SHR a, 1
+    BNE s8, 124, l1
+    m = OR m, 0x1
+l1:
+    u8 u8v = SAR b, 1
+    BNE u8v, 252, l2
+    m = OR m, 0x2
+l2:
+    u8v = SDIV b, 3
+    BNE u8v, 254, l3
+    m = OR m, 0x4
+l3:
+    u16 u16v = SREM d, 3
+    BNE u16v, 65534, l4
+    m = OR m, 0x8
+l4:
+    s8 = UDIV a, 3
+    BNE s8, 82, l5
+    m = OR m, 0x10
+l5:
+    i16 s16 = UREM c, 7
+    BNE s16, 1, l6
+    m = OR m, 0x20
+l6:
+    BLT b, 3, l7
+    JMP l8
+l7:
+    m = OR m, 0x40
+l8:
+    BUGT c, 3, l9
+    JMP l10
+l9:
+    m = OR m, 0x80
+l10:
+    bool r = SLT d, 3
+    BEQ r, false, l11
+    m = OR m, 0x100
+l11:
+    r = SUGT a, 100
+    BEQ r, false, l12
+    m = OR m, 0x200
+l12:
+    f64 f = SITOF b
+    BNE f, -8.0, l13
+    m = OR m, 0x400
+l13:
+    f = UITOF c
+    BNE f, 65528.0, l14
+    m = OR m, 0x800
+l14:
+    BNE a, b, l15
+    m = OR m, 0x1000
+l15:
+    u8v = MOV a
+    BNE u8v, 248, l16
+    m = OR m, 0x2000
+l16:
+    s16 = BITCAST d
+    BNE s16, -8, l17
+    m = OR m, 0x4000
+l17:
+    s8 = XOR a, b
+    BNE s8, 0, l18
+    m = OR m, 0x8000
+l18:
+    RET m
+}
+
+asm other_sign(i8 a): u8 {
+    RET a
+}
+
+asm call_other_sign(i8 a): i64 {
+    i8 r = other_sign(a)
+    BEQ r, a, same
+    RET 0
+same:
+    RET 1
+}
+
+fn main() {
+    println(narrow(-8, 248, -8, 65528))
+    println(call_other_sign(-8))
+}
+--- output.txt
+65535
+1
+
+=== test_asm_float_nan
+--- main.x
+// a compare with a NaN is false, != is true
+asm branches(f64 a, f64 b): i64 {
+    i64 m = 0
+    BEQ a, b, eq
+    JMP l1
+eq:
+    m = OR m, 0x1
+l1:
+    BNE a, b, ne
+    JMP l2
+ne:
+    m = OR m, 0x2
+l2:
+    BLT a, b, lt
+    JMP l3
+lt:
+    m = OR m, 0x4
+l3:
+    BLE a, b, le
+    JMP l4
+le:
+    m = OR m, 0x8
+l4:
+    BGT a, b, gt
+    JMP l5
+gt:
+    m = OR m, 0x10
+l5:
+    BGE a, b, ge
+    RET m
+ge:
+    m = OR m, 0x20
+    RET m
+}
+
+asm sets(ptr<[bool;6]> out, f32 a, f32 b) {
+    bool r = SEQ a, b
+    [out] = ST r
+    r = SNE a, b
+    [out + 1] = ST r
+    r = SLT a, b
+    [out + 2] = ST r
+    r = SLE a, b
+    [out + 3] = ST r
+    r = SGT a, b
+    [out + 4] = ST r
+    r = SGE a, b
+    [out + 5] = ST r
+    RET
+}
+
+fn show(f64 a, f64 b) {
+    [bool;6] out = [false, false, false, false, false, false]
+    sets(&out, a as f32, b as f32)
+    println(branches(a, b), out[0], out[1], out[2], out[3], out[4], out[5])
+}
+
+fn main() {
+    f64 zero = 0.0
+    f64 nan = zero / zero
+    show(nan, 1.0)
+    show(1.0, nan)
+    show(nan, nan)
+    show(1.0, 1.0)
+    show(1.0, 2.0)
+    show(2.0, 1.0)
+}
+--- output.txt
+2 false true false false false false
+2 false true false false false false
+2 false true false false false false
+41 true false false true false true
+14 false true true true false false
+50 false true false false true true
 
 === test_asm_loop
 --- main.x
@@ -856,6 +1027,71 @@ fn main() {
 }
 --- output.txt
 nax-test/main.x:2:11: ADD expects integer operands, actual=f64
+
+=== test_asm_unsigned_compare_on_float
+--- main.x
+asm less(f64 a, f64 b): bool {
+    bool r = SULT a, b
+    RET r
+}
+
+fn main() {
+    println(less(1.0, 2.0))
+}
+--- output.txt
+nax-test/main.x:2:17: SULT expects integer operands, actual=f64
+
+=== test_asm_convert_int_as_float
+--- main.x
+asm convert(i64 a): i64 {
+    i64 r = FTOSI a
+    RET r
+}
+
+fn main() {
+    println(convert(1))
+}
+--- output.txt
+nax-test/main.x:2:17: FTOSI converts a float to an integer, actual=i64 to i64
+
+=== test_asm_convert_sext_narrows
+--- main.x
+asm convert(i64 a): i32 {
+    i32 r = SEXT a
+    RET r
+}
+
+fn main() {
+    println(convert(1))
+}
+--- output.txt
+nax-test/main.x:2:16: SEXT converts an integer to a wider one, actual=i64 to i32
+
+=== test_asm_convert_trunc_widens
+--- main.x
+asm convert(i32 a): i64 {
+    i64 r = TRUNC a
+    RET r
+}
+
+fn main() {
+    println(convert(1))
+}
+--- output.txt
+nax-test/main.x:2:17: TRUNC converts an integer to a narrower one, actual=i32 to i64
+
+=== test_asm_convert_fext_narrows
+--- main.x
+asm convert(f64 a): f32 {
+    f32 r = FEXT a
+    RET r
+}
+
+fn main() {
+    println(convert(1.0))
+}
+--- output.txt
+nax-test/main.x:2:16: FEXT converts f32 to f64, actual=f64 to f32
 
 === test_asm_memory_needs_ld
 --- main.x

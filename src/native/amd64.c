@@ -1173,6 +1173,14 @@ static slice_t *amd64_native_scc(closure_t *c, lir_op_t *op) {
     assertf(asm_code, "not found op_code map asm_code");
     slice_push(operations, AMD64_INST(asm_code, result));
 
+    // a NaN sets ZF as equal operands do, and PF, which only a NaN sets. A mov leaves the flags alone
+    if (!amd64_is_integer_operand(op->first) && (op->code == LIR_OPCODE_SEE || op->code == LIR_OPCODE_SNE)) {
+        char *ordered = local_sym_with_fn(c, dsprintf(".ordered.%d", c->float_eq_count++));
+        slice_push(operations, AMD64_INST("jnp", AMD64_SYMBOL(ordered, true)));
+        slice_push(operations, AMD64_INST("mov", result, AMD64_UINT8(op->code == LIR_OPCODE_SNE)));
+        slice_push(operations, AMD64_INST("label", AMD64_SYMBOL(ordered, true)));
+    }
+
     return operations;
 }
 
@@ -1706,8 +1714,21 @@ static slice_t *amd64_native_bcc(closure_t *c, lir_op_t *op) {
     }
     assert(asm_code);
 
+    // a NaN sets ZF as equal operands do, and PF, which only a NaN sets: it is not equal
+    bool float_cmp = !amd64_is_integer_operand(op->first);
+    if (float_cmp && op->code == LIR_OPCODE_BEE) {
+        char *unordered = local_sym_with_fn(c, dsprintf(".unordered.%d", c->float_eq_count++));
+        slice_push(operations, AMD64_INST("jp", AMD64_SYMBOL(unordered, true)));
+        slice_push(operations, AMD64_INST(asm_code, result));
+        slice_push(operations, AMD64_INST("label", AMD64_SYMBOL(unordered, true)));
+        return operations;
+    }
+
     // 添加条件跳转指令
     slice_push(operations, AMD64_INST(asm_code, result));
+    if (float_cmp && op->code == LIR_OPCODE_BNE) {
+        slice_push(operations, AMD64_INST("jp", lir_operand_trans_amd64(c, op, op->output)));
+    }
 
     return operations;
 }

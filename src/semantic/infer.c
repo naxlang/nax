@@ -5574,6 +5574,32 @@ static bool infer_asm_vector_supports(asm_inst_t *inst, type_kind kind) {
     }
 }
 
+// what a conversion converts, NULL when from and to are that
+static char *infer_asm_convert_mismatch(lir_opcode_t code, type_t from, type_t to) {
+    // a bool is 0 or 1 in a byte
+    bool from_int = infer_asm_int_like(from) || from.kind == TYPE_BOOL;
+    bool to_int = infer_asm_int_like(to) || to.kind == TYPE_BOOL;
+    int64_t from_size = type_sizeof(from);
+    int64_t to_size = type_sizeof(to);
+    switch (code) {
+        case LIR_OPCODE_SEXT:
+        case LIR_OPCODE_UEXT:
+            return from_int && to_int && from_size < to_size ? NULL : "an integer to a wider one";
+        case LIR_OPCODE_TRUNC:
+            return from_int && to_int && from_size > to_size ? NULL : "an integer to a narrower one";
+        case LIR_OPCODE_FEXT:
+            return is_float(from.kind) && is_float(to.kind) && from_size < to_size ? NULL : "f32 to f64";
+        case LIR_OPCODE_FTRUNC:
+            return is_float(from.kind) && is_float(to.kind) && from_size > to_size ? NULL : "f64 to f32";
+        case LIR_OPCODE_FTOSI:
+        case LIR_OPCODE_FTOUI:
+            return is_float(from.kind) && to_int ? NULL : "a float to an integer";
+        default:
+            assert(code == LIR_OPCODE_SITOF || code == LIR_OPCODE_UITOF);
+            return from_int && is_float(to.kind) ? NULL : "an integer to a float";
+    }
+}
+
 static void infer_asm_inst(module_t *m, ast_fndef_t *fn, ast_asm_inst_t *inst) {
     asm_kind_t kind = inst->inst->kind;
     infer_asm_mem_check(m, inst);
@@ -5655,6 +5681,10 @@ static void infer_asm_inst(module_t *m, ast_fndef_t *fn, ast_asm_inst_t *inst) {
             INFER_ASSERTF(dst_type.kind != TYPE_UNKNOWN, "cannot infer type of the result of %s", inst->inst->name);
             if (kind == ASM_BITCAST) {
                 INFER_ASSERTF(type_sizeof(src->type) == type_sizeof(dst_type), "BITCAST needs operands of the same width");
+            } else {
+                char *mismatch = infer_asm_convert_mismatch(inst->inst->code, src->type, dst_type);
+                INFER_ASSERTF(!mismatch, "%s converts %s, actual=%s to %s", inst->inst->name, mismatch,
+                              type_format(src->type), type_format(dst_type));
             }
 
             infer_asm_dst(m, dst, dst_type);
@@ -5702,8 +5732,9 @@ static void infer_asm_inst(module_t *m, ast_fndef_t *fn, ast_asm_inst_t *inst) {
     INFER_ASSERTF(!is_vector(t.kind) || infer_asm_vector_supports(inst->inst, t.kind), "%s does not support %s",
                   inst->inst->name, type_format(t));
 
-    // the integer instructions take integer operands, as the F instructions take float ones
-    bool integer_kind = kind == ASM_BINARY || kind == ASM_UNARY || kind == ASM_SET || kind == ASM_BRANCH;
+    // the integer instructions take integer operands, as the F instructions take float ones. A compare takes both, an
+    // unsigned one only integers
+    bool integer_kind = kind == ASM_BINARY || kind == ASM_UNARY || lir_unsigned_cmp(inst->inst->code);
     if (integer_kind && !inst->inst->is_float && !inst->inst->is_vector) {
         INFER_ASSERTF(!is_float(t.kind), "%s expects integer operands, actual=%s", inst->inst->name, type_format(t));
     }

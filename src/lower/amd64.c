@@ -271,7 +271,7 @@ static linked_t *amd64_lower_factor(closure_t *c, lir_op_t *op) {
         if (op->first->assert_type != LIR_OPERAND_VAR) {
             op->first = amd64_convert_first_to_temp(c, list, op->first);
         }
-        bool sign = output_type.map_imm_kind == TYPE_INT8;
+        bool sign = op->code == LIR_OPCODE_SDIV || op->code == LIR_OPCODE_SREM;
         type_t wide = type_kind_new(sign ? TYPE_INT32 : TYPE_UINT32);
         lir_operand_t *first = temp_var_operand_with_alloc(c->module, wide);
         lir_operand_t *second = temp_var_operand_with_alloc(c->module, wide);
@@ -367,7 +367,8 @@ static void amd64_prepare_neg_float(lir_op_t *op) {
 }
 
 // A float == or != and its branches. ucomiss reports unordered (a NaN) as equal, ZF = 1, so sete and je would find a
-// NaN equal to everything. `a == b` is `a >= b && b >= a` instead: setae is 0 on unordered.
+// NaN equal to everything. `a == b` is `a >= b && b >= a` instead: setae is 0 on unordered. An asm line stays one
+// compare, native tests PF after it
 static bool amd64_float_eq(closure_t *c, lir_op_t *op) {
     return !c->fndef->is_asm &&
            (op->code == LIR_OPCODE_SEE || op->code == LIR_OPCODE_SNE || op->code == LIR_OPCODE_BEE ||
