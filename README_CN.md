@@ -125,6 +125,19 @@ nax v0.8.0 - release build 2026-12-30
 - [语法示例](https://github.com/naxlang/nax/tree/master/tests/features/cases)
 - [从源码构建](DEVELOPMENT.md)
 
+## 社区推荐
+
+<table>
+<tr>
+<td width="200" align="center"><a href="https://linux.do/"><img src="docs/images/friend-linuxdo.png" height="56" alt="LINUX DO"></a></td>
+<td><b><a href="https://linux.do/">LINUX DO</a></b>：「新的理想型社区」，社区文化是真诚、友善、团结、专业。</td>
+</tr>
+<tr>
+<td width="200" align="center"><a href="https://www.v2ex.com/"><img src="docs/images/friend-v2ex.png" height="56" alt="V2EX"></a></td>
+<td><b><a href="https://www.v2ex.com/">V2EX</a></b>：创意工作者的社区，讨论编程、设计、硬件、游戏等话题。</td>
+</tr>
+</table>
+
 ## 许可证
 
 编译器和 runtime 使用 [Apache License 2.0](LICENSE-APACHE)，标准库等 Nax 源码文件使用 [MIT License](LICENSE-MIT)。

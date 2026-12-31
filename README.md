@@ -125,6 +125,19 @@ Packages can be downloaded from [Releases](https://github.com/naxlang/nax/releas
 - [Syntax examples](https://github.com/naxlang/nax/tree/master/tests/features/cases)
 - [Building from source](DEVELOPMENT.md)
 
+## Recommended communities
+
+<table>
+<tr>
+<td width="200" align="center"><a href="https://linux.do/"><img src="docs/images/friend-linuxdo.png" height="56" alt="LINUX DO"></a></td>
+<td><b><a href="https://linux.do/">LINUX DO</a></b>: "Where possible begins." Its culture is sincerity, friendliness, unity and professionalism.</td>
+</tr>
+<tr>
+<td width="200" align="center"><a href="https://www.v2ex.com/"><img src="docs/images/friend-v2ex.png" height="56" alt="V2EX"></a></td>
+<td><b><a href="https://www.v2ex.com/">V2EX</a></b>: a community of creative workers, talking about programming, design, hardware, games and more.</td>
+</tr>
+</table>
+
 ## License
 
 [Apache License 2.0](LICENSE-APACHE) for the compiler and the runtime, [MIT License](LICENSE-MIT) for the standard library and other Nax source files.
