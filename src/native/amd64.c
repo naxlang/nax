@@ -313,12 +313,17 @@ static slice_t *amd64_native_vector(closure_t *c, lir_op_t *op) {
             break;
     }
 
-    if (BUILD_CPU >= 3) {
+    if (reg_vector_bytes(c->fndef) > OWORD) {
         slice_push(operations, AMD64_INST(dsprintf("v%s", name), result, first, second));
         return operations;
     }
     slice_push(operations, AMD64_INST(name, result, second));
     return operations;
+}
+
+// the unaligned move of a vector, the SSE one leaves the upper half of a ymm behind
+static char *amd64_vector_mov(closure_t *c) {
+    return reg_vector_bytes(c->fndef) > OWORD ? "vmovups" : "movups";
 }
 
 /**
@@ -337,7 +342,7 @@ static slice_t *amd64_native_mov(closure_t *c, lir_op_t *op) {
 
     // the bytes of a vector, unaligned, also VLD and VST
     if (lir_operand_vector_reg(op->first) || lir_operand_vector_reg(op->output)) {
-        slice_push(operations, AMD64_INST(BUILD_CPU >= 3 ? "vmovups" : "movups", output, first));
+        slice_push(operations, AMD64_INST(amd64_vector_mov(c), output, first));
         return operations;
     }
 
@@ -498,7 +503,7 @@ static slice_t *amd64_native_clr(closure_t *c, lir_op_t *op) {
     // 参数转换
     amd64_asm_operand_t *result = lir_operand_trans_amd64(c, op, op->output);
     if (lir_operand_vector_reg(op->output)) {
-        if (BUILD_CPU >= 3) {
+        if (reg_vector_bytes(c->fndef) > OWORD) {
             slice_push(operations, AMD64_INST("vpxor", result, result, result));
             return operations;
         }
@@ -1793,7 +1798,7 @@ static slice_t *amd64_native_memcpy(closure_t *c, lir_op_t *op) {
     amd64_asm_operand_t *data = AMD64_REG(((reg_t *) op->output->value));
     int64_t size = (int64_t) ((lir_imm_t *) op->addend->value)->uint_value;
     assert(size >= 16);
-    char *mov = BUILD_CPU >= 3 ? "vmovups" : "movups";
+    char *mov = amd64_vector_mov(c);
 
     if (dst->index == src->index) {
         return operations;

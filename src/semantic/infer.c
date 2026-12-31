@@ -5539,6 +5539,18 @@ static bool infer_asm_same_reg(ast_expr_t *a, ast_expr_t *b) {
            (x->flag & FLAG(LIR_FLAG_ALLOC_FLOAT)) == (y->flag & FLAG(LIR_FLAG_ALLOC_FLOAT));
 }
 
+/**
+ * A vector an inst takes, or a #naked asm in a register, is in one register. When it is wider than those of the target
+ * the asm is code for an amd64 CPU with wider ones, AVX2 for 32 bytes and AVX-512 for 64: the compiler uses them in the
+ * whole asm, and the caller of the asm asks the CPU for them
+ */
+static void infer_asm_one_register(module_t *m, type_t t) {
+    ast_fndef_t *fn = m->current_fn;
+    if (BUILD_ARCH == ARCH_AMD64 && is_vector(t.kind)) {
+        fn->asm_vector_bytes = max(fn->asm_vector_bytes, vector_bytes(t.kind));
+    }
+}
+
 // a register CALL reads or writes keeps the type it was declared with, else it is the i-th of the signature
 static void infer_asm_call_reg(module_t *m, ast_expr_t *expr, list_t *signature, int i) {
     SET_LINE_COLUMN(expr);
@@ -5548,12 +5560,12 @@ static void infer_asm_call_reg(module_t *m, ast_expr_t *expr, list_t *signature,
     INFER_ASSERTF(reg_asm_named(reg->arch, reg->name),
                   "CALL reads and writes registers, '%s' is outside the register table", reg->name);
     type_t t = infer_asm_reg_type(m, expr);
-    if (t.kind == TYPE_UNKNOWN) {
-        t = signature && i < signature->length
-                    ? reduction_type(m, ((ast_var_decl_t *) ct_list_value(signature, i))->type)
-                    : infer_asm_reg_default_type(m, expr);
+    if (signature && i < signature->length) {
+        type_t expected = reduction_type(m, ((ast_var_decl_t *) ct_list_value(signature, i))->type);
+        infer_asm_one_register(m, expected);
+        t = t.kind == TYPE_UNKNOWN ? expected : t;
     }
-    infer_asm_operand(m, expr, t);
+    infer_asm_operand(m, expr, t.kind == TYPE_UNKNOWN ? infer_asm_reg_default_type(m, expr) : t);
 }
 
 // CALL and JMP of #naked asm read the registers of its parameters, and CALL writes those of its results, as its
@@ -6068,6 +6080,10 @@ static void infer_asm_macro(module_t *m, ast_asm_inst_t *inst) {
         type_t *t = dst_types->take[dst_index];
         infer_asm_dst(m, inst->dsts->take[dst_index++],
                       t->kind == TYPE_UNKNOWN ? infer_asm_constraint_type(output->constraint) : *t);
+        infer_asm_one_register(m, *t);
+    }
+    for (int i = 0; i < inst->srcs->count; ++i) {
+        infer_asm_one_register(m, ((ast_expr_t *) inst->srcs->take[i])->type);
     }
 }
 
@@ -6109,8 +6125,6 @@ static void infer_naked_regs(module_t *m, ast_fndef_t *fn, list_t *decls) {
         infer_asm_var_type(m, decl->reg, decl->type);
 
         ast_asm_reg_t *reg = decl->reg->value;
-        INFER_ASSERTF(reg_vector_parts(decl->type.kind) == 1, "%s does not fit register '%s'",
-                      type_format(decl->type), reg->name);
         char *key = infer_asm_reg_key(reg);
         type_t *declared = table_get(fn->asm_reg_types, key);
         if (declared) {
@@ -6121,6 +6135,16 @@ static void infer_naked_regs(module_t *m, ast_fndef_t *fn, list_t *decls) {
             table_set(fn->asm_reg_types, key, stored);
         }
         infer_asm_operand(m, decl->reg, decl->type);
+    }
+}
+
+// an inst of the body may take a vector as wide as one in the signature, so this comes after the body
+static void infer_naked_regs_fit(module_t *m, ast_fndef_t *fn, list_t *decls) {
+    for (int i = 0; i < decls->length; ++i) {
+        ast_var_decl_t *decl = ct_list_value(decls, i);
+        SET_LINE_COLUMN(decl->reg);
+        INFER_ASSERTF(reg_vector_parts(fn, decl->type.kind) == 1, "%s does not fit register '%s'",
+                      type_format(decl->type), ((ast_asm_reg_t *) decl->reg->value)->name);
     }
 }
 
@@ -6163,6 +6187,11 @@ static void infer_asm_body(module_t *m, ast_fndef_t *fn) {
         }
 
         infer_stmt(m, stmt);
+    }
+
+    if (fn->is_naked) {
+        infer_naked_regs_fit(m, fn, fn->params);
+        infer_naked_regs_fit(m, fn, fn->naked_results);
     }
 }
 

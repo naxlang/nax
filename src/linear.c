@@ -5144,23 +5144,18 @@ static reg_t *linear_asm_reg_view(reg_t *reg, type_t t) {
 
 static lir_operand_t *linear_asm_reg(module_t *m, ast_expr_t *expr, type_t t) {
     ast_asm_reg_t *reg = expr->value;
-    if (reg->arch) {
-        reg_t *hw = reg_find_asm(reg->name);
-        LINEAR_ASSERTF(hw, "unknown register '%s.%s'", reg->arch, reg->name);
+    ast_fndef_t *fn = m->current_closure->fndef;
+    reg_t *hw = reg->arch ? reg_find_asm(reg->name) : reg_asm_generic(reg->name, t.map_imm_kind);
+    LINEAR_ASSERTF(hw || !reg->arch, "unknown register '%s.%s'", reg->arch, reg->name);
 
-        SET_LINE_COLUMN(expr);
-        LINEAR_ASSERTF(reg_vector_parts(t.kind) == 1, "%s does not fit register '%s'", type_format(t), reg->name);
-        return linear_asm_hw_operand(linear_asm_reg_view(hw, t), t);
-    }
-
-    reg_t *hw = reg_asm_generic(reg->name, t.map_imm_kind);
+    SET_LINE_COLUMN(expr);
+    LINEAR_ASSERTF(reg_vector_parts(fn, t.kind) == 1, "%s does not fit register '%s'", type_format(t), reg->name);
     if (hw) {
-        return linear_asm_hw_operand(hw, t);
+        return linear_asm_hw_operand(reg->arch ? linear_asm_reg_view(hw, t) : hw, t);
     }
 
     // a generic register outside the table of this arch is a variable of the function
-    SET_LINE_COLUMN(expr);
-    LINEAR_ASSERTF(!m->current_closure->fndef->is_naked,
+    LINEAR_ASSERTF(!fn->is_naked,
                    "register '%s' is outside the register table, not allowed in #naked asm", reg->name);
     char *ident = dsprintf("%s.asm.%s", m->current_closure->linkident, reg->name);
     if (!linear_symbol(m, ident)) {
@@ -5232,7 +5227,7 @@ static char *linear_asm_label(ast_expr_t *expr) {
  */
 static lir_operand_t *linear_asm_vector_part(module_t *m, ast_expr_t *expr, type_t whole, type_t part, int64_t k) {
     SET_LINE_COLUMN(expr);
-    int64_t bytes = reg_vector_bytes();
+    int64_t bytes = reg_vector_bytes(m->current_closure->fndef);
     char *ident = NULL;
     switch (expr->assert_type) {
         case AST_EXPR_ASM_MEM:
@@ -5268,14 +5263,15 @@ static lir_operand_t *linear_asm_vector_part(module_t *m, ast_expr_t *expr, type
 static void linear_asm_vector_parts(module_t *m, ast_asm_inst_t *inst) {
     asm_inst_t *def = inst->inst;
     slice_t *srcs = inst->srcs;
-    int64_t count = reg_vector_parts(inst->type.kind);
+    int64_t bytes = reg_vector_bytes(m->current_closure->fndef);
+    int64_t count = vector_bytes(inst->type.kind) / bytes;
     ast_expr_t *dst = inst->dsts->count > 0 ? ((ast_asm_dst_t *) inst->dsts->take[0])->expr : NULL;
 
     // BITCAST has a source type of its own, every other line has one type
     ast_expr_t *src = srcs->take[0];
     type_t whole = def->kind == ASM_BITCAST ? src->type : inst->type;
-    type_t out_part = type_kind_new(vector_kind_resize(inst->type.kind, reg_vector_bytes()));
-    type_t part = type_kind_new(vector_kind_resize(whole.kind, reg_vector_bytes()));
+    type_t out_part = type_kind_new(vector_kind_resize(inst->type.kind, bytes));
+    type_t part = type_kind_new(vector_kind_resize(whole.kind, bytes));
 
     for (int64_t k = 0; k < count; ++k) {
         lir_operand_t *out = dst ? linear_asm_vector_part(m, dst, inst->type, out_part, k) : NULL;
@@ -5453,11 +5449,11 @@ static void linear_asm_inst(module_t *m, ast_asm_inst_t *inst) {
     asm_inst_t *def = inst->inst;
     slice_t *srcs = inst->srcs;
 
-    if (is_vector(inst->type.kind) && vector_bytes(inst->type.kind) > OWORD && reg_vector_bytes() > OWORD) {
+    if (is_vector(inst->type.kind) && vector_bytes(inst->type.kind) > OWORD && reg_vector_bytes(c->fndef) > OWORD) {
         c->asm_wide_vector = true;
     }
 
-    if (is_vector(inst->type.kind) && reg_vector_parts(inst->type.kind) > 1) {
+    if (is_vector(inst->type.kind) && reg_vector_parts(c->fndef, inst->type.kind) > 1) {
         linear_asm_vector_parts(m, inst);
         return;
     }
@@ -5674,7 +5670,8 @@ static void linear_asm_macro(module_t *m, ast_asm_inst_t *inst) {
 
         // a macro operand is one register
         SET_LINE_COLUMN(src);
-        LINEAR_ASSERTF(reg_vector_parts(src->type.kind) == 1, "%s does not fit one register", type_format(src->type));
+        LINEAR_ASSERTF(reg_vector_parts(c->fndef, src->type.kind) == 1, "%s does not fit one register",
+                       type_format(src->type));
 
         lir_operand_t *value = linear_asm_operand(m, src);
         reg_t *fixed = reg_find_fixed(param->constraint);
@@ -5716,7 +5713,7 @@ static void linear_asm_macro(module_t *m, ast_asm_inst_t *inst) {
 
         ast_asm_dst_t *dst = inst->dsts->take[dst_index++];
         SET_LINE_COLUMN(dst->expr);
-        LINEAR_ASSERTF(reg_vector_parts(dst->expr->type.kind) == 1, "%s does not fit one register",
+        LINEAR_ASSERTF(reg_vector_parts(c->fndef, dst->expr->type.kind) == 1, "%s does not fit one register",
                        type_format(dst->expr->type));
         lir_operand_t *target = linear_asm_operand(m, dst->expr);
         if (fixed) {
@@ -5747,6 +5744,7 @@ static void linear_asm_macro(module_t *m, ast_asm_inst_t *inst) {
 }
 
 static void linear_asm_body(module_t *m, ast_fndef_t *fndef) {
+    m->current_closure->asm_wide_vector = fndef->asm_vector_bytes > OWORD;
     for (int i = 0; i < fndef->body->count; ++i) {
         ast_stmt_t *stmt = fndef->body->take[i];
         SET_LINE_COLUMN(stmt);

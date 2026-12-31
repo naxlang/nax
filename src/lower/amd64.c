@@ -718,7 +718,7 @@ static void amd64_lower_block(closure_t *c, basic_block_t *block) {
         }
 
         // VEX takes three operands, a vector op keeps them from x86-64-v3 on
-        if (lir_op_vector(op) && BUILD_CPU >= 3) {
+        if (lir_op_vector(op) && reg_vector_bytes(c->fndef) > OWORD) {
             linked_push(operations, op);
             continue;
         }

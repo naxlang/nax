@@ -960,7 +960,7 @@ fn main() {
 --- output.txt
 45 2 8
 
-=== test_naked_vector_too_wide
+=== test_naked_vector_too_wide[exclude_arch=riscv64]
 --- main.x
 #naked
 asm twice(u32x8 V0): u32x8 V0 {

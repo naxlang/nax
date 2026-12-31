@@ -925,6 +925,7 @@ struct ast_fndef_t {
     uint8_t inline_kind; // ast_inline_kind_t: #inline always forces the inlining of its calls, #inline never forbids it
     table_t *asm_reg_types; // asm: register name -> type_t*, the registers `T REG =` gave a type
     table_t *asm_reg_mentions; // asm: register name -> name, the registers the body named so far
+    int64_t asm_vector_bytes; // asm: the bytes of the widest vector an inst or a CALL has in one register, else 0
     uint8_t target_arch; // the arch every #target alternative names, 0 when not locked to one
 
     bool is_errable;
