@@ -26,4 +26,7 @@ void ssa_opt(closure_t *c);
 // a pure op nothing reads goes, after lower and the peephole
 void lir_dce(closure_t *c);
 
+// the live sets of the blocks
+void recompute_live(closure_t *c);
+
 #endif // NAX_SRC_SSA_OPT_H_

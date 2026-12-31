@@ -655,6 +655,10 @@ void schedule(closure_t *c) {
     ctx->var_defs = var_map_new(c);
     for (int i = 0; i < c->blocks->count; i++) {
         basic_block_t *block = c->blocks->take[i];
+        // an inst may leave something in the flags for the next one, asm stays in the order it is written
+        if (block->is_asm) {
+            continue;
+        }
         schedule_block(c, ctx, block);
         lir_set_quick_op(block);
     }

@@ -476,7 +476,7 @@ fn main() {
 }
 
 --- output.txt
-nax-test/main.x:2:4: #inline can only be applied to fn
+nax-test/main.x:2:4: #inline can only be applied to fn or asm
 
 === test_x_inline_endless_keeps_errors
 --- main.x

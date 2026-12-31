@@ -146,7 +146,7 @@ static bool amd64_ternary_support_imm(lir_op_t *op) {
  */
 // an asm line such as a = ADD a, b names one register as output and first, it is two address already
 static bool amd64_asm_in_place(closure_t *c, lir_op_t *op) {
-    return c->fndef->is_asm && op->output->assert_type == LIR_OPERAND_REG &&
+    return c->in_asm && op->output->assert_type == LIR_OPERAND_REG &&
            op->first->assert_type == LIR_OPERAND_REG && reg_equals(op->output->value, op->first->value);
 }
 
@@ -161,7 +161,7 @@ static linked_t *amd64_lower_ternary(closure_t *c, lir_op_t *op) {
 
     // an asm line names its output register and nothing else lives in it, so out = first, out = out op second needs
     // no temp, unless second is that register
-    if (c->fndef->is_asm && op->output->assert_type == LIR_OPERAND_REG &&
+    if (c->in_asm && op->output->assert_type == LIR_OPERAND_REG &&
         !(op->second->assert_type == LIR_OPERAND_REG && reg_equals(op->second->value, op->output->value))) {
         linked_push(list, lir_op_move(op->output, op->first));
         linked_push(list, lir_op_new(op->code, op->output, op->second, op->output));
@@ -395,7 +395,7 @@ static void amd64_prepare_neg_float(lir_op_t *op) {
 // NaN equal to everything. `a == b` is `a >= b && b >= a` instead: setae is 0 on unordered. An asm line stays one
 // compare, native tests PF after it
 static bool amd64_float_eq(closure_t *c, lir_op_t *op) {
-    return !c->fndef->is_asm &&
+    return !c->in_asm &&
            (op->code == LIR_OPCODE_SEE || op->code == LIR_OPCODE_SNE || op->code == LIR_OPCODE_BEE ||
             op->code == LIR_OPCODE_BNE) &&
            is_float(lir_operand_type(op->first).map_imm_kind);
@@ -526,7 +526,7 @@ static void amd64_lower_ftou64(closure_t *c, linked_t *operations, linked_node *
  * bits above it are not of the line
  */
 static bool amd64_convert_takes(closure_t *c, lir_op_t *op, lir_operand_t *operand) {
-    if (operand->assert_type == LIR_OPERAND_VAR || !c->fndef->is_asm) {
+    if (operand->assert_type == LIR_OPERAND_VAR || !c->in_asm) {
         return operand->assert_type == LIR_OPERAND_VAR;
     }
     if (operand->assert_type != LIR_OPERAND_REG) {
@@ -538,7 +538,8 @@ static bool amd64_convert_takes(closure_t *c, lir_op_t *op, lir_operand_t *opera
 }
 
 static void amd64_lower_block(closure_t *c, basic_block_t *block) {
-    if (!c->fndef->is_asm) {
+    c->in_asm = block->is_asm;
+    if (!c->in_asm) {
         lir_merge_zero_stores(c, block);
     }
     linked_t *operations = linked_new();
@@ -655,7 +656,7 @@ static void amd64_lower_block(closure_t *c, basic_block_t *block) {
         // `cmp reg, imm` and `cmp [mem], imm` take the immediate second: an integer immediate on the left is swapped to
         // the right, instead of being loaded into a register first
         bool int_cmp = lir_op_contain_cmp(op) && !is_float(lir_operand_type(op->first).map_imm_kind);
-        if (!c->fndef->is_asm && int_cmp && op->first->assert_type == LIR_OPERAND_IMM &&
+        if (!c->in_asm && int_cmp && op->first->assert_type == LIR_OPERAND_IMM &&
             (op->second->assert_type == LIR_OPERAND_VAR || op->second->assert_type == LIR_OPERAND_INDIRECT_ADDR)) {
             lir_operand_t *imm = op->first;
             op->first = lir_reset_operand(op->second, LIR_FLAG_FIRST);
@@ -665,7 +666,7 @@ static void amd64_lower_block(closure_t *c, basic_block_t *block) {
 
         // an asm line compares a register it names as it is, and memory is compared with an integer immediate in place
         if (lir_op_contain_cmp(op) && op->first->assert_type != LIR_OPERAND_VAR &&
-            !(c->fndef->is_asm && op->first->assert_type == LIR_OPERAND_REG) &&
+            !(c->in_asm && op->first->assert_type == LIR_OPERAND_REG) &&
             !(int_cmp && op->first->assert_type == LIR_OPERAND_INDIRECT_ADDR &&
               op->second->assert_type == LIR_OPERAND_IMM)) {
             op->first = amd64_convert_first_to_temp(c, operations, op->first);

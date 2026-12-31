@@ -1399,6 +1399,9 @@ static bool remove_dead_ops(info_t *info, bool after_lower) {
     slice_t *work = slice_new();
     for (int i = 0; i < c->blocks->count; ++i) {
         basic_block_t *block = c->blocks->take[i];
+        if (block->is_asm) {
+            continue; // every line of an asm stays
+        }
         for (linked_node *node = block->operations->front; node != block->operations->rear; node = node->succ) {
             lir_op_t *op = node->value;
             if (!op || (!reached_before(info, op, reached, i + 1) && !pure_op(info, op))) {
@@ -1463,7 +1466,7 @@ static lir_var_t *live_var_new(lir_var_t *v) {
  * and the live out it does not write. Only a var some block reads before it writes it, or a phi takes, is live
  * between blocks: the sets hold these alone, in the order the ops first name them.
  */
-static void recompute_live(closure_t *c) {
+void recompute_live(closure_t *c) {
     int nblocks = c->blocks->count;
     slice_t *vars = slice_new(); // of one op
     slice_t *order = slice_new(); // each var once, as the ops first name them
@@ -4865,9 +4868,6 @@ void ssa_opt(closure_t *c) {
  * loads and stores that used it, a param nothing reads
  */
 void lir_dce(closure_t *c) {
-    if (c->fndef->is_asm || c->fndef->is_naked) {
-        return;
-    }
     info_t *info = info_new(c);
     bool changed = remove_dead_ops(info, true);
     info_free(info);

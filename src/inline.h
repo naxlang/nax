@@ -14,4 +14,7 @@
  */
 void inline_modules(slice_t *modules);
 
+// after ssa_opt: the calls of #inline always asm become its lines
+void inline_asm(closure_t *c);
+
 #endif // NAX_SRC_INLINE_H_

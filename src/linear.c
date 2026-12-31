@@ -5560,6 +5560,7 @@ static void linear_asm_inst(module_t *m, ast_asm_inst_t *inst) {
         case ASM_ALLOCA: {
             // the slot is made once, a loop gets the same one in every turn
             lir_operand_t *address = temp_var_operand(m, inst->type);
+            linear_stack_pin(m, address);
             OP_PUSH(lir_stack_alloc(c, inst->slot, address));
             OP_PUSH(lir_op_move(out, address));
             return;

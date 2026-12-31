@@ -824,6 +824,7 @@ void interval_build(closure_t *c) {
                     if (!hint_interval->phi_def && !hint_interval->fixed && hint_interval != def_interval) {
                         hint_interval->phi_def = def_interval;
                     }
+                    hint_interval->moved_to = def_interval->moved_to;
                 }
             }
 
@@ -852,6 +853,9 @@ void interval_build(closure_t *c) {
                 if (first_interval != NULL && output_interval != NULL && first_interval != output_interval) {
                     if (!output_interval->reg_hint && !output_interval->fixed) {
                         output_interval->reg_hint = first_interval;
+                    }
+                    if (op->code == LIR_OPCODE_MOVE) {
+                        first_interval->moved_to = output_interval->fixed ? output_interval : output_interval->moved_to;
                     }
                 }
             }
@@ -890,6 +894,11 @@ void interval_build(closure_t *c) {
 
                 lives_remove(&lives_at, interval->var);
                 if (!interval->fixed) {
+                    // coalesce_def_moves makes an op write the register its value is moved to, but it changes no line of
+                    // an asm: what a line of one inlined in a fn gives is hinted there
+                    if (block->is_asm && !c->fndef->is_asm && interval->moved_to) {
+                        interval->reg_hint = interval->moved_to;
+                    }
                     assertf(operand->assert_type == LIR_OPERAND_VAR, "only var has use positions");
                     interval_add_use_pos(c, interval, op->id, alloc_kind_of_def(c, op, operand->value));
                 }

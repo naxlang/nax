@@ -363,6 +363,7 @@ typedef struct basic_block_t {
     int dom_out;
     uint32_t walk; // the last walk that came to the block, see lir_walk_new
     bool back_edge_to; // ssa_opt: a loop header, a back edge goes to it
+    bool is_asm; // the lines of an asm, of the closure itself or of one inline_asm put here: they stay as they are written
     slice_t *df;
     // employee
     slice_t *imm_domees; // 当前块直接支配了那些块，也就是哪些块已当前块作为最近支配块,其组成了支配者树
@@ -420,6 +421,7 @@ typedef struct interval_t {
     struct interval_t *reg_hint;
     slice_t *phi_hints; // phi def interval 对应的多个 body interval,def interval 优先分配 body var 已经分配的寄存器
     struct interval_t *phi_def; // a phi body var: the phi it feeds, its register saves the move on that edge
+    struct interval_t *moved_to; // the register a move puts the value in, at once or by way of other vars
     uint8_t assigned; // 分配的 reg id, 通过 alloc_regs[assigned] 可以定位唯一寄存器
 
     lir_flag_t alloc_type; // VR_FLAG_ALLOC_INT,VR_FLAG_ALLOC_FLOAT
@@ -637,6 +639,7 @@ typedef struct lir_op_t {
     int line;
     int column;
     void *raw; // lir_raw_asm_t* of a RAW_ASM op
+    struct closure_t *asm_body; // of a CALL: the #inline always asm that takes its place after ssa_opt, see inline_asm
 } lir_op_t;
 
 // An aggregate lir_stack_alloc puts on the stack. Its LEA is the only way to its memory, so the stack merge pass
@@ -774,6 +777,7 @@ typedef struct closure_t {
     bool lend_missing; // a lend found no lend_slot, native generates the function again with one
     bool aligned; // holds an "align": the fn starts at 16 bytes itself (amd64)
     bool frameless; // a leaf that touches no stack: no fp/lr frame is made (arm64)
+    bool in_asm; // lower and native: the op at hand is of a block that is_asm
     basic_block_t *scratch_block;
     lir_op_t *scratch_op;
     bool scratch_taken_known;

@@ -1903,6 +1903,9 @@ static slice_t *arm64_native_block(closure_t *c, basic_block_t *block) {
         slice_concat(operations, arm64_native_lend(c, op, arm64_native_op(c, op)));
         current = current->succ;
     }
+    SLICE_FOR(operations) {
+        ((arm64_asm_inst_t *) SLICE_VALUE(operations))->is_asm = block->is_asm;
+    }
     return operations;
 }
 
@@ -1946,7 +1949,7 @@ static void arm64_pair_access(closure_t *c) {
     for (int i = 0; i < ops->count; ++i) {
         arm64_asm_inst_t *a = ops->take[i];
         arm64_asm_operand_t *ra, *ma, *rb, *mb;
-        if (i + 1 < ops->count && arm64_pairable(a, &ra, &ma)) {
+        if (i + 1 < ops->count && !a->is_asm && arm64_pairable(a, &ra, &ma)) {
             arm64_asm_inst_t *b = ops->take[i + 1];
             if (arm64_pairable(b, &rb, &mb) && b->raw_opcode == a->raw_opcode && ra->type == rb->type &&
                 ra->reg.size == rb->reg.size &&
@@ -1999,9 +2002,10 @@ static arm64_asm_operand_t *arm64_branch_operand(arm64_asm_inst_t *a) {
     return target;
 }
 
-// the label a b, a b.cc, a cbz or a cbnz goes to, NULL for any other instruction
-static char *arm64_branch_target(void *a) {
-    arm64_asm_operand_t *target = arm64_branch_operand(a);
+// the label a b, a b.cc, a cbz or a cbnz goes to, NULL for any other instruction and one of an asm line
+static char *arm64_branch_target(void *inst) {
+    arm64_asm_inst_t *a = inst;
+    arm64_asm_operand_t *target = a->is_asm ? NULL : arm64_branch_operand(a);
     return target ? target->symbol.name : NULL;
 }
 
@@ -2055,7 +2059,7 @@ static void *arm64_retarget(void *inst, void *to) {
 // a run with a call is not copied: the jump a copy saves is little next to the call
 static void *arm64_copy(void *inst) {
     arm64_asm_inst_t *a = inst;
-    return a->raw_opcode == R_RAW || a->raw_opcode == R_BL || a->raw_opcode == R_BLR ? NULL : arm64_inst_copy(a);
+    return a->is_asm || a->raw_opcode == R_BL || a->raw_opcode == R_BLR ? NULL : arm64_inst_copy(a);
 }
 
 // b.cc of the opposite cc (the conds pair up as eq and ne, hs and lo, ... gt and le), cbz of a cbnz
@@ -2104,7 +2108,7 @@ static void *arm64_select(void *inst, void *move) {
     arm64_asm_inst_t *a = inst;
     arm64_asm_inst_t *m = move;
     int type = m->raw_opcode == R_MOV ? ARM64_ASM_OPERAND_REG : ARM64_ASM_OPERAND_FREG;
-    if (a->raw_opcode < R_BEQ || a->raw_opcode > R_BLE || (m->raw_opcode != R_MOV && m->raw_opcode != R_FMOV) ||
+    if (a->raw_opcode < R_BEQ || a->raw_opcode > R_BLE || m->is_asm || (m->raw_opcode != R_MOV && m->raw_opcode != R_FMOV) ||
         m->count != 2 || !arm64_plain_reg(m->operands[0], type) || !arm64_plain_reg(m->operands[1], type) ||
         m->operands[0]->reg.size != m->operands[1]->reg.size) {
         return NULL;
@@ -2164,7 +2168,7 @@ static bool arm64_stack_operand(lir_operand_t *o) {
 }
 
 /**
- * A leaf, no call, no safepoint, no inst, no stack slot, no callee-saved register and nothing sent on the stack,
+ * A leaf, no call, no safepoint, no stack slot, no callee-saved register and nothing sent on the stack,
  * needs no frame: lr stays in its register to the ret, no frame chain passes through it because it calls nothing
  */
 static bool arm64_frameless_candidate(closure_t *c) {
@@ -2176,8 +2180,7 @@ static bool arm64_frameless_candidate(closure_t *c) {
         basic_block_t *block = c->blocks->take[i];
         LINKED_FOR(block->operations) {
             lir_op_t *op = LINKED_VALUE();
-            if (op->code == LIR_OPCODE_CALL || op->code == LIR_OPCODE_RT_CALL || op->code == LIR_OPCODE_SAFEPOINT ||
-                op->code == LIR_OPCODE_RAW_ASM) {
+            if (op->code == LIR_OPCODE_CALL || op->code == LIR_OPCODE_RT_CALL || op->code == LIR_OPCODE_SAFEPOINT) {
                 return false;
             }
             if (arm64_stack_operand(op->output) || arm64_stack_operand(op->first) ||
@@ -2193,7 +2196,7 @@ static bool arm64_frameless_candidate(closure_t *c) {
 static bool arm64_frameless_ok(closure_t *c) {
     for (int i = 0; i < c->asm_operations->count; ++i) {
         arm64_asm_inst_t *a = c->asm_operations->take[i];
-        if (a->raw_opcode == R_BL || a->raw_opcode == R_BLR || a->raw_opcode == R_SVC || a->raw_opcode == R_RAW) {
+        if (a->raw_opcode == R_BL || a->raw_opcode == R_BLR || a->raw_opcode == R_SVC) {
             return false;
         }
         for (int k = 0; k < a->count; ++k) {

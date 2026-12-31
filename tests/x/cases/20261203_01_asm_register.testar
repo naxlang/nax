@@ -1789,3 +1789,60 @@ fn main() {
 }
 --- output.txt
 nax-test/main.x:9:26: #naked asm 'three' has other registers than a call, it is called as R0, R1, R2 = CALL three()
+
+=== test_register_inst_clobbers_many[arch=amd64]
+--- main.x
+[u8;64] bytes = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+
+// r = a + a, nothing is left in xmm0 to xmm7
+#target amd64
+inst TWICE(freg64 a):(freg64 r, amd64.XMM0 _, amd64.XMM1 _, amd64.XMM2 _, amd64.XMM3 _, amd64.XMM4 _, amd64.XMM5 _, amd64.XMM6 _, amd64.XMM7 _) -> {
+    return [
+        (0x40 | ((r.id >> 3) << 2) | (a.id >> 3)) as u8, 0x0f, 0x28, (0xc0 | ((r.id & 7) << 3) | (a.id & 7)) as u8, 0xf2,
+        (0x40 | ((r.id >> 3) << 2) | (r.id >> 3)) as u8, 0x0f, 0x58, (0xc0 | ((r.id & 7) << 3) | (r.id & 7)) as u8, 0x0f, 0x57, 0xc0,
+        0x0f, 0x57, 0xc9, 0x0f, 0x57, 0xd2, 0x0f, 0x57, 0xdb, 0x0f, 0x57, 0xe4, 0x0f, 0x57, 0xed, 0x0f, 0x57, 0xf6, 0x0f, 0x57, 0xff]
+}
+
+// more values than registers live across the inst, which takes ten of them at once
+asm keep(ptr<u8> m, f64 x, f32 y):f64 {
+    f64 a = x
+    f64 b = FADD x, x
+    f64 c = FADD b, x
+    f32 d = y
+    f32 e = FADD y, y
+    f64 f = FADD c, x
+    f32 g = FADD e, y
+    f64 h = FADD f, x
+    u8x16 p = VLD [m]
+    u8x16 q = VLD [m + 1]
+    u8x16 r = VLD [m + 2]
+    u8x16 s = VLD [m + 3]
+    u8x16 t = VLD [m + 4]
+    u8x16 u = VLD [m + 5]
+    u8x16 v = VLD [m + 6]
+    a = FSUB h, a
+    a = FNEG b
+    f64 w = TWICE c
+    p = VADD p, q
+    p = VADD p, r
+    p = VADD p, s
+    p = VADD p, t
+    p = VADD p, u
+    p = VADD p, v
+    [m] = VST p
+    d = FADD d, e
+    d = FADD d, g
+    f64 z = FCVT d
+    w = FADD w, z
+    w = FADD w, a
+    w = FADD w, c
+    w = FADD w, f
+    w = FADD w, h
+    RET w
+}
+
+fn main() {
+    println(keep(&bytes[0], 1.5, 0.25), bytes[0], bytes[9], bytes[15])
+}
+--- output.txt
+25.500000 28 91 16
