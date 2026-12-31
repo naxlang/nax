@@ -38,7 +38,7 @@ asm amplify(ptr<track_t> t, i64 n) {
     i64 R0 = 0 // R0 直接映射到物理寄存器
 loop:
     f32x16 v = VLD [t + R0 * 4]
-    v = VADD v, v
+    v = VADD v, v // v 作为变量正常参与寄存器分配
     [t + R0 * 4] = VST v
     R0 = ADD R0, 16
     BLT R0, n, loop
