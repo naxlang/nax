@@ -39,6 +39,11 @@ static bool peephole_move_elimination_match2(closure_t *c, basic_block_t *block,
         return false;
     }
 
+    // a load and the store of its value to the same address stay: they are accesses of the memory
+    if (op1->first->assert_type != LIR_OPERAND_VAR && op1->first->assert_type != LIR_OPERAND_REG) {
+        return false;
+    }
+
     // 检查临时变量是否只在 op2 中使用一次，且不在 live_out 中
     lir_var_t *temp_var = op1->output->value;
     if (!peephole_can_remove_var(block, temp_var)) {
