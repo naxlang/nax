@@ -403,6 +403,32 @@ fn main() {
 4.734375 0.083801 8.000000 4.000000
 4647925922761048256 2305949115843870752
 
+=== test_x_inline_asm_const_args
+--- main.x
+// a constant has no variable to stand in for the parameter
+#inline always
+asm add(i64 a, i64 b): i64 {
+    r = ADD a, b
+    RET r
+}
+
+#inline always
+asm adds(i32 a, u8 b, f64 c): f64 {
+    f64 x = STOF a
+    i64 w = UEXT b
+    f64 y = STOF w
+    x = FADD x, y
+    x = FADD x, c
+    RET x
+}
+
+fn main() {
+    int n = 7
+    println(add(5, 7), add(n, 0x123456789a), add(-1, n), adds(-3, 200, 0.5))
+}
+--- output.txt
+12 78187493537 6 197.500000
+
 === test_x_inline_asm_modules
 --- main.n
 import "bits.x"
