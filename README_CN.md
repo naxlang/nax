@@ -38,7 +38,7 @@ asm amplify(ptr<track_t> t, i64 n) {
     i64 R0 = 0 // R0 直接映射到物理寄存器
 loop:
     f32x16 v = VLD [t + R0 * 4]
-    v = VADD v, v
+    v = VADD v, v // v 作为变量正常参与寄存器分配
     [t + R0 * 4] = VST v
     R0 = ADD R0, 16
     BLT R0, n, loop
@@ -124,6 +124,19 @@ nax v0.8.0 - release build 2026-12-30
 - [Playground](https://naxlang.org/cn/playground)
 - [语法示例](https://github.com/naxlang/nax/tree/master/tests/features/cases)
 - [从源码构建](DEVELOPMENT.md)
+
+## 社区推荐
+
+<table>
+<tr>
+<td width="200" align="center"><a href="https://linux.do/"><img src="docs/images/friend-linuxdo.png" height="56" alt="LINUX DO"></a></td>
+<td><b><a href="https://linux.do/">LINUX DO</a></b>：「新的理想型社区」，社区文化是真诚、友善、团结、专业。</td>
+</tr>
+<tr>
+<td width="200" align="center"><a href="https://www.v2ex.com/"><img src="docs/images/friend-v2ex.png" height="56" alt="V2EX"></a></td>
+<td><b><a href="https://www.v2ex.com/">V2EX</a></b>：创意工作者的社区，讨论编程、设计、硬件、游戏等话题。</td>
+</tr>
+</table>
 
 ## 许可证
 
