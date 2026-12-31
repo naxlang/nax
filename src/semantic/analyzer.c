@@ -1967,10 +1967,18 @@ void analyzer_constant_folding(module_t *m, ast_expr_t *expr) {
                         result = left_val ^ right_val;
                         break;
                     case AST_OP_LSHIFT:
-                        result = left_val << right_val;
+                        if (right_val >= 0 && right_val < 64) {
+                            result = left_val << right_val;
+                        } else {
+                            can_fold = false; // infer reports the count
+                        }
                         break;
                     case AST_OP_RSHIFT:
-                        result = left_val >> right_val;
+                        if (right_val >= 0 && right_val < 64) {
+                            result = left_val >> right_val;
+                        } else {
+                            can_fold = false; // infer reports the count
+                        }
                         break;
                     default:
                         can_fold = false;

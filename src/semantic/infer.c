@@ -1320,6 +1320,20 @@ static bool type_confirmed(type_t t) {
 }
 
 /**
+ * A shift of a value of type t. The CPU reads the low bits of a count only, so x << 32 of 32 bits would leave x as it is
+ */
+static void infer_shift_count(module_t *m, ast_expr_t *count, type_t t) {
+    if (count->assert_type == AST_EXPR_AS) {
+        count = &((ast_as_expr_t *) count->value)->src;
+    }
+    if (count->assert_type != AST_EXPR_LITERAL) {
+        return;
+    }
+    int64_t n = literal_int64(((ast_literal_t *) count->value)->value, NULL);
+    INFER_ASSERTF(n >= 0 && n < type_sizeof(t) * 8, "shift count %" PRId64 " out of range for type '%s'", n, type_format(t));
+}
+
+/**
  * @param expr
  * @return
  */
@@ -1392,6 +1406,10 @@ static type_t infer_binary(module_t *m, ast_binary_expr_t *expr, type_t target_t
         INFER_ASSERTF(is_integer(left_type.kind) && is_integer(right_type.kind),
                       "binary operator '%s' only integer operand",
                       ast_expr_op_str[expr->op]);
+    }
+
+    if (expr->op == AST_OP_LSHIFT || expr->op == AST_OP_RSHIFT) {
+        infer_shift_count(m, &expr->right, left_type);
     }
 
     if (ast_is_arithmetic_op(expr->op)) {
@@ -5895,6 +5913,7 @@ static void infer_asm_inst(module_t *m, ast_fndef_t *fn, ast_asm_inst_t *inst) {
         if (i == 1 && (code == LIR_OPCODE_USHL || code == LIR_OPCODE_USHR || code == LIR_OPCODE_SSHR)) {
             type_t own = infer_asm_known_type(m, src);
             infer_asm_operand(m, src, own.kind == TYPE_UNKNOWN ? t : own);
+            infer_shift_count(m, src, t);
             continue;
         }
 

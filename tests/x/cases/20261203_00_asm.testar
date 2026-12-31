@@ -1412,82 +1412,84 @@ fn main() {
 
 === test_asm_shift_amount_past_the_width
 --- main.x
-// a constant count is read by its low bits, as a count in a register
-asm shl(u64 a):u64 {
-    u64 r = SHL a, 65
-    u64 s = SHL a, 64
-    r = MUL r, 100
-    r = ADD r, s
-    RET r
-}
-
-asm shl_n(u64 a, u32 n):u64 {
+// the CPU reads the low bits of a count in a register
+asm shl(u64 a, u32 n):u64 {
     u64 r = SHL a, n
     RET r
 }
 
-asm ushr(u64 a):u64 {
-    u64 r = USHR a, 66
+asm ushr(u64 a, u32 n):u64 {
+    u64 r = USHR a, n
     RET r
 }
 
-asm sshr(i64 a):i64 {
-    i64 r = SSHR a, 66
+asm sshr(i64 a, u32 n):i64 {
+    i64 r = SSHR a, n
     RET r
 }
 
-asm negative(u64 a):u64 {
-    u64 r = SHL a, -1
-    r = USHR r, 60
+asm most(u64 a):u64 {
+    u64 r = SHL a, 63
+    r = USHR r, 63
     RET r
 }
 
 fn main() {
-    println(shl(7), shl_n(7, 64), shl_n(7, 65), ushr(100), sshr(-100), negative(7))
+    println(shl(7, 64), shl(7, 65), ushr(100, 66), sshr(-100, 66), most(7))
     u64 a = 7
     i64 b = -100
-    println(a << 64, a << 65, b >> 66)
+    // in a fn the constant becomes the count of the instruction
+    u64 n = 65
+    i64 k = 66
+    println(a << n, a << (n - 1), b >> k)
 }
 --- output.txt
-1407 7 14 25 -25 8
-7 14 -25
+7 14 25 -25 1
+14 7 -25
 
 === test_asm_shift_amount_past_the_width_of_u32[exclude_arch=riscv64]
 --- main.x
-asm shl(u32 a):u32 {
-    u32 r = SHL a, 32
-    RET r
-}
-
-asm shl_n(u32 a, u32 n):u32 {
+asm shl(u32 a, u32 n):u32 {
     u32 r = SHL a, n
     RET r
 }
 
-asm ushr(u32 a):u32 {
-    u32 r = USHR a, 33
+fn main() {
+    println(shl(7, 32), shl(7, 33))
+    u32 a = 7
+    u32 n = 33
+    println(a << n, a >> n, a << (n - 1))
+}
+--- output.txt
+7 14
+14 3 7
+
+=== test_asm_shift_count_out_of_range
+--- main.x
+asm f(u32 a):u32 {
+    u32 r = SHL a, 31
+    r = SHL a, 32
     RET r
 }
 
-// 8 bits are shifted as 32
-asm shl8(u8 a):u32 {
-    u8 r = SHL a, 9
-    u8 s = SHL a, 33
-    u32 x = UEXT r
-    u32 y = UEXT s
-    x = MUL x, 100
-    x = ADD x, y
-    RET x
+fn main() {
+    println(f(5))
+}
+--- output.txt
+nax-test/main.x:3:17: shift count 32 out of range for type 'u32'
+
+=== test_asm_shift_count_out_of_range_u8
+--- main.x
+asm f(u8 a):u8 {
+    u8 r = USHR a, 8 as u32
+    RET r
 }
 
 fn main() {
-    println(shl(7), shl_n(7, 32), ushr(7), shl8(7))
-    u32 a = 7
-    println(a << 32, a >> 33)
+    println(f(5))
 }
 --- output.txt
-7 7 3 14
-7 3
+nax-test/main.x:2:23: shift count 8 out of range for type 'u8'
 
 === test_asm_logical_immediate
 --- main.x

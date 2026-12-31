@@ -122,3 +122,54 @@ fn main() {
 }
 --- output.txt
 nax-test/main.n:2:15: literal '256' out of range for type 'u8'
+
+=== test_shift_count
+--- main.n
+const N = 40 - 9
+
+fn main() {
+    u32 a = 5
+    i64 b = -5
+    u8 c = 200
+    a <<= 1
+    println(a << 31, a << N, a >> 0, b >> 63, c >> 7, 1 << 62)
+}
+--- output.txt
+0 0 10 -1 1 4611686018427387904
+
+=== test_shift_count_out_of_range
+--- main.n
+fn main() {
+    u32 a = 5
+    println(a << 32)
+}
+--- output.txt
+nax-test/main.n:3:19: shift count 32 out of range for type 'u32'
+
+=== test_shift_count_const_out_of_range
+--- main.n
+const N = 8
+
+fn main() {
+    u8 a = 5
+    a >>= N
+}
+--- output.txt
+nax-test/main.n:5:11: shift count 8 out of range for type 'u8'
+
+=== test_shift_count_negative
+--- main.n
+fn main() {
+    i64 a = 5
+    println(a >> -1)
+}
+--- output.txt
+nax-test/main.n:3:18: shift count -1 out of range for type 'i64'
+
+=== test_shift_count_of_literal
+--- main.n
+fn main() {
+    println(1 << 64)
+}
+--- output.txt
+nax-test/main.n:2:19: shift count 64 out of range for type 'i64'
