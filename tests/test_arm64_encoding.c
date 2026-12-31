@@ -275,6 +275,15 @@ static void test_q_ldrstr() {
     inst = ARM64_INST(R_STR, ARM64_REG(v31), ARM64_INDIRECT(sp, 255, 2, OWORD));
     TEST_EQ(inst, 0xFF, 0xF7, 0x8F, 0x3C);
 
+    // register offset: ldr q0, [x0, x1] / str q0, [x0, x1] / ldr q31, [x30, x30] / str q31, [sp, x9]
+    inst = ARM64_INST(R_LDR, ARM64_REG(v0), ARM64_REG_OFFSET(x0, x1, 0, 3, OWORD));
+    TEST_EQ(inst, 0x00, 0x68, 0xE1, 0x3C);
+    inst = ARM64_INST(R_STR, ARM64_REG(v0), ARM64_REG_OFFSET(x0, x1, 0, 3, OWORD));
+    TEST_EQ(inst, 0x00, 0x68, 0xA1, 0x3C);
+    inst = ARM64_INST(R_LDR, ARM64_REG(v31), ARM64_REG_OFFSET(lr, lr, 0, 3, OWORD));
+    TEST_EQ(inst, 0xDF, 0x6B, 0xFE, 0x3C);
+    inst = ARM64_INST(R_STR, ARM64_REG(v31), ARM64_REG_OFFSET(sp, x9, 0, 3, OWORD));
+    TEST_EQ(inst, 0xFF, 0x6B, 0xA9, 0x3C);
 }
 
 static void test_pairs() {

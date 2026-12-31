@@ -526,6 +526,151 @@ fn main() {
 528.000000 540.000000 612.000000 90.000000
 20.000000 30.000000 170.000000 180.000000 330.000000
 
+=== test_simd_index[exclude_arch=riscv64]
+--- main.x
+// a vector at [p + i], the index positive or negative
+asm copy(anyptr dst, anyptr src, i64 i, i64 j) {
+    u8x16 v = VLD [src + i]
+    [dst + j] = VST v
+    RET
+}
+
+// the second half of a u8x32 lies 16 bytes further
+asm copy_wide(anyptr dst, anyptr src, i64 i, i64 j) {
+    u8x32 v = VLD [src + i*1]
+    [dst + j*1] = VST v
+    RET
+}
+
+asm through_stack(anyptr dst, anyptr src, i64 i) {
+    u8x16 v = VLD [src]
+    u8x32 w = VLD [src + 16]
+    SP = SUB SP, 64
+    [SP + i] = VST v
+    j = ADD i, 16
+    [SP + j] = VST w
+    k = ADD i, 5
+    v = VLD [SP + k]
+    w = VLD [SP + j]
+    SP = ADD SP, 64
+    [dst] = VST v
+    [dst + 16] = VST w
+    RET
+}
+
+// 30 indexes and two bases stay live, more than the registers hold
+asm pressure(anyptr dst, anyptr src, ptr<[i64;30]> idx): i64 {
+    i64 a0 = LD [idx]
+    i64 a1 = LD [idx + 8]
+    i64 a2 = LD [idx + 16]
+    i64 a3 = LD [idx + 24]
+    i64 a4 = LD [idx + 32]
+    i64 a5 = LD [idx + 40]
+    i64 a6 = LD [idx + 48]
+    i64 a7 = LD [idx + 56]
+    i64 a8 = LD [idx + 64]
+    i64 a9 = LD [idx + 72]
+    i64 a10 = LD [idx + 80]
+    i64 a11 = LD [idx + 88]
+    i64 a12 = LD [idx + 96]
+    i64 a13 = LD [idx + 104]
+    i64 a14 = LD [idx + 112]
+    i64 a15 = LD [idx + 120]
+    i64 a16 = LD [idx + 128]
+    i64 a17 = LD [idx + 136]
+    i64 a18 = LD [idx + 144]
+    i64 a19 = LD [idx + 152]
+    i64 a20 = LD [idx + 160]
+    i64 a21 = LD [idx + 168]
+    i64 a22 = LD [idx + 176]
+    i64 a23 = LD [idx + 184]
+    i64 a24 = LD [idx + 192]
+    i64 a25 = LD [idx + 200]
+    i64 a26 = LD [idx + 208]
+    i64 a27 = LD [idx + 216]
+    i64 a28 = LD [idx + 224]
+    i64 a29 = LD [idx + 232]
+    u8x16 s = VLD [src + a0]
+    u8x16 v = VLD [src + a10]
+    s = VADD s, v
+    v = VLD [src + a20]
+    s = VADD s, v
+    v = VLD [src + a29]
+    s = VADD s, v
+    [dst + a1] = VST s
+    [dst + a28] = VST s
+    i64 t = MOV a0
+    t = ADD t, a1
+    t = ADD t, a2
+    t = ADD t, a3
+    t = ADD t, a4
+    t = ADD t, a5
+    t = ADD t, a6
+    t = ADD t, a7
+    t = ADD t, a8
+    t = ADD t, a9
+    t = ADD t, a10
+    t = ADD t, a11
+    t = ADD t, a12
+    t = ADD t, a13
+    t = ADD t, a14
+    t = ADD t, a15
+    t = ADD t, a16
+    t = ADD t, a17
+    t = ADD t, a18
+    t = ADD t, a19
+    t = ADD t, a20
+    t = ADD t, a21
+    t = ADD t, a22
+    t = ADD t, a23
+    t = ADD t, a24
+    t = ADD t, a25
+    t = ADD t, a26
+    t = ADD t, a27
+    t = ADD t, a28
+    t = ADD t, a29
+    RET t
+}
+
+fn main() {
+    // every byte is its own offset
+    [u8;128] src = [0; 128]
+    for int i = 0; i < 128; i += 1 {
+        src[i] = i as u8
+    }
+    anyptr from = &src as anyptr
+    anyptr from_mid = (from as u64 + 64) as anyptr
+
+    [u8;128] a = [0; 128]
+    anyptr a_mid = (&a as anyptr as u64 + 64) as anyptr
+    copy(a_mid, from_mid, -20, -64)
+    copy(a_mid, from_mid, 17, 3)
+    println(a[0], a[15], a[16], a[66], a[67], a[82], a[83])
+
+    [u8;128] b = [0; 128]
+    anyptr b_mid = (&b as anyptr as u64 + 64) as anyptr
+    copy_wide(b_mid, from_mid, 26, -64)
+    copy_wide(b_mid, from_mid, -33, 1)
+    println(b[0], b[15], b[16], b[31], b[32], b[64], b[65], b[80], b[81], b[96], b[97])
+
+    [u8;128] c = [0; 128]
+    through_stack(&c as anyptr, from, 7)
+    println(c[0], c[15], c[16], c[31], c[32], c[47], c[48])
+
+    [i64;30] idx = [0; 30]
+    for int i = 0; i < 30; i += 1 {
+        idx[i] = i * 3
+    }
+    [u8;128] d = [0; 128]
+    i64 t = pressure(&d as anyptr, from, &idx)
+    println(d[2], d[3], d[18], d[19], d[83], d[84], d[99], d[100], t)
+}
+--- output.txt
+44 59 0 0 81 96 0
+90 105 106 121 0 0 31 46 47 62 0
+5 20 16 31 32 47 0
+0 177 237 0 0 177 237 0 1305
+
 === test_simd_wide_register[arch=arm64]
 --- main.x
 import arch.arm64

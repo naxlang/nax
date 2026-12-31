@@ -910,13 +910,20 @@ static uint32_t asm_vector_movi(arm64_asm_inst_t *inst) {
 }
 
 // ldr/str qt, [xn, #imm] scaled by 16, or ldur/stur for an offset in -256..255;
-// post-index [xn], #imm takes an offset in -256..255
+// post-index [xn], #imm takes an offset in -256..255; [xn, xm] takes the index unscaled
 static uint32_t asm_q_ldrstr(arm64_asm_inst_t *inst) {
     arm64_asm_operand_t *mem = inst->operands[1];
-    int64_t offset = mem->indirect.offset;
     uint32_t rt = inst->operands[0]->reg.index;
-    uint32_t rn = mem->indirect.reg->index;
     bool is_load = inst->opcode == LDR_Q;
+
+    if (mem->type == ARM64_ASM_OPERAND_REG_OFFSET) {
+        assert(mem->reg_offset.extend == 3 && mem->reg_offset.scale == 0);
+        return (is_load ? 0x3ce06800 : 0x3ca06800) | ((uint32_t) mem->reg_offset.index->index << 16) |
+               ((uint32_t) mem->reg_offset.base->index << 5) | rt;
+    }
+
+    int64_t offset = mem->indirect.offset;
+    uint32_t rn = mem->indirect.reg->index;
 
     if (mem->indirect.prepost != 0) {
         assert(mem->indirect.prepost == 2 && offset >= -256 && offset <= 255);
@@ -1020,7 +1027,7 @@ arm64_opr_flags_list arm64_opcode_map[] = {
         [R_LDR] = {3, (arm64_opr_flags *[]) {
                               &(arm64_opr_flags) {LDR, {R32 | R64, IND | ROI}},
                               &(arm64_opr_flags) {F_LDR, {F32 | F64, IND | ROI}},
-                              &(arm64_opr_flags) {LDR_Q, {V128, IND}},
+                              &(arm64_opr_flags) {LDR_Q, {V128, IND | ROI}},
                       }},
         [R_LDRSB] = {1, (arm64_opr_flags *[]) {&(arm64_opr_flags) {LDRSB, {R32 | R64, IND | ROI}}}},
         [R_LDRSH] = {1, (arm64_opr_flags *[]) {&(arm64_opr_flags) {LDRSH, {R32 | R64, IND | ROI}}}},
@@ -1029,7 +1036,7 @@ arm64_opr_flags_list arm64_opcode_map[] = {
         [R_STR] = {3, (arm64_opr_flags *[]) {
                               &(arm64_opr_flags) {STR, {R32 | R64, IND | ROI}},
                               &(arm64_opr_flags) {F_STR, {F32 | F64, IND | ROI}},
-                              &(arm64_opr_flags) {STR_Q, {V128, IND}},
+                              &(arm64_opr_flags) {STR_Q, {V128, IND | ROI}},
                       }},
         [R_LDP] = {4, (arm64_opr_flags *[]) {
                               &(arm64_opr_flags) {LDP, {R32, R32, IND}},

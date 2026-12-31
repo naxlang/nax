@@ -268,10 +268,11 @@ lir_operand_trans_arm64(closure_t *c, lir_op_t *op, lir_operand_t *operand, slic
         reg_t *reg = base->value;
         result = ARM64_INDIRECT(reg, indirect->offset, 0, mem_size);
 
-        // a load or store of 1, 2, 4 or 8 bytes takes [base, index, lsl #k] itself, the scale 1 or the size
-        if (indirect->index && indirect->offset == 0 && op->code == LIR_OPCODE_MOVE &&
-            !lir_operand_vector_reg(op->first) && !lir_operand_vector_reg(op->output) &&
-            (mem_size == 1 || mem_size == 2 || mem_size == 4 || mem_size == 8) &&
+        // a load or store of 1, 2, 4, 8 or 16 bytes takes [base, index, lsl #k] itself, the scale 1 or the size. The
+        // scale is 8 at most, so a vector takes it for the scale 1 only
+        bool access = op->code == LIR_OPCODE_MOVE || op->code == LIR_OPCODE_VLOAD || op->code == LIR_OPCODE_VSTORE;
+        if (indirect->index && indirect->offset == 0 && access &&
+            (mem_size == 1 || mem_size == 2 || mem_size == 4 || mem_size == 8 || mem_size == OWORD) &&
             (indirect->scale == 1 || indirect->scale == mem_size)) {
             assert(indirect->index->assert_type == LIR_OPERAND_REG);
             reg_t *index_reg = reg_select(((reg_t *) indirect->index->value)->index, TYPE_UINT64);
