@@ -296,6 +296,8 @@ static ct_value_t *ct_convert(ct_ctx_t *ctx, ct_value_t *value, type_t t, int li
         if (t.kind == TYPE_ARR) {
             ast_expr_t *length_expr = t.array->length_expr;
             int64_t length = ct_must_int(ctx, ct_eval_expr(ctx, length_expr), length_expr);
+            CT_ASSERTF(value->items->count <= length, line, column,
+                       "array literal length overflow, expect=%" PRId64 ", actual=%d", length, value->items->count);
             while (value->items->count < length) {
                 slice_push(value->items, ct_int_of(0, element.kind));
             }

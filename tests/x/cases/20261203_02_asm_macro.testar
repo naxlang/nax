@@ -1980,6 +1980,21 @@ fn main() {
 --- output.txt
 nax-test/main.x:3:12: type inconsistency in macro code, expect=u8, actual=u32
 
+=== test_comptime_array_too_long
+--- main.x
+macro words() -> {
+    [u32; 1] code = [1, 2, 3]
+    return quote {
+        $(code.len())
+    }
+}
+
+fn main() {
+    println(@words())
+}
+--- output.txt
+nax-test/main.x:2:21: array literal length overflow, expect=1, actual=3
+
 === test_inst_input_in_scratch[arch=amd64]
 --- main.x
 import arch.amd64
