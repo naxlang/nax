@@ -205,7 +205,8 @@ static bool macro_arg_matches(module_t *m, ast_macro_call_t *call, char *constra
         return is_imm;
     }
     if (str_equal(constraint, "reg") || str_equal(constraint, "reg32") || str_equal(constraint, "reg64") ||
-        str_equal(constraint, "freg") || str_equal(constraint, "vreg")) {
+        str_equal(constraint, "freg") || str_equal(constraint, "freg32") || str_equal(constraint, "freg64") ||
+        str_equal(constraint, "vreg")) {
         return is_reg;
     }
     if (str_equal(constraint, "label") || str_equal(constraint, "sym")) {

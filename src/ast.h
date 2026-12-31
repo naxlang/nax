@@ -300,6 +300,8 @@ typedef struct {
     char *ident; // _ for a register an inst clobbers
     char *constraint; // expr, ident, block, stmt, pat, ty, literal, tt, item, imm, reg, label..., or a fixed register such as amd64.RAX
     bool is_rest; // ...[expr] xs
+    int line;
+    int column;
 } ast_macro_param_t;
 
 typedef struct {

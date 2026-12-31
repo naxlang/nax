@@ -5923,11 +5923,12 @@ static bool infer_asm_reg_matches(char *constraint, type_t t) {
         if (!hw) {
             return false;
         }
-        return (hw->flag & FLAG(LIR_FLAG_ALLOC_FLOAT)) ? is_float(t.kind) || is_vector(t.kind) : infer_asm_int_like(t);
+        return (hw->flag & FLAG(LIR_FLAG_ALLOC_FLOAT)) ? is_float(t.kind) || is_vector(t.kind)
+                                                       : infer_asm_int_like(t) || t.kind == TYPE_BOOL;
     }
 
     if (str_equal(constraint, "reg")) {
-        return infer_asm_int_like(t);
+        return infer_asm_int_like(t) || t.kind == TYPE_BOOL;
     }
     if (str_equal(constraint, "reg32")) {
         return infer_asm_int_like(t) && type_sizeof(t) == 4;
@@ -5937,6 +5938,12 @@ static bool infer_asm_reg_matches(char *constraint, type_t t) {
     }
     if (str_equal(constraint, "freg")) {
         return is_float(t.kind);
+    }
+    if (str_equal(constraint, "freg32")) {
+        return t.kind == TYPE_FLOAT32;
+    }
+    if (str_equal(constraint, "freg64")) {
+        return is_float(t.kind) && type_sizeof(t) == 8;
     }
     if (str_equal(constraint, "vreg")) {
         return is_vector(t.kind);
@@ -5982,7 +5989,10 @@ static type_t infer_asm_constraint_type(char *constraint) {
     if (str_equal(constraint, "reg32")) {
         return type_kind_new(TYPE_UINT32);
     }
-    if (str_equal(constraint, "freg")) {
+    if (str_equal(constraint, "freg32")) {
+        return type_kind_new(TYPE_FLOAT32);
+    }
+    if (str_equal(constraint, "freg") || str_equal(constraint, "freg64")) {
         return type_kind_new(TYPE_FLOAT64);
     }
     if (str_equal(constraint, "vreg")) {

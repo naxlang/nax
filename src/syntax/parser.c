@@ -5020,6 +5020,8 @@ static char *parser_macro_constraint(module_t *m) {
  */
 static ast_macro_param_t *parser_macro_param(module_t *m) {
     ast_macro_param_t *param = NEW(ast_macro_param_t);
+    param->line = parser_peek(m)->line;
+    param->column = parser_peek(m)->column;
     param->constraint = parser_macro_constraint(m);
     param->ident = parser_must(m, TOKEN_IDENT)->literal;
     return param;
@@ -5043,6 +5045,8 @@ static ast_macro_arm_t *parser_macro_arm(module_t *m, bool is_inst) {
             // ...[expr] xs collects the remaining arguments into the array xs, it is the last parameter
             if (parser_consume(m, TOKEN_ELLIPSIS)) {
                 ast_macro_param_t *rest = NEW(ast_macro_param_t);
+                rest->line = parser_peek(m)->line;
+                rest->column = parser_peek(m)->column;
                 parser_must(m, TOKEN_LEFT_SQUARE);
                 rest->constraint = parser_macro_constraint(m);
                 parser_must(m, TOKEN_RIGHT_SQUARE);
@@ -5082,6 +5086,57 @@ static ast_macro_arm_t *parser_macro_arm(module_t *m, bool is_inst) {
 }
 
 /**
+ * One operand of an inst: a kind or a register of its arch, an output is always a register
+ */
+static void parser_inst_param(module_t *m, ast_macrodef_t *def, ast_macro_param_t *param, bool is_output) {
+    if (strchr(param->constraint, '.')) {
+        int64_t arch_len = strchr(param->constraint, '.') - param->constraint;
+        char *arch = strndup(param->constraint, arch_len);
+        if (arch_to_uint8(arch) != def->target_arch || !reg_find_fixed(param->constraint)) {
+            dump_errorf(m, CT_STAGE_PARSER, param->line, param->column, "no register '%s' under #target %s",
+                        param->constraint, arch_to_string(def->target_arch));
+        }
+        return;
+    }
+
+    char *kinds[] = {"reg", "reg32", "reg64", "freg", "freg32", "freg64", "vreg", "imm", "mem", "label"};
+    int reg_count = 7;
+    int index = 0;
+    while (index < 10 && !str_equal(param->constraint, kinds[index])) {
+        index++;
+    }
+    if (index == 10) {
+        dump_errorf(m, CT_STAGE_PARSER, param->line, param->column, "unknown operand kind '%s' of inst '%s'",
+                    param->constraint, def->ident);
+    }
+
+    if (is_output && index >= reg_count) {
+        dump_errorf(m, CT_STAGE_PARSER, param->line, param->column, "an output of inst '%s' is a register, not '%s'",
+                    def->ident, param->constraint);
+    }
+    if (is_output && str_equal(param->ident, "_")) {
+        dump_errorf(m, CT_STAGE_PARSER, param->line, param->column,
+                    "'_' is for a fixed register that inst '%s' destroys, not '%s'", def->ident, param->constraint);
+    }
+}
+
+/**
+ * A mistake in the signature of an inst is reported there and not at the calls. What an inst does with its registers is
+ * its own business: two operands may be in one register
+ */
+static void parser_inst_signature(module_t *m, ast_macrodef_t *def) {
+    for (int i = 0; i < def->arms->count; ++i) {
+        ast_macro_arm_t *arm = def->arms->take[i];
+        for (int j = 0; j < arm->params->count; ++j) {
+            parser_inst_param(m, def, arm->params->take[j], false);
+        }
+        for (int j = 0; j < arm->outputs->count; ++j) {
+            parser_inst_param(m, def, arm->outputs->take[j], true);
+        }
+    }
+}
+
+/**
  * macro name(params) -> result
  * macro name {
  *     (params) -> result
@@ -5109,6 +5164,10 @@ static void parser_macro_register(module_t *m, ast_macrodef_t *def) {
         if (str_equal(def->ident, builtins[i])) {
             dump_errorf(m, CT_STAGE_PARSER, def->line, def->column, "%s '%s' is a built-in macro", kind, def->ident);
         }
+    }
+
+    if (def->is_inst) {
+        parser_inst_signature(m, def);
     }
 
     PARSER_ASSERTF(!table_exist(m->macro_table, def->ident), "%s '%s' redeclared", kind, def->ident);

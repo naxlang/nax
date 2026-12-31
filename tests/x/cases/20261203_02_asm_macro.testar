@@ -1722,3 +1722,156 @@ fn main() {
 }
 --- output.txt
 1.500000 3.250000 2 16 18 32
+
+=== test_inst_float_widths_and_bool
+--- main.x
+// one body per width, the result has the width of the operand
+#target arm64
+inst ROOT {
+    (freg32 a):(freg32 d) -> { return 0x1e21c000 | (a.id << 5) | d.id }
+    (freg64 a):(freg64 d) -> { return 0x1e61c000 | (a.id << 5) | d.id }
+}
+
+#target amd64
+inst ROOT {
+    (freg32 a):(freg32 d) -> {
+        return [0xf3 as u8, (0x40 | ((d.id >> 3) << 2) | (a.id >> 3)) as u8, 0x0f, 0x51, (0xc0 | ((d.id & 7) << 3) | (a.id & 7)) as u8]
+    }
+    (freg64 a):(freg64 d) -> {
+        return [0xf2 as u8, (0x40 | ((d.id >> 3) << 2) | (a.id >> 3)) as u8, 0x0f, 0x51, (0xc0 | ((d.id & 7) << 3) | (a.id & 7)) as u8]
+    }
+}
+
+#target riscv64
+inst ROOT {
+    (freg32 a):(freg32 d) -> { return 0x58007053 | (a.id << 15) | (d.id << 7) }
+    (freg64 a):(freg64 d) -> { return 0x5a007053 | (a.id << 15) | (d.id << 7) }
+}
+
+// d = a ^ 1, for a bool as well
+#target arm64
+inst FLIP(reg a):(reg d) -> {
+    return 0x52000000 | (a.id << 5) | d.id
+}
+
+#target amd64
+inst FLIP(reg a):(reg d) -> {
+    // mov d, a; xor d, 1
+    u8 x = a.id as u8
+    u8 y = d.id as u8
+    return [0x40 | ((x >> 3) << 2) | (y >> 3), 0x89, 0xc0 | ((x & 7) << 3) | (y & 7), 0x40 | (y >> 3), 0x83, 0xf0 | (y & 7), 1]
+}
+
+#target riscv64
+inst FLIP(reg a):(reg d) -> {
+    return 0x00104013 | (a.id << 15) | (d.id << 7)
+}
+
+asm root32(f32 x):f32 {
+    r = ROOT x
+    RET r
+}
+
+asm root64(f64 x):f64 {
+    r = ROOT x
+    RET r
+}
+
+asm flip(bool x):bool {
+    bool r = FLIP x
+    RET r
+}
+
+asm flip_int(i32 x):i32 {
+    i32 r = FLIP x
+    RET r
+}
+
+fn main() {
+    println(root32(6.25), root64(1.44), flip(true), flip(false), flip_int(6))
+}
+--- output.txt
+2.500000 1.200000 false true 7
+
+=== test_inst_float_of_another_width[arch=arm64]
+--- main.x
+#target arm64
+inst ROOT32(freg32 a):(freg32 d) -> {
+    return 0x1e21c000 | (a.id << 5) | d.id
+}
+
+asm f(f64 x):f64 {
+    r = ROOT32 x
+    RET x
+}
+
+fn main() {
+    println(f(2.0))
+}
+--- output.txt
+nax-test/main.x:7:14: no branch of inst 'ROOT32' matches the arguments
+
+=== test_inst_unknown_operand_kind[arch=arm64]
+--- main.x
+#target arm64
+inst A {
+    (reg a):(reg d) -> {
+        return 0xd503201f as u32
+    }
+    (reg a, regg b):(reg d) -> {
+        return 0xd503201f as u32
+    }
+}
+
+fn main() {
+}
+--- output.txt
+nax-test/main.x:6:16: unknown operand kind 'regg' of inst 'A'
+
+=== test_inst_unknown_register[arch=arm64]
+--- main.x
+#target arm64
+inst A(arm64.X99 a):(reg d) -> {
+    return 0xd503201f as u32
+}
+
+fn main() {
+}
+--- output.txt
+nax-test/main.x:2:12: no register 'arm64.X99' under #target arm64
+
+=== test_inst_register_of_another_arch[arch=arm64]
+--- main.x
+#target arm64
+inst A(amd64.RAX a):(reg d) -> {
+    return 0xd503201f as u32
+}
+
+fn main() {
+}
+--- output.txt
+nax-test/main.x:2:12: no register 'amd64.RAX' under #target arm64
+
+=== test_inst_output_is_a_register[arch=arm64]
+--- main.x
+#target arm64
+inst A(reg a):(mem d) -> {
+    return 0xd503201f as u32
+}
+
+fn main() {
+}
+--- output.txt
+nax-test/main.x:2:18: an output of inst 'A' is a register, not 'mem'
+
+=== test_inst_destroys_a_fixed_register[arch=arm64]
+--- main.x
+#target arm64
+inst A(reg a):(reg d, reg64 _) -> {
+    return 0xd503201f as u32
+}
+
+fn main() {
+}
+--- output.txt
+nax-test/main.x:2:27: '_' is for a fixed register that inst 'A' destroys, not 'reg64'
