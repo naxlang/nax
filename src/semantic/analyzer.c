@@ -1351,7 +1351,6 @@ static void analyzer_asm_stmt(module_t *m, ast_fndef_t *fndef, ast_stmt_t *stmt,
     // the operands first, the destination may be declared by this line
     ast_asm_inst_t *inst = stmt->value;
     if (!inst->macro && inst->inst->kind == ASM_ALLOCA) {
-        ANALYZER_ASSERTF(!fndef->is_naked, "#naked asm has no frame for ALLOCA");
         analyzer_type(m, &inst->slot);
     }
     for (int i = 0; i < inst->srcs->count; ++i) {

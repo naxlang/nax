@@ -1,6 +1,7 @@
 #ifndef NAX_SRC_LIR_H_
 #define NAX_SRC_LIR_H_
 
+#include "src/error.h"
 #include "src/module.h"
 #include "src/register/register.h"
 #include "src/rtype.h"
@@ -1249,6 +1250,13 @@ static inline lir_op_t *lir_stack_alloc(closure_t *c, type_t t, lir_operand_t *d
     module_t *m = c->module;
     assert(dst_operand->assert_type == LIR_OPERAND_VAR);
     assert(t.storage_kind == STORAGE_KIND_IND);
+
+    // a slot of #naked asm would be addressed through the frame of its caller
+    if (c->fndef->is_naked) {
+        m->rel_path = c->fndef->rel_path;
+        dump_errorf(m, CT_STAGE_LINEAR, c->fndef->line, c->fndef->column,
+                    "#naked asm '%s' has no frame for a value of type '%s'", c->fndef->fn_name, type_format(t));
+    }
 
     int64_t size = t.storage_size;
     if (size == 0) {

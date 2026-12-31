@@ -1373,7 +1373,72 @@ fn main() {
     f()
 }
 --- output.txt
-nax-test/main.x:3:5: #naked asm has no frame for ALLOCA
+nax-test/main.x:1:7: #naked asm 'f' has no frame for a value of type '[u8;16]'
+
+=== test_naked_fn_argument
+--- main.x
+fn double(i64 a): i64 {
+    return a * 2
+}
+
+fn app(fn(i64):i64 f): i64 {
+    return f(3)
+}
+
+// a fn as a value is a pointer to a slot of the frame
+#naked
+asm f(): i64 R0 {
+    R0 = app(double)
+    RET
+}
+
+asm run(): i64 {
+    R0 = CALL f()
+    RET R0
+}
+
+fn main() {
+    println(run())
+}
+--- output.txt
+nax-test/main.x:10:6: #naked asm 'f' has no frame for a value of type 'xfn(...):i64'
+
+=== test_naked_string_argument
+--- main.x
+#naked
+asm f() {
+    println("abc")
+    RET
+}
+
+fn main() {
+    f()
+}
+--- output.txt
+nax-test/main.x:1:7: #naked asm 'f' has no frame for a value of type '[any]'
+
+=== test_naked_aggregate_result
+--- main.x
+type pair_t = struct {
+    i64 a
+    i64 b
+}
+
+fn pair(i64 a): pair_t {
+    return pair_t{a: a, b: a + 1}
+}
+
+#naked
+asm f() {
+    pair(3)
+    RET
+}
+
+fn main() {
+    f()
+}
+--- output.txt
+nax-test/main.x:10:6: #naked asm 'f' has no frame for a value of type 'main.pair_t(struct)'
 
 === test_naked_register_outside_table[arch=amd64]
 --- main.x
