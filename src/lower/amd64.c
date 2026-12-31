@@ -91,6 +91,33 @@ static linked_t *amd64_lower_imm(closure_t *c, lir_op_t *op, linked_t *symbol_op
     return list;
 }
 
+// an address takes a 32 bit displacement, the asm mode writes larger ones: a register takes it
+static void amd64_lower_displacement(closure_t *c, lir_op_t *op, linked_t *list) {
+    lir_operand_t *operands[] = {op->first, op->second, op->output};
+    for (int i = 0; i < 3; ++i) {
+        lir_operand_t *operand = operands[i];
+        if (!operand || operand->assert_type != LIR_OPERAND_INDIRECT_ADDR) {
+            continue;
+        }
+        lir_indirect_addr_t *addr = operand->value;
+        if (addr->offset >= INT32_MIN && addr->offset <= INT32_MAX) {
+            continue;
+        }
+
+        lir_operand_t *temp = temp_var_operand(c->module, type_kind_new(TYPE_INT64));
+        linked_push(list, lir_op_move(temp, int_operand(addr->offset)));
+        if (addr->index) {
+            linked_push(list, lir_op_new(LIR_OPCODE_ADD, temp, addr->base, temp));
+            addr->base = lir_operand_copy(temp);
+        } else {
+            addr->index = lir_operand_copy(temp);
+            addr->scale = 1;
+        }
+        addr->offset = 0;
+        set_operand_flag(operand);
+    }
+}
+
 /**
  * AMD64 对于整数类型的 ADD/SUB/AND/OR/XOR 支持 imm 作为第二操作数
  * 所以对于这些操作，不需要将 imm 转换为临时变量
@@ -514,6 +541,7 @@ static void amd64_lower_block(closure_t *c, basic_block_t *block) {
 
         amd64_lower_fmath(c, op);
         amd64_prepare_neg_float(op);
+        amd64_lower_displacement(c, op, operations);
 
         linked_t *symbol_operations = linked_new();
         linked_concat(operations, amd64_lower_imm(c, op, symbol_operations));

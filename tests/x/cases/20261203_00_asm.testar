@@ -175,6 +175,61 @@ fn main() {
 --- output.txt
 46400 145 -1830
 
+=== test_asm_memory_far
+--- main.x
+i64 g = 77
+[i64; 4] t = [1, 2, 3, 4]
+
+// amd64 takes 32 bits of an offset, the others less
+asm load(ptr<i64> q):i64 {
+    ptr<i64> p = SUB q, 0x7fffffff00000
+    i64 r = LD [p + 0x7fffffff00000]
+    RET r
+}
+
+asm store(ptr<i64> q, i64 v) {
+    ptr<i64> p = ADD q, 0x100000008
+    [p - 0x100000008] = ST v
+    RET
+}
+
+asm index(ptr<i64> q, i64 i):i64 {
+    ptr<i64> p = SUB q, 0x80000000
+    i64 r = LD [p + i * 8 + 0x80000000]
+    [p + i * 8 + 0x80000000] = ST 9
+    i64 s = LD [p + i * 8 + 0x80000000]
+    r = MUL r, 100
+    r = ADD r, s
+    RET r
+}
+
+asm distance(ptr<i64> q, i64 i):i64 {
+    ptr<i64> p = SUB q, 0x90000000
+    i64 a = LEA [p + 0x90000000]
+    i64 b = LEA [p + i * 8 + 0x90000000]
+    b = SUB b, a
+    RET b
+}
+
+// the largest offset of 32 bits and the first one past it
+asm edge(ptr<i64> q):i64 {
+    ptr<i64> p = SUB q, 0x7fffffff
+    i64 r = LD [p + 0x7fffffff]
+    p = ADD q, 0x80000001
+    i64 s = LD [p - 0x80000001]
+    r = ADD r, s
+    RET r
+}
+
+fn main() {
+    println(load(&g))
+    store(&g, 78)
+    println(g, index(&t[0], 2), t[2], distance(&t[0], 3), edge(&g))
+}
+--- output.txt
+77
+78 309 9 24 156
+
 === test_asm_memory_layout
 --- main.x
 type pair_t = struct {
@@ -1354,6 +1409,85 @@ fn main() {
 }
 --- output.txt
 -3298534883328 15
+
+=== test_asm_shift_amount_past_the_width
+--- main.x
+// a constant count is read by its low bits, as a count in a register
+asm shl(u64 a):u64 {
+    u64 r = SHL a, 65
+    u64 s = SHL a, 64
+    r = MUL r, 100
+    r = ADD r, s
+    RET r
+}
+
+asm shl_n(u64 a, u32 n):u64 {
+    u64 r = SHL a, n
+    RET r
+}
+
+asm ushr(u64 a):u64 {
+    u64 r = USHR a, 66
+    RET r
+}
+
+asm sshr(i64 a):i64 {
+    i64 r = SSHR a, 66
+    RET r
+}
+
+asm negative(u64 a):u64 {
+    u64 r = SHL a, -1
+    r = USHR r, 60
+    RET r
+}
+
+fn main() {
+    println(shl(7), shl_n(7, 64), shl_n(7, 65), ushr(100), sshr(-100), negative(7))
+    u64 a = 7
+    i64 b = -100
+    println(a << 64, a << 65, b >> 66)
+}
+--- output.txt
+1407 7 14 25 -25 8
+7 14 -25
+
+=== test_asm_shift_amount_past_the_width_of_u32[exclude_arch=riscv64]
+--- main.x
+asm shl(u32 a):u32 {
+    u32 r = SHL a, 32
+    RET r
+}
+
+asm shl_n(u32 a, u32 n):u32 {
+    u32 r = SHL a, n
+    RET r
+}
+
+asm ushr(u32 a):u32 {
+    u32 r = USHR a, 33
+    RET r
+}
+
+// 8 bits are shifted as 32
+asm shl8(u8 a):u32 {
+    u8 r = SHL a, 9
+    u8 s = SHL a, 33
+    u32 x = UEXT r
+    u32 y = UEXT s
+    x = MUL x, 100
+    x = ADD x, y
+    RET x
+}
+
+fn main() {
+    println(shl(7), shl_n(7, 32), ushr(7), shl8(7))
+    u32 a = 7
+    println(a << 32, a >> 33)
+}
+--- output.txt
+7 7 3 14
+7 3
 
 === test_asm_logical_immediate
 --- main.x

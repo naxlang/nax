@@ -1814,8 +1814,11 @@ static void backend_passes(void *ctx, closure_t *c) {
         lir_dce(c);
         debug_block_lir(c, "peephole");
 
-        schedule(c);
-        debug_block_lir(c, "schedule");
+        // an inst may leave something in the flags for the next one, asm stays in the order it is written
+        if (!c->fndef->is_asm) {
+            schedule(c);
+            debug_block_lir(c, "schedule");
+        }
     }
 
     // 线性扫描寄存器分配

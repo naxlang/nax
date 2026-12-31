@@ -1708,6 +1708,55 @@ fn main() {
 --- output.txt
 256
 
+=== test_inst_leaves_a_flag_for_the_next[exclude_arch=riscv64]
+--- main.x
+// nothing comes between ADDS, which leaves the carry in the flags, and ADC, which adds it: the compare stays where it is
+#target arm64
+inst ADDS(reg64 a, reg64 b):(reg64 d) -> {
+    return 0xab000000 | (b.id << 16) | (a.id << 5) | d.id
+}
+
+#target arm64
+inst ADC(reg64 a, reg64 b):(reg64 d) -> {
+    return 0x9a000000 | (b.id << 16) | (a.id << 5) | d.id
+}
+
+// op a, b in a, through d: mov d, a; op d, b, or op d, a where d is b
+#target amd64
+const fn through(u8 op, u8 d, u8 a, u8 b):[u8] {
+    if d == b { return [0x48 | ((a >> 3) << 2) | (d >> 3), op, 0xc0 | ((a & 7) << 3) | (d & 7)] }
+    return [0x48 | ((a >> 3) << 2) | (d >> 3), 0x89, 0xc0 | ((a & 7) << 3) | (d & 7),
+        0x48 | ((b >> 3) << 2) | (d >> 3), op, 0xc0 | ((b & 7) << 3) | (d & 7)]
+}
+
+#target amd64
+inst ADDS(reg64 a, reg64 b):(reg64 d) -> {
+    return through(0x01, d.id as u8, a.id as u8, b.id as u8)
+}
+
+#target amd64
+inst ADC(reg64 a, reg64 b):(reg64 d) -> {
+    return through(0x11, d.id as u8, a.id as u8, b.id as u8)
+}
+
+// (hi1 == 5) + (lo1 + lo2) >> 64 + hi2
+asm add(u64 lo1, u64 hi1, u64 lo2, u64 hi2):u64 {
+    bool b = SEQ hi1, 5
+    u8 w = BITCAST b
+    u64 h = UEXT w
+    u64 lo = ADDS lo1, lo2
+    u64 hi = ADC h, hi2
+    lo = MUL lo, 100
+    hi = ADD hi, lo
+    RET hi
+}
+
+fn main() {
+    println(add(0xffffffffffffffff, 0, 1, 0), add(0xffffffffffffffff, 5, 3, 7), add(1, 5, 1, 0))
+}
+--- output.txt
+1 209 201
+
 === test_nop_is_one_instruction
 --- main.x
 // an inst knows how far away a label is: the bytes of three NOP
@@ -1863,6 +1912,57 @@ fn main() {
 }
 --- output.txt
 nax-test/main.x:3:14: integer overflow in macro code
+
+=== test_comptime_fixed_array
+--- main.x
+const N = 4
+
+// the elements without a value are 0, as in a fn
+const fn fill(u8 b):[u8; N] {
+    [u8; N] r = [b]
+    r[1] = b + 1
+    return r
+}
+
+macro COUNT(imm n) -> {
+    [i64; N * 2] a = [n.val]
+    i64 s = 0
+    for v in a { s += v }
+    [u8; N] f = fill(20)
+    return quote { $s * 1000 + $(a.len()) * 100 + $((f[0] + f[1] + f[2] + f[3]) as i64) }
+}
+
+// a jump over the word after it: the 0 of a [u32] is four bytes
+#target arm64
+inst SKIP() -> {
+    [u32; 2] code = [0x14000002]
+    return code
+}
+
+// jmp over the four bytes that have no value
+#target amd64
+inst SKIP() -> {
+    [u8; 6] code = [0xeb, 4]
+    return code
+}
+
+#target riscv64
+inst SKIP() -> {
+    [u32; 2] code = [0x0080006f]
+    return code
+}
+
+asm next(i64 a):i64 {
+    SKIP
+    a = ADD a, 1
+    RET a
+}
+
+fn main() {
+    println(next(4), @COUNT(5))
+}
+--- output.txt
+5 5841
 
 === test_comptime_width_mismatch
 --- main.x

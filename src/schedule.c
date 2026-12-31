@@ -41,7 +41,7 @@ bool schedule_is_mem_read(lir_op_t *op) {
         return true;
     }
     // CALL 和 RT_CALL 可能读取内存
-    if (op->code == LIR_OPCODE_CALL || op->code == LIR_OPCODE_RT_CALL || op->code == LIR_OPCODE_RAW_ASM) {
+    if (op->code == LIR_OPCODE_CALL || op->code == LIR_OPCODE_RT_CALL) {
         return true;
     }
     return false;
@@ -77,10 +77,6 @@ static bool schedule_is_fixed(lir_op_t *op) {
     }
     // CALL 指令有副作用，不能跨越调度; MEMCPY reads and writes memory through pointers the scheduler cannot see
     if (op->code == LIR_OPCODE_CALL || op->code == LIR_OPCODE_RT_CALL || op->code == LIR_OPCODE_MEMCPY) {
-        return true;
-    }
-    // it stands where it is written
-    if (op->code == LIR_OPCODE_ASM_NOP) {
         return true;
     }
     // 控制流指令必须保持在末尾

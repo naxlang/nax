@@ -684,8 +684,8 @@ static slice_t *riscv64_native_shift(closure_t *c, lir_op_t *op) {
 
     // 处理立即数移位
     if (shift_amount->type == RISCV64_ASM_OPERAND_IMMEDIATE) {
-        // 立即数移位
-        slice_push(operations, RISCV64_INST(imm_opcode, result, source, shift_amount));
+        // 立即数移位, the low 6 bits of the count, as the shift by a register reads it
+        slice_push(operations, RISCV64_INST(imm_opcode, result, source, RO_IMM(shift_amount->immediate & 63)));
     } else {
         // 寄存器移位
         slice_push(operations, RISCV64_INST(opcode, result, source, shift_amount));

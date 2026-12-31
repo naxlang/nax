@@ -1210,6 +1210,8 @@ static slice_t *arm64_native_shift(closure_t *c, lir_op_t *op) {
     if (shift_amount->type == ARM64_ASM_OPERAND_REG) {
         type_kind width = result->reg.size == QWORD ? TYPE_UINT64 : TYPE_UINT32;
         shift_amount = ARM64_REG(reg_select(shift_amount->reg.index, width));
+    } else {
+        shift_amount = ARM64_IMM(shift_amount->immediate & (result->reg.size == QWORD ? 63 : 31));
     }
 
     // 根据 op->code 选择合适的移位指令
