@@ -903,14 +903,16 @@ bool allocate_block_reg(closure_t *c, allocate_t *a) {
         }
     }
 
-    // the values a call clobbered come back together right after it and can take every register: the one used last of
-    // those the next instruction does not use gives its register up and stays in its slot, where it still is
+    // the values a call clobbered come back together right after it, those an inst clobbers move away together right before
+    // it, and can take every register: the one used last of those the next instruction does not use gives its register up
     if (!reg_id && first_use->kind == ALLOC_KIND_MUST && first_use->value <= first_from + 1) {
         live_t *back = NULL;
         int back_use = 0;
         for (int i = 0; i < a->active.count; ++i) {
             interval_t *select = a->active.items[i].interval;
-            if (select->alloc_type != a->current->alloc_type || !select->after_call ||
+            // one the last instruction gives needs its register too
+            use_pos_t *must = interval_must_reg_pos(select);
+            if (select->alloc_type != a->current->alloc_type || (must && must->value <= first_use->value) ||
                 first_from - select->first_range->from > 1 || block_pos[select->assigned] <= first_from + 1) {
                 continue;
             }
