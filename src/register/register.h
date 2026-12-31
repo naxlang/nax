@@ -4,6 +4,7 @@
 #include "arch/amd64.h"
 #include "arch/arm64.h"
 #include "arch/riscv64.h"
+#include "src/ast.h"
 #include "src/build/config.h"
 #include "src/types.h"
 #include "utils/helper.h"
@@ -46,20 +47,19 @@ static inline reg_t *reg_asm_generic(char *name, type_kind kind) {
     return NULL;
 }
 
-// the bytes of a hardware vector register: 16, 32 for x86-64-v3 and 64 for x86-64-v4
-static inline int64_t reg_vector_bytes() {
-    if (BUILD_ARCH == ARCH_AMD64 && BUILD_CPU >= 3) {
-        return BUILD_CPU == 4 ? ZWORD : YWORD;
-    }
-    return OWORD;
+// the bytes of a hardware vector register in fn: 16, 32 for x86-64-v3 and 64 for x86-64-v4. An asm that hands an inst a
+// wider vector is code for a CPU with such registers, all of it uses them
+static inline int64_t reg_vector_bytes(ast_fndef_t *fn) {
+    int64_t bytes = BUILD_CPU == 4 ? ZWORD : BUILD_CPU == 3 ? YWORD : OWORD;
+    return max(bytes, fn->asm_vector_bytes);
 }
 
 // the hardware registers a value of kind takes, a vector wider than one register takes several
-static inline int64_t reg_vector_parts(type_kind kind) {
-    if (!is_vector(kind) || vector_bytes(kind) <= reg_vector_bytes()) {
+static inline int64_t reg_vector_parts(ast_fndef_t *fn, type_kind kind) {
+    if (!is_vector(kind) || vector_bytes(kind) <= reg_vector_bytes(fn)) {
         return 1;
     }
-    return vector_bytes(kind) / reg_vector_bytes();
+    return vector_bytes(kind) / reg_vector_bytes(fn);
 }
 
 static inline uint8_t alloc_reg_count() {
@@ -86,6 +86,9 @@ reg_t *reg_select2(uint8_t index, lir_flag_t alloc_type, uint8_t size);
 reg_t *reg_find(lir_flag_t alloc_type, uint8_t index, size_t size);
 
 reg_t *reg_find_asm(char *name);
+
+// the hardware register an asm register names, R5 and arm64.X5 are the same one. NULL outside the register table
+reg_t *reg_asm_named(char *arch, char *name);
 
 // the register of a fixed register constraint such as amd64.RAX, NULL for the other constraints
 reg_t *reg_find_fixed(char *constraint);

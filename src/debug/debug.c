@@ -198,6 +198,7 @@ string lir_opcode_to_string[] = {
         [LIR_OPCODE_CLR] = "CLR    ",
         [LIR_OPCODE_CLV] = "CLV    ",
         [LIR_OPCODE_NOP] = "NOP    ",
+        [LIR_OPCODE_ASM_NOP] = "ASM_NOP",
         [LIR_OPCODE_RAW_ASM] = "RAW_ASM",
         [LIR_OPCODE_RETURN] = "RETURN ",
         [LIR_OPCODE_RET] = "RET ",
@@ -226,6 +227,7 @@ string lir_opcode_to_string[] = {
         [LIR_OPCODE_SELECT] = "SELECT",
         [LIR_OPCODE_FMIN] = "FMIN ",
         [LIR_OPCODE_FMAX] = "FMAX ",
+        [AMD64_OPCODE_CQO] = "AMD64_CQO",
 };
 
 void debug_parser(int line, char *token) {

@@ -33,6 +33,7 @@ static asm_inst_t asm_insts[] = {
         {"LD", ASM_LD, LIR_OPCODE_MOVE, false},
         {"ST", ASM_ST, LIR_OPCODE_MOVE, false},
         {"LEA", ASM_LEA, LIR_OPCODE_LEA, false},
+        {"ALLOCA", ASM_ALLOCA, LIR_OPCODE_LEA, false},
 
         {"ADD", ASM_BINARY, LIR_OPCODE_ADD, false},
         {"SUB", ASM_BINARY, LIR_OPCODE_SUB, false},
@@ -64,18 +65,17 @@ static asm_inst_t asm_insts[] = {
         {"XOR", ASM_BINARY, LIR_OPCODE_XOR, false},
         {"NOT", ASM_UNARY, LIR_OPCODE_NOT, false},
         {"SHL", ASM_BINARY, LIR_OPCODE_USHL, false},
-        {"SHR", ASM_BINARY, LIR_OPCODE_USHR, false},
-        {"SAR", ASM_BINARY, LIR_OPCODE_SSHR, false},
+        {"USHR", ASM_BINARY, LIR_OPCODE_USHR, false},
+        {"SSHR", ASM_BINARY, LIR_OPCODE_SSHR, false},
 
         {"SEXT", ASM_CONVERT, LIR_OPCODE_SEXT, false},
         {"UEXT", ASM_CONVERT, LIR_OPCODE_UEXT, false},
         {"TRUNC", ASM_CONVERT, LIR_OPCODE_TRUNC, false},
-        {"FEXT", ASM_CONVERT, LIR_OPCODE_FEXT, false},
-        {"FTRUNC", ASM_CONVERT, LIR_OPCODE_FTRUNC, false},
-        {"FTOSI", ASM_CONVERT, LIR_OPCODE_FTOSI, false},
-        {"FTOUI", ASM_CONVERT, LIR_OPCODE_FTOUI, false},
-        {"SITOF", ASM_CONVERT, LIR_OPCODE_SITOF, false},
-        {"UITOF", ASM_CONVERT, LIR_OPCODE_UITOF, false},
+        {"FCVT", ASM_CONVERT, LIR_OPCODE_FEXT, false}, // to an f32 it is LIR_OPCODE_FTRUNC
+        {"FTOS", ASM_CONVERT, LIR_OPCODE_FTOSI, false},
+        {"FTOU", ASM_CONVERT, LIR_OPCODE_FTOUI, false},
+        {"STOF", ASM_CONVERT, LIR_OPCODE_SITOF, false},
+        {"UTOF", ASM_CONVERT, LIR_OPCODE_UITOF, false},
         {"BITCAST", ASM_BITCAST, LIR_OPCODE_BITCAST, false},
 
         {"SEQ", ASM_SET, LIR_OPCODE_SEE, false},
@@ -84,16 +84,10 @@ static asm_inst_t asm_insts[] = {
         {"SLE", ASM_SET, LIR_OPCODE_SLE, false},
         {"SGT", ASM_SET, LIR_OPCODE_SGT, false},
         {"SGE", ASM_SET, LIR_OPCODE_SGE, false},
-        {"ULT", ASM_SET, LIR_OPCODE_USLT, false},
-        {"ULE", ASM_SET, LIR_OPCODE_USLE, false},
-        {"UGT", ASM_SET, LIR_OPCODE_USGT, false},
-        {"UGE", ASM_SET, LIR_OPCODE_USGE, false},
-        {"FSEQ", ASM_SET, LIR_OPCODE_SEE, true},
-        {"FSNE", ASM_SET, LIR_OPCODE_SNE, true},
-        {"FSLT", ASM_SET, LIR_OPCODE_SLT, true},
-        {"FSLE", ASM_SET, LIR_OPCODE_SLE, true},
-        {"FSGT", ASM_SET, LIR_OPCODE_SGT, true},
-        {"FSGE", ASM_SET, LIR_OPCODE_SGE, true},
+        {"SULT", ASM_SET, LIR_OPCODE_USLT, false},
+        {"SULE", ASM_SET, LIR_OPCODE_USLE, false},
+        {"SUGT", ASM_SET, LIR_OPCODE_USGT, false},
+        {"SUGE", ASM_SET, LIR_OPCODE_USGE, false},
 
         {"JMP", ASM_JMP, LIR_OPCODE_BAL, false},
         {"BEQ", ASM_BRANCH, LIR_OPCODE_BEE, false},
@@ -106,16 +100,10 @@ static asm_inst_t asm_insts[] = {
         {"BULE", ASM_BRANCH, LIR_OPCODE_BULE, false},
         {"BUGT", ASM_BRANCH, LIR_OPCODE_BUGT, false},
         {"BUGE", ASM_BRANCH, LIR_OPCODE_BUGE, false},
-        {"FBEQ", ASM_BRANCH, LIR_OPCODE_BEE, true},
-        {"FBNE", ASM_BRANCH, LIR_OPCODE_BNE, true},
-        {"FBLT", ASM_BRANCH, LIR_OPCODE_BLT, true},
-        {"FBLE", ASM_BRANCH, LIR_OPCODE_BLE, true},
-        {"FBGT", ASM_BRANCH, LIR_OPCODE_BGT, true},
-        {"FBGE", ASM_BRANCH, LIR_OPCODE_BGE, true},
 
         {"CALL", ASM_RAW_CALL, LIR_OPCODE_CALL, false},
         {"RET", ASM_RET, LIR_OPCODE_RETURN, false},
-        {"NOP", ASM_NOP, LIR_OPCODE_NOP, false},
+        {"NOP", ASM_NOP, LIR_OPCODE_ASM_NOP, false},
 };
 
 // not in the table, `fn(args)` is not written with a mnemonic
@@ -128,6 +116,21 @@ asm_inst_t *asm_inst_find(char *name) {
         }
     }
     return NULL;
+}
+
+static char *ast_naked_regs(list_t *decls) {
+    char *text = "";
+    for (int i = 0; i < decls->length; ++i) {
+        ast_asm_reg_t *reg = ((ast_var_decl_t *) ct_list_value(decls, i))->reg->value;
+        text = dsprintf("%s%s%s%s%s", text, i ? ", " : "", reg->arch ? reg->arch : "", reg->arch ? "." : "", reg->name);
+    }
+    return text;
+}
+
+char *ast_naked_call(ast_fndef_t *fn, char *inst) {
+    bool has_results = fn->naked_results->length > 0 && str_equal(inst, "CALL");
+    return dsprintf("%s%s%s %s(%s)", has_results ? ast_naked_regs(fn->naked_results) : "", has_results ? " = " : "", inst,
+                    fn->fn_name, ast_naked_regs(fn->params));
 }
 
 asm_inst_t *asm_inst_call() {

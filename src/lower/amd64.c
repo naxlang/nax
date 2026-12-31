@@ -91,6 +91,33 @@ static linked_t *amd64_lower_imm(closure_t *c, lir_op_t *op, linked_t *symbol_op
     return list;
 }
 
+// an address takes a 32 bit displacement, the asm mode writes larger ones: a register takes it
+static void amd64_lower_displacement(closure_t *c, lir_op_t *op, linked_t *list) {
+    lir_operand_t *operands[] = {op->first, op->second, op->output};
+    for (int i = 0; i < 3; ++i) {
+        lir_operand_t *operand = operands[i];
+        if (!operand || operand->assert_type != LIR_OPERAND_INDIRECT_ADDR) {
+            continue;
+        }
+        lir_indirect_addr_t *addr = operand->value;
+        if (addr->offset >= INT32_MIN && addr->offset <= INT32_MAX) {
+            continue;
+        }
+
+        lir_operand_t *temp = temp_var_operand(c->module, type_kind_new(TYPE_INT64));
+        linked_push(list, lir_op_move(temp, int_operand(addr->offset)));
+        if (addr->index) {
+            linked_push(list, lir_op_new(LIR_OPCODE_ADD, temp, addr->base, temp));
+            addr->base = lir_operand_copy(temp);
+        } else {
+            addr->index = lir_operand_copy(temp);
+            addr->scale = 1;
+        }
+        addr->offset = 0;
+        set_operand_flag(operand);
+    }
+}
+
 /**
  * AMD64 对于整数类型的 ADD/SUB/AND/OR/XOR 支持 imm 作为第二操作数
  * 所以对于这些操作，不需要将 imm 转换为临时变量
@@ -271,7 +298,7 @@ static linked_t *amd64_lower_factor(closure_t *c, lir_op_t *op) {
         if (op->first->assert_type != LIR_OPERAND_VAR) {
             op->first = amd64_convert_first_to_temp(c, list, op->first);
         }
-        bool sign = output_type.map_imm_kind == TYPE_INT8;
+        bool sign = op->code == LIR_OPCODE_SDIV || op->code == LIR_OPCODE_SREM;
         type_t wide = type_kind_new(sign ? TYPE_INT32 : TYPE_UINT32);
         lir_operand_t *first = temp_var_operand_with_alloc(c->module, wide);
         lir_operand_t *second = temp_var_operand_with_alloc(c->module, wide);
@@ -306,17 +333,15 @@ static linked_t *amd64_lower_factor(closure_t *c, lir_op_t *op) {
     lir_operand_t *ax_operand = lir_reg_operand(rax->index, output_type);
     lir_operand_t *dx_operand = lir_reg_operand(rdx->index, output_type);
 
-    // 清零高位寄存器
-    if (output_type.map_imm_kind == TYPE_UINT16 || output_type.map_imm_kind == TYPE_INT16) {
-        // 16位除法：清零DX
-        linked_push(list, lir_op_new(LIR_OPCODE_CLR, NULL, NULL, lir_reg_operand(rdx->index, type_kind_new(TYPE_UINT16))));
-    } else {
-        // 32位及以上：清零EDX/RDX
-        linked_push(list, lir_op_new(LIR_OPCODE_CLR, NULL, NULL, dx_operand));
-    }
-
     // 将被除数加载到AX/EAX/RAX
     linked_push(list, lir_op_move(ax_operand, op->first));
+
+    // the high half of the dividend: its sign, or zero
+    if (op_code == LIR_OPCODE_SDIV) {
+        linked_push(list, lir_op_new(AMD64_OPCODE_CQO, ax_operand, NULL, dx_operand));
+    } else {
+        linked_push(list, lir_op_new(LIR_OPCODE_CLR, NULL, NULL, dx_operand));
+    }
 
     // 选择结果寄存器
     lir_operand_t *result_operand = ax_operand; // 商
@@ -367,7 +392,8 @@ static void amd64_prepare_neg_float(lir_op_t *op) {
 }
 
 // A float == or != and its branches. ucomiss reports unordered (a NaN) as equal, ZF = 1, so sete and je would find a
-// NaN equal to everything. `a == b` is `a >= b && b >= a` instead: setae is 0 on unordered.
+// NaN equal to everything. `a == b` is `a >= b && b >= a` instead: setae is 0 on unordered. An asm line stays one
+// compare, native tests PF after it
 static bool amd64_float_eq(closure_t *c, lir_op_t *op) {
     return !c->fndef->is_asm &&
            (op->code == LIR_OPCODE_SEE || op->code == LIR_OPCODE_SNE || op->code == LIR_OPCODE_BEE ||
@@ -494,6 +520,23 @@ static void amd64_lower_ftou64(closure_t *c, linked_t *operations, linked_node *
     }
 }
 
+/**
+ * The operand of a conversion as it is, without a copy. An asm line converts in the registers it names, and a load that
+ * extends takes its memory. Not a narrow integer converted from or to a float: the native widens that in place, and the
+ * bits above it are not of the line
+ */
+static bool amd64_convert_takes(closure_t *c, lir_op_t *op, lir_operand_t *operand) {
+    if (operand->assert_type == LIR_OPERAND_VAR || !c->fndef->is_asm) {
+        return operand->assert_type == LIR_OPERAND_VAR;
+    }
+    if (operand->assert_type != LIR_OPERAND_REG) {
+        return operand == op->first && lir_op_extend_load(op);
+    }
+    type_kind kind = lir_operand_type(operand).map_imm_kind;
+    return op->code == LIR_OPCODE_UEXT || op->code == LIR_OPCODE_SEXT || op->code == LIR_OPCODE_TRUNC ||
+           is_float(kind) || type_kind_sizeof(kind) >= DWORD;
+}
+
 static void amd64_lower_block(closure_t *c, basic_block_t *block) {
     if (!c->fndef->is_asm) {
         lir_merge_zero_stores(c, block);
@@ -515,6 +558,7 @@ static void amd64_lower_block(closure_t *c, basic_block_t *block) {
 
         amd64_lower_fmath(c, op);
         amd64_prepare_neg_float(op);
+        amd64_lower_displacement(c, op, operations);
 
         linked_t *symbol_operations = linked_new();
         linked_concat(operations, amd64_lower_imm(c, op, symbol_operations));
@@ -661,20 +705,13 @@ static void amd64_lower_block(closure_t *c, basic_block_t *block) {
         }
 
         if (lir_op_convert(op) || lir_op_fmath(op)) {
-            if (op->code == LIR_OPCODE_UITOF) {
-                lir_operand_t *ax_operand = lir_reg_operand(rax->index, lir_operand_type(op->first));
-                linked_push(operations, lir_op_move(ax_operand, op->first));
-                op->first = lir_reset_operand(ax_operand, LIR_FLAG_FIRST);
-                linked_push(operations, op);
-            } else if (op->first->assert_type != LIR_OPERAND_VAR) {
+            // the native of UITOF writes its source, so that is a copy
+            if (op->code == LIR_OPCODE_UITOF || !amd64_convert_takes(c, op, op->first)) {
                 op->first = amd64_convert_first_to_temp(c, operations, op->first);
-                linked_push(operations, op);
-            } else {
-                linked_push(operations, op);
             }
+            linked_push(operations, op);
 
-
-            if (op->output->assert_type != LIR_OPERAND_VAR) {
+            if (!amd64_convert_takes(c, op, op->output)) {
                 lir_operand_t *temp = temp_var_operand_with_alloc(c->module, lir_operand_type(op->output));
                 lir_operand_t *output = op->output;
                 op->output = lir_reset_operand(temp, op->output->pos); // replace output
@@ -691,7 +728,7 @@ static void amd64_lower_block(closure_t *c, basic_block_t *block) {
         }
 
         // VEX takes three operands, a vector op keeps them from x86-64-v3 on
-        if (lir_op_vector(op) && BUILD_CPU >= 3) {
+        if (lir_op_vector(op) && reg_vector_bytes(c->fndef) > OWORD) {
             linked_push(operations, op);
             continue;
         }

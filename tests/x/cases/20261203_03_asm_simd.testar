@@ -32,8 +32,7 @@ asm hsum(ptr<[f32;8]> a): f32 {
     f32x4 V0 = VLD [a]
     f32x4 V1 = VLD [a + 16]
     f32x4 s = VADD V0, V1
-    stack [f32;4] tmp
-    anyptr t = LEA tmp
+    t = ALLOCA f32x4
     [t] = VST s
     f32 e0 = LD [t]
     f32 e1 = LD [t + 4]
@@ -91,9 +90,9 @@ asm vec_u8(ptr<[u8;16]> a, ptr<[u8;16]> b) {
 }
 
 asm vec_bits(ptr<[u64;2]> a, ptr<[u64;2]> b, ptr<[u64;6]> out) {
-    v128 x = VLD [a]
-    v128 y = VLD [b]
-    v128 r = VAND x, y
+    u8x16 x = VLD [a]
+    u8x16 y = VLD [b]
+    u8x16 r = VAND x, y
     [out] = VST r
     r = VOR x, y
     [out + 16] = VST r
@@ -275,6 +274,65 @@ fn main() {
 --- output.txt
 nax-test/main.x:3:18: VDIV does not support i32x4
 
+=== test_simd_literal[exclude_arch=riscv64]
+--- main.x
+asm f(ptr<[f32;4]> a) {
+    f32x4 x = VLD [a]
+    x = VMUL x, 2.0
+    [a] = VST x
+    RET
+}
+
+fn main() {
+    [f32;4] a = [1.0, 2.0, 3.0, 4.0]
+    f(&a)
+}
+--- output.txt
+nax-test/main.x:3:19: type inconsistency, expect=f32x4, actual=literal, fill a vector with it first
+
+=== test_simd_bitcast[exclude_arch=riscv64]
+--- main.x
+// the lanes of 32 bits add without a carry into the next one, those of 64 bits with it
+asm f(ptr<[i64;4]> a) {
+    i64x2 x = VLD [a]
+    i32x4 y = BITCAST x
+    y = VADD y, y
+    x = VADD x, x
+    [a] = VST y
+    [a + 16] = VST x
+    RET
+}
+
+asm wide(ptr<[i64;4]> a) {
+    f64x4 x = VLD [a]
+    u32x8 y = BITCAST x
+    y = VADD y, y
+    [a] = VST y
+    RET
+}
+
+asm named(ptr<[i64;4]> a) {
+    f32x4 V0 = VLD [a]
+    i64x2 V1 = BITCAST V0
+    V1 = VADD V1, V1
+    [a] = VST V1
+    RET
+}
+
+fn main() {
+    [i64;4] a = [2147483648, 5, 0, 0]
+    f(&a)
+    println(a[0], a[1], a[2], a[3])
+    wide(&a)
+    println(a[0], a[1], a[2], a[3])
+    named(&a)
+    println(a[0], a[1], a[2], a[3])
+}
+--- output.txt
+0 10 4294967296 10
+0 20 8589934592 20
+0 40 8589934592 20
+
 === test_simd_wide[exclude_arch=riscv64]
 --- main.x
 fn churn(f64 x): f64 {
@@ -305,8 +363,8 @@ asm vec_int(ptr<[i32;16]> a, ptr<[i32;16]> out) {
     i32x8 s = VMUL x, y
     s = VADD s, x
     [out] = VST s
-    v256 b = VLD [a]
-    v256 c = VLD [a + 32]
+    u8x32 b = VLD [a]
+    u8x32 c = VLD [a + 32]
     b = VXOR b, c
     [out + 32] = VST b
     RET
@@ -336,15 +394,15 @@ asm vec_registers(ptr<[f64;40]> a, ptr<[f64;24]> out) {
     anyptr R1 = LEA [a]
     i64 R2 = 2
     f64x8 V10 = VLD [R1]
-    f64x8 V11 = VLD [R1 + R2 * 8 + 48]
+    f64x8 V11 = VLD [R1 + R2*8 + 48]
     f64x8 V8 = VADD V10, V11
     V8 = VMUL V8, V10
     [out] = VST V8
-    f64x2 V5 = VLD [R1 + R2 * 8 + 128]
+    f64x2 V5 = VLD [R1 + R2*8 + 128]
     f64x2 V3 = VLD [R1 + 144]
     V5 = VSUB V5, V3
     [out + 64] = VST V5
-    f64x4 V9 = VLD [R1 + R2 * 8 + 112]
+    f64x4 V9 = VLD [R1 + R2*8 + 112]
     V9 = VADD V9, V9
     [out + 80] = VST V9
     [out + 112] = VST V0
@@ -468,6 +526,151 @@ fn main() {
 528.000000 540.000000 612.000000 90.000000
 20.000000 30.000000 170.000000 180.000000 330.000000
 
+=== test_simd_index[exclude_arch=riscv64]
+--- main.x
+// a vector at [p + i], the index positive or negative
+asm copy(anyptr dst, anyptr src, i64 i, i64 j) {
+    u8x16 v = VLD [src + i]
+    [dst + j] = VST v
+    RET
+}
+
+// the second half of a u8x32 lies 16 bytes further
+asm copy_wide(anyptr dst, anyptr src, i64 i, i64 j) {
+    u8x32 v = VLD [src + i*1]
+    [dst + j*1] = VST v
+    RET
+}
+
+asm through_stack(anyptr dst, anyptr src, i64 i) {
+    u8x16 v = VLD [src]
+    u8x32 w = VLD [src + 16]
+    SP = SUB SP, 64
+    [SP + i] = VST v
+    j = ADD i, 16
+    [SP + j] = VST w
+    k = ADD i, 5
+    v = VLD [SP + k]
+    w = VLD [SP + j]
+    SP = ADD SP, 64
+    [dst] = VST v
+    [dst + 16] = VST w
+    RET
+}
+
+// 30 indexes and two bases stay live, more than the registers hold
+asm pressure(anyptr dst, anyptr src, ptr<[i64;30]> idx): i64 {
+    i64 a0 = LD [idx]
+    i64 a1 = LD [idx + 8]
+    i64 a2 = LD [idx + 16]
+    i64 a3 = LD [idx + 24]
+    i64 a4 = LD [idx + 32]
+    i64 a5 = LD [idx + 40]
+    i64 a6 = LD [idx + 48]
+    i64 a7 = LD [idx + 56]
+    i64 a8 = LD [idx + 64]
+    i64 a9 = LD [idx + 72]
+    i64 a10 = LD [idx + 80]
+    i64 a11 = LD [idx + 88]
+    i64 a12 = LD [idx + 96]
+    i64 a13 = LD [idx + 104]
+    i64 a14 = LD [idx + 112]
+    i64 a15 = LD [idx + 120]
+    i64 a16 = LD [idx + 128]
+    i64 a17 = LD [idx + 136]
+    i64 a18 = LD [idx + 144]
+    i64 a19 = LD [idx + 152]
+    i64 a20 = LD [idx + 160]
+    i64 a21 = LD [idx + 168]
+    i64 a22 = LD [idx + 176]
+    i64 a23 = LD [idx + 184]
+    i64 a24 = LD [idx + 192]
+    i64 a25 = LD [idx + 200]
+    i64 a26 = LD [idx + 208]
+    i64 a27 = LD [idx + 216]
+    i64 a28 = LD [idx + 224]
+    i64 a29 = LD [idx + 232]
+    u8x16 s = VLD [src + a0]
+    u8x16 v = VLD [src + a10]
+    s = VADD s, v
+    v = VLD [src + a20]
+    s = VADD s, v
+    v = VLD [src + a29]
+    s = VADD s, v
+    [dst + a1] = VST s
+    [dst + a28] = VST s
+    i64 t = MOV a0
+    t = ADD t, a1
+    t = ADD t, a2
+    t = ADD t, a3
+    t = ADD t, a4
+    t = ADD t, a5
+    t = ADD t, a6
+    t = ADD t, a7
+    t = ADD t, a8
+    t = ADD t, a9
+    t = ADD t, a10
+    t = ADD t, a11
+    t = ADD t, a12
+    t = ADD t, a13
+    t = ADD t, a14
+    t = ADD t, a15
+    t = ADD t, a16
+    t = ADD t, a17
+    t = ADD t, a18
+    t = ADD t, a19
+    t = ADD t, a20
+    t = ADD t, a21
+    t = ADD t, a22
+    t = ADD t, a23
+    t = ADD t, a24
+    t = ADD t, a25
+    t = ADD t, a26
+    t = ADD t, a27
+    t = ADD t, a28
+    t = ADD t, a29
+    RET t
+}
+
+fn main() {
+    // every byte is its own offset
+    [u8;128] src = [0; 128]
+    for int i = 0; i < 128; i += 1 {
+        src[i] = i as u8
+    }
+    anyptr from = &src as anyptr
+    anyptr from_mid = (from as u64 + 64) as anyptr
+
+    [u8;128] a = [0; 128]
+    anyptr a_mid = (&a as anyptr as u64 + 64) as anyptr
+    copy(a_mid, from_mid, -20, -64)
+    copy(a_mid, from_mid, 17, 3)
+    println(a[0], a[15], a[16], a[66], a[67], a[82], a[83])
+
+    [u8;128] b = [0; 128]
+    anyptr b_mid = (&b as anyptr as u64 + 64) as anyptr
+    copy_wide(b_mid, from_mid, 26, -64)
+    copy_wide(b_mid, from_mid, -33, 1)
+    println(b[0], b[15], b[16], b[31], b[32], b[64], b[65], b[80], b[81], b[96], b[97])
+
+    [u8;128] c = [0; 128]
+    through_stack(&c as anyptr, from, 7)
+    println(c[0], c[15], c[16], c[31], c[32], c[47], c[48])
+
+    [i64;30] idx = [0; 30]
+    for int i = 0; i < 30; i += 1 {
+        idx[i] = i * 3
+    }
+    [u8;128] d = [0; 128]
+    i64 t = pressure(&d as anyptr, from, &idx)
+    println(d[2], d[3], d[18], d[19], d[83], d[84], d[99], d[100], t)
+}
+--- output.txt
+44 59 0 0 81 96 0
+90 105 106 121 0 0 31 46 47 62 0
+5 20 16 31 32 47 0
+0 177 237 0 0 177 237 0 1305
+
 === test_simd_wide_register[arch=arm64]
 --- main.x
 import arch.arm64
@@ -508,6 +711,292 @@ fn main() {
 --- output.txt
 nax-test/main.x:9:20: f64x4 does not fit one register
 
+=== test_inst_wide_vector[arch=amd64]
+--- y.x
+// AVX2: vmovdqu ymm, [p] and [p], ymm, vpaddd ymm
+const fn vex(u32 pp, u32 op, u32 d, u32 a, u32 b, u32 mod):[u8] {
+    [u8] code = [0xc4]
+    code.push((((1 - (d >> 3)) << 7) | 0x40 | ((1 - (b >> 3)) << 5) | 1) as u8)
+    code.push((((15 - a) << 3) | 4 | pp) as u8)
+    code.push(op as u8)
+    code.push((mod | ((d & 7) << 3) | (b & 7)) as u8)
+    if mod != 0xc0 {
+        if (b & 7) == 4 { code.push(0x24) }
+        code.push(0)
+    }
+    return code
+}
+
+#target amd64
+pub inst LOAD(reg64 p):(vreg d) -> {
+    @assert(d.size == 32, 'LOAD reads 32 bytes')
+    return vex(2, 0x6f, d.id, 0, p.id, 0x40)
+}
+
+#target amd64
+pub inst STORE(vreg s, reg64 p) -> {
+    @assert(s.size == 32, 'STORE writes 32 bytes')
+    return vex(2, 0x7f, s.id, 0, p.id, 0x40)
+}
+
+#target amd64
+pub inst ADD32(vreg a, vreg b):(vreg d) -> {
+    @assert(a.size == 32 && b.size == 32 && d.size == 32, 'ADD32 adds 32 bytes')
+    return vex(1, 0xfe, d.id, a.id, b.id, 0xc0)
+}
+--- main.x
+import arch.amd64
+import 'y.x'
+
+// an inst takes a 32 byte vector in one register, a copy, a save on the stack and a line of its own are 32 bytes too
+asm pick(ptr<u32> a, ptr<u32> b, i64 n, ptr<u32> out) {
+    u32x8 x = y.LOAD a
+    u32x8 z = y.LOAD b
+    u32x8 best = x
+    BGT n, 0, keep
+    best = z
+keep:
+    best = y.ADD32 best, x
+    y.STORE best, out
+    RET
+}
+
+fn triple(i64 n):i64 {
+    return n * 3
+}
+
+asm across(ptr<u32> p, i64 n):i64 {
+    u32x8 v = y.LOAD p
+    i64 r = triple(n)
+    v = VADD v, v
+    [p] = VST v
+    RET r
+}
+
+#target amd64
+asm sum(ptr<u32> p, ptr<u32> out) {
+    u32x8 v0 = y.LOAD p
+    p = ADD p, 4
+    u32x8 v1 = y.LOAD p
+    p = ADD p, 4
+    u32x8 v2 = y.LOAD p
+    p = ADD p, 4
+    u32x8 v3 = y.LOAD p
+    p = ADD p, 4
+    u32x8 v4 = y.LOAD p
+    p = ADD p, 4
+    u32x8 v5 = y.LOAD p
+    p = ADD p, 4
+    u32x8 v6 = y.LOAD p
+    p = ADD p, 4
+    u32x8 v7 = y.LOAD p
+    p = ADD p, 4
+    u32x8 v8 = y.LOAD p
+    p = ADD p, 4
+    u32x8 v9 = y.LOAD p
+    p = ADD p, 4
+    u32x8 v10 = y.LOAD p
+    p = ADD p, 4
+    u32x8 v11 = y.LOAD p
+    p = ADD p, 4
+    u32x8 v12 = y.LOAD p
+    p = ADD p, 4
+    u32x8 v13 = y.LOAD p
+    p = ADD p, 4
+    u32x8 v14 = y.LOAD p
+    p = ADD p, 4
+    u32x8 v15 = y.LOAD p
+    p = ADD p, 4
+    u32x8 v16 = y.LOAD p
+    p = ADD p, 4
+    u32x8 v17 = y.LOAD p
+    p = ADD p, 4
+    u32x8 amd64.XMM3 = v0
+    u32x8 s = amd64.XMM3
+    s = y.ADD32 s, v1
+    s = y.ADD32 s, v2
+    s = y.ADD32 s, v3
+    s = y.ADD32 s, v4
+    s = y.ADD32 s, v5
+    s = y.ADD32 s, v6
+    s = y.ADD32 s, v7
+    s = y.ADD32 s, v8
+    s = y.ADD32 s, v9
+    s = y.ADD32 s, v10
+    s = y.ADD32 s, v11
+    s = y.ADD32 s, v12
+    s = y.ADD32 s, v13
+    s = y.ADD32 s, v14
+    s = y.ADD32 s, v15
+    s = y.ADD32 s, v16
+    s = y.ADD32 s, v17
+    y.STORE s, out
+    RET
+}
+
+fn show(ptr<[u32;8]> r) {
+    println(r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7])
+}
+
+fn main() {
+    [u32;8] a = [1, 2, 3, 4, 5, 6, 7, 8]
+    [u32;8] b = [10, 20, 30, 40, 50, 60, 70, 80]
+    [u32;8] r = [0]
+    pick(&a[0], &b[0], 0, &r[0])
+    show(&r)
+    pick(&a[0], &b[0], 1, &r[0])
+    show(&r)
+    println(across(&r[0], 14))
+    show(&r)
+
+    [u32;25] many = [0]
+    for int i = 0; i < 25; i += 1 {
+        many[i] = i as u32
+    }
+    sum(&many[0], &r[0])
+    show(&r)
+}
+--- output.txt
+11 22 33 44 55 66 77 88
+2 4 6 8 10 12 14 16
+42
+4 8 12 16 20 24 28 32
+153 171 189 207 225 243 261 279
+
+=== test_inst_wide_vector_naked[arch=amd64]
+--- y.x
+// AVX2: vmovdqu ymm, [p] and [p], ymm, vpaddd ymm
+const fn vex(u32 pp, u32 op, u32 d, u32 a, u32 b, u32 mod):[u8] {
+    [u8] code = [0xc4]
+    code.push((((1 - (d >> 3)) << 7) | 0x40 | ((1 - (b >> 3)) << 5) | 1) as u8)
+    code.push((((15 - a) << 3) | 4 | pp) as u8)
+    code.push(op as u8)
+    code.push((mod | ((d & 7) << 3) | (b & 7)) as u8)
+    if mod != 0xc0 {
+        if (b & 7) == 4 { code.push(0x24) }
+        code.push(0)
+    }
+    return code
+}
+
+#target amd64
+pub inst LOAD(reg64 p):(vreg d) -> {
+    @assert(d.size == 32, 'LOAD reads 32 bytes')
+    return vex(2, 0x6f, d.id, 0, p.id, 0x40)
+}
+
+#target amd64
+pub inst STORE(vreg s, reg64 p) -> {
+    @assert(s.size == 32, 'STORE writes 32 bytes')
+    return vex(2, 0x7f, s.id, 0, p.id, 0x40)
+}
+
+#target amd64
+pub inst ADD32(vreg a, vreg b):(vreg d) -> {
+    @assert(a.size == 32 && b.size == 32 && d.size == 32, 'ADD32 adds 32 bytes')
+    return vex(1, 0xfe, d.id, a.id, b.id, 0xc0)
+}
+--- main.x
+import 'y.x'
+
+#naked
+asm twice(u32x8 V0):u32x8 V0 {
+    V0 = y.ADD32 V0, V0
+    RET
+}
+
+#naked
+asm quad(u32x8 V0):u32x8 V0 {
+    V0 = CALL twice(V0)
+    JMP twice(V0)
+}
+
+// it has no inst, the signature of quad says that V0 is 32 bytes
+asm run(ptr<u32> p) {
+    u32x8 V0 = VLD [p]
+    V0 = CALL quad(V0)
+    [p] = VST V0
+    RET
+}
+
+fn main() {
+    [u32;8] a = [1, 2, 3, 4, 5, 6, 7, 8]
+    run(&a[0])
+    println(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7])
+}
+--- output.txt
+4 8 12 16 20 24 28 32
+
+=== test_inst_wide_vector_type[arch=amd64]
+--- y.x
+// AVX2: vmovdqu ymm, [p] and [p], ymm, vpaddd ymm
+const fn vex(u32 pp, u32 op, u32 d, u32 a, u32 b, u32 mod):[u8] {
+    [u8] code = [0xc4]
+    code.push((((1 - (d >> 3)) << 7) | 0x40 | ((1 - (b >> 3)) << 5) | 1) as u8)
+    code.push((((15 - a) << 3) | 4 | pp) as u8)
+    code.push(op as u8)
+    code.push((mod | ((d & 7) << 3) | (b & 7)) as u8)
+    if mod != 0xc0 {
+        if (b & 7) == 4 { code.push(0x24) }
+        code.push(0)
+    }
+    return code
+}
+
+#target amd64
+pub inst LOAD(reg64 p):(vreg d) -> {
+    @assert(d.size == 32, 'LOAD reads 32 bytes')
+    return vex(2, 0x6f, d.id, 0, p.id, 0x40)
+}
+
+#target amd64
+pub inst STORE(vreg s, reg64 p) -> {
+    @assert(s.size == 32, 'STORE writes 32 bytes')
+    return vex(2, 0x7f, s.id, 0, p.id, 0x40)
+}
+
+#target amd64
+pub inst ADD32(vreg a, vreg b):(vreg d) -> {
+    @assert(a.size == 32 && b.size == 32 && d.size == 32, 'ADD32 adds 32 bytes')
+    return vex(1, 0xfe, d.id, a.id, b.id, 0xc0)
+}
+--- main.x
+import 'y.x'
+
+asm f(ptr<u32> p) {
+    u32x4 v = y.LOAD p
+    RET
+}
+
+fn main() {
+    f(null as anyptr as ptr<u32>)
+}
+--- output.txt
+nax-test/main.x:4:15: LOAD reads 32 bytes
+
+=== test_call_wide_register[exclude_arch=riscv64]
+--- main.x
+// V0 of quad is 16 bytes, the 32 of the line above are in two registers
+#naked
+asm quad(u32x4 V0):u32x4 V0 {
+    V0 = VADD V0, V0
+    RET
+}
+
+asm run(ptr<u32> p) {
+    u32x8 V0 = VLD [p]
+    V0 = CALL quad(V0)
+    [p] = VST V0
+    RET
+}
+
+fn main() {
+    [u32;8] a = [0]
+    run(&a[0])
+}
+--- output.txt
+nax-test/main.x:10:6: u32x8 does not fit register 'V0'
+
 === test_simd_riscv64[arch=riscv64]
 --- main.x
 asm f(ptr<[f32;4]> p) {
@@ -522,3 +1011,36 @@ fn main() {
 }
 --- output.txt
 nax-test/main.x:2:17: f32x4 is not supported on riscv64
+
+=== test_inst_vreg_result_type[exclude_arch=riscv64]
+--- main.x
+#target arm64
+inst V_XOR(vreg a, vreg b): (vreg r) -> {
+    return 0x6e201c00 | b.id << 16 | a.id << 5 | r.id
+}
+
+#target amd64
+inst V_XOR(vreg a, vreg b): (vreg r) -> {
+    // vpxor r, a, b
+    u8 x = r.id as u8
+    u8 y = a.id as u8
+    u8 z = b.id as u8
+    return [0xc4, 0x41 | (x >> 3 ^ 1) << 7 | (z >> 3 ^ 1) << 5, 0x01 | (y ^ 15) << 3, 0xef, 0xc0 | (x & 7) << 3 | z & 7]
+}
+
+asm xor16(ptr<[u8;16]> p, ptr<[u8;16]> q) {
+    u8x16 a = VLD [p]
+    u8x16 b = VLD [q]
+    r = V_XOR a, b // no type written, a vreg gives a u8x16
+    [q] = VST r
+    RET
+}
+
+fn main() {
+    [u8;16] a = [1, 2, 3]
+    [u8;16] b = [5, 5, 5, 5]
+    xor16(&a, &b)
+    println(b[0], b[1], b[2], b[3], b[15])
+}
+--- output.txt
+4 7 6 5 0

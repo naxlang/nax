@@ -284,7 +284,7 @@ static slice_t *amd64_native_vector(closure_t *c, lir_op_t *op) {
     amd64_asm_operand_t *result = lir_operand_trans_amd64(c, op, op->output);
 
     type_kind lane = vector_lane_kind(lir_operand_type(op->output).kind);
-    int64_t bytes = lane ? type_kind_sizeof(lane) : 0;
+    int64_t bytes = type_kind_sizeof(lane);
     char *name;
     switch (op->code) {
         case LIR_OPCODE_VADD:
@@ -313,12 +313,17 @@ static slice_t *amd64_native_vector(closure_t *c, lir_op_t *op) {
             break;
     }
 
-    if (BUILD_CPU >= 3) {
+    if (reg_vector_bytes(c->fndef) > OWORD) {
         slice_push(operations, AMD64_INST(dsprintf("v%s", name), result, first, second));
         return operations;
     }
     slice_push(operations, AMD64_INST(name, result, second));
     return operations;
+}
+
+// the unaligned move of a vector, the SSE one leaves the upper half of a ymm behind
+static char *amd64_vector_mov(closure_t *c) {
+    return reg_vector_bytes(c->fndef) > OWORD ? "vmovups" : "movups";
 }
 
 /**
@@ -337,7 +342,7 @@ static slice_t *amd64_native_mov(closure_t *c, lir_op_t *op) {
 
     // the bytes of a vector, unaligned, also VLD and VST
     if (lir_operand_vector_reg(op->first) || lir_operand_vector_reg(op->output)) {
-        slice_push(operations, AMD64_INST(BUILD_CPU >= 3 ? "vmovups" : "movups", output, first));
+        slice_push(operations, AMD64_INST(amd64_vector_mov(c), output, first));
         return operations;
     }
 
@@ -469,6 +474,12 @@ static slice_t *amd64_native_nop(closure_t *c, lir_op_t *op) {
     return operations;
 }
 
+static slice_t *amd64_native_asm_nop(closure_t *c, lir_op_t *op) {
+    slice_t *operations = slice_new();
+    slice_push(operations, AMD64_INST("nop"));
+    return operations;
+}
+
 // the assembler runs the inst once the layout is known, see macro_encode
 static slice_t *amd64_native_raw_asm(closure_t *c, lir_op_t *op) {
     slice_t *operations = slice_new();
@@ -492,7 +503,7 @@ static slice_t *amd64_native_clr(closure_t *c, lir_op_t *op) {
     // 参数转换
     amd64_asm_operand_t *result = lir_operand_trans_amd64(c, op, op->output);
     if (lir_operand_vector_reg(op->output)) {
-        if (BUILD_CPU >= 3) {
+        if (reg_vector_bytes(c->fndef) > OWORD) {
             slice_push(operations, AMD64_INST("vpxor", result, result, result));
             return operations;
         }
@@ -524,14 +535,8 @@ static slice_t *amd64_native_div(closure_t *c, lir_op_t *op) {
 
         amd64_asm_operand_t *second = lir_operand_trans_amd64(c, op, op->second);
 
-        if (op->code == LIR_OPCODE_SDIV) {
-            // the lower cleared the high half, idiv needs the sign of the dividend there
-            static char *sign_extends[] = {[WORD] = "cwd", [DWORD] = "cdq", [QWORD] = "cqo"};
-            slice_push(operations, AMD64_INST(sign_extends[output_reg->size]));
-            slice_push(operations, AMD64_INST("idiv", second));
-        } else {
-            slice_push(operations, AMD64_INST("div", second));
-        }
+        // the lower set the high half of the dividend
+        slice_push(operations, AMD64_INST(op->code == LIR_OPCODE_SDIV ? "idiv" : "div", second));
         return operations;
     }
 
@@ -543,6 +548,13 @@ static slice_t *amd64_native_div(closure_t *c, lir_op_t *op) {
     // 浮点数是 amd64 常见的双操作数指令 mulss rm -> reg
     asm_mov(operations, op, result, first);
     slice_push(operations, AMD64_INST("fdiv", result, second));
+    return operations;
+}
+
+static slice_t *amd64_native_cqo(closure_t *c, lir_op_t *op) {
+    static char *names[] = {[WORD] = "cwd", [DWORD] = "cdq", [QWORD] = "cqo"};
+    slice_t *operations = slice_new();
+    slice_push(operations, AMD64_INST(names[((reg_t *) op->output->value)->size]));
     return operations;
 }
 
@@ -1173,6 +1185,14 @@ static slice_t *amd64_native_scc(closure_t *c, lir_op_t *op) {
     assertf(asm_code, "not found op_code map asm_code");
     slice_push(operations, AMD64_INST(asm_code, result));
 
+    // a NaN sets ZF as equal operands do, and PF, which only a NaN sets. A mov leaves the flags alone
+    if (!amd64_is_integer_operand(op->first) && (op->code == LIR_OPCODE_SEE || op->code == LIR_OPCODE_SNE)) {
+        char *ordered = local_sym_with_fn(c, dsprintf(".ordered.%d", c->float_eq_count++));
+        slice_push(operations, AMD64_INST("jnp", AMD64_SYMBOL(ordered, true)));
+        slice_push(operations, AMD64_INST("mov", result, AMD64_UINT8(op->code == LIR_OPCODE_SNE)));
+        slice_push(operations, AMD64_INST("label", AMD64_SYMBOL(ordered, true)));
+    }
+
     return operations;
 }
 
@@ -1568,15 +1588,16 @@ static slice_t *amd64_native_fn_begin(closure_t *c, lir_op_t *op) {
 slice_t *amd64_native_return(closure_t *c, lir_op_t *op) {
     slice_t *operations = slice_new();
 
+    // #naked asm has no frame to take down, JMP f goes there instead
+    if (c->fndef->is_naked) {
+        slice_push(operations, op->output ? AMD64_INST("jmp", lir_operand_trans_amd64(c, op, op->output))
+                                          : AMD64_INST("ret"));
+        return operations;
+    }
+
     // the caller may run SSE code, the upper halves a ymm or zmm left are cleared first
     if (c->asm_wide_vector) {
         slice_push(operations, AMD64_INST("vzeroupper"));
-    }
-
-    // #naked asm has no frame to take down
-    if (c->fndef->is_naked) {
-        slice_push(operations, AMD64_INST("ret"));
-        return operations;
     }
 
     if (BUILD_OS == OS_WINDOWS) {
@@ -1626,7 +1647,7 @@ slice_t *amd64_native_return(closure_t *c, lir_op_t *op) {
 
 static slice_t *amd64_native_fn_end(closure_t *c, lir_op_t *op) {
     slice_t *operations = slice_new();
-    if (c->fndef->return_type.kind == TYPE_VOID) {
+    if (lir_returns_at_end(c)) {
         operations = amd64_native_return(c, op);
     }
 
@@ -1706,8 +1727,21 @@ static slice_t *amd64_native_bcc(closure_t *c, lir_op_t *op) {
     }
     assert(asm_code);
 
+    // a NaN sets ZF as equal operands do, and PF, which only a NaN sets: it is not equal
+    bool float_cmp = !amd64_is_integer_operand(op->first);
+    if (float_cmp && op->code == LIR_OPCODE_BEE) {
+        char *unordered = local_sym_with_fn(c, dsprintf(".unordered.%d", c->float_eq_count++));
+        slice_push(operations, AMD64_INST("jp", AMD64_SYMBOL(unordered, true)));
+        slice_push(operations, AMD64_INST(asm_code, result));
+        slice_push(operations, AMD64_INST("label", AMD64_SYMBOL(unordered, true)));
+        return operations;
+    }
+
     // 添加条件跳转指令
     slice_push(operations, AMD64_INST(asm_code, result));
+    if (float_cmp && op->code == LIR_OPCODE_BNE) {
+        slice_push(operations, AMD64_INST("jp", lir_operand_trans_amd64(c, op, op->output)));
+    }
 
     return operations;
 }
@@ -1764,7 +1798,7 @@ static slice_t *amd64_native_memcpy(closure_t *c, lir_op_t *op) {
     amd64_asm_operand_t *data = AMD64_REG(((reg_t *) op->output->value));
     int64_t size = (int64_t) ((lir_imm_t *) op->addend->value)->uint_value;
     assert(size >= 16);
-    char *mov = BUILD_CPU >= 3 ? "vmovups" : "movups";
+    char *mov = amd64_vector_mov(c);
 
     if (dst->index == src->index) {
         return operations;
@@ -1831,6 +1865,7 @@ amd64_native_fn amd64_native_table[] = {
     [LIR_OPCODE_VXOR] = amd64_native_vector,
     [LIR_OPCODE_CLV] = amd64_native_clv,
     [LIR_OPCODE_NOP] = amd64_native_nop,
+    [LIR_OPCODE_ASM_NOP] = amd64_native_asm_nop,
     [LIR_OPCODE_RAW_ASM] = amd64_native_raw_asm,
     [LIR_OPCODE_CALL] = amd64_native_call,
     [LIR_OPCODE_RT_CALL] = amd64_native_call,
@@ -1885,6 +1920,7 @@ amd64_native_fn amd64_native_table[] = {
     [LIR_OPCODE_SUB] = amd64_native_sub,
     [LIR_OPCODE_UDIV] = amd64_native_div,
     [LIR_OPCODE_SDIV] = amd64_native_div,
+    [AMD64_OPCODE_CQO] = amd64_native_cqo,
     [LIR_OPCODE_MUL] = amd64_native_mul,
     [LIR_OPCODE_UMULH] = amd64_native_mulh,
     [LIR_OPCODE_SMULH] = amd64_native_mulh,

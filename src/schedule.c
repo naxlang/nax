@@ -41,7 +41,7 @@ bool schedule_is_mem_read(lir_op_t *op) {
         return true;
     }
     // CALL 和 RT_CALL 可能读取内存
-    if (op->code == LIR_OPCODE_CALL || op->code == LIR_OPCODE_RT_CALL || op->code == LIR_OPCODE_RAW_ASM) {
+    if (op->code == LIR_OPCODE_CALL || op->code == LIR_OPCODE_RT_CALL) {
         return true;
     }
     return false;

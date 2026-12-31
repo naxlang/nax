@@ -15,8 +15,8 @@ asm dot_f32(ptr<[f32;4]> a, ptr<[f32;4]> b, u64 n): f32 {
 
 loop:
     BUGE R0, n, done
-    f32 F1 = LD [a + R0 * 4]
-    f32 F2 = LD [b + R0 * 4]
+    f32 F1 = LD [a + R0*4]
+    f32 F2 = LD [b + R0*4]
     F3 = FMUL F1, F2
     F0 = FADD F0, F3
     R0 = ADD R0, 1
@@ -62,12 +62,12 @@ fn churn(i64 n): i64 {
     return total
 }
 
-// S11 is outside the register table of every target, it becomes a virtual register.
+// S8 is outside the register table of amd64, it becomes a virtual register there.
 // twenty values stay live across the call, more than any target has callee-saved registers
 asm pressure(i64 seed): i64 {
     i64 x = ADD seed, 21
-    i64 S11 = ADD seed, 22
-    f64 f = SITOF seed
+    i64 S8 = ADD seed, 22
+    f64 f = STOF seed
     i64 v1 = ADD seed, 1
     i64 v2 = ADD seed, 2
     i64 v3 = ADD seed, 3
@@ -109,9 +109,9 @@ asm pressure(i64 seed): i64 {
     r = ADD r, v19
     r = ADD r, v20
     r = ADD r, x
-    r = ADD r, S11
+    r = ADD r, S8
     r = ADD r, t
-    i64 g = FTOSI f
+    i64 g = FTOS f
     r = ADD r, g
     RET r
 }
@@ -200,7 +200,7 @@ fn main() {
     println(total, narrow, s.len())
 }
 --- regs.x
-// S0..S10 cover r14 on amd64, x27 on arm64 and s11 on riscv64, the coroutine registers of .n code
+// S0..S8 cover r14 on amd64 and x27 on arm64, the coroutine registers of .n code
 pub asm use_saved(i64 x): i64 {
     i64 S0 = ADD x, 0
     i64 S1 = ADD x, 1
@@ -211,8 +211,6 @@ pub asm use_saved(i64 x): i64 {
     i64 S6 = ADD x, 6
     i64 S7 = ADD x, 7
     i64 S8 = ADD x, 8
-    i64 S9 = ADD x, 9
-    i64 S10 = ADD x, 10
     r = ADD S0, S1
     r = ADD r, S2
     r = ADD r, S3
@@ -221,8 +219,6 @@ pub asm use_saved(i64 x): i64 {
     r = ADD r, S6
     r = ADD r, S7
     r = ADD r, S8
-    r = ADD r, S9
-    r = ADD r, S10
     RET r
 }
 
@@ -237,8 +233,6 @@ pub asm use_saved32(u32 x): u32 {
     u32 S6 = ADD x, 6
     u32 S7 = ADD x, 7
     u32 S8 = ADD x, 8
-    u32 S9 = ADD x, 9
-    u32 S10 = ADD x, 10
     r = ADD S0, S1
     r = ADD r, S2
     r = ADD r, S3
@@ -247,12 +241,10 @@ pub asm use_saved32(u32 x): u32 {
     r = ADD r, S6
     r = ADD r, S7
     r = ADD r, S8
-    r = ADD r, S9
-    r = ADD r, S10
     RET r
 }
 --- output.txt
-176 176 1000
+126 126 1000
 
 === test_register_sp
 --- main.x
@@ -284,8 +276,7 @@ asm sp_ops(i64 a, i64 b): i64 {
     FP = ADD FP, 16
     SP = ADD SP, 16
     i64 low = AND SP, 15
-    stack [u64;1] slot
-    anyptr p = LEA slot
+    p = ALLOCA u64
     [p] = ST SP
     u64 saved = LD [p]
     bool same = SEQ saved, SP
@@ -837,6 +828,487 @@ fn main() {
 --- output.txt
 nax-test/main.x:10:13: #naked asm 'mix' is called as R5 = CALL mix(R5, R3)
 
+=== test_naked_call_abi
+--- main.x
+// a call passes its arguments by the abi, add2 has them in R5 and R3
+#naked
+asm add2(i64 R5, i64 R3): i64 R5 {
+    R5 = ADD R5, R3
+    RET
+}
+
+fn main() {
+    println(add2(40, 2))
+}
+--- output.txt
+nax-test/main.x:9:17: #naked asm 'add2' has other registers than a call, it is called as R5 = CALL add2(R5, R3)
+
+=== test_naked_fn_value_abi
+--- main.x
+#naked
+asm add2(i64 R5, i64 R3): i64 R5 {
+    R5 = ADD R5, R3
+    RET
+}
+
+fn apply(fn(i64, i64):i64 f): i64 {
+    return f(40, 2)
+}
+
+fn main() {
+    println(apply(add2))
+}
+--- output.txt
+nax-test/main.x:12:22: #naked asm 'add2' has other registers than a call, it is called as R5 = CALL add2(R5, R3)
+
+=== test_naked_abi_results[exclude_os=windows]
+--- main.x
+import arch.amd64
+import arch.arm64
+import arch.riscv64
+
+// two results are a tuple in two registers, int and float parameters are counted apart
+#target arm64
+#naked
+asm div_mod(i64 arm64.X0, i64 arm64.X1): (i64 arm64.X0, i64 arm64.X1) {
+    arm64.X2 = SDIV arm64.X0, arm64.X1
+    arm64.X1 = SREM arm64.X0, arm64.X1
+    arm64.X0 = arm64.X2
+    RET
+}
+
+#target arm64
+#naked
+asm mix(f64 arm64.D0, i32 arm64.W0, f64 arm64.D1, i64 arm64.X1): f64 arm64.D0 {
+    arm64.D2 = STOF arm64.X1
+    arm64.D0 = FADD arm64.D0, arm64.D1
+    arm64.D0 = FADD arm64.D0, arm64.D2
+    RET
+}
+
+#target amd64
+#naked
+asm div_mod(i64 amd64.RDI, i64 amd64.RSI): (i64 amd64.RAX, i64 amd64.RDX) {
+    amd64.RCX = SDIV amd64.RDI, amd64.RSI
+    amd64.RDX = SREM amd64.RDI, amd64.RSI
+    amd64.RAX = amd64.RCX
+    RET
+}
+
+#target amd64
+#naked
+asm mix(f64 amd64.XMM0, i32 amd64.EDI, f64 amd64.XMM1, i64 amd64.RSI): f64 amd64.XMM0 {
+    amd64.XMM2 = STOF amd64.RSI
+    amd64.XMM0 = FADD amd64.XMM0, amd64.XMM1
+    amd64.XMM0 = FADD amd64.XMM0, amd64.XMM2
+    RET
+}
+
+#target riscv64
+#naked
+asm div_mod(i64 riscv64.A0, i64 riscv64.A1): (i64 riscv64.A0, i64 riscv64.A1) {
+    riscv64.A2 = SDIV riscv64.A0, riscv64.A1
+    riscv64.A1 = SREM riscv64.A0, riscv64.A1
+    riscv64.A0 = riscv64.A2
+    RET
+}
+
+#target riscv64
+#naked
+asm mix(f64 riscv64.FA0, i32 riscv64.A0, f64 riscv64.FA1, i64 riscv64.A1): f64 riscv64.FA0 {
+    riscv64.FA2 = STOF riscv64.A1
+    riscv64.FA0 = FADD riscv64.FA0, riscv64.FA1
+    riscv64.FA0 = FADD riscv64.FA0, riscv64.FA2
+    RET
+}
+
+fn main() {
+    var (q, r) = div_mod(47, 10)
+    println(q, r, mix(1.5, 9, 2.0, 3))
+}
+--- output.txt
+4 7 6.500000
+
+=== test_naked_vector_signature[exclude_arch=riscv64]
+--- main.x
+// CALL takes the types of the registers from the signature
+#naked
+asm twice(u32x4 V0, i64 R0, f32 F2): (u32x4 V3, i64 R1, f32 F5) {
+    V3 = VADD V0, V0
+    R1 = ADD R0, 1
+    F5 = FADD F2, F2
+    RET
+}
+
+asm run(ptr<[u32;4]> p, i64 n): i64 {
+    u32x4 V0 = VLD [p]
+    i64 R0 = n
+    f32 F2 = 1.5
+    V3, R1, F5 = CALL twice(V0, R0, F2)
+    u32x4 v = V3
+    f32 w = F5
+    [p] = VST v
+    i64 q = FTOS w
+    R1 = ADD R1, q
+    RET R1
+}
+
+fn main() {
+    [u32;4] v = [1, 2, 3, 4]
+    println(run(&v, 41), v[0], v[3])
+}
+--- output.txt
+45 2 8
+
+=== test_naked_vector_too_wide[exclude_arch=riscv64]
+--- main.x
+#naked
+asm twice(u32x8 V0): u32x8 V0 {
+    V0 = VADD V0, V0
+    RET
+}
+
+fn main() {
+    var f = twice
+}
+--- output.txt
+nax-test/main.x:2:18: u32x8 does not fit register 'V0'
+
+=== test_naked_float_constant
+--- main.x
+// a float constant is loaded where it is read
+#naked
+asm scale(f64 F0): f64 F0 {
+    f64 half = 0.5
+    F0 = FADD F0, 1.5
+    F0 = FMUL F0, half
+    F0 = FNEG F0
+    F0 = FADD F0, half
+    RET
+}
+
+asm run(f64 x): f64 {
+    f64 F0 = x
+    F0 = CALL scale(F0)
+    RET F0
+}
+
+fn main() {
+    println(run(2.5))
+}
+--- output.txt
+-1.500000
+
+=== test_naked_end
+--- main.x
+// the end of the body returns, its results are in their registers
+#naked
+asm next(i64 R0): i64 R0 {
+    BEQ R0, 0, zero
+    R0 = ADD R0, 1
+    RET
+zero:
+    R0 = 100
+}
+
+asm run(i64 n): i64 {
+    i64 R0 = n
+    R0 = CALL next(R0)
+    RET R0
+}
+
+fn main() {
+    println(run(4), run(0))
+}
+--- output.txt
+5 100
+
+=== test_naked_jump
+--- main.x
+#naked
+asm inc(i64 R5): i64 R5 {
+    R5 = ADD R5, 1
+    RET
+}
+
+#naked
+asm twice(i64 R5): i64 R5 {
+    R5 = ADD R5, R5
+    RET
+}
+
+#naked
+asm seven() {
+    NOP
+}
+
+// JMP goes to a label, or to another fn, which returns to the caller of pick
+#naked
+asm pick(i64 R5, i64 R3): i64 R5 {
+    BEQ R3, 0, up
+    BEQ R3, 1, two
+    R5 = 7
+    JMP seven
+    R5 = 8
+seven:
+    RET
+up:
+    JMP inc(R5)
+two:
+    JMP twice(R5)
+}
+
+asm run(i64 n, i64 k): i64 {
+    i64 R5 = n
+    i64 R3 = k
+    R5 = CALL pick(R5, R3)
+    RET R5
+}
+
+fn main() {
+    println(run(20, 0), run(20, 1), run(20, 2))
+}
+--- output.txt
+21 40 7
+
+=== test_naked_jump_to_fn
+--- util.x
+pub fn work(i64 a, i64 b): i64 {
+    return a * 100 + b
+}
+--- main.x
+import arch.amd64
+import arch.arm64
+import arch.riscv64
+import "util.x"
+
+#target arm64
+#naked
+asm next(i64 arm64.X0, i64 arm64.X1): i64 arm64.X0 {
+    arm64.X1 = ADD arm64.X1, 1
+    JMP util.work(arm64.X0, arm64.X1)
+}
+
+#target linux_amd64, darwin_amd64
+#naked
+asm next(i64 amd64.RDI, i64 amd64.RSI): i64 amd64.RAX {
+    amd64.RSI = ADD amd64.RSI, 1
+    JMP util.work(amd64.RDI, amd64.RSI)
+}
+
+#target windows_amd64
+#naked
+asm next(i64 amd64.RCX, i64 amd64.RDX): i64 amd64.RAX {
+    amd64.RDX = ADD amd64.RDX, 1
+    JMP util.work(amd64.RCX, amd64.RDX)
+}
+
+#target riscv64
+#naked
+asm next(i64 riscv64.A0, i64 riscv64.A1): i64 riscv64.A0 {
+    riscv64.A1 = ADD riscv64.A1, 1
+    JMP util.work(riscv64.A0, riscv64.A1)
+}
+
+fn main() {
+    println(next(4, 5))
+}
+--- output.txt
+406
+
+=== test_naked_jump_keeps_parameters[arch=arm64]
+--- main.x
+import arch.arm64
+
+i64 seen = 0
+
+fn work(i64 a, i64 b): i64 {
+    return a * 100 + b
+}
+
+// JMP work hands X0 and X1 on, the address and the constant take other registers
+#target arm64
+#naked
+asm next(i64 arm64.X0, i64 arm64.X1): i64 arm64.X0 {
+    p = LEA seen
+    [p] = ST 0x123456789abcdef
+    JMP work
+}
+
+fn main() {
+    println(next(4, 5), seen)
+}
+--- output.txt
+405 81985529216486895
+
+=== test_naked_jump_mismatch
+--- main.x
+#naked
+asm inc(i64 R5): i64 R5 {
+    R5 = ADD R5, 1
+    RET
+}
+
+#naked
+asm f(i64 R3): i64 R5 {
+    JMP inc(R3)
+}
+
+fn main() {
+    var g = f
+}
+--- output.txt
+nax-test/main.x:9:7: #naked asm 'inc' is called as JMP inc(R5)
+
+=== test_jump_to_fn_has_frame
+--- main.x
+// asm with a frame cannot leave it behind
+fn work() {
+}
+
+asm f() {
+    JMP work
+}
+
+fn main() {
+    f()
+}
+--- output.txt
+nax-test/main.x:6:12: label 'work' undeclared
+
+=== test_lea_fn
+--- main.x
+fn work(i64 a): i64 {
+    return a * 2
+}
+
+asm address(): u64 {
+    u64 p = LEA work
+    RET p
+}
+
+#naked
+asm naked_address(): u64 R0 {
+    R0 = LEA work
+    RET
+}
+
+asm run(): u64 {
+    R0 = CALL naked_address()
+    RET R0
+}
+
+// a fn value begins with the address
+fn main() {
+    var f = work
+    u64 entry = *(f as anyptr as ptr<u64>)
+    println(address() == entry, run() == entry)
+}
+--- output.txt
+true true
+
+=== test_naked_context_switch[exclude_arch=riscv64,exclude_os=windows]
+--- main.x
+import arch.amd64
+import arch.arm64
+import libc
+
+// saves the registers a call keeps, the return address and the stack in from, and goes on with those in to
+#target arm64
+#naked
+asm swap(ptr<[i64;13]> arm64.X0, ptr<[i64;13]> arm64.X1) {
+    [arm64.X0] = ST arm64.X19
+    [arm64.X0 + 8] = ST arm64.X20
+    [arm64.X0 + 16] = ST arm64.X21
+    [arm64.X0 + 24] = ST arm64.X22
+    [arm64.X0 + 32] = ST arm64.X23
+    [arm64.X0 + 40] = ST arm64.X24
+    [arm64.X0 + 48] = ST arm64.X25
+    [arm64.X0 + 56] = ST arm64.X26
+    [arm64.X0 + 64] = ST arm64.X27
+    [arm64.X0 + 72] = ST arm64.X28
+    [arm64.X0 + 80] = ST FP
+    [arm64.X0 + 88] = ST arm64.LR
+    arm64.X9 = SP
+    [arm64.X0 + 96] = ST arm64.X9
+    arm64.X19 = LD [arm64.X1]
+    arm64.X20 = LD [arm64.X1 + 8]
+    arm64.X21 = LD [arm64.X1 + 16]
+    arm64.X22 = LD [arm64.X1 + 24]
+    arm64.X23 = LD [arm64.X1 + 32]
+    arm64.X24 = LD [arm64.X1 + 40]
+    arm64.X25 = LD [arm64.X1 + 48]
+    arm64.X26 = LD [arm64.X1 + 56]
+    arm64.X27 = LD [arm64.X1 + 64]
+    arm64.X28 = LD [arm64.X1 + 72]
+    FP = LD [arm64.X1 + 80]
+    arm64.LR = LD [arm64.X1 + 88]
+    arm64.X9 = LD [arm64.X1 + 96]
+    SP = arm64.X9
+    RET
+}
+
+// the return address is on the stack, it goes along with it
+#target amd64
+#naked
+asm swap(ptr<[i64;13]> amd64.RDI, ptr<[i64;13]> amd64.RSI) {
+    [amd64.RDI] = ST amd64.RBX
+    [amd64.RDI + 8] = ST FP
+    [amd64.RDI + 16] = ST amd64.R12
+    [amd64.RDI + 24] = ST amd64.R13
+    [amd64.RDI + 32] = ST amd64.R14
+    [amd64.RDI + 40] = ST amd64.R15
+    [amd64.RDI + 96] = ST SP
+    amd64.RBX = LD [amd64.RSI]
+    FP = LD [amd64.RSI + 8]
+    amd64.R12 = LD [amd64.RSI + 16]
+    amd64.R13 = LD [amd64.RSI + 24]
+    amd64.R14 = LD [amd64.RSI + 32]
+    amd64.R15 = LD [amd64.RSI + 40]
+    SP = LD [amd64.RSI + 96]
+    RET
+}
+
+// a new side begins at step with the stack that ends at top
+#target arm64
+asm start(ptr<[i64;13]> side, anyptr top) {
+    p = LEA step
+    [side + 88] = ST p
+    [side + 96] = ST top
+}
+
+// ret takes step from the stack, which leaves it 8 off a 16 byte boundary, as after a call
+#target amd64
+asm start(ptr<[i64;13]> side, anyptr top) {
+    p = LEA step
+    [top - 16] = ST p
+    q = LEA [top - 16]
+    [side + 96] = ST q
+}
+
+[i64;13] a = []
+[i64;13] b = []
+i64 count = 0
+
+fn step() {
+    count = 1
+    swap(&b, &a)
+    count = 2
+    swap(&b, &a)
+}
+
+fn main() {
+    anyptr stack = libc.malloc(65536)
+    start(&b, (stack as i64 + 65536) as anyptr)
+    i64 before = count
+    swap(&a, &b)
+    i64 first = count
+    swap(&a, &b)
+    println(before, first, count)
+}
+--- output.txt
+0 1 2
+
 === test_naked_variable
 --- main.x
 // a variable of #naked asm takes a register like any value, nothing is saved
@@ -877,17 +1349,23 @@ asm f(i64 R0): i64 R0 {
     RET
 }
 
+asm run(i64 n): i64 {
+    i64 R0 = n
+    R0 = CALL f(R0)
+    RET R0
+}
+
 fn main() {
-    println(f(5))
+    println(run(5))
 }
 --- output.txt
 nax-test/main.x:6:6: #naked asm 'f' runs out of registers
 
-=== test_naked_stack
+=== test_naked_alloca
 --- main.x
 #naked
 asm f() {
-    stack [u8;16] buf
+    p = ALLOCA [u8;16]
     RET
 }
 
@@ -895,13 +1373,41 @@ fn main() {
     f()
 }
 --- output.txt
-nax-test/main.x:3:9: #naked asm cannot use stack slot 'buf'
+nax-test/main.x:1:7: #naked asm 'f' has no frame for a value of type '[u8;16]'
 
-=== test_naked_register_outside_table
+=== test_naked_fn_argument
+--- main.x
+fn double(i64 a): i64 {
+    return a * 2
+}
+
+fn app(fn(i64):i64 f): i64 {
+    return f(3)
+}
+
+// a fn as a value is a pointer to a slot of the frame
+#naked
+asm f(): i64 R0 {
+    R0 = app(double)
+    RET
+}
+
+asm run(): i64 {
+    R0 = CALL f()
+    RET R0
+}
+
+fn main() {
+    println(run())
+}
+--- output.txt
+nax-test/main.x:10:6: #naked asm 'f' has no frame for a value of type 'xfn(...):i64'
+
+=== test_naked_string_argument
 --- main.x
 #naked
 asm f() {
-    S11 = 1
+    println("abc")
     RET
 }
 
@@ -909,12 +1415,49 @@ fn main() {
     f()
 }
 --- output.txt
-nax-test/main.x:3:7: register 'S11' is outside the register table, not allowed in #naked asm
+nax-test/main.x:1:7: #naked asm 'f' has no frame for a value of type '[any]'
+
+=== test_naked_aggregate_result
+--- main.x
+type pair_t = struct {
+    i64 a
+    i64 b
+}
+
+fn pair(i64 a): pair_t {
+    return pair_t{a: a, b: a + 1}
+}
+
+#naked
+asm f() {
+    pair(3)
+    RET
+}
+
+fn main() {
+    f()
+}
+--- output.txt
+nax-test/main.x:10:6: #naked asm 'f' has no frame for a value of type 'main.pair_t(struct)'
+
+=== test_naked_register_outside_table[arch=amd64]
+--- main.x
+#naked
+asm f() {
+    S8 = 1
+    RET
+}
+
+fn main() {
+    f()
+}
+--- output.txt
+nax-test/main.x:3:6: register 'S8' is outside the register table, not allowed in #naked asm
 
 === test_sp_index[arch=amd64]
 --- main.x
 asm f(ptr<[i64;2]> p): i64 {
-    i64 v = LD [p + SP * 8]
+    i64 v = LD [p + SP*8]
     RET v
 }
 
@@ -924,6 +1467,108 @@ fn main() {
 }
 --- output.txt
 nax-test/main.x:2:22: SP cannot be an index register on amd64
+
+=== test_sp_index[arch=arm64]
+--- main.x
+asm f(ptr<[i64;2]> p): i64 {
+    i64 v = LD [p + SP*8]
+    RET v
+}
+
+fn main() {
+    [i64;2] list = [1, 2]
+    println(f(&list))
+}
+--- output.txt
+nax-test/main.x:2:22: SP cannot be an index register on arm64
+
+=== test_register_convert
+--- main.x
+import arch.amd64
+import arch.arm64
+import arch.riscv64
+
+// a conversion works in the registers the line names, one of the arch is an index with a scale too
+#target amd64
+asm load(ptr<u8> p): i64 {
+    amd64.RCX = UEXT [p] as u8
+    amd64.RDX = SEXT [p + 1] as i8
+    amd64.RAX = SEXT [p + amd64.RCX * 4 + 4] as i32
+    amd64.RAX = ADD amd64.RAX, amd64.RDX
+    amd64.R8 = UEXT amd64.CL
+    amd64.RAX = SUB amd64.RAX, amd64.R8
+    RET amd64.RAX
+}
+
+#target arm64
+asm load(ptr<u8> p): i64 {
+    arm64.X9 = UEXT [p] as u8
+    arm64.X10 = SEXT [p + 1] as i8
+    arm64.X0 = SEXT [p + arm64.X9 * 4 + 4] as i32
+    arm64.X0 = ADD arm64.X0, arm64.X10
+    arm64.X0 = SUB arm64.X0, arm64.X9
+    RET arm64.X0
+}
+
+#target riscv64
+asm load(ptr<u8> p): i64 {
+    riscv64.T0 = UEXT [p] as u8
+    riscv64.T1 = SEXT [p + 1] as i8
+    riscv64.A0 = SEXT [p + riscv64.T0 * 4 + 4] as i32
+    riscv64.A0 = ADD riscv64.A0, riscv64.T1
+    riscv64.A0 = SUB riscv64.A0, riscv64.T0
+    RET riscv64.A0
+}
+
+fn main() {
+    [u8;12] a = [1, 0xf0, 0, 0, 7, 0, 0, 0, 0, 0xff, 0xff, 0xff]
+    println(load(&a[0]))
+}
+--- output.txt
+-273
+
+=== test_register_convert_float[arch=amd64]
+--- main.x
+import arch.amd64
+
+// a conversion leaves the registers the line does not name, and the bits of a narrow one above it
+#target amd64
+asm keep(u64 a): u64 {
+    amd64.RAX = 5
+    f64 x = UTOF a
+    u64 y = FTOU x
+    y = ADD y, amd64.RAX
+    RET y
+}
+
+#target amd64
+asm source(u64 a): u64 {
+    amd64.RCX = a
+    f64 x = UTOF amd64.ECX
+    f64 y = STOF amd64.CX
+    x = FADD x, y
+    i64 r = FTOS x
+    r = ADD r, amd64.RCX
+    RET r
+}
+
+#target amd64
+asm both(f64 v): i64 {
+    amd64.XMM3 = v
+    amd64.R9 = FTOS amd64.XMM3
+    amd64.XMM4 = STOF amd64.R9
+    amd64.XMM3 = FSUB amd64.XMM3, amd64.XMM4
+    amd64.XMM3 = FMUL amd64.XMM3, 100.0
+    amd64.R10 = FTOS amd64.XMM3
+    amd64.R10 = ADD amd64.R10, amd64.R9
+    RET amd64.R10
+}
+
+fn main() {
+    println(keep(100), source(0x100000003), both(7.5))
+}
+--- output.txt
+105 4294967305 57
 
 === test_register_three_operand[arch=amd64]
 --- main.x
@@ -1024,6 +1669,70 @@ fn main() {
 --- output.txt
 nax-test/main.x:3:10: S0 is declared with another type
 
+=== test_register_number_r
+--- main.x
+asm f(i64 a): i64 {
+    R9 = ADD a, 1
+    RET a
+}
+
+fn main() {
+    println(f(1))
+}
+--- output.txt
+nax-test/main.x:2:6: no register 'R9', there are R0 to R8
+
+=== test_register_number_s
+--- main.x
+asm f(i64 a): i64 {
+    i64 S9 = ADD a, 1
+    RET a
+}
+
+fn main() {
+    println(f(1))
+}
+--- output.txt
+nax-test/main.x:2:10: no register 'S9', there are S0 to S8
+
+=== test_register_number_f
+--- main.x
+asm f(i64 a): i64 {
+    f64 F12 = 1.0
+    RET a
+}
+
+fn main() {
+    println(f(1))
+}
+--- output.txt
+nax-test/main.x:2:11: no register 'F12', there are F0 to F11
+
+=== test_register_number_operand
+--- main.x
+asm f(i64 a): i64 {
+    a = ADD a, R32
+    RET a
+}
+
+fn main() {
+    println(f(1))
+}
+--- output.txt
+nax-test/main.x:2:18: no register 'R32', there are R0 to R8
+
+=== test_register_number_param
+--- main.x
+asm f(i64 R9): i64 {
+    RET 1
+}
+
+fn main() {
+    println(f(1))
+}
+--- output.txt
+nax-test/main.x:1:10: no register 'R9', there are R0 to R8
+
 === test_register_kind
 --- main.x
 asm f(i64 a): i64 {
@@ -1037,3 +1746,46 @@ fn main() {
 --- output.txt
 nax-test/main.x:2:10: i64 does not fit register 'F0'
 
+=== test_naked_result_abi_mixed
+--- main.x
+#naked
+asm two(): (i64 R5, f64 F5) {
+    R5 = 1
+    F5 = 2.0
+    RET
+}
+fn main() {
+    var (a, b) = two()
+    println(a, b)
+}
+--- output.txt
+nax-test/main.x:8:21: #naked asm 'two' has other registers than a call, it is called as R5, F5 = CALL two()
+
+=== test_naked_result_abi_one
+--- main.x
+#naked
+asm one(): i64 R5 {
+    R5 = 1
+    RET
+}
+fn main() {
+    println(one())
+}
+--- output.txt
+nax-test/main.x:7:16: #naked asm 'one' has other registers than a call, it is called as R5 = CALL one()
+
+=== test_naked_result_abi_three
+--- main.x
+#naked
+asm three(): (i64 R0, i64 R1, i64 R2) {
+    R0 = 1
+    R1 = 2
+    R2 = 3
+    RET
+}
+fn main() {
+    var (a, b, c) = three()
+    println(a, b, c)
+}
+--- output.txt
+nax-test/main.x:9:26: #naked asm 'three' has other registers than a call, it is called as R0, R1, R2 = CALL three()

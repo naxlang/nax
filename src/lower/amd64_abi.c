@@ -361,7 +361,8 @@ linked_t *amd64_lower_fn_begin(closure_t *c, lir_op_t *op) {
 
     type_t return_type = c->fndef->return_type;
 
-    if (return_type.kind != TYPE_VOID) {
+    // the results of #naked asm are in the registers its signature names, never where the caller points
+    if (return_type.kind != TYPE_VOID && !c->fndef->is_naked) {
         // 为了 ssa 将 return var 添加到了 params 中，现在 从 params 中移除, 使用 nop 或者 其他方式保证 def 完整
         int64_t count = amd64_abi_type_classify(return_type, &lo, &hi, 0);
 

@@ -1,6 +1,7 @@
 #include "opcode.h"
 
 #include "asm.h"
+#include "logical_imm.h"
 #include "src/register/arch/arm64.h"
 
 
@@ -169,6 +170,23 @@ static uint32_t asm_3r(arm64_asm_inst_t *inst) {
     }
 }
 
+static uint32_t asm_logical_imm(arm64_asm_inst_t *inst) {
+    reg_t *rd = &inst->operands[0]->reg;
+    reg_t *rn = &inst->operands[1]->reg;
+    assert(rd->size == rn->size);
+    uint32_t sz = rd->size == QWORD ? 1 : 0;
+    int32_t bits = arm64_logical_imm(inst->operands[2]->immediate, rd->size);
+    assert(bits >= 0);
+    switch (inst->opcode) {
+        case AND_I:
+            return W_AND_I(sz, rd->index, rn->index, bits);
+        case ORR_I:
+            return W_ORR_I(sz, rd->index, rn->index, bits);
+        default:
+            return W_EOR_I(sz, rd->index, rn->index, bits);
+    }
+}
+
 static uint32_t asm_2ri(arm64_asm_inst_t *inst) {
     arm64_asm_operand_t *opr1 = inst->operands[0];
     arm64_asm_operand_t *opr2 = inst->operands[1];
@@ -289,6 +307,8 @@ static uint32_t asm_4r(arm64_asm_inst_t *inst) {
 // allows, takes the unscaled ldur and stur
 static int64_t arm64_ldst_unit(int opcode, uint32_t sz) {
     switch (opcode) {
+        case LDRSW:
+            return 4;
         case LDRB:
         case LDRSB:
         case STRB:
@@ -303,9 +323,11 @@ static int64_t arm64_ldst_unit(int opcode, uint32_t sz) {
 }
 
 // the size field of a load: a byte or a halfword whatever the register, ldr 32 or 64 bits as its register is; the 64-bit
-// register of ldrb or ldrh holds the zero extended value, ldrsb and ldrsh extend the sign to 64 bits with opc 10
+// register of ldrb or ldrh holds the zero extended value, ldrsb, ldrsh and ldrsw extend the sign to 64 bits with opc 10
 static uint32_t arm64_ld_size(int opcode, uint32_t sz) {
     switch (opcode) {
+        case LDRSW:
+            return 2;
         case LDRB:
         case LDRSB:
             return 0;
@@ -329,6 +351,10 @@ static uint32_t arm64_st_size(int opcode, uint32_t sz) {
     }
 }
 
+static bool arm64_ld_signed(int opcode) {
+    return opcode == LDRSB || opcode == LDRSH || opcode == LDRSW;
+}
+
 static uint32_t asm_ldrstr_any(arm64_asm_inst_t *inst) {
     arm64_asm_operand_t *opr1 = inst->operands[0];
     uint32_t sz = opr1->reg.size == QWORD ? 1 : 0;
@@ -342,7 +368,7 @@ static uint32_t asm_ldrstr_any(arm64_asm_inst_t *inst) {
             // 实际的符号重定位会在汇编器阶段处理
             uint32_t base = opr2->indirect.reg->index;
             uint32_t b = arm64_ld_size(inst->opcode, sz);
-            uint32_t s = inst->opcode == LDRSB || inst->opcode == LDRSH;
+            uint32_t s = arm64_ld_signed(inst->opcode);
 
             return W_LDR_UIMM(b, s, opr1->reg.index, 0, base);
             // 其他指令类型如果需要支持符号重定位，可以在这里添加
@@ -362,15 +388,12 @@ static uint32_t asm_ldrstr_any(arm64_asm_inst_t *inst) {
             case LDRH:
             case LDR:
             case LDRSB:
-            case LDRSH: {
-                uint32_t b = arm64_ld_size(inst->opcode, sz), s = inst->opcode == LDRSB || inst->opcode == LDRSH;
+            case LDRSH:
+            case LDRSW: {
+                uint32_t b = arm64_ld_size(inst->opcode, sz), s = arm64_ld_signed(inst->opcode);
                 if (opr2->indirect.prepost == 0) {
                     if (offset >= 0 && offset % arm64_ldst_unit(inst->opcode, sz) == 0) {
-                        if (inst->opcode == LDR) {
-                            offset = offset >> (2 + sz);
-                        } else if (inst->opcode == LDRH || inst->opcode == LDRSH) {
-                            offset = offset >> 1;
-                        }
+                        offset /= arm64_ldst_unit(inst->opcode, sz);
 
                         return W_LDR_UIMM(b, s, opr1->reg.index, offset, base);
                     } else {
@@ -417,8 +440,9 @@ static uint32_t asm_ldrstr_any(arm64_asm_inst_t *inst) {
             case LDRH:
             case LDR:
             case LDRSB:
-            case LDRSH: {
-                uint32_t b = arm64_ld_size(inst->opcode, sz), s = inst->opcode == LDRSB || inst->opcode == LDRSH;
+            case LDRSH:
+            case LDRSW: {
+                uint32_t b = arm64_ld_size(inst->opcode, sz), s = arm64_ld_signed(inst->opcode);
 
                 int64_t scale = opr2->reg_offset.scale;
                 assert(scale == 0 || scale == b);
@@ -443,10 +467,10 @@ static uint32_t asm_ldrstr_any(arm64_asm_inst_t *inst) {
     }
 }
 
-// ldrsb and ldrsh into a 64-bit register sign extend to 64 bits: opc 10, bit 22 clear, the 32-bit form is opc 11
+// ldrsb, ldrsh and ldrsw into a 64-bit register sign extend to 64 bits: opc 10, bit 22 clear, the 32-bit form is opc 11
 static uint32_t asm_ldrstr(arm64_asm_inst_t *inst) {
     uint32_t result = asm_ldrstr_any(inst);
-    if ((inst->opcode == LDRSB || inst->opcode == LDRSH) && inst->operands[0]->reg.size == QWORD) {
+    if (arm64_ld_signed(inst->opcode) && inst->operands[0]->reg.size == QWORD) {
         result &= ~(1U << 22);
     }
     return result;
@@ -892,13 +916,20 @@ static uint32_t asm_vector_movi(arm64_asm_inst_t *inst) {
 }
 
 // ldr/str qt, [xn, #imm] scaled by 16, or ldur/stur for an offset in -256..255;
-// post-index [xn], #imm takes an offset in -256..255
+// post-index [xn], #imm takes an offset in -256..255; [xn, xm] takes the index unscaled
 static uint32_t asm_q_ldrstr(arm64_asm_inst_t *inst) {
     arm64_asm_operand_t *mem = inst->operands[1];
-    int64_t offset = mem->indirect.offset;
     uint32_t rt = inst->operands[0]->reg.index;
-    uint32_t rn = mem->indirect.reg->index;
     bool is_load = inst->opcode == LDR_Q;
+
+    if (mem->type == ARM64_ASM_OPERAND_REG_OFFSET) {
+        assert(mem->reg_offset.extend == 3 && mem->reg_offset.scale == 0);
+        return (is_load ? 0x3ce06800 : 0x3ca06800) | ((uint32_t) mem->reg_offset.index->index << 16) |
+               ((uint32_t) mem->reg_offset.base->index << 5) | rt;
+    }
+
+    int64_t offset = mem->indirect.offset;
+    uint32_t rn = mem->indirect.reg->index;
 
     if (mem->indirect.prepost != 0) {
         assert(mem->indirect.prepost == 2 && offset >= -256 && offset <= 255);
@@ -955,9 +986,9 @@ arm64_opr_flags_list arm64_opcode_map[] = {
         [R_SMULH] = {1, (arm64_opr_flags *[]) {&(arm64_opr_flags) {SMULH, {R64, R64, R64}}}},
         [R_MADD] = {2, (arm64_opr_flags *[]) {&(arm64_opr_flags) {MADD, {R32, R32, R32, R32}}, &(arm64_opr_flags) {MADD, {R64, R64, R64, R64}}}},
         [R_MSUB] = {2, (arm64_opr_flags *[]) {&(arm64_opr_flags) {MSUB, {R32, R32, R32, R32}}, &(arm64_opr_flags) {MSUB, {R64, R64, R64, R64}}}},
-        [R_AND] = {5, (arm64_opr_flags *[]) {&(arm64_opr_flags) {AND, {R32, R32, R32}}, &(arm64_opr_flags) {AND, {R64, R64, R64}}, &(arm64_opr_flags) {AND, {R32, R32, R32, EXT}}, &(arm64_opr_flags) {AND, {R64, R64, R64, EXT}}, &(arm64_opr_flags) {AND_V, {V128, V128, V128}}}},
-        [R_ORR] = {5, (arm64_opr_flags *[]) {&(arm64_opr_flags) {ORR, {R32, R32, R32}}, &(arm64_opr_flags) {ORR, {R64, R64, R64}}, &(arm64_opr_flags) {ORR, {R32, R32, R32, EXT}}, &(arm64_opr_flags) {ORR, {R64, R64, R64, EXT}}, &(arm64_opr_flags) {ORR_V, {V128, V128, V128}}}},
-        [R_EOR] = {5, (arm64_opr_flags *[]) {&(arm64_opr_flags) {EOR, {R32, R32, R32}}, &(arm64_opr_flags) {EOR, {R64, R64, R64}}, &(arm64_opr_flags) {EOR, {R32, R32, R32, EXT}}, &(arm64_opr_flags) {EOR, {R64, R64, R64, EXT}}, &(arm64_opr_flags) {EOR_V, {V128, V128, V128}}}},
+        [R_AND] = {7, (arm64_opr_flags *[]) {&(arm64_opr_flags) {AND_I, {R32, R32, IMM}}, &(arm64_opr_flags) {AND_I, {R64, R64, IMM}}, &(arm64_opr_flags) {AND, {R32, R32, R32}}, &(arm64_opr_flags) {AND, {R64, R64, R64}}, &(arm64_opr_flags) {AND, {R32, R32, R32, EXT}}, &(arm64_opr_flags) {AND, {R64, R64, R64, EXT}}, &(arm64_opr_flags) {AND_V, {V128, V128, V128}}}},
+        [R_ORR] = {7, (arm64_opr_flags *[]) {&(arm64_opr_flags) {ORR_I, {R32, R32, IMM}}, &(arm64_opr_flags) {ORR_I, {R64, R64, IMM}}, &(arm64_opr_flags) {ORR, {R32, R32, R32}}, &(arm64_opr_flags) {ORR, {R64, R64, R64}}, &(arm64_opr_flags) {ORR, {R32, R32, R32, EXT}}, &(arm64_opr_flags) {ORR, {R64, R64, R64, EXT}}, &(arm64_opr_flags) {ORR_V, {V128, V128, V128}}}},
+        [R_EOR] = {7, (arm64_opr_flags *[]) {&(arm64_opr_flags) {EOR_I, {R32, R32, IMM}}, &(arm64_opr_flags) {EOR_I, {R64, R64, IMM}}, &(arm64_opr_flags) {EOR, {R32, R32, R32}}, &(arm64_opr_flags) {EOR, {R64, R64, R64}}, &(arm64_opr_flags) {EOR, {R32, R32, R32, EXT}}, &(arm64_opr_flags) {EOR, {R64, R64, R64, EXT}}, &(arm64_opr_flags) {EOR_V, {V128, V128, V128}}}},
         [R_EON] = {2, (arm64_opr_flags *[]) {&(arm64_opr_flags) {EON, {R32, R32, R32}}, &(arm64_opr_flags) {EON, {R64, R64, R64}}}},
         [R_CMP] = {3, (arm64_opr_flags *[]) {
                               &(arm64_opr_flags) {CMP_R, {R32, R32}},
@@ -1002,16 +1033,17 @@ arm64_opr_flags_list arm64_opcode_map[] = {
         [R_LDR] = {3, (arm64_opr_flags *[]) {
                               &(arm64_opr_flags) {LDR, {R32 | R64, IND | ROI}},
                               &(arm64_opr_flags) {F_LDR, {F32 | F64, IND | ROI}},
-                              &(arm64_opr_flags) {LDR_Q, {V128, IND}},
+                              &(arm64_opr_flags) {LDR_Q, {V128, IND | ROI}},
                       }},
         [R_LDRSB] = {1, (arm64_opr_flags *[]) {&(arm64_opr_flags) {LDRSB, {R32 | R64, IND | ROI}}}},
         [R_LDRSH] = {1, (arm64_opr_flags *[]) {&(arm64_opr_flags) {LDRSH, {R32 | R64, IND | ROI}}}},
+        [R_LDRSW] = {1, (arm64_opr_flags *[]) {&(arm64_opr_flags) {LDRSW, {R64, IND | ROI}}}},
         [R_STRB] = {1, (arm64_opr_flags *[]) {&(arm64_opr_flags) {STRB, {R32, IND | ROI}}}},
         [R_STRH] = {1, (arm64_opr_flags *[]) {&(arm64_opr_flags) {STRH, {R32, IND | ROI}}}},
         [R_STR] = {3, (arm64_opr_flags *[]) {
                               &(arm64_opr_flags) {STR, {R32 | R64, IND | ROI}},
                               &(arm64_opr_flags) {F_STR, {F32 | F64, IND | ROI}},
-                              &(arm64_opr_flags) {STR_Q, {V128, IND}},
+                              &(arm64_opr_flags) {STR_Q, {V128, IND | ROI}},
                       }},
         [R_LDP] = {4, (arm64_opr_flags *[]) {
                               &(arm64_opr_flags) {LDP, {R32, R32, IND}},
@@ -1283,6 +1315,9 @@ static arm64_opcode_handle_fn arm64_opcode_handle_table[] = {
         [AND] = asm_3r,
         [ORR] = asm_3r,
         [EOR] = asm_3r,
+        [AND_I] = asm_logical_imm,
+        [ORR_I] = asm_logical_imm,
+        [EOR_I] = asm_logical_imm,
         [EON] = asm_3r,
         [CMP_R] = asm_2r,
         [CMP_I] = asm_ri,

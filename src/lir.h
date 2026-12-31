@@ -1,6 +1,7 @@
 #ifndef NAX_SRC_LIR_H_
 #define NAX_SRC_LIR_H_
 
+#include "src/error.h"
 #include "src/module.h"
 #include "src/register/register.h"
 #include "src/rtype.h"
@@ -1250,6 +1251,13 @@ static inline lir_op_t *lir_stack_alloc(closure_t *c, type_t t, lir_operand_t *d
     assert(dst_operand->assert_type == LIR_OPERAND_VAR);
     assert(t.storage_kind == STORAGE_KIND_IND);
 
+    // a slot of #naked asm would be addressed through the frame of its caller
+    if (c->fndef->is_naked) {
+        m->rel_path = c->fndef->rel_path;
+        dump_errorf(m, CT_STAGE_LINEAR, c->fndef->line, c->fndef->column,
+                    "#naked asm '%s' has no frame for a value of type '%s'", c->fndef->fn_name, type_format(t));
+    }
+
     int64_t size = t.storage_size;
     if (size == 0) {
         size = 1; // 和 reflect_type 对应，并且分配合适的空间
@@ -1587,12 +1595,23 @@ static inline bool lir_op_convert(lir_op_t *op) {
            op->code == LIR_OPCODE_UITOF;
 }
 
+// an integer of memory extended, in asm one load does it
+static inline bool lir_op_extend_load(lir_op_t *op) {
+    return (op->code == LIR_OPCODE_UEXT || op->code == LIR_OPCODE_SEXT) &&
+           op->first->assert_type == LIR_OPERAND_INDIRECT_ADDR;
+}
+
 static inline bool lir_op_like_move(lir_op_t *op) {
     return op->code == LIR_OPCODE_MOVE || lir_op_convert(op);
 }
 
 static inline bool lir_op_contain_cmp(lir_op_t *op) {
     return (lir_op_branch_cmp(op) || lir_op_scc(op));
+}
+
+static inline bool lir_unsigned_cmp(lir_opcode_t code) {
+    return code == LIR_OPCODE_BULT || code == LIR_OPCODE_BULE || code == LIR_OPCODE_BUGT || code == LIR_OPCODE_BUGE ||
+           code == LIR_OPCODE_USLT || code == LIR_OPCODE_USLE || code == LIR_OPCODE_USGT || code == LIR_OPCODE_USGE;
 }
 
 /**
@@ -1905,6 +1924,10 @@ static inline bool lir_can_call_arg_op(lir_opcode_t code) {
 }
 
 
+static inline bool lir_code_logical(lir_opcode_t code) {
+    return code == LIR_OPCODE_AND || code == LIR_OPCODE_OR || code == LIR_OPCODE_XOR;
+}
+
 static inline bool lir_op_factor(lir_op_t *op) {
     return op->code == LIR_OPCODE_UDIV ||
            op->code == LIR_OPCODE_MUL ||
@@ -2012,9 +2035,14 @@ static inline bool lir_can_lea(lir_op_t *op) {
     return false;
 }
 
+// a fn without a result returns at its end. asm does so at each RET, nothing arrives at its end
+static inline bool lir_returns_at_end(closure_t *c) {
+    return c->fndef->return_type.kind == TYPE_VOID && !c->fndef->is_asm;
+}
+
 static inline bool need_eliminate_bal_fn_end(closure_t *c, lir_op_t *op) {
     // void 需要 fn_end 进行返回值处理
-    if (c->fndef->return_type.kind == TYPE_VOID) {
+    if (lir_returns_at_end(c)) {
         return false;
     }
 

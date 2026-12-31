@@ -70,6 +70,16 @@ amd64_opcode_inst_t jle_rel8 = {"jle", "jle", 0, {0x7E}, {OPCODE_EXT_IMM_BYTE}, 
 
 amd64_opcode_inst_t jle_rel32 = {"jle", "jle", 0, {0x0F, 0x8E}, {OPCODE_EXT_IMM_DWORD}, {OPERAND_TYPE_REL32, ENCODING_TYPE_IMM}};
 
+// jp (jump if parity, a float compare with a NaN) instructions
+amd64_opcode_inst_t jp_rel8 = {"jp", "jp", 0, {0x7A}, {OPCODE_EXT_IMM_BYTE}, {OPERAND_TYPE_REL8, ENCODING_TYPE_IMM}};
+
+amd64_opcode_inst_t jp_rel32 = {"jp", "jp", 0, {0x0F, 0x8A}, {OPCODE_EXT_IMM_DWORD}, {OPERAND_TYPE_REL32, ENCODING_TYPE_IMM}};
+
+// jnp (jump if not parity) instructions
+amd64_opcode_inst_t jnp_rel8 = {"jnp", "jnp", 0, {0x7B}, {OPCODE_EXT_IMM_BYTE}, {OPERAND_TYPE_REL8, ENCODING_TYPE_IMM}};
+
+amd64_opcode_inst_t jnp_rel32 = {"jnp", "jnp", 0, {0x0F, 0x8B}, {OPCODE_EXT_IMM_DWORD}, {OPERAND_TYPE_REL32, ENCODING_TYPE_IMM}};
+
 amd64_opcode_inst_t idiv_rm8 = {"idiv", "idiv", 0, {0xF6}, {OPCODE_EXT_SLASH7}, {
                                                                                         {OPERAND_TYPE_RM8, ENCODING_TYPE_MODRM_RM},
                                                                                 }};
@@ -264,6 +274,8 @@ amd64_opcode_inst_t lea_r64_m = {"lea", "lea", 0, {0x8D}, {OPCODE_EXT_REX_W, OPC
 amd64_opcode_inst_t lea_r32_m = {"lea", "lea", 0, {0x8D}, {OPCODE_EXT_SLASHR}, {{OPERAND_TYPE_R32, ENCODING_TYPE_MODRM_REG}, {OPERAND_TYPE_M, ENCODING_TYPE_MODRM_RM}}};
 
 amd64_opcode_inst_t syscall_inst = {"syscall_inst", "syscall_inst", 0, {0x0F, 0x05}, {}, {}};
+
+amd64_opcode_inst_t nop = {"nop", "nop", 0, {0x90}, {}, {}};
 
 // sign extend the dividend of idiv into rdx:rax, edx:eax, dx:ax or ax
 amd64_opcode_inst_t cqo = {"cqo", "cqo", 0, {0x99}, {OPCODE_EXT_REX_W}, {}};
@@ -606,6 +618,7 @@ void amd64_opcode_init() {
     opcode_tree_build(&lea_r64_m);
     opcode_tree_build(&lea_r32_m);
     opcode_tree_build(&syscall_inst);
+    opcode_tree_build(&nop);
     opcode_tree_build(&cqo);
     opcode_tree_build(&cdq);
     opcode_tree_build(&cwd);
@@ -634,6 +647,10 @@ void amd64_opcode_init() {
     opcode_tree_build(&jl_rel32);
     opcode_tree_build(&jle_rel8);
     opcode_tree_build(&jle_rel32);
+    opcode_tree_build(&jp_rel8);
+    opcode_tree_build(&jp_rel32);
+    opcode_tree_build(&jnp_rel8);
+    opcode_tree_build(&jnp_rel32);
     opcode_tree_build(&ret);
     opcode_tree_build(&push_rm64);
     opcode_tree_build(&push_r64);

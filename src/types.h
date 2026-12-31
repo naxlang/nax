@@ -550,6 +550,7 @@ typedef enum {
     LIR_OPCODE_SAFEPOINT,
 
     LIR_OPCODE_NOP, // 空的，不做任何操作的指令，但是将用于 ssa 的完整 use-def
+    LIR_OPCODE_ASM_NOP, // NOP of an asm body, one nop instruction
 
     // an inst call: first holds the inputs, second the outputs, output the label of a branch
     LIR_OPCODE_RAW_ASM,
@@ -590,6 +591,8 @@ typedef enum {
     LIR_OPCODE_SELECT,
     LIR_OPCODE_FMIN,
     LIR_OPCODE_FMAX,
+
+    AMD64_OPCODE_CQO, // rdx = the sign of rax, the high half of the dividend of idiv
 } lir_opcode_t;
 
 typedef struct lir_operand_t lir_operand_t;
@@ -752,6 +755,7 @@ typedef struct closure_t {
     int label_count;
     int child_count; // the parts intervals were split into
     int memcpy_count; // the loops native made for copies
+    int float_eq_count; // the labels native made for float == and !=
 
     linked_t *temp_ops; // MIR pass 中需要插入到 first_block 开头的指令
     module_t *module;
@@ -777,7 +781,7 @@ typedef struct closure_t {
     reg_t *scratch[2][2]; // [is_float][n]
     bool scratch_lent[2][2];
 
-    bool asm_wide_vector; // the asm body writes a ymm or zmm, vzeroupper goes before RET and CALL
+    bool asm_wide_vector; // the asm body writes a ymm or zmm, vzeroupper goes before a call and RET, not in #naked asm
 
     ast_fndef_t *fndef;
 } closure_t;

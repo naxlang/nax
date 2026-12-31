@@ -162,3 +162,52 @@ fn main() {
 
 --- output.txt
 99 8 4 50 7 50
+
+
+=== test_array_literal_too_long
+--- main.n
+fn f(int n):u8 {
+    return n as u8
+}
+
+fn main() {
+    [u8;3] a = [f(1), f(2)]
+    println(a[0], a[1], a[2])
+    [u8;2] b = [f(1), f(2), f(3)]
+}
+
+--- output.txt
+nax-test/main.n:8:16: array literal length overflow, expect=2, actual=3
+
+=== test_array_literal_too_long_field
+--- main.n
+type box_t = struct {
+    [int;1] items
+}
+
+fn main() {
+    var b = box_t{items: [1, 2]}
+}
+
+--- output.txt
+nax-test/main.n:6:26: array literal length overflow, expect=1, actual=2
+
+=== test_array_literal_too_long_nested
+--- main.n
+fn main() {
+    [[int;2];2] a = [[1, 2], [3, 4, 5]]
+}
+
+--- output.txt
+nax-test/main.n:2:30: array literal length overflow, expect=2, actual=3
+
+=== test_array_literal_too_long_global
+--- main.n
+[u8;2] a = [1, 2, 3]
+
+fn main() {
+    println(a[0])
+}
+
+--- output.txt
+nax-test/main.n:1:13: array literal length overflow, expect=2, actual=3

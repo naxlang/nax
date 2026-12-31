@@ -1759,6 +1759,15 @@ impl<'a> Typesys<'a> {
             result.ident_kind = infer_target_type.ident_kind.clone();
             result.args = infer_target_type.args.clone();
 
+            if elements.len() as u64 > *length {
+                return Err(AnalyzerError {
+                    start: expr.start,
+                    end: expr.end,
+                    message: format!("array literal length overflow, expect={}, actual={}", length, elements.len()),
+                    is_warning: false,
+                });
+            }
+
             // 如果数组为空，直接返回目标类型
             if elements.is_empty() {
                 return self.reduction_type(result);

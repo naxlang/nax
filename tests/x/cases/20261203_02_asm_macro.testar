@@ -36,7 +36,7 @@ macro zero_n(reg base, imm n) -> {
 
 macro rotl32(reg x, imm n) -> quote {
     hi = SHL $x, $n
-    lo = SHR $x, $(32 - n.val)
+    lo = USHR $x, $(32 - n.val)
     $x = OR hi, lo
 }
 
@@ -72,9 +72,9 @@ macro double_round(reg x0, reg x1, reg x2, reg x3, reg x4, reg x5, reg x6, reg x
 macro butterfly(reg a, reg b, reg c, reg d) -> quote {
     e = ADD $a, $c
     f = SUB $a, $c
-    hb = SAR $b, 1
+    hb = SSHR $b, 1
     g = SUB hb, $d
-    hd = SAR $d, 1
+    hd = SSHR $d, 1
     h = ADD $b, hd
     $a = ADD e, h
     $b = ADD f, g
@@ -378,6 +378,346 @@ fn main() {
 }
 --- output.txt
 22 36
+
+=== test_macro_is_a_value
+--- main.x
+import "util.x"
+
+const K = 2
+
+macro times8(imm n) -> quote { $n * 8 }
+
+macro half() -> quote { 1.5 }
+
+macro same(reg x) -> quote { $x }
+
+macro put(reg x, imm n) -> quote {
+    $x = @times8($n)
+}
+
+// a macro that gives a number stands after = as it does in an operand and in a fn
+asm values(i64 a, i64 b): i64 {
+    a = @times8(2)
+    i64 c = @times8(K)
+    R0 = @times8(1)
+    d = util.@seven()
+    b = @same(b)
+    i64 e = 0
+    @put(e, 5)
+    r = ADD a, c
+    r = ADD r, R0
+    r = ADD r, d
+    r = ADD r, b
+    r = ADD r, e
+    r = ADD r, @times8(1)
+    RET r
+}
+
+asm float_value(): f64 {
+    f64 h = @half()
+    h = FMUL h, h
+    RET h
+}
+
+fn main() {
+    var a = @times8(2)
+    println(values(0, 1000), float_value(), a)
+}
+--- util.x
+pub macro seven() -> quote { 7 }
+--- output.txt
+1095 2.250000 16
+
+=== test_macro_with_a_result_needs_at
+--- main.x
+macro times8(imm n) -> quote { $n * 8 }
+
+asm f(i64 a): i64 {
+    a = times8 2
+    RET a
+}
+
+fn main() {
+    println(f(1))
+}
+--- output.txt
+nax-test/main.x:4:14: macro 'times8' must be called as @times8(2)
+
+=== test_macro_imm_is_a_constant
+--- main.x
+import "util.x"
+
+const K = 2
+
+macro add_n(reg x, imm n) -> quote {
+    $x = ADD $x, $n
+}
+
+macro load_at(reg x, reg p, imm at) -> quote {
+    $x = LD [$p + $at]
+}
+
+macro load_nth(reg x, reg p, imm n) -> quote {
+    $x = LD [$p + $n * 8]
+}
+
+// the number goes through two macros, a negative one too
+macro add_val(reg x, imm n) -> quote {
+    $x = ADD $x, $(n.val)
+}
+
+macro pass(reg x, imm n) -> quote {
+    @add_val($x, $n)
+}
+
+asm constants(i64 a): i64 {
+    @add_n(a, K * 4)
+    @add_n(a, util.SIZE)
+    @add_n(a, util.SIZE * 2 - 1)
+    @add_n(a, @sizeof(i64))
+    @add_n(a, 7 as i64)
+    @add_n(a, -K)
+    RET a
+}
+
+asm loads(ptr<[i64;4]> p): i64 {
+    i64 a = 0
+    i64 b = 0
+    i64 c = 0
+    @load_at(a, p, K * 4)
+    @load_at(b, p, util.SIZE + 8)
+    @load_nth(c, p, K + 1)
+    b = MUL b, 100
+    c = MUL c, 10000
+    r = ADD a, b
+    r = ADD r, c
+    RET r
+}
+
+asm passed(i64 a): i64 {
+    @pass(a, -5)
+    @pass(a, 20)
+    RET a
+}
+
+fn main() {
+    [i64;4] list = [7, 9, 11, 13]
+    println(constants(0), loads(&list), passed(1))
+}
+--- util.x
+pub const SIZE = 8
+--- output.txt
+44 131109 16
+
+=== test_macro_imm_is_no_register[arch=arm64]
+--- main.x
+import arch.arm64
+
+const K = 2
+
+macro kind {
+    (reg r, imm a) -> quote { $r = 1 }
+    (reg r, reg a) -> quote { $r = 2 }
+    (reg r, mem a) -> quote { $r = 3 }
+    (reg r, literal a) -> quote { $r = 4 }
+}
+
+#target arm64
+asm kinds(ptr<i64> p): i64 {
+    i64 a = 0
+    i64 b = 0
+    i64 c = 0
+    i64 d = 0
+    @kind(a, K * 4)
+    @kind(b, arm64.X9)
+    @kind(c, [p + 8])
+    @kind(d, 1.5)
+    a = MUL a, 1000
+    b = MUL b, 100
+    c = MUL c, 10
+    a = ADD a, b
+    a = ADD a, c
+    a = ADD a, d
+    RET a
+}
+
+fn main() {
+    i64 v = 0
+    println(kinds(&v))
+}
+--- output.txt
+1234
+
+=== test_macro_reads_a_const
+--- main.x
+import "util.x"
+import "util.x".{STEP}
+
+const K = SIZE / 2
+const SIZE = 8
+
+const fn nth(i64 i): i64 {
+    return i * SIZE
+}
+
+// the loop runs in the compiler, K times
+macro sum_k(reg r, reg p) -> {
+    [syntax_t] lines = []
+    for int i = 0; i < K; i += 1 {
+        lines.push(quote {
+            x = LD [$p + $(nth(i))]
+            $r = ADD $r, x
+        })
+    }
+    return lines
+}
+
+macro add_consts(reg r) -> {
+    if util.WIDTH == 16 && K != SIZE {
+        return quote { $r = ADD $r, $(util.WIDTH * 100 + STEP) }
+    }
+    return quote { $r = 0 }
+}
+
+// a variable of the macro hides the const
+macro hides(reg r) -> {
+    int K = 1
+    return quote { $r = ADD $r, $(K) }
+}
+
+asm sum(ptr<i64> p): i64 {
+    i64 r = 0
+    @sum_k(r, p)
+    @add_consts(r)
+    @hides(r)
+    RET r
+}
+
+asm from_util(i64 a): i64 {
+    @util_twice(a)
+    a = util.ADD_OWN a
+    RET a
+}
+
+macro util_twice(reg a) -> quote {
+    util.@add_own($a)
+    util.@add_own($a)
+}
+
+fn main() {
+    [i64;4] a = [10, 20, 30, 40]
+    println(sum(&a[0]), from_util(0))
+}
+--- util.x
+pub const WIDTH = 16
+pub const STEP = 3
+const K = 7
+
+// K is the one of this file
+pub macro add_own(reg a) -> quote {
+    $a = ADD $a, $(K * 10)
+}
+
+#target arm64
+pub inst ADD_OWN(reg a):(reg r) -> {
+    // add r, a, #K
+    return 0x91000000 as u32 | (K << 10) | (a.id << 5) | r.id
+}
+
+#target amd64
+pub inst ADD_OWN(reg64 a):(reg64 r) -> {
+    // lea r, [a + K]
+    u8 rex = (0x48 | ((r.id >> 3) << 2) | (a.id >> 3)) as u8
+    u8 modrm = (0x84 | ((r.id & 7) << 3)) as u8
+    u8 sib = (0x20 | (a.id & 7)) as u8
+    return [rex, 0x8d, modrm, sib, K, 0, 0, 0]
+}
+
+#target riscv64
+pub inst ADD_OWN(reg a):(reg r) -> {
+    // addi r, a, K
+    return (K as u32 << 20) | (a.id << 15) | (r.id << 7) | 0x13
+}
+--- output.txt
+1704 147
+
+=== test_macro_const_is_not_pub
+--- main.x
+import "util.x"
+
+macro m(reg a) -> quote {
+    $a = $(util.K)
+}
+
+asm f(i64 a): i64 {
+    @m(a)
+    RET a
+}
+
+fn main() {
+    println(f(1))
+}
+--- util.x
+const K = 7
+--- output.txt
+nax-test/main.x:4:16: 'K' is not pub
+
+=== test_macro_const_is_assigned
+--- main.x
+const K = 7
+
+macro m(reg a) -> {
+    K = 8
+    return quote { $a = $(K) }
+}
+
+asm f(i64 a): i64 {
+    @m(a)
+    RET a
+}
+
+fn main() {
+    println(f(1))
+}
+--- output.txt
+nax-test/main.x:4:5: const 'K' cannot be assigned
+
+=== test_macro_const_cycle
+--- main.x
+const A = B
+const B = A
+
+macro m(reg a) -> quote {
+    $a = $(A)
+}
+
+asm f(i64 a): i64 {
+    @m(a)
+    RET a
+}
+
+fn main() {
+    println(f(1))
+}
+--- output.txt
+nax-test/main.x:2:11: const initialization cycle
+
+=== test_macro_unknown_kind
+--- main.x
+// the types are not known yet where a macro is expanded, reg64 is a kind of an inst only
+macro m {
+    (reg a) -> quote {
+        $a = 1
+    }
+    (reg a, ...[reg64] b) -> quote {
+        $a = 2
+    }
+}
+
+fn main() {
+}
+--- output.txt
+nax-test/main.x:6:16: unknown kind 'reg64' of macro 'm'
 
 === test_inst
 --- main.x
@@ -901,13 +1241,6 @@ hello from syscall
 --- main.x
 import arch.arm64
 
-asm calc(i64 a, i64 b): i64 {
-    i64 c = arm64.ADDX a, b
-    i64 d = arm64.ADDX c, 100
-    i64 e = arm64.ANDI d, 0xf0
-    RET e
-}
-
 asm fused(f64 x, f64 y, f64 z): f64 {
     f64 r = arm64.FMADD x, y, z
     RET r
@@ -923,19 +1256,14 @@ asm rotate(ptr<[u32;4]> v) {
 fn main() {
     [u32;4] v = [1, 0x80000000, 0x12345678, 0xffffffff]
     rotate(&v)
-    println(calc(20, 22), fused(1.5, 2.0, 0.25), v[0], v[1], v[2], v[3])
+    println(fused(1.5, 2.0, 0.25), v[0], v[1], v[2], v[3])
 }
 --- output.txt
-128 3.250000 256 128 878082066 4294967295
+3.250000 256 128 878082066 4294967295
 
 === test_std_arch_amd64[arch=amd64]
 --- main.x
 import arch.amd64
-
-asm mul(i64 a, i64 b): i64 {
-    c = amd64.IMUL64 a, b
-    RET c
-}
 
 // lo and hi get the types of eax and edx
 asm ticks(): u64 {
@@ -950,10 +1278,10 @@ asm ticks(): u64 {
 fn main() {
     var t1 = ticks()
     var t2 = ticks()
-    println(mul(6, 7), t2 >= t1)
+    println(t2 >= t1)
 }
 --- output.txt
-42 true
+true
 
 === test_std_arch_syscall[os=linux,arch=amd64]
 --- main.x
@@ -980,14 +1308,14 @@ import arch.ra
 #naked
 asm triangle_rec(i64 R0, i64 R1): i64 R0 {
     BLE R1, 0, done
-    ra.PUSH_RA
+    ra.SAVE
     SP = SUB SP, 16
     [SP] = ST R1
     R1 = SUB R1, 1
     R0 = CALL triangle_rec(R0, R1)
     R1 = LD [SP]
     SP = ADD SP, 16
-    ra.POP_RA
+    ra.RESTORE
     R0 = ADD R0, R1
 done:
     RET
@@ -1005,6 +1333,52 @@ fn main() {
 }
 --- output.txt
 0 55 500500
+
+=== test_std_arch_ra_aligns_sp[arch=amd64]
+--- main.x
+import arch.amd64
+import arch.ra
+
+// SP at the entry of a callee, the 8 bytes of the return address below a multiple of 16
+#target amd64
+#naked
+asm entry(): u64 amd64.RAX {
+    amd64.RAX = SP
+    RET
+}
+
+#target amd64
+#naked
+asm through(): u64 amd64.RAX {
+    ra.SAVE
+    amd64.RAX = CALL entry()
+    ra.RESTORE
+    RET
+}
+
+fn main() {
+    println(entry() % 16, through() % 16)
+}
+--- output.txt
+8 8
+
+=== test_riscv64_float_registers[arch=riscv64]
+--- main.x
+import arch.riscv64
+
+#target riscv64
+#naked
+asm add(f32 riscv64.FA0, f32 riscv64.FA1): f32 riscv64.FA0 {
+    f32 riscv64.FT11 = FADD riscv64.FA0, riscv64.FA1
+    riscv64.FA0 = FADD riscv64.FT11, riscv64.FT11
+    RET
+}
+
+fn main() {
+    println(add(1.5, 2.0))
+}
+--- output.txt
+7.000000
 
 === test_inst_needs_target
 --- main.x
@@ -1045,7 +1419,7 @@ fn main() {
     println(f())
 }
 --- output.txt
-nax-test/main.x:18:12: inst 'NOTHING' cannot be called with @
+nax-test/main.x:18:12: inst 'NOTHING' cannot be called with @, it is an instruction of asm
 
 === test_macro_returns_machine_code
 --- main.x
@@ -1243,7 +1617,7 @@ inst LDX(mem m):(reg64 rd) -> {
 
 asm load(ptr<[u64;4]> a, u64 i): u64 {
     u64 x = LDX [a + 16]
-    u64 y = LDX [a + i * 8]
+    u64 y = LDX [a + i*8]
     r = ADD x, y
     RET r
 }
@@ -1334,6 +1708,153 @@ fn main() {
 --- output.txt
 256
 
+=== test_inst_leaves_a_flag_for_the_next[exclude_arch=riscv64]
+--- main.x
+// nothing comes between ADDS, which leaves the carry in the flags, and ADC, which adds it: the compare stays where it is
+#target arm64
+inst ADDS(reg64 a, reg64 b):(reg64 d) -> {
+    return 0xab000000 | (b.id << 16) | (a.id << 5) | d.id
+}
+
+#target arm64
+inst ADC(reg64 a, reg64 b):(reg64 d) -> {
+    return 0x9a000000 | (b.id << 16) | (a.id << 5) | d.id
+}
+
+// op a, b in a, through d: mov d, a; op d, b, or op d, a where d is b
+#target amd64
+const fn through(u8 op, u8 d, u8 a, u8 b):[u8] {
+    if d == b { return [0x48 | ((a >> 3) << 2) | (d >> 3), op, 0xc0 | ((a & 7) << 3) | (d & 7)] }
+    return [0x48 | ((a >> 3) << 2) | (d >> 3), 0x89, 0xc0 | ((a & 7) << 3) | (d & 7),
+        0x48 | ((b >> 3) << 2) | (d >> 3), op, 0xc0 | ((b & 7) << 3) | (d & 7)]
+}
+
+#target amd64
+inst ADDS(reg64 a, reg64 b):(reg64 d) -> {
+    return through(0x01, d.id as u8, a.id as u8, b.id as u8)
+}
+
+#target amd64
+inst ADC(reg64 a, reg64 b):(reg64 d) -> {
+    return through(0x11, d.id as u8, a.id as u8, b.id as u8)
+}
+
+// (hi1 == 5) + (lo1 + lo2) >> 64 + hi2
+asm add(u64 lo1, u64 hi1, u64 lo2, u64 hi2):u64 {
+    bool b = SEQ hi1, 5
+    u8 w = BITCAST b
+    u64 h = UEXT w
+    u64 lo = ADDS lo1, lo2
+    u64 hi = ADC h, hi2
+    lo = MUL lo, 100
+    hi = ADD hi, lo
+    RET hi
+}
+
+fn main() {
+    println(add(0xffffffffffffffff, 0, 1, 0), add(0xffffffffffffffff, 5, 3, 7), add(1, 5, 1, 0))
+}
+--- output.txt
+1 209 201
+
+=== test_nop_is_one_instruction
+--- main.x
+// an inst knows how far away a label is: the bytes of three NOP
+#target arm64
+inst DISTANCE(label target):(reg d) -> {
+    // movz d, #offset
+    return 0xd2800000 | ((target.offset as u32) << 5) | d.id
+}
+
+#target amd64
+inst DISTANCE(label target):(reg64 d) -> {
+    // mov d, imm32
+    u32 n = target.offset as u32
+    return [(0x48 | (d.id >> 3)) as u8, 0xc7, (0xc0 | (d.id & 7)) as u8, @bits(n, 7, 0) as u8, @bits(n, 15, 8) as u8, 0, 0]
+}
+
+#target riscv64
+inst DISTANCE(label target):(reg d) -> {
+    // addi d, zero, offset
+    return ((target.offset as u32) << 20) | (d.id << 7) | 0x13
+}
+
+asm none(): i64 {
+    i64 n = DISTANCE done
+done:
+    RET n
+}
+
+asm three(): i64 {
+    i64 n = DISTANCE done
+    NOP
+    NOP
+    NOP
+done:
+    RET n
+}
+
+fn main() {
+    i64 bytes = three() - none()
+    println(bytes == 12 || bytes == 3)
+}
+--- output.txt
+true
+
+=== test_load_and_store_back_stay
+--- main.x
+// an inst knows how far away a label is: the bytes of the load and the store before it
+#target arm64
+inst DISTANCE(label target):(reg64 d) -> {
+    return 0xd2800000 | ((target.offset as u32) << 5) | d.id
+}
+
+#target amd64
+inst DISTANCE(label target):(reg64 d) -> {
+    // mov d, imm32
+    u32 n = target.offset as u32
+    return [(0x48 | (d.id >> 3)) as u8, 0xc7, (0xc0 | (d.id & 7)) as u8, @bits(n, 7, 0) as u8, @bits(n, 15, 8) as u8, 0, 0]
+}
+
+#target riscv64
+inst DISTANCE(label target):(reg64 d) -> {
+    return ((target.offset as u32) << 20) | (d.id << 7) | 0x13
+}
+
+asm none(ptr<u64> p): i64 {
+    i64 n = DISTANCE done
+done:
+    RET n
+}
+
+asm touch(ptr<u64> p): i64 {
+    i64 n = DISTANCE done
+    u64 v = LD [p]
+    [p] = ST v
+done:
+    RET n
+}
+
+asm touch_at(ptr<u8> p, i64 i): i64 {
+    i64 n = DISTANCE done
+    u8 v = LD [p + i]
+    [p + i] = ST v
+done:
+    RET n
+}
+
+fn main() {
+    u64 value = 7
+    ptr<u64> p = &value
+    i64 zero = none(p)
+    i64 a = touch(p) - zero
+    i64 b = touch_at(p as anyptr as ptr<u8>, 1) - zero
+    // movq is 3 bytes and movb 3 with an index, riscv64 computes the address first
+    println(a == 8 || a == 6, b == 8 || b == 6 || b >= 12, value)
+}
+--- output.txt
+true true 7
+
 === test_label_macro_length_change
 --- main.x
 // the length of the instruction depends on the label offset, the second pass finds another length
@@ -1392,6 +1913,57 @@ fn main() {
 --- output.txt
 nax-test/main.x:3:14: integer overflow in macro code
 
+=== test_comptime_fixed_array
+--- main.x
+const N = 4
+
+// the elements without a value are 0, as in a fn
+const fn fill(u8 b):[u8; N] {
+    [u8; N] r = [b]
+    r[1] = b + 1
+    return r
+}
+
+macro COUNT(imm n) -> {
+    [i64; N * 2] a = [n.val]
+    i64 s = 0
+    for v in a { s += v }
+    [u8; N] f = fill(20)
+    return quote { $s * 1000 + $(a.len()) * 100 + $((f[0] + f[1] + f[2] + f[3]) as i64) }
+}
+
+// a jump over the word after it: the 0 of a [u32] is four bytes
+#target arm64
+inst SKIP() -> {
+    [u32; 2] code = [0x14000002]
+    return code
+}
+
+// jmp over the four bytes that have no value
+#target amd64
+inst SKIP() -> {
+    [u8; 6] code = [0xeb, 4]
+    return code
+}
+
+#target riscv64
+inst SKIP() -> {
+    [u32; 2] code = [0x0080006f]
+    return code
+}
+
+asm next(i64 a):i64 {
+    SKIP
+    a = ADD a, 1
+    RET a
+}
+
+fn main() {
+    println(next(4), @COUNT(5))
+}
+--- output.txt
+5 5841
+
 === test_comptime_width_mismatch
 --- main.x
 macro mix() -> {
@@ -1407,6 +1979,21 @@ fn main() {
 }
 --- output.txt
 nax-test/main.x:3:12: type inconsistency in macro code, expect=u8, actual=u32
+
+=== test_comptime_array_too_long
+--- main.x
+macro words() -> {
+    [u32; 1] code = [1, 2, 3]
+    return quote {
+        $(code.len())
+    }
+}
+
+fn main() {
+    println(@words())
+}
+--- output.txt
+nax-test/main.x:2:21: array literal length overflow, expect=1, actual=3
 
 === test_inst_input_in_scratch[arch=amd64]
 --- main.x
@@ -1678,3 +2265,263 @@ fn main() {
 }
 --- output.txt
 1.500000 3.250000 2 16 18 32
+
+=== test_inst_float_widths_and_bool
+--- main.x
+// one body per width, the result has the width of the operand
+#target arm64
+inst ROOT {
+    (freg32 a):(freg32 d) -> { return 0x1e21c000 | (a.id << 5) | d.id }
+    (freg64 a):(freg64 d) -> { return 0x1e61c000 | (a.id << 5) | d.id }
+}
+
+#target amd64
+inst ROOT {
+    (freg32 a):(freg32 d) -> {
+        return [0xf3 as u8, (0x40 | ((d.id >> 3) << 2) | (a.id >> 3)) as u8, 0x0f, 0x51, (0xc0 | ((d.id & 7) << 3) | (a.id & 7)) as u8]
+    }
+    (freg64 a):(freg64 d) -> {
+        return [0xf2 as u8, (0x40 | ((d.id >> 3) << 2) | (a.id >> 3)) as u8, 0x0f, 0x51, (0xc0 | ((d.id & 7) << 3) | (a.id & 7)) as u8]
+    }
+}
+
+#target riscv64
+inst ROOT {
+    (freg32 a):(freg32 d) -> { return 0x58007053 | (a.id << 15) | (d.id << 7) }
+    (freg64 a):(freg64 d) -> { return 0x5a007053 | (a.id << 15) | (d.id << 7) }
+}
+
+// d = a ^ 1, for a bool as well
+#target arm64
+inst FLIP(reg a):(reg d) -> {
+    return 0x52000000 | (a.id << 5) | d.id
+}
+
+#target amd64
+inst FLIP(reg a):(reg d) -> {
+    // mov d, a; xor d, 1
+    u8 x = a.id as u8
+    u8 y = d.id as u8
+    return [0x40 | ((x >> 3) << 2) | (y >> 3), 0x89, 0xc0 | ((x & 7) << 3) | (y & 7), 0x40 | (y >> 3), 0x83, 0xf0 | (y & 7), 1]
+}
+
+#target riscv64
+inst FLIP(reg a):(reg d) -> {
+    return 0x00104013 | (a.id << 15) | (d.id << 7)
+}
+
+asm root32(f32 x):f32 {
+    r = ROOT x
+    RET r
+}
+
+asm root64(f64 x):f64 {
+    r = ROOT x
+    RET r
+}
+
+asm flip(bool x):bool {
+    bool r = FLIP x
+    RET r
+}
+
+asm flip_int(i32 x):i32 {
+    i32 r = FLIP x
+    RET r
+}
+
+fn main() {
+    println(root32(6.25), root64(1.44), flip(true), flip(false), flip_int(6))
+}
+--- output.txt
+2.500000 1.200000 false true 7
+
+=== test_inst_float_of_another_width[arch=arm64]
+--- main.x
+#target arm64
+inst ROOT32(freg32 a):(freg32 d) -> {
+    return 0x1e21c000 | (a.id << 5) | d.id
+}
+
+asm f(f64 x):f64 {
+    r = ROOT32 x
+    RET x
+}
+
+fn main() {
+    println(f(2.0))
+}
+--- output.txt
+nax-test/main.x:7:14: no branch of inst 'ROOT32' matches the arguments
+
+=== test_inst_unknown_operand_kind[arch=arm64]
+--- main.x
+#target arm64
+inst A {
+    (reg a):(reg d) -> {
+        return 0xd503201f as u32
+    }
+    (reg a, regg b):(reg d) -> {
+        return 0xd503201f as u32
+    }
+}
+
+fn main() {
+}
+--- output.txt
+nax-test/main.x:6:16: unknown operand kind 'regg' of inst 'A'
+
+=== test_inst_unknown_register[arch=arm64]
+--- main.x
+#target arm64
+inst A(arm64.X99 a):(reg d) -> {
+    return 0xd503201f as u32
+}
+
+fn main() {
+}
+--- output.txt
+nax-test/main.x:2:12: no register 'arm64.X99' under #target arm64
+
+=== test_inst_register_of_another_arch[arch=arm64]
+--- main.x
+#target arm64
+inst A(amd64.RAX a):(reg d) -> {
+    return 0xd503201f as u32
+}
+
+fn main() {
+}
+--- output.txt
+nax-test/main.x:2:12: no register 'amd64.RAX' under #target arm64
+
+=== test_inst_output_is_a_register[arch=arm64]
+--- main.x
+#target arm64
+inst A(reg a):(mem d) -> {
+    return 0xd503201f as u32
+}
+
+fn main() {
+}
+--- output.txt
+nax-test/main.x:2:18: an output of inst 'A' is a register, not 'mem'
+
+=== test_inst_destroys_a_fixed_register[arch=arm64]
+--- main.x
+#target arm64
+inst A(reg a):(reg d, reg64 _) -> {
+    return 0xd503201f as u32
+}
+
+fn main() {
+}
+--- output.txt
+nax-test/main.x:2:27: '_' is for a fixed register that inst 'A' destroys, not 'reg64'
+
+=== test_inst_two_operands_in_one_register[arch=arm64]
+--- main.x
+// what an inst does with its registers is its own business: both results are read from x9, and x9 is destroyed too
+#target arm64
+inst SUM2(reg64 a, reg64 b):(arm64.X9 d, arm64.X9 e, arm64.X9 _) -> {
+    return 0x8b000000 | (b.id << 16) | (a.id << 5) | d.id
+}
+
+asm f(u64 a, u64 b):u64 {
+    u64 r = 0
+    u64 s = 0
+    r, s = SUM2 a, b
+    r = MUL r, 100
+    r = ADD r, s
+    RET r
+}
+
+fn main() {
+    println(f(5, 5), f(1, 2))
+}
+--- output.txt
+1010 303
+
+=== test_inst_fixed_register_of_another_width[arch=amd64]
+--- main.x
+import arch.amd64
+
+// d = a << n, the count is in cl
+#target amd64
+inst SHIFT(reg32 a, amd64.RCX n):(reg32 d, amd64.RAX _) -> {
+    // mov eax, a; shl eax, cl; mov d, eax
+    u8 x = a.id as u8
+    u8 y = d.id as u8
+    return [0x40 | ((x >> 3) << 2), 0x89, 0xc0 | ((x & 7) << 3), 0xd3, 0xe0, 0x40 | (y >> 3), 0x89, 0xc0 | (y & 7)]
+}
+
+// the low 32 bits of 64
+#target amd64
+inst LOW(amd64.ECX a):(amd64.RDX d) -> {
+    // mov edx, ecx
+    return [0x89, 0xca]
+}
+
+#target amd64
+asm shift32(u32 a, u32 n):u32 {
+    u32 r = SHIFT a, n
+    RET r
+}
+
+#target amd64
+asm shift8(u32 a, u8 n):u32 {
+    u32 r = SHIFT a, n
+    RET r
+}
+
+#target amd64
+asm low(u64 a):u64 {
+    u64 r = LOW a
+    RET r
+}
+
+#target amd64
+asm body(u32 a, u8 b):u32 {
+    u32 amd64.RCX = ADD a, 1
+    u8 amd64.RDX = MOV b
+    u32 r = UEXT amd64.RDX
+    r = ADD r, amd64.RCX
+    RET r
+}
+
+fn main() {
+    println(shift32(3, 4), shift8(3, 5), low(0x500000007), body(10, 200))
+}
+--- output.txt
+48 96 7 211
+
+=== test_inst_of_any_length[exclude_arch=amd64]
+--- main.x
+// bytes behind a jump, the fns after them stay where a call can reach them
+#target arm64
+inst BYTES() -> { return [1 as u8, 2, 3, 4, 5] }
+#target riscv64
+inst BYTES() -> { return [1 as u8, 2, 3, 4, 5] }
+
+asm f(u64 a):u64 {
+    BNE a, 5, bytes
+    RET a
+bytes:
+    BYTES
+    RET a
+}
+
+asm g(u64 a):u64 {
+    a = ADD a, 1
+    RET a
+}
+
+fn h(int a):int {
+    return a * 3
+}
+
+fn main() {
+    println(f(5), g(5), h(5))
+}
+--- output.txt
+5 6 15

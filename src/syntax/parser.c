@@ -3195,9 +3195,10 @@ static ast_stmt_t *parser_test_stmt(module_t *m) {
 }
 
 /**
- * R0..R11, S0..S11, F0..F11, V0..V11, SP and FP are the generic registers of an asm body
+ * R0..R8, S0..S8, F0..F11, V0..V11, SP and FP are the generic registers of an asm body. A higher number is an error,
+ * it would be a variable that looks like a register
  */
-static bool parser_asm_is_reg_name(char *name) {
+static bool parser_asm_is_reg_name(module_t *m, char *name, int line, int column) {
     if (str_equal(name, "SP") || str_equal(name, "FP")) {
         return true;
     }
@@ -3207,17 +3208,16 @@ static bool parser_asm_is_reg_name(char *name) {
     }
 
     size_t len = strlen(name);
-    if (len < 2 || len > 3 || (len == 3 && name[1] == '0')) {
+    if (len < 2 || strspn(name + 1, "0123456789") != len - 1) {
         return false;
     }
 
-    for (int i = 1; i < len; ++i) {
-        if (name[i] < '0' || name[i] > '9') {
-            return false;
-        }
+    int last = name[0] == 'R' || name[0] == 'S' ? 8 : 11;
+    if (len > 3 || (len == 3 && name[1] == '0') || atoi(name + 1) > last) {
+        dump_errorf(m, CT_STAGE_PARSER, line, column, "no register '%s', there are %c0 to %c%d", name, name[0], name[0],
+                    last);
     }
-
-    return atoi(name + 1) < 12;
+    return true;
 }
 
 static bool parser_asm_is_upper(char *name) {
@@ -3229,12 +3229,33 @@ static bool parser_asm_is_upper(char *name) {
     return true;
 }
 
+// an asm line shows the width of its values, int, uint and float are other names of i64, u64 and f64
+static void parser_asm_type_check(module_t *m, type_t t) {
+    if (t.ident_kind != TYPE_IDENT_BUILTIN) {
+        return;
+    }
+    char *name = str_equal(t.ident, "int")     ? "i64"
+                 : str_equal(t.ident, "uint")  ? "u64"
+                 : str_equal(t.ident, "float") ? "f64"
+                                               : NULL;
+    if (name) {
+        dump_errorf(m, CT_STAGE_PARSER, t.line, t.column, "type '%s' is written '%s' in asm", t.ident, name);
+    }
+}
+
+// the type of a value of an asm fn
+static type_t parser_asm_type(module_t *m) {
+    type_t type = parser_type(m);
+    parser_asm_type_check(m, type);
+    return type;
+}
+
 // rewrites the generic register names in an asm operand into register expressions
-static void parser_asm_regs(ast_expr_t *expr) {
+static void parser_asm_regs(module_t *m, ast_expr_t *expr) {
     switch (expr->assert_type) {
         case AST_EXPR_IDENT: {
             ast_ident *ident = expr->value;
-            if (parser_asm_is_reg_name(ident->literal)) {
+            if (parser_asm_is_reg_name(m, ident->literal, expr->line, expr->column)) {
                 ast_asm_reg_t *reg = NEW(ast_asm_reg_t);
                 reg->name = ident->literal;
                 expr->assert_type = AST_EXPR_ASM_REG;
@@ -3244,19 +3265,24 @@ static void parser_asm_regs(ast_expr_t *expr) {
         }
         case AST_EXPR_BINARY: {
             ast_binary_expr_t *binary = expr->value;
-            parser_asm_regs(&binary->left);
-            parser_asm_regs(&binary->right);
+            parser_asm_regs(m, &binary->left);
+            parser_asm_regs(m, &binary->right);
             return;
         }
         case AST_EXPR_UNARY: {
             ast_unary_expr_t *unary = expr->value;
-            parser_asm_regs(&unary->operand);
+            parser_asm_regs(m, &unary->operand);
+            return;
+        }
+        case AST_EXPR_AS: {
+            ast_as_expr_t *as = expr->value;
+            parser_asm_type_check(m, as->target_type);
             return;
         }
         case AST_CALL: {
             ast_call_t *call = expr->value;
             for (int i = 0; i < call->args->length; ++i) {
-                parser_asm_regs(ct_list_value(call->args, i));
+                parser_asm_regs(m, ct_list_value(call->args, i));
             }
             return;
         }
@@ -3281,7 +3307,7 @@ static ast_expr_t *parser_asm_mem(module_t *m) {
     mem->scale = 1;
     mem->base = expr_new_ptr(m);
     *mem->base = parser_precedence_expr(m, PRECEDENCE_FACTOR, 0);
-    parser_asm_regs(mem->base);
+    parser_asm_regs(m, mem->base);
 
     while (parser_is(m, TOKEN_PLUS) || parser_is(m, TOKEN_MINUS)) {
         bool minus = parser_is(m, TOKEN_MINUS);
@@ -3289,7 +3315,7 @@ static ast_expr_t *parser_asm_mem(module_t *m) {
 
         ast_expr_t *term = expr_new_ptr(m);
         *term = parser_precedence_expr(m, PRECEDENCE_FACTOR, 0);
-        parser_asm_regs(term);
+        parser_asm_regs(m, term);
 
         if (minus) {
             ast_unary_expr_t *neg = NEW(ast_unary_expr_t);
@@ -3326,7 +3352,7 @@ static ast_expr_t *parser_asm_operand(module_t *m, bool single) {
     } else {
         *expr = parser_expr_with_precedence(m);
     }
-    parser_asm_regs(expr);
+    parser_asm_regs(m, expr);
     return expr;
 }
 
@@ -3345,9 +3371,18 @@ static ast_stmt_t *parser_asm_inst(module_t *m, ast_stmt_t *stmt, slice_t *dsts)
     value->dsts = dsts;
     value->srcs = slice_new();
 
-    if (!parser_asm_is_end(m)) {
+    if (inst->kind == ASM_ALLOCA) {
+        value->slot = parser_type(m);
+    } else if (!parser_asm_is_end(m)) {
         do {
-            slice_push(value->srcs, parser_asm_operand(m, false));
+            ast_expr_t *src = parser_asm_operand(m, false);
+            // the address does not say how much there is to extend
+            if (src->assert_type == AST_EXPR_ASM_MEM && asm_inst_extends(inst)) {
+                PARSER_ASSERTF(parser_consume(m, TOKEN_AS), "%s reads memory with its type, such as %s [p] as u8",
+                               inst->name, inst->name);
+                ((ast_asm_mem_t *) src->value)->type = parser_asm_type(m);
+            }
+            slice_push(value->srcs, src);
         } while (parser_consume(m, TOKEN_COMMA));
     }
     PARSER_ASSERTF(parser_asm_is_end(m), "expected end of instruction, found '%s'", parser_peek(m)->literal);
@@ -3373,6 +3408,9 @@ static ast_stmt_t *parser_asm_inst(module_t *m, ast_stmt_t *stmt, slice_t *dsts)
         case ASM_RET:
             src_count = value->srcs->count > 0 ? 1 : 0;
             dst_count = 0;
+            break;
+        case ASM_ALLOCA:
+            src_count = 0;
             break;
         case ASM_NOP:
             src_count = 0;
@@ -3450,10 +3488,9 @@ static bool parser_asm_is_macro_call(module_t *m) {
 }
 
 /**
- * @macro(...) in an asm body expands into asm statements. dsts = @name(...) is recorded too, macro_expand_call
- * refuses it: a macro has no results and an inst is not called with @
+ * @macro(...) as a line of an asm body expands into asm statements. After dst = and as an operand it is a value
  */
-static ast_stmt_t *parser_asm_macro_stmt(module_t *m, ast_stmt_t *stmt, slice_t *dsts) {
+static ast_stmt_t *parser_asm_macro_stmt(module_t *m, ast_stmt_t *stmt) {
     int call_count = m->macro_calls->count;
     ast_expr_t expr = parser_expr_with_precedence(m);
     ast_expr_fake_stmt_t *value = NEW(ast_expr_fake_stmt_t);
@@ -3473,7 +3510,6 @@ static ast_stmt_t *parser_asm_macro_stmt(module_t *m, ast_stmt_t *stmt, slice_t 
 
     call->stmt = stmt;
     call->in_asm = true;
-    call->dsts = dsts;
     return stmt;
 }
 
@@ -3541,12 +3577,12 @@ static ast_stmt_t *parser_asm_macro_inst(module_t *m, ast_stmt_t *stmt, slice_t 
 /**
  * One line of an asm body:
  *   name:
- *   stack [T;N] name
  *   @macro(...)
  *   NAME operands...
  *   OP operands...
  *   dst, ... = NAME operands...
  *   dst, ... = OP operands...
+ *   dst = ALLOCA T
  *   dst = operand
  *   fn(args)
  *   dst = fn(args)
@@ -3569,15 +3605,8 @@ static ast_stmt_t *parser_asm_stmt(module_t *m) {
         return stmt;
     }
 
-    if (parser_ident_is(m, "stack") && parser_next_is(m, 1, TOKEN_LEFT_SQUARE)) {
-        parser_advance(m);
-        stmt->assert_type = AST_STMT_ASM_STACK;
-        stmt->value = parser_var_decl(m);
-        return stmt;
-    }
-
     if (parser_asm_is_macro_call(m)) {
-        return parser_asm_macro_stmt(m, stmt, NULL);
+        return parser_asm_macro_stmt(m, stmt);
     }
 
     slice_t *dsts = slice_new();
@@ -3599,11 +3628,12 @@ static ast_stmt_t *parser_asm_stmt(module_t *m) {
     }
 
     if (is_type_begin_stmt(m)) {
-        type_t type = parser_type(m);
+        type_t type = parser_asm_type(m);
 
         // `T REG =` gives a register its type, a generic register such as F0 or an arch register such as amd64.RAX
-        if (parser_is(m, TOKEN_IDENT) &&
-            (parser_asm_is_reg_name(parser_peek(m)->literal) || parser_next_is(m, 1, TOKEN_DOT))) {
+        token_t *next = parser_peek(m);
+        if (next->type == TOKEN_IDENT && (parser_next_is(m, 1, TOKEN_DOT) ||
+                                          parser_asm_is_reg_name(m, next->literal, next->line, next->column))) {
             ast_asm_dst_t *dst = NEW(ast_asm_dst_t);
             dst->expr = parser_asm_operand(m, true);
             dst->is_reg_decl = true;
@@ -3638,16 +3668,12 @@ static ast_stmt_t *parser_asm_stmt(module_t *m) {
         return parser_asm_call(m, stmt, dsts);
     }
 
-    if (parser_asm_is_macro_call(m)) {
-        return parser_asm_macro_stmt(m, stmt, dsts);
-    }
-
     if (parser_asm_is_macro_inst(m, dsts)) {
         return parser_asm_macro_inst(m, stmt, dsts);
     }
 
     // dst = operand is MOV
-    ast_expr_t *src = parser_asm_operand(m, true);
+    ast_expr_t *src = parser_asm_operand(m, false);
     if (!parser_asm_is_end(m)) {
         if (src->assert_type == AST_EXPR_IDENT && parser_asm_is_upper(((ast_ident *) src->value)->literal)) {
             dump_errorf(m, CT_STAGE_PARSER, src->line, src->column, "unknown instruction '%s'",
@@ -3697,7 +3723,7 @@ static slice_t *parser_asm_body(module_t *m) {
 // a parameter or a result of #naked asm: a type and the register it is in, i64 R5 or i64 arm64.X5
 static ast_var_decl_t parser_naked_reg(module_t *m) {
     ast_var_decl_t decl = {0};
-    decl.type = parser_type(m);
+    decl.type = parser_asm_type(m);
     token_t *token = parser_peek(m);
     decl.ident = token->literal;
     decl.reg = parser_asm_operand(m, true);
@@ -3775,8 +3801,17 @@ static ast_stmt_t *parser_asm_fndef_stmt(module_t *m, ast_fndef_t *fndef) {
         parser_naked_signature(m, fndef);
     } else {
         parser_params(m, fndef);
+        for (int i = 0; i < fndef->params->length; ++i) {
+            ast_var_decl_t *param = ct_list_value(fndef->params, i);
+            parser_asm_type_check(m, param->type);
+            // the body reads the register, never the parameter
+            if (parser_asm_is_reg_name(m, param->ident, param->type.line, param->type.column)) {
+                dump_errorf(m, CT_STAGE_PARSER, param->type.line, param->type.column,
+                            "param '%s' has the name of a register", param->ident);
+            }
+        }
         if (parser_consume(m, TOKEN_COLON)) {
-            fndef->return_type = parser_type(m);
+            fndef->return_type = parser_asm_type(m);
         } else {
             fndef->return_type = type_kind_new(TYPE_VOID);
             fndef->return_type.line = parser_peek(m)->line;
@@ -4967,7 +5002,7 @@ static ast_expr_t parser_quote_expr(module_t *m) {
     return result;
 }
 
-// the constraint of a macro parameter: a word such as expr or reg, fn, or a fixed register such as amd64.RAX
+// the constraint of a parameter: a kind such as expr or reg, or the fixed register of an inst such as amd64.RAX
 static char *parser_macro_constraint(module_t *m) {
     char *constraint = parser_must(m, TOKEN_IDENT)->literal;
     if (parser_consume(m, TOKEN_DOT)) {
@@ -4981,6 +5016,8 @@ static char *parser_macro_constraint(module_t *m) {
  */
 static ast_macro_param_t *parser_macro_param(module_t *m) {
     ast_macro_param_t *param = NEW(ast_macro_param_t);
+    param->line = parser_peek(m)->line;
+    param->column = parser_peek(m)->column;
     param->constraint = parser_macro_constraint(m);
     param->ident = parser_must(m, TOKEN_IDENT)->literal;
     return param;
@@ -5004,6 +5041,8 @@ static ast_macro_arm_t *parser_macro_arm(module_t *m, bool is_inst) {
             // ...[expr] xs collects the remaining arguments into the array xs, it is the last parameter
             if (parser_consume(m, TOKEN_ELLIPSIS)) {
                 ast_macro_param_t *rest = NEW(ast_macro_param_t);
+                rest->line = parser_peek(m)->line;
+                rest->column = parser_peek(m)->column;
                 parser_must(m, TOKEN_LEFT_SQUARE);
                 rest->constraint = parser_macro_constraint(m);
                 parser_must(m, TOKEN_RIGHT_SQUARE);
@@ -5043,6 +5082,80 @@ static ast_macro_arm_t *parser_macro_arm(module_t *m, bool is_inst) {
 }
 
 /**
+ * A mistake in the kinds of a macro is reported there and not at the calls
+ */
+static void parser_macro_signature(module_t *m, ast_macrodef_t *def) {
+    char *kinds[] = {"expr", "ident", "block", "stmt", "pat", "ty", "literal",
+                     "tt",   "item",  "reg",   "imm",  "mem", "label"};
+    int count = sizeof(kinds) / sizeof(kinds[0]);
+    for (int i = 0; i < def->arms->count; ++i) {
+        ast_macro_arm_t *arm = def->arms->take[i];
+        for (int j = 0; j < arm->params->count; ++j) {
+            ast_macro_param_t *param = arm->params->take[j];
+            int index = 0;
+            while (index < count && !str_equal(param->constraint, kinds[index])) {
+                index++;
+            }
+            if (index == count) {
+                dump_errorf(m, CT_STAGE_PARSER, param->line, param->column, "unknown kind '%s' of macro '%s'",
+                            param->constraint, def->ident);
+            }
+        }
+    }
+}
+
+/**
+ * One operand of an inst: a kind or a register of its arch, an output is always a register
+ */
+static void parser_inst_param(module_t *m, ast_macrodef_t *def, ast_macro_param_t *param, bool is_output) {
+    if (strchr(param->constraint, '.')) {
+        int64_t arch_len = strchr(param->constraint, '.') - param->constraint;
+        char *arch = strndup(param->constraint, arch_len);
+        if (arch_to_uint8(arch) != def->target_arch || !reg_find_fixed(param->constraint)) {
+            dump_errorf(m, CT_STAGE_PARSER, param->line, param->column, "no register '%s' under #target %s",
+                        param->constraint, arch_to_string(def->target_arch));
+        }
+        return;
+    }
+
+    char *kinds[] = {"reg", "reg32", "reg64", "freg", "freg32", "freg64", "vreg", "imm", "mem", "label"};
+    int reg_count = 7;
+    int index = 0;
+    while (index < 10 && !str_equal(param->constraint, kinds[index])) {
+        index++;
+    }
+    if (index == 10) {
+        dump_errorf(m, CT_STAGE_PARSER, param->line, param->column, "unknown operand kind '%s' of inst '%s'",
+                    param->constraint, def->ident);
+    }
+
+    if (is_output && index >= reg_count) {
+        dump_errorf(m, CT_STAGE_PARSER, param->line, param->column, "an output of inst '%s' is a register, not '%s'",
+                    def->ident, param->constraint);
+    }
+    if (is_output && str_equal(param->ident, "_")) {
+        dump_errorf(m, CT_STAGE_PARSER, param->line, param->column,
+                    "'_' is for a fixed register that inst '%s' destroys, not '%s'", def->ident, param->constraint);
+    }
+}
+
+/**
+ * A mistake in the signature of an inst is reported there and not at the calls. What an inst does with its registers is
+ * its own business: two operands may be in one register
+ */
+static void parser_inst_signature(module_t *m, ast_macrodef_t *def) {
+    for (int i = 0; i < def->arms->count; ++i) {
+        ast_macro_arm_t *arm = def->arms->take[i];
+        for (int j = 0; j < arm->params->count; ++j) {
+            parser_inst_param(m, def, arm->params->take[j], false);
+        }
+        for (int j = 0; j < arm->outputs->count; ++j) {
+            parser_inst_param(m, def, arm->outputs->take[j], true);
+        }
+    }
+}
+
+/**
  * macro name(params) -> result
  * macro name {
  *     (params) -> result
@@ -5070,6 +5183,12 @@ static void parser_macro_register(module_t *m, ast_macrodef_t *def) {
         if (str_equal(def->ident, builtins[i])) {
             dump_errorf(m, CT_STAGE_PARSER, def->line, def->column, "%s '%s' is a built-in macro", kind, def->ident);
         }
+    }
+
+    if (def->is_inst) {
+        parser_inst_signature(m, def);
+    } else {
+        parser_macro_signature(m, def);
     }
 
     PARSER_ASSERTF(!table_exist(m->macro_table, def->ident), "%s '%s' redeclared", kind, def->ident);
@@ -5128,7 +5247,7 @@ void parser_macro_arg(module_t *m, linked_t *token_list, char *kind) {
     int call_count = m->macro_calls->count;
     parser_cursor_init(m, token_list);
 
-    if (str_equal(kind, "expr")) {
+    if (str_equal(kind, "expr") || str_equal(kind, "imm")) {
         parser_expr(m);
     } else if (str_equal(kind, "stmt")) {
         parser_local_stmt(m);

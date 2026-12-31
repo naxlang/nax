@@ -75,6 +75,14 @@ reg_t *reg_find_asm(char *name) {
     return NULL;
 }
 
+reg_t *reg_asm_named(char *arch, char *name) {
+    if (arch) {
+        return reg_find_asm(name);
+    }
+    bool is_float = (name[0] == 'F' && !str_equal(name, "FP")) || name[0] == 'V';
+    return reg_asm_generic(name, is_float ? TYPE_FLOAT64 : TYPE_UINT64);
+}
+
 reg_t *reg_find_fixed(char *constraint) {
     char *dot = strchr(constraint, '.');
     return dot ? reg_find_asm(dot + 1) : NULL;

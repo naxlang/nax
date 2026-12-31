@@ -2,6 +2,7 @@
 #include "arm64_abi.h"
 #include "lower.h"
 #include "src/binary/encoding/arm64/fmov_imm8.h"
+#include "src/binary/encoding/arm64/logical_imm.h"
 
 static lir_operand_t *arm64_convert_use_var(closure_t *c, linked_t *list, lir_operand_t *operand) {
     assert(c);
@@ -219,13 +220,24 @@ static linked_t *arm64_lower_cmp(closure_t *c, lir_op_t *op) {
     return list;
 }
 
+// and, orr and eor take some immediates themselves
+static bool arm64_takes_logical_imm(lir_op_t *op) {
+    if (!lir_code_logical(op->code) || op->second->assert_type != LIR_OPERAND_IMM) {
+        return false;
+    }
+    lir_imm_t *imm = op->second->value;
+    uint64_t value = imm->kind == TYPE_BOOL ? imm->bool_value : imm->uint_value;
+    int64_t size = type_kind_sizeof(lir_operand_type(op->output).map_imm_kind);
+    return arm64_logical_imm(value, size == QWORD ? QWORD : DWORD) >= 0;
+}
+
 static linked_t *arm64_lower_ternary(closure_t *c, lir_op_t *op) {
     assert(op->first && op->output);
 
     linked_t *list = linked_new();
 
     // 所有的三元运算的 output 和 first 必须是 var, 这样才能分配到寄存器
-    if (!lir_operand_in_reg(op->first)) {
+    if (!lir_operand_in_reg(op->first) && !(c->fndef->is_asm && lir_op_extend_load(op))) {
         op->first = arm64_convert_use_var(c, list, op->first);
     }
 
@@ -236,12 +248,10 @@ static linked_t *arm64_lower_ternary(closure_t *c, lir_op_t *op) {
          op->code == LIR_OPCODE_UREM ||
          op->code == LIR_OPCODE_SDIV ||
          op->code == LIR_OPCODE_SREM ||
-         op->code == LIR_OPCODE_XOR ||
-         op->code == LIR_OPCODE_OR ||
-         op->code == LIR_OPCODE_AND ||
+         lir_code_logical(op->code) ||
          op->code == LIR_OPCODE_FMIN ||
          op->code == LIR_OPCODE_FMAX) &&
-        !lir_operand_in_reg(op->second)) {
+        !lir_operand_in_reg(op->second) && !arm64_takes_logical_imm(op)) {
         op->second = arm64_convert_use_var(c, list, op->second);
     }
 

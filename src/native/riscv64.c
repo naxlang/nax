@@ -50,7 +50,8 @@ static bool riscv64_is_integer_operand(lir_operand_t *operand) {
 // narrow result, and a right shift, a division or a comparison reads them, so the result is extended from its own width
 // in place. A narrow value in a register is always extended, signed ones with their sign and unsigned ones with zeros,
 // as the loads (lw/lwu and the like) do.
-static void riscv64_extend_narrow(lir_op_t *op, slice_t *operations, riscv64_asm_operand_t *result) {
+static void riscv64_extend_into(lir_op_t *op, slice_t *operations, riscv64_asm_operand_t *result,
+                                riscv64_asm_operand_t *source) {
     if (result->type != RISCV64_ASM_OPERAND_REG || !riscv64_is_integer_operand(op->output)) {
         return;
     }
@@ -69,7 +70,11 @@ static void riscv64_extend_narrow(lir_op_t *op, slice_t *operations, riscv64_asm
     } else {
         extend = sign ? RV_SEXT_W : RV_ZEXT_W;
     }
-    slice_push(operations, RISCV64_INST(extend, result, result));
+    slice_push(operations, RISCV64_INST(extend, result, source));
+}
+
+static void riscv64_extend_narrow(lir_op_t *op, slice_t *operations, riscv64_asm_operand_t *result) {
+    riscv64_extend_into(op, operations, result, result);
 }
 
 /**
@@ -684,8 +689,8 @@ static slice_t *riscv64_native_shift(closure_t *c, lir_op_t *op) {
 
     // 处理立即数移位
     if (shift_amount->type == RISCV64_ASM_OPERAND_IMMEDIATE) {
-        // 立即数移位
-        slice_push(operations, RISCV64_INST(imm_opcode, result, source, shift_amount));
+        // 立即数移位, the low 6 bits of the count, as the shift by a register reads it
+        slice_push(operations, RISCV64_INST(imm_opcode, result, source, RO_IMM(shift_amount->immediate & 63)));
     } else {
         // 寄存器移位
         slice_push(operations, RISCV64_INST(opcode, result, source, shift_amount));
@@ -975,6 +980,10 @@ static slice_t *riscv64_native_bcc(closure_t *c, lir_op_t *op) {
 static slice_t *riscv64_native_bal(closure_t *c, lir_op_t *op) {
     slice_t *operations = slice_new();
 
+    if (need_eliminate_bal_fn_end(c, op)) {
+        return operations;
+    }
+
     riscv64_asm_operand_t *target = lir_operand_trans_riscv64(c, op, op->output, operations);
 
     assert(target->type == RISCV64_ASM_OPERAND_SYMBOL);
@@ -1178,6 +1187,13 @@ static slice_t *riscv64_native_return(closure_t *c, lir_op_t *op) {
 
     // #naked asm has no frame to take down
     if (c->fndef->is_naked) {
+        if (op->output) {
+            // JMP f goes there instead
+            riscv64_asm_operand_t *target = lir_operand_trans_riscv64(c, op, op->output, operations);
+            target->symbol.reloc_type = ASM_RISCV64_RELOC_CALL;
+            slice_push(operations, RISCV64_INST(RV_TAIL, target));
+            return operations;
+        }
         slice_push(operations, RISCV64_INST(RV_RET));
         return operations;
     }
@@ -1217,7 +1233,7 @@ static slice_t *riscv64_native_return(closure_t *c, lir_op_t *op) {
 
 static slice_t *riscv64_native_fn_end(closure_t *c, lir_op_t *op) {
     slice_t *operations = slice_new();
-    if (c->fndef->return_type.kind == TYPE_VOID) {
+    if (lir_returns_at_end(c)) {
         operations = riscv64_native_return(c, op);
     }
 
@@ -1265,6 +1281,12 @@ static slice_t *riscv64_native_nop(closure_t *c, lir_op_t *op) {
     return operations;
 }
 
+static slice_t *riscv64_native_asm_nop(closure_t *c, lir_op_t *op) {
+    slice_t *operations = slice_new();
+    slice_push(operations, RISCV64_INST(RV_ADDI, RO_REG(ZEROREG), RO_REG(ZEROREG), RO_IMM(0)));
+    return operations;
+}
+
 // the assembler runs the inst once the layout is known, see macro_encode
 static slice_t *riscv64_native_raw_asm(closure_t *c, lir_op_t *op) {
     slice_t *operations = slice_new();
@@ -1283,19 +1305,21 @@ static slice_t *riscv64_native_ext(closure_t *c, lir_op_t *op) {
     riscv64_asm_operand_t *source = lir_operand_trans_riscv64(c, op, op->first, operations);
     riscv64_asm_operand_t *result = lir_operand_trans_riscv64(c, op, op->output, operations);
 
-    int64_t source_size = op->first->size;
+    bool load = lir_op_extend_load(op);
+    int64_t source_size = load ? source->size : op->first->size;
     bool sign = op->code == LIR_OPCODE_SEXT;
     riscv64_asm_raw_opcode_t extend = RV_MV;
     if (source_size == BYTE) {
-        extend = sign ? RV_SEXT_B : RV_ZEXT_B;
+        extend = load ? (sign ? RV_LB : RV_LBU) : (sign ? RV_SEXT_B : RV_ZEXT_B);
     } else if (source_size == WORD) {
-        extend = sign ? RV_SEXT_H : RV_ZEXT_H;
+        extend = load ? (sign ? RV_LH : RV_LHU) : (sign ? RV_SEXT_H : RV_ZEXT_H);
     } else if (source_size == DWORD) {
-        extend = sign ? RV_SEXT_W : RV_ZEXT_W;
+        extend = load ? (sign ? RV_LW : RV_LWU) : (sign ? RV_SEXT_W : RV_ZEXT_W);
     }
     slice_push(operations, RISCV64_INST(extend, result, source));
     // a signed source in a narrow unsigned result still has its sign above the width of the result
-    if (sign || op->output->size < source_size) {
+    if (op->output->size < source_size ||
+        (sign && op->output->size < QWORD && !is_signed(lir_operand_type(op->output).map_imm_kind))) {
         riscv64_extend_narrow(op, operations, result);
     }
 
@@ -1314,10 +1338,7 @@ static slice_t *riscv64_native_trunc(closure_t *c, lir_op_t *op) {
     riscv64_asm_operand_t *source = lir_operand_trans_riscv64(c, op, op->first, operations);
     riscv64_asm_operand_t *result = lir_operand_trans_riscv64(c, op, op->output, operations);
 
-    if (result->reg.index != source->reg.index) {
-        slice_push(operations, RISCV64_INST(RV_MV, result, source));
-    }
-    riscv64_extend_narrow(op, operations, result);
+    riscv64_extend_into(op, operations, result, source);
 
     return operations;
 }
@@ -1618,6 +1639,7 @@ static riscv64_native_fn riscv64_native_table[] = {
         [LIR_OPCODE_CLR] = riscv64_native_clr,
         [LIR_OPCODE_CLV] = riscv64_native_clv,
         [LIR_OPCODE_NOP] = riscv64_native_nop,
+        [LIR_OPCODE_ASM_NOP] = riscv64_native_asm_nop,
         [LIR_OPCODE_RAW_ASM] = riscv64_native_raw_asm,
         [LIR_OPCODE_CALL] = riscv64_native_call,
         [LIR_OPCODE_RT_CALL] = riscv64_native_call,

@@ -95,7 +95,6 @@ typedef enum {
     AST_STMT_ENV_CLOSURE, // closure def
     AST_STMT_ASM, // one instruction of an asm body
     AST_STMT_ASM_LABEL, // name: inside an asm body
-    AST_STMT_ASM_STACK, // stack [T;N] name inside an asm body
 
     AST_MACRO_CALL,
 } ast_type_t;
@@ -301,6 +300,8 @@ typedef struct {
     char *ident; // _ for a register an inst clobbers
     char *constraint; // expr, ident, block, stmt, pat, ty, literal, tt, item, imm, reg, label..., or a fixed register such as amd64.RAX
     bool is_rest; // ...[expr] xs
+    int line;
+    int column;
 } ast_macro_param_t;
 
 typedef struct {
@@ -325,7 +326,8 @@ typedef enum {
     ASM_MOV = 1, // dst = MOV src, `dst = src` is the same
     ASM_LD, // dst = LD [mem]
     ASM_ST, // [mem] = ST src
-    ASM_LEA, // dst = LEA [mem], a stack slot or a global symbol
+    ASM_LEA, // dst = LEA [mem], or the address of a global symbol
+    ASM_ALLOCA, // dst = ALLOCA T, the address of room for a T in the frame
     ASM_BINARY, // dst = OP a, b
     ASM_UNARY, // dst = OP a
     ASM_CONVERT, // dst = OP a, between two widths or between int and float
@@ -349,6 +351,14 @@ typedef struct {
 
 asm_inst_t *asm_inst_find(char *name);
 
+// UEXT and SEXT take [memory] as u8 too, one load that extends
+static inline bool asm_inst_extends(asm_inst_t *inst) {
+    return inst->code == LIR_OPCODE_UEXT || inst->code == LIR_OPCODE_SEXT;
+}
+
+// R5 = CALL f(R5, arm64.X8), or without the results JMP f(R5, arm64.X8), as the signature of #naked asm f writes it
+char *ast_naked_call(ast_fndef_t *fn, char *inst);
+
 // `fn(args)` is a call without a mnemonic
 asm_inst_t *asm_inst_call();
 
@@ -365,7 +375,8 @@ typedef struct {
     ast_expr_t *index; // a variable or a register, NULL without one
     uint8_t scale;
     int64_t disp;
-    slice_t *layouts; // ast_expr_t*, the @offsetof and @sizeof terms: infer resolves them, linear adds them to disp
+    slice_t *layouts; // ast_expr_t*, the @offsetof and @sizeof terms: infer adds them to disp
+    type_t type; // what UEXT and SEXT read there, the u8 of [p] as u8
 } ast_asm_mem_t;
 
 typedef struct {
@@ -460,6 +471,7 @@ typedef struct {
     slice_t *dsts; // ast_asm_dst_t*
     slice_t *srcs; // ast_expr_t*, the label of a branch is an ident, CALL has a single call expression
     type_t type; // the type the instruction works on, set by infer
+    type_t slot; // ALLOCA: the type it makes room for
 
     // a call of a declared inst, the built-in instruction above is NULL then
     ast_macrodef_t *macro;
@@ -919,6 +931,7 @@ struct ast_fndef_t {
     uint8_t inline_kind; // ast_inline_kind_t: #inline always forces the inlining of its calls, #inline never forbids it
     table_t *asm_reg_types; // asm: register name -> type_t*, the registers `T REG =` gave a type
     table_t *asm_reg_mentions; // asm: register name -> name, the registers the body named so far
+    int64_t asm_vector_bytes; // asm: the bytes of the widest vector an inst or a CALL has in one register, else 0
     uint8_t target_arch; // the arch every #target alternative names, 0 when not locked to one
 
     bool is_errable;

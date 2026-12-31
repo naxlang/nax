@@ -6,6 +6,7 @@
 
 #include "src/debug/debug.h"
 #include "src/error.h"
+#include "src/lower/abi.h"
 #include "src/parallel.h"
 #include "utils/linked.h"
 
@@ -2674,6 +2675,12 @@ select_end:*/
     OP_PUSH(lir_op_label(select_end_ident, true));
 }
 
+// a call moves its arguments and results by the abi, #naked asm has them where its signature says
+static void linear_naked_abi_check(module_t *m, ast_fndef_t *fn) {
+    LINEAR_ASSERTF(!fn->is_naked || abi_naked(fn), "#naked asm '%s' has other registers than a call, it is called as %s",
+                   fn->fn_name, ast_naked_call(fn, "CALL"));
+}
+
 /**
  * - 函数参数使用 param var 存储,按约定从左到右(code.result 为 param, code.first 为实参)
  * - code.operand 模仿 phi body 弄成列表的形式！
@@ -2756,6 +2763,7 @@ static lir_operand_t *linear_call_impl(module_t *m, ast_expr_t expr, lir_operand
             }
         } else {
             is_global_fn = true;
+            linear_naked_abi_check(m, symbol_table_get(((ast_ident *) call->left.value)->literal)->ast_value);
         }
 
         type_fn = is_box ? call->left.type.ptr->value_type.fn : call->left.type.fn;
@@ -4891,6 +4899,7 @@ static lir_operand_t *linear_literal(module_t *m, ast_expr_t expr, lir_operand_t
 }
 
 static lir_operand_t *linear_fn_value(module_t *m, ast_fndef_t *fn, lir_operand_t *target) {
+    linear_naked_abi_check(m, fn);
     type_t ptr = type_kind_new(TYPE_ANYPTR);
     if (fn->is_async) {
         // The coroutine owns its entry beyond the lifetime of the launching frame.
@@ -5120,25 +5129,33 @@ static lir_operand_t *linear_asm_hw_operand(reg_t *reg, type_t t) {
     return operand;
 }
 
+/**
+ * The view of a general register that is as wide as a value of type t. An amd64 mov takes two registers of one width, so
+ * a u32 goes into RCX as ecx, which clears the bits above. The other archs mix their views
+ */
+static reg_t *linear_asm_reg_view(reg_t *reg, type_t t) {
+    int64_t size = type_value_size(t);
+    if (BUILD_ARCH != ARCH_AMD64 || !(reg->flag & FLAG(LIR_FLAG_ALLOC_INT)) || reg->size == size) {
+        return reg;
+    }
+    reg_t *view = reg_find(LIR_FLAG_ALLOC_INT, covert_alloc_reg(reg)->index, size);
+    return view ? view : reg;
+}
+
 static lir_operand_t *linear_asm_reg(module_t *m, ast_expr_t *expr, type_t t) {
     ast_asm_reg_t *reg = expr->value;
-    if (reg->arch) {
-        reg_t *hw = reg_find_asm(reg->name);
-        LINEAR_ASSERTF(hw, "unknown register '%s.%s'", reg->arch, reg->name);
+    ast_fndef_t *fn = m->current_closure->fndef;
+    reg_t *hw = reg->arch ? reg_find_asm(reg->name) : reg_asm_generic(reg->name, t.map_imm_kind);
+    LINEAR_ASSERTF(hw || !reg->arch, "unknown register '%s.%s'", reg->arch, reg->name);
 
-        SET_LINE_COLUMN(expr);
-        LINEAR_ASSERTF(reg_vector_parts(t.kind) == 1, "%s does not fit register '%s'", type_format(t), reg->name);
-        return linear_asm_hw_operand(hw, t);
-    }
-
-    reg_t *hw = reg_asm_generic(reg->name, t.map_imm_kind);
+    SET_LINE_COLUMN(expr);
+    LINEAR_ASSERTF(reg_vector_parts(fn, t.kind) == 1, "%s does not fit register '%s'", type_format(t), reg->name);
     if (hw) {
-        return linear_asm_hw_operand(hw, t);
+        return linear_asm_hw_operand(reg->arch ? linear_asm_reg_view(hw, t) : hw, t);
     }
 
     // a generic register outside the table of this arch is a variable of the function
-    SET_LINE_COLUMN(expr);
-    LINEAR_ASSERTF(!m->current_closure->fndef->is_naked,
+    LINEAR_ASSERTF(!fn->is_naked,
                    "register '%s' is outside the register table, not allowed in #naked asm", reg->name);
     char *ident = dsprintf("%s.asm.%s", m->current_closure->linkident, reg->name);
     if (!linear_symbol(m, ident)) {
@@ -5158,17 +5175,7 @@ static lir_operand_t *linear_asm_operand(module_t *m, ast_expr_t *expr);
 static lir_operand_t *linear_asm_mem(module_t *m, ast_expr_t *expr, type_t t, int64_t extra) {
     ast_asm_mem_t *mem = expr->value;
     lir_operand_t *base = linear_asm_operand(m, mem->base);
-    int64_t disp = mem->disp + extra;
-    for (int i = 0; mem->layouts && i < mem->layouts->count; ++i) {
-        ast_expr_t *term = mem->layouts->take[i];
-        if (term->assert_type == AST_MACRO_EXPR_OFFSETOF) {
-            ast_macro_offsetof_expr_t *ast = term->value;
-            disp += (int64_t) type_struct_offset(ast->target_type.struct_, ast->field);
-        } else {
-            disp += (int64_t) ((ast_macro_sizeof_expr_t *) term->value)->target_type.storage_size;
-        }
-    }
-    lir_operand_t *result = indirect_addr_operand(m, t, base, disp);
+    lir_operand_t *result = indirect_addr_operand(m, t, base, mem->disp + extra);
     if (mem->index) {
         lir_indirect_addr_t *addr = result->value;
         addr->index = linear_asm_operand(m, mem->index);
@@ -5192,15 +5199,6 @@ static lir_operand_t *linear_asm_operand(module_t *m, ast_expr_t *expr) {
                 return lir_var_operand(m, decl->ident);
             }
             break;
-        }
-        case AST_MACRO_EXPR_SIZEOF: {
-            ast_macro_sizeof_expr_t *ast = expr->value;
-            return integer_operand((int64_t) ast->target_type.storage_size, expr->type.map_imm_kind);
-        }
-        case AST_MACRO_EXPR_OFFSETOF: {
-            ast_macro_offsetof_expr_t *ast = expr->value;
-            uint64_t offset = type_struct_offset(ast->target_type.struct_, ast->field);
-            return integer_operand((int64_t) offset, expr->type.map_imm_kind);
         }
         case AST_EXPR_AS: {
             // `7 as u8` is an immediate of that width
@@ -5229,7 +5227,7 @@ static char *linear_asm_label(ast_expr_t *expr) {
  */
 static lir_operand_t *linear_asm_vector_part(module_t *m, ast_expr_t *expr, type_t whole, type_t part, int64_t k) {
     SET_LINE_COLUMN(expr);
-    int64_t bytes = reg_vector_bytes();
+    int64_t bytes = reg_vector_bytes(m->current_closure->fndef);
     char *ident = NULL;
     switch (expr->assert_type) {
         case AST_EXPR_ASM_MEM:
@@ -5265,14 +5263,15 @@ static lir_operand_t *linear_asm_vector_part(module_t *m, ast_expr_t *expr, type
 static void linear_asm_vector_parts(module_t *m, ast_asm_inst_t *inst) {
     asm_inst_t *def = inst->inst;
     slice_t *srcs = inst->srcs;
-    int64_t count = reg_vector_parts(inst->type.kind);
+    int64_t bytes = reg_vector_bytes(m->current_closure->fndef);
+    int64_t count = vector_bytes(inst->type.kind) / bytes;
     ast_expr_t *dst = inst->dsts->count > 0 ? ((ast_asm_dst_t *) inst->dsts->take[0])->expr : NULL;
 
     // BITCAST has a source type of its own, every other line has one type
     ast_expr_t *src = srcs->take[0];
     type_t whole = def->kind == ASM_BITCAST ? src->type : inst->type;
-    type_t out_part = type_kind_new(vector_kind_resize(inst->type.kind, reg_vector_bytes()));
-    type_t part = type_kind_new(vector_kind_resize(whole.kind, reg_vector_bytes()));
+    type_t out_part = type_kind_new(vector_kind_resize(inst->type.kind, bytes));
+    type_t part = type_kind_new(vector_kind_resize(whole.kind, bytes));
 
     for (int64_t k = 0; k < count; ++k) {
         lir_operand_t *out = dst ? linear_asm_vector_part(m, dst, inst->type, out_part, k) : NULL;
@@ -5296,7 +5295,7 @@ static void linear_asm_vector_parts(module_t *m, ast_asm_inst_t *inst) {
                 break;
             }
             case ASM_BITCAST:
-                OP_PUSH(lir_op_new(LIR_OPCODE_BITCAST, linear_asm_vector_part(m, src, whole, part, k), NULL, out));
+                OP_PUSH(lir_op_move(out, linear_asm_vector_part(m, src, whole, part, k)));
                 break;
             case ASM_BINARY: {
                 lir_operand_t *a = linear_asm_vector_part(m, src, whole, part, k);
@@ -5311,7 +5310,139 @@ static void linear_asm_vector_parts(module_t *m, ast_asm_inst_t *inst) {
 }
 
 /**
- * One asm line is one lir op
+ * The integer kind an asm instruction reads an operand in, line is the type of the line. A compare, a division, a right
+ * shift and a conversion between int and float have their sign in the name, whatever sign the variable has
+ */
+static type_kind linear_asm_read_kind(lir_opcode_t code, type_kind own, type_kind line) {
+    if (!is_integer(own)) {
+        return own;
+    }
+    switch (code) {
+        case LIR_OPCODE_SDIV:
+        case LIR_OPCODE_SREM:
+        case LIR_OPCODE_SSHR:
+        case LIR_OPCODE_SLT:
+        case LIR_OPCODE_SLE:
+        case LIR_OPCODE_SGT:
+        case LIR_OPCODE_SGE:
+        case LIR_OPCODE_BLT:
+        case LIR_OPCODE_BLE:
+        case LIR_OPCODE_BGT:
+        case LIR_OPCODE_BGE:
+        case LIR_OPCODE_SITOF:
+        case LIR_OPCODE_FTOSI:
+            return int_kind_of(type_kind_sizeof(own));
+        case LIR_OPCODE_UDIV:
+        case LIR_OPCODE_UREM:
+        case LIR_OPCODE_USHR:
+        case LIR_OPCODE_UITOF:
+        case LIR_OPCODE_FTOUI:
+            return uint_kind_of(type_kind_sizeof(own));
+        case LIR_OPCODE_SEE:
+        case LIR_OPCODE_SNE:
+        case LIR_OPCODE_BEE:
+        case LIR_OPCODE_BNE:
+        case LIR_OPCODE_AND:
+        case LIR_OPCODE_OR:
+        case LIR_OPCODE_XOR:
+            // no sign, but both operands have to be extended alike
+            return line;
+        default:
+            // the others read no bit above the width and extend their result
+            return lir_unsigned_cmp(code) ? uint_kind_of(type_kind_sizeof(own)) : own;
+    }
+}
+
+/**
+ * The integer a read as kind, which is as wide. Where a register keeps a narrow integer extended by its own sign
+ * (lir_same_extension), one of the other sign is extended again, into target when there is one
+ */
+static lir_operand_t *linear_asm_as_kind(module_t *m, lir_operand_t *a, type_kind kind, lir_operand_t *target) {
+    if (lir_same_extension(lir_operand_type(a).map_imm_kind, kind)) {
+        return a;
+    }
+    if (a->assert_type == LIR_OPERAND_IMM) {
+        int above = 64 - (int) type_kind_sizeof(kind) * 8;
+        uint64_t bits = (uint64_t) ((lir_imm_t *) a->value)->int_value << above;
+        return integer_operand(is_signed(kind) ? (int64_t) bits >> above : (int64_t) (bits >> above), kind);
+    }
+    if (!target) {
+        target = temp_var_operand(m, type_kind_new(kind));
+    }
+    OP_PUSH(is_signed(kind) ? lir_op_sext(target, a) : lir_op_uext(target, a));
+    return target;
+}
+
+static void linear_asm_move(module_t *m, lir_operand_t *dst, lir_operand_t *src) {
+    src = linear_asm_as_kind(m, src, lir_operand_type(dst).map_imm_kind, dst);
+    if (src != dst) {
+        OP_PUSH(lir_op_move(dst, src));
+    }
+}
+
+/**
+ * An instruction that computes, compares or converts. b is NULL for one operand, a branch has its label in out
+ */
+static void linear_asm_compute(module_t *m, lir_opcode_t code, type_kind line, lir_operand_t *a, lir_operand_t *b,
+                               lir_operand_t *out) {
+    // a compare with a NaN is false, see float_cmp_canonical
+    if (is_float(line) && (code == LIR_OPCODE_SLT || code == LIR_OPCODE_SLE || code == LIR_OPCODE_BLT ||
+                           code == LIR_OPCODE_BLE)) {
+        lir_operand_t *t = a;
+        a = b;
+        b = t;
+        code = lir_cmp_mirror(code);
+    }
+
+    a = linear_asm_as_kind(m, a, linear_asm_read_kind(code, lir_operand_type(a).map_imm_kind, line), NULL);
+    // a shift count is read by its low bits
+    if (b && code != LIR_OPCODE_USHR && code != LIR_OPCODE_SSHR) {
+        b = linear_asm_as_kind(m, b, linear_asm_read_kind(code, lir_operand_type(b).map_imm_kind, line), NULL);
+    }
+
+    type_kind out_kind = lir_operand_type(out).map_imm_kind;
+    type_kind result_kind = linear_asm_read_kind(code, out_kind, line);
+    lir_op_t *op = lir_op_new(code, a, b, out);
+    // a compare gives 0 or 1, the same in either sign
+    if (lir_op_scc(op) || lir_same_extension(out_kind, result_kind)) {
+        OP_PUSH(op);
+        return;
+    }
+    lir_operand_t *result = temp_var_operand(m, type_kind_new(result_kind));
+    OP_PUSH(lir_op_new(code, a, b, result));
+    linear_asm_move(m, out, result);
+}
+
+// f or f(R5, R8) of CALL and JMP: the label of f, and the registers it reads go into reads
+static lir_operand_t *linear_asm_callee(module_t *m, ast_expr_t *callee, slice_t *reads) {
+    if (callee->assert_type == AST_CALL) {
+        ast_call_t *call = callee->value;
+        for (int i = 0; i < call->args->length; ++i) {
+            slice_push(reads, linear_asm_operand(m, ct_list_value(call->args, i)));
+        }
+        callee = &call->left;
+    }
+    return global_fn_symbol(m, *callee);
+}
+
+// the registers the signature of #naked asm names
+static slice_t *linear_naked_regs(module_t *m, list_t *decls) {
+    slice_t *regs = slice_new();
+    for (int i = 0; i < decls->length; ++i) {
+        slice_push(regs, linear_asm_operand(m, ((ast_var_decl_t *) ct_list_value(decls, i))->reg));
+    }
+    return regs;
+}
+
+// #naked asm ends in a ret, or in a jump to the fn target. The registers reads hold a value there, nothing moves them
+static void linear_naked_return(module_t *m, slice_t *reads, lir_operand_t *target) {
+    closure_t *c = m->current_closure;
+    OP_PUSH(lir_op_new(LIR_OPCODE_RETURN, NULL, operand_new(LIR_OPERAND_ARGS, reads), target));
+    OP_PUSH(lir_op_bal(lir_label_operand(c->end_label, false)));
+}
+
+/**
+ * One asm line is one lir op, and the extensions of the narrow integers it reads or writes in the other sign
  */
 static void linear_asm_inst(module_t *m, ast_asm_inst_t *inst) {
     m->current_line = inst->line;
@@ -5320,11 +5451,11 @@ static void linear_asm_inst(module_t *m, ast_asm_inst_t *inst) {
     asm_inst_t *def = inst->inst;
     slice_t *srcs = inst->srcs;
 
-    if (is_vector(inst->type.kind) && vector_bytes(inst->type.kind) > OWORD && reg_vector_bytes() > OWORD) {
+    if (is_vector(inst->type.kind) && vector_bytes(inst->type.kind) > OWORD && reg_vector_bytes(c->fndef) > OWORD) {
         c->asm_wide_vector = true;
     }
 
-    if (is_vector(inst->type.kind) && reg_vector_parts(inst->type.kind) > 1) {
+    if (is_vector(inst->type.kind) && reg_vector_parts(c->fndef, inst->type.kind) > 1) {
         linear_asm_vector_parts(m, inst);
         return;
     }
@@ -5336,30 +5467,38 @@ static void linear_asm_inst(module_t *m, ast_asm_inst_t *inst) {
 
     switch (def->kind) {
         case ASM_NOP:
+            OP_PUSH(lir_op_new(def->code, NULL, NULL, NULL));
             return;
-        case ASM_JMP:
-            OP_PUSH(lir_op_bal(lir_label_operand(linear_asm_label(srcs->take[0]), true)));
-            return;
-        case ASM_BRANCH: {
-            lir_operand_t *a = linear_asm_operand(m, srcs->take[0]);
-            lir_operand_t *b = linear_asm_operand(m, srcs->take[1]);
-            OP_PUSH(lir_op_new(def->code, a, b, lir_label_operand(linear_asm_label(srcs->take[2]), true)));
-            return;
-        }
-        case ASM_RET: {
-            // #naked asm reads its results in the registers its signature names, nothing moves them
-            if (c->fndef->is_naked) {
-                slice_t *results = slice_new();
-                for (int i = 0; i < c->fndef->naked_results->length; ++i) {
-                    ast_var_decl_t *result = ct_list_value(c->fndef->naked_results, i);
-                    slice_push(results, linear_asm_operand(m, result->reg));
-                }
-                OP_PUSH(lir_op_new(LIR_OPCODE_RETURN, NULL, operand_new(LIR_OPERAND_ARGS, results), NULL));
-                OP_PUSH(lir_op_bal(lir_label_operand(c->end_label, false)));
+        case ASM_JMP: {
+            if (inst->label_mask) {
+                OP_PUSH(lir_op_bal(lir_label_operand(linear_asm_label(srcs->take[0]), true)));
                 return;
             }
 
-            lir_operand_t *src = srcs->count > 0 ? linear_asm_operand(m, srcs->take[0]) : NULL;
+            // JMP f without a list hands on the registers this fn got
+            ast_expr_t *callee = srcs->take[0];
+            slice_t *reads = callee->assert_type == AST_CALL ? slice_new() : linear_naked_regs(m, c->fndef->params);
+            lir_operand_t *target = linear_asm_callee(m, callee, reads);
+            linear_naked_return(m, reads, target);
+            return;
+        }
+        case ASM_BRANCH: {
+            lir_operand_t *a = linear_asm_operand(m, srcs->take[0]);
+            lir_operand_t *b = linear_asm_operand(m, srcs->take[1]);
+            linear_asm_compute(m, def->code, inst->type.map_imm_kind, a, b,
+                               lir_label_operand(linear_asm_label(srcs->take[2]), true));
+            return;
+        }
+        case ASM_RET: {
+            if (c->fndef->is_naked) {
+                linear_naked_return(m, linear_naked_regs(m, c->fndef->naked_results), NULL);
+                return;
+            }
+
+            lir_operand_t *src = NULL;
+            if (srcs->count > 0) {
+                src = linear_asm_as_kind(m, linear_asm_operand(m, srcs->take[0]), inst->type.map_imm_kind, NULL);
+            }
             OP_PUSH(lir_op_new(LIR_OPCODE_RETURN, src, NULL, NULL));
             OP_PUSH(lir_op_bal(lir_label_operand(c->end_label, false)));
             return;
@@ -5375,31 +5514,24 @@ static void linear_asm_inst(module_t *m, ast_asm_inst_t *inst) {
             lir_op_t *last = OP(linked_last(c->operations));
             if (out->assert_type == LIR_OPERAND_REG && last->code == LIR_OPCODE_CALL && last->output &&
                 last->output->assert_type == LIR_OPERAND_VAR && result->assert_type == LIR_OPERAND_VAR &&
-                str_equal(((lir_var_t *) last->output->value)->ident, ((lir_var_t *) result->value)->ident)) {
+                str_equal(((lir_var_t *) last->output->value)->ident, ((lir_var_t *) result->value)->ident) &&
+                lir_same_extension(lir_operand_type(out).map_imm_kind, lir_operand_type(result).map_imm_kind)) {
                 last->output = lir_reset_operand(out, LIR_FLAG_OUTPUT);
                 return;
             }
-            OP_PUSH(lir_op_move(out, result));
+            linear_asm_move(m, out, result);
             return;
         }
         case ASM_RAW_CALL: {
             // the call instruction alone: CALL f(R5, R8) reads R5 and R8, the registers before '=' are written,
             // nothing moves, saves or releases them
-            ast_expr_t *callee = srcs->take[0];
             slice_t *reads = slice_new();
-            if (callee->assert_type == AST_CALL) {
-                ast_call_t *call = callee->value;
-                for (int i = 0; i < call->args->length; ++i) {
-                    slice_push(reads, linear_asm_operand(m, ct_list_value(call->args, i)));
-                }
-                callee = &call->left;
-            }
+            lir_operand_t *target = linear_asm_callee(m, srcs->take[0], reads);
             slice_t *writes = slice_new();
             for (int i = 0; i < inst->dsts->count; ++i) {
                 slice_push(writes, linear_asm_operand(m, ((ast_asm_dst_t *) inst->dsts->take[i])->expr));
             }
 
-            lir_operand_t *target = global_fn_symbol(m, *callee);
             lir_operand_t *output = writes->count > 0 ? operand_new(LIR_OPERAND_ARGS, writes) : NULL;
             lir_op_t *op = lir_op_new(LIR_OPCODE_CALL, target, operand_new(LIR_OPERAND_ARGS, reads), output);
             op->raw_call = true;
@@ -5410,16 +5542,42 @@ static void linear_asm_inst(module_t *m, ast_asm_inst_t *inst) {
             ast_expr_t *src = srcs->take[0];
             if (src->assert_type == AST_EXPR_ASM_MEM) {
                 OP_PUSH(lir_op_lea(out, linear_asm_operand(m, src)));
+                return;
+            }
+
+            ast_ident *ident = src->value;
+            symbol_t *s = linear_symbol(m, ident->literal);
+            if (s->type == SYMBOL_VAR) {
+                lir_symbol_var_t *symbol = NEW(lir_symbol_var_t);
+                symbol->ident = ident->literal;
+                symbol->t = ((ast_var_decl_t *) s->ast_value)->type;
+                OP_PUSH(lir_op_lea(out, operand_new(LIR_OPERAND_SYMBOL_VAR, symbol)));
             } else {
-                // a stack slot already holds its address
-                OP_PUSH(lir_op_move(out, linear_asm_operand(m, src)));
+                OP_PUSH(lir_op_lea(out, global_fn_symbol(m, *src)));
             }
             return;
         }
+        case ASM_ALLOCA: {
+            // the slot is made once, a loop gets the same one in every turn
+            lir_operand_t *address = temp_var_operand(m, inst->type);
+            OP_PUSH(lir_stack_alloc(c, inst->slot, address));
+            OP_PUSH(lir_op_move(out, address));
+            return;
+        }
         case ASM_BITCAST: {
-            // the source is in a register, a literal goes into a variable first
             ast_expr_t *src = srcs->take[0];
             lir_operand_t *a = linear_asm_operand(m, src);
+            // the same bits as an integer of the other sign
+            if (is_integer(src->type.map_imm_kind) && is_integer(inst->type.map_imm_kind)) {
+                linear_asm_move(m, out, a);
+                return;
+            }
+            // the same bits as other lanes, no scalar is as wide as a vector
+            if (is_vector(inst->type.kind)) {
+                OP_PUSH(lir_op_move(out, a));
+                return;
+            }
+            // the source is in a register, a literal goes into a variable first
             if (!lir_operand_in_reg(a)) {
                 lir_operand_t *temp = temp_var_operand(m, src->type);
                 OP_PUSH(lir_op_move(temp, a));
@@ -5443,18 +5601,35 @@ static void linear_asm_inst(module_t *m, ast_asm_inst_t *inst) {
                 OP_PUSH(lir_op_new(def->code, linear_asm_operand(m, src), NULL, out));
                 return;
             }
+            // memory has the type of the line, so only MOV meets the other sign
+            if (def->kind == ASM_MOV) {
+                linear_asm_move(m, out, linear_asm_operand(m, src));
+                return;
+            }
             OP_PUSH(lir_op_move(out, linear_asm_operand(m, src)));
             return;
         }
         case ASM_UNARY:
-        case ASM_CONVERT:
-            OP_PUSH(lir_op_new(def->code, linear_asm_operand(m, srcs->take[0]), NULL, out));
+        case ASM_CONVERT: {
+            // FCVT goes either way between f32 and f64, the type of the result says which
+            lir_opcode_t code = def->code;
+            if (code == LIR_OPCODE_FEXT && inst->type.map_imm_kind == TYPE_FLOAT32) {
+                code = LIR_OPCODE_FTRUNC;
+            }
+            // a bool is one bit in a byte, NOT flips that bit alone
+            lir_operand_t *flip = NULL;
+            if (code == LIR_OPCODE_NOT && inst->type.kind == TYPE_BOOL) {
+                code = LIR_OPCODE_XOR;
+                flip = bool_operand(true);
+            }
+            linear_asm_compute(m, code, inst->type.map_imm_kind, linear_asm_operand(m, srcs->take[0]), flip, out);
             return;
+        }
         case ASM_BINARY:
         case ASM_SET: {
             lir_operand_t *a = linear_asm_operand(m, srcs->take[0]);
             lir_operand_t *b = linear_asm_operand(m, srcs->take[1]);
-            OP_PUSH(lir_op_new(def->code, a, b, out));
+            linear_asm_compute(m, def->code, inst->type.map_imm_kind, a, b, out);
             return;
         }
     }
@@ -5497,7 +5672,8 @@ static void linear_asm_macro(module_t *m, ast_asm_inst_t *inst) {
 
         // a macro operand is one register
         SET_LINE_COLUMN(src);
-        LINEAR_ASSERTF(reg_vector_parts(src->type.kind) == 1, "%s does not fit one register", type_format(src->type));
+        LINEAR_ASSERTF(reg_vector_parts(c->fndef, src->type.kind) == 1, "%s does not fit one register",
+                       type_format(src->type));
 
         lir_operand_t *value = linear_asm_operand(m, src);
         reg_t *fixed = reg_find_fixed(param->constraint);
@@ -5510,9 +5686,9 @@ static void linear_asm_macro(module_t *m, ast_asm_inst_t *inst) {
             }
 
             // the register is only taken from its load to the op, see the uses and defs in interval.c
-            lir_operand_t *reg = linear_asm_hw_operand(fixed, src->type);
-            slice_push(loads, lir_op_move(reg, source));
-            slice_push(inputs, reg);
+            // the inst sees the register it names, the value goes in by its own width
+            slice_push(loads, lir_op_move(linear_asm_hw_operand(linear_asm_reg_view(fixed, src->type), src->type), source));
+            slice_push(inputs, linear_asm_hw_operand(fixed, src->type));
             continue;
         }
 
@@ -5539,13 +5715,13 @@ static void linear_asm_macro(module_t *m, ast_asm_inst_t *inst) {
 
         ast_asm_dst_t *dst = inst->dsts->take[dst_index++];
         SET_LINE_COLUMN(dst->expr);
-        LINEAR_ASSERTF(reg_vector_parts(dst->expr->type.kind) == 1, "%s does not fit one register",
+        LINEAR_ASSERTF(reg_vector_parts(c->fndef, dst->expr->type.kind) == 1, "%s does not fit one register",
                        type_format(dst->expr->type));
         lir_operand_t *target = linear_asm_operand(m, dst->expr);
         if (fixed) {
-            lir_operand_t *reg = linear_asm_hw_operand(fixed, dst->expr->type);
-            slice_push(outputs, reg);
-            slice_push(stores, lir_op_move(target, reg));
+            type_t t = dst->expr->type;
+            slice_push(outputs, linear_asm_hw_operand(fixed, t));
+            slice_push(stores, lir_op_move(target, linear_asm_hw_operand(linear_asm_reg_view(fixed, t), t)));
             continue;
         }
 
@@ -5570,6 +5746,7 @@ static void linear_asm_macro(module_t *m, ast_asm_inst_t *inst) {
 }
 
 static void linear_asm_body(module_t *m, ast_fndef_t *fndef) {
+    m->current_closure->asm_wide_vector = fndef->asm_vector_bytes > OWORD;
     for (int i = 0; i < fndef->body->count; ++i) {
         ast_stmt_t *stmt = fndef->body->take[i];
         SET_LINE_COLUMN(stmt);
@@ -5578,11 +5755,6 @@ static void linear_asm_body(module_t *m, ast_fndef_t *fndef) {
             case AST_STMT_ASM_LABEL: {
                 ast_asm_label_t *label = stmt->value;
                 OP_PUSH(lir_op_label(label->unique, true));
-                break;
-            }
-            case AST_STMT_ASM_STACK: {
-                ast_var_decl_t *decl = stmt->value;
-                OP_PUSH(lir_stack_alloc(m->current_closure, decl->type, lir_var_operand(m, decl->ident)));
                 break;
             }
             case AST_STMT_ASM: {
@@ -5598,6 +5770,13 @@ static void linear_asm_body(module_t *m, ast_fndef_t *fndef) {
                 linear_stmt(m, stmt);
                 break;
         }
+    }
+
+    // a body without a result may run off its end, it returns there, and so does #naked asm, its RET names no result
+    if (fndef->is_naked) {
+        linear_naked_return(m, linear_naked_regs(m, fndef->naked_results), NULL);
+    } else if (fndef->return_type.kind == TYPE_VOID) {
+        OP_PUSH(lir_op_new(LIR_OPCODE_RETURN, NULL, NULL, NULL));
     }
 }
 

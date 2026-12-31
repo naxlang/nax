@@ -148,10 +148,10 @@ static bool arm64_unsigned_reach(int64_t offset, int64_t mem_size, int64_t unit)
     return offset >= 0 && offset % mem_size == 0 && offset / unit <= 4095;
 }
 
-// a load or store that takes an unsigned offset scaled by its size: a MOVE, a CLV (a store of the zero register), or
-// a memory second of any other op, which convert_operand_to_free_reg loads with the same ldr
+// a load or store that takes an unsigned offset scaled by its size: a MOVE, a load that extends, a CLV (a store of the
+// zero register), or a memory second of any other op, which convert_operand_to_free_reg loads with the same ldr
 static bool arm64_scaled_reach(lir_op_t *op, lir_operand_t *operand, bool is_stack, int64_t mem_size) {
-    return (op->code == LIR_OPCODE_MOVE || op->code == LIR_OPCODE_CLV ||
+    return (op->code == LIR_OPCODE_MOVE || op->code == LIR_OPCODE_CLV || lir_op_extend_load(op) ||
             (operand->pos == LIR_FLAG_SECOND && !is_stack)) &&
            (op->code == LIR_OPCODE_CLV ||
             (!lir_operand_vector_reg(op->first) && !lir_operand_vector_reg(op->output))) &&
@@ -268,10 +268,12 @@ lir_operand_trans_arm64(closure_t *c, lir_op_t *op, lir_operand_t *operand, slic
         reg_t *reg = base->value;
         result = ARM64_INDIRECT(reg, indirect->offset, 0, mem_size);
 
-        // a load or store of 1, 2, 4 or 8 bytes takes [base, index, lsl #k] itself, the scale 1 or the size
-        if (indirect->index && indirect->offset == 0 && op->code == LIR_OPCODE_MOVE &&
-            !lir_operand_vector_reg(op->first) && !lir_operand_vector_reg(op->output) &&
-            (mem_size == 1 || mem_size == 2 || mem_size == 4 || mem_size == 8) &&
+        // a load or store of 1, 2, 4, 8 or 16 bytes takes [base, index, lsl #k] itself, the scale 1 or the size. The
+        // scale is 8 at most, so a vector takes it for the scale 1 only
+        bool access = op->code == LIR_OPCODE_MOVE || op->code == LIR_OPCODE_VLOAD || op->code == LIR_OPCODE_VSTORE ||
+                      lir_op_extend_load(op);
+        if (indirect->index && indirect->offset == 0 && access &&
+            (mem_size == 1 || mem_size == 2 || mem_size == 4 || mem_size == 8 || mem_size == OWORD) &&
             (indirect->scale == 1 || indirect->scale == mem_size)) {
             assert(indirect->index->assert_type == LIR_OPERAND_REG);
             reg_t *index_reg = reg_select(((reg_t *) indirect->index->value)->index, TYPE_UINT64);
@@ -279,29 +281,29 @@ lir_operand_trans_arm64(closure_t *c, lir_op_t *op, lir_operand_t *operand, slic
             return ARM64_REG_OFFSET(reg, index_reg, shift, 3, mem_size);
         }
 
-        // [base + index * scale + disp]: the scratch register takes base + index * scale
+        // [base + index * scale + disp]: one add gives base + index * scale, in the scratch register or in the output
+        // of a LEA
         if (indirect->index) {
-            reg_t *tmp = arm64_scratch(c, LIR_FLAG_ALLOC_INT, QWORD);
             assert(indirect->index->assert_type == LIR_OPERAND_REG);
             reg_t *index_reg = reg_select(((reg_t *) indirect->index->value)->index, TYPE_UINT64);
-            arm64_asm_operand_t *index_operand = ARM64_REG(index_reg);
             int64_t shift = indirect->scale == 2 ? 1 : (indirect->scale == 4 ? 2 : (indirect->scale == 8 ? 3 : 0));
-            if (indirect->offset < -4095 || indirect->offset > 4095) {
+            int64_t disp = indirect->offset;
+            bool is_lea = op->code == LIR_OPCODE_LEA;
+            reg_t *sum = is_lea ? op->output->value : arm64_scratch(c, LIR_FLAG_ALLOC_INT, QWORD);
+            if (!arm64_imm_fits(disp)) {
                 // a displacement that does not fit an add takes the scratch register itself, so it goes in first and
                 // the shifted index is added last
-                arm64_mov_imm(op, operations, ARM64_REG(tmp), indirect->offset);
+                reg_t *tmp = is_lea ? arm64_scratch(c, LIR_FLAG_ALLOC_INT, QWORD) : sum;
+                arm64_mov_imm(op, operations, ARM64_REG(tmp), disp);
                 slice_push(operations, ARM64_INST(R_ADD, ARM64_REG(tmp), ARM64_REG(reg), ARM64_REG(tmp)));
-                slice_push(operations, ARM64_INST(R_ADD, ARM64_REG(tmp), ARM64_REG(tmp), index_operand,
-                                                  ARM64_EXTEND(8, shift)));
-                result = ARM64_INDIRECT(tmp, 0, 0, mem_size);
-            } else {
-                if (indirect->scale > 1) {
-                    slice_push(operations, ARM64_INST(R_LSL, ARM64_REG(tmp), index_operand, ARM64_IMM(shift)));
-                    index_operand = ARM64_REG(tmp);
-                }
-                slice_push(operations, ARM64_INST(R_ADD, ARM64_REG(tmp), ARM64_REG(reg), index_operand));
-                result = ARM64_INDIRECT(tmp, indirect->offset, 0, mem_size);
+                reg = tmp;
+                disp = 0;
             }
+            // 8 is lsl of the shifted form. sp is no register of that form, 3 is lsl of the extended form
+            int64_t option = reg->index == sp->index ? 3 : 8;
+            slice_push(operations, ARM64_INST(R_ADD, ARM64_REG(sum), ARM64_REG(reg), ARM64_REG(index_reg),
+                                              ARM64_EXTEND(option, shift)));
+            result = ARM64_INDIRECT(sum, disp, 0, mem_size);
         }
     }
 
@@ -320,7 +322,7 @@ lir_operand_trans_arm64(closure_t *c, lir_op_t *op, lir_operand_t *operand, slic
     if (result && result->type == ARM64_ASM_OPERAND_INDIRECT &&
         (is_stack || operand->assert_type == LIR_OPERAND_INDIRECT_ADDR)) {
         // arm64_native_lea adds the offset to the base itself (x29 and the slot for a frame slot)
-        arm64_offset_in_reach = (op->code == LIR_OPCODE_LEA && no_index) ||
+        arm64_offset_in_reach = op->code == LIR_OPCODE_LEA ||
                                 (scaled && arm64_unsigned_reach(result->indirect.offset, mem_size, unit));
     }
     if (result && result->type == ARM64_ASM_OPERAND_INDIRECT && !arm64_offset_in_reach && (
@@ -378,7 +380,8 @@ lir_operand_trans_arm64(closure_t *c, lir_op_t *op, lir_operand_t *operand, slic
 
         // 三元运算符的 second 如果是 imm，imm 有数字大小限制不能超过 4095, 超过时 it goes through the scratch register
         // a negative immediate below -4095 does not fit either, add and sub take its magnitude and flip the opcode
-        if (operand->pos == LIR_FLAG_SECOND && lir_op_ternary(op) &&
+        // the lower left and, orr and eor only the immediates they take
+        if (operand->pos == LIR_FLAG_SECOND && lir_op_ternary(op) && !lir_code_logical(op->code) &&
             (result->immediate > 4095 || result->immediate < -4095)) {
             arm64_asm_operand_t *free_reg = ARM64_REG(arm64_scratch(c, LIR_FLAG_ALLOC_INT, result->size <= 4 ? DWORD : QWORD));
             arm64_mov_imm(op, operations, free_reg, result->immediate);
@@ -423,26 +426,15 @@ static slice_t *arm64_native_trunc(closure_t *c, lir_op_t *op) {
     arm64_asm_operand_t *w_result = ARM64_REG(reg_select(result->reg.index, TYPE_INT32));
     arm64_asm_operand_t *w_source = ARM64_REG(reg_select(source->reg.index, TYPE_INT32));
 
-    if (source_size == QWORD && result_size == DWORD) {
-        // 64位到32位：确保使用W寄存器，这会自动截断高32位
-        // 如果result已经是W寄存器，直接移动；否则需要转换
-        slice_push(operations, ARM64_INST(R_MOV, w_result, w_source));
+    // the bits above the width of the result go, a narrow result is extended from its own width
+    bool sign = is_signed(lir_operand_type(op->output).map_imm_kind);
+    arm64_asm_raw_opcode_t code = R_MOV;
+    if (result_size == BYTE) {
+        code = sign ? R_SXTB : R_UXTB;
     } else if (result_size == WORD) {
-        // 截断到16位：使用AND掩码
-        arm64_asm_operand_t *temp_reg = ARM64_REG(arm64_scratch(c, LIR_FLAG_ALLOC_INT, DWORD));
-        slice_push(operations, ARM64_INST(R_MOV, temp_reg, ARM64_IMM(0xFFFF)));
-        slice_push(operations, ARM64_INST(R_AND, w_result, w_source, temp_reg));
-    } else if (result_size == BYTE) {
-        // 截断到8位：使用AND掩码
-        arm64_asm_operand_t *temp_reg = ARM64_REG(arm64_scratch(c, LIR_FLAG_ALLOC_INT, DWORD));
-        slice_push(operations, ARM64_INST(R_MOV, temp_reg, ARM64_IMM(0xFF)));
-        slice_push(operations, ARM64_INST(R_AND, w_result, w_source, temp_reg));
+        code = sign ? R_SXTH : R_UXTH;
     }
-
-    // the mask zero extends, a signed result is extended from its own width
-    if (result_size < DWORD && is_signed(lir_operand_type(op->output).map_imm_kind)) {
-        arm64_extend_narrow(op, operations, w_result);
-    }
+    slice_push(operations, ARM64_INST(code, w_result, w_source));
 
     return operations;
 }
@@ -457,15 +449,16 @@ static slice_t *arm64_native_sext(closure_t *c, lir_op_t *op) {
     arm64_asm_operand_t *result = lir_operand_trans_arm64(c, op, op->output, operations);
 
     int64_t result_size = op->output->size;
-    int64_t source_size = op->first->size;
+    bool load = lir_op_extend_load(op);
+    int64_t source_size = load ? source->size : op->first->size;
 
     // the width of the source decides, the bits above it may hold anything
     if (source_size == BYTE) {
-        slice_push(operations, ARM64_INST(R_SXTB, result, source));
+        slice_push(operations, ARM64_INST(load ? R_LDRSB : R_SXTB, result, source));
     } else if (source_size == WORD) {
-        slice_push(operations, ARM64_INST(R_SXTH, result, source));
+        slice_push(operations, ARM64_INST(load ? R_LDRSH : R_SXTH, result, source));
     } else if (source_size == DWORD && result_size == QWORD) {
-        slice_push(operations, ARM64_INST(R_SXTW, result, source));
+        slice_push(operations, ARM64_INST(load ? R_LDRSW : R_SXTW, result, source));
     } else {
         slice_push(operations, ARM64_INST(R_MOV, result, source));
     }
@@ -486,10 +479,15 @@ static slice_t *arm64_native_uext(closure_t *c, lir_op_t *op) {
     arm64_asm_operand_t *result = lir_operand_trans_arm64(c, op, op->output, operations);
 
     int64_t result_size = op->output->size;
-    int64_t source_size = op->first->size;
+    bool load = lir_op_extend_load(op);
+    int64_t source_size = load ? source->size : op->first->size;
 
     // the width of the source decides, the bits above it may hold anything
-    if (source_size == BYTE) {
+    if (load) {
+        // a load into a w register clears the bits above
+        arm64_asm_raw_opcode_t code = source_size == BYTE ? R_LDRB : (source_size == WORD ? R_LDRH : R_LDR);
+        slice_push(operations, ARM64_INST(code, ARM64_REG(reg_select(result->reg.index, TYPE_UINT32)), source));
+    } else if (source_size == BYTE) {
         slice_push(operations, ARM64_INST(R_UXTB, result, source));
     } else if (source_size == WORD) {
         slice_push(operations, ARM64_INST(R_UXTH, result, source));
@@ -603,10 +601,9 @@ static slice_t *arm64_native_bitcast(closure_t *c, lir_op_t *op) {
     return operations;
 }
 
-// the lane width the encoder needs for a vector register, 0 for v128
+// the lane width the encoder needs for a vector register
 static arm64_asm_operand_t *arm64_vector_operand(arm64_asm_operand_t *operand, type_kind kind) {
-    type_kind lane = vector_lane_kind(kind);
-    operand->lane = lane ? type_kind_sizeof(lane) : 0;
+    operand->lane = type_kind_sizeof(vector_lane_kind(kind));
     return operand;
 }
 
@@ -853,7 +850,9 @@ static slice_t *arm64_native_return(closure_t *c, lir_op_t *op) {
 
     // #naked asm and a frameless leaf have no frame to take down
     if (c->fndef->is_naked || c->frameless) {
-        slice_push(operations, ARM64_INST(R_RET));
+        // JMP f goes there instead
+        slice_push(operations, op->output ? ARM64_INST(R_B, lir_operand_trans_arm64(c, op, op->output, operations))
+                                          : ARM64_INST(R_RET));
         return operations;
     }
 
@@ -878,6 +877,12 @@ static slice_t *arm64_native_return(closure_t *c, lir_op_t *op) {
 
 static slice_t *arm64_native_nop(closure_t *c, lir_op_t *op) {
     return slice_new();
+}
+
+static slice_t *arm64_native_asm_nop(closure_t *c, lir_op_t *op) {
+    slice_t *operations = slice_new();
+    slice_push(operations, ARM64_INST(R_NOP));
+    return operations;
 }
 
 // the assembler runs the inst once the layout is known, see macro_encode
@@ -1126,7 +1131,6 @@ static slice_t *arm64_native_fmath(closure_t *c, lir_op_t *op) {
 static slice_t *arm64_native_xor(closure_t *c, lir_op_t *op) {
     slice_t *operations = slice_new();
     assert(op->first->assert_type == LIR_OPERAND_REG);
-    assert(op->second->assert_type == LIR_OPERAND_REG);
     assert(op->output->assert_type == LIR_OPERAND_REG);
 
     // 参数转换
@@ -1149,7 +1153,6 @@ static slice_t *arm64_native_or(closure_t *c, lir_op_t *op) {
     arm64_asm_operand_t *result = lir_operand_trans_arm64(c, op, op->output, operations);
 
     assert(first->type == ARM64_ASM_OPERAND_REG);
-    assert(second->type == ARM64_ASM_OPERAND_REG);
     assert(result->type == ARM64_ASM_OPERAND_REG);
 
     // 使用 ORR 指令实现或操作
@@ -1198,6 +1201,14 @@ static slice_t *arm64_native_shift(closure_t *c, lir_op_t *op) {
     arm64_asm_operand_t *source = lir_operand_trans_arm64(c, op, op->first, operations);
     arm64_asm_operand_t *shift_amount = lir_operand_trans_arm64(c, op, op->second, operations);
     arm64_asm_operand_t *result = lir_operand_trans_arm64(c, op, op->output, operations);
+
+    // the registers are of one width, and the shift reads only the low 5 or 6 bits of the amount
+    if (shift_amount->type == ARM64_ASM_OPERAND_REG) {
+        type_kind width = result->reg.size == QWORD ? TYPE_UINT64 : TYPE_UINT32;
+        shift_amount = ARM64_REG(reg_select(shift_amount->reg.index, width));
+    } else {
+        shift_amount = ARM64_IMM(shift_amount->immediate & (result->reg.size == QWORD ? 63 : 31));
+    }
 
     // 根据 op->code 选择合适的移位指令
     switch (op->code) {
@@ -1360,7 +1371,7 @@ static slice_t *arm64_native_label(closure_t *c, lir_op_t *op) {
 
 static slice_t *arm64_native_fn_end(closure_t *c, lir_op_t *op) {
     slice_t *operations = slice_new();
-    if (c->fndef->return_type.kind == TYPE_VOID) {
+    if (lir_returns_at_end(c)) {
         operations = arm64_native_return(c, op);
     }
 
@@ -1496,10 +1507,13 @@ static slice_t *arm64_native_lea(closure_t *c, lir_op_t *op) {
             base = mem->base->value;
             offset = mem->offset;
 
-            // with an index, translating first already put base + index * scale in its register
+            // with an index, translating first already put base + index * scale in the result
             if (mem->index) {
                 base = first->indirect.reg;
                 offset = first->indirect.offset;
+                if (offset == 0) {
+                    return operations;
+                }
             }
         }
 
@@ -1743,6 +1757,7 @@ arm64_native_fn arm64_native_table[] = {
     [LIR_OPCODE_VXOR] = arm64_native_vector,
     [LIR_OPCODE_CLV] = arm64_native_clv,
     [LIR_OPCODE_NOP] = arm64_native_nop,
+    [LIR_OPCODE_ASM_NOP] = arm64_native_asm_nop,
     [LIR_OPCODE_RAW_ASM] = arm64_native_raw_asm,
     [LIR_OPCODE_CALL] = arm64_native_call,
     [LIR_OPCODE_RT_CALL] = arm64_native_call,

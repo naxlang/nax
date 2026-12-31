@@ -3,6 +3,8 @@
 #include <stdio.h>
 
 #include "src/error.h"
+#include "src/module.h"
+#include "src/symbol/symbol.h"
 #include "src/syntax/token.h"
 #include "utils/autobuf.h"
 #include "utils/helper.h"
@@ -279,13 +281,26 @@ static ct_value_t *ct_eval_unary(ct_ctx_t *ctx, ast_expr_t *expr) {
 /**
  * A value stored in a variable, a parameter or a return of type t: an untyped integer takes the width when
  * it fits, two different widths do not mix. The items of an array of integers take the type of its elements,
- * and so does what is pushed to it later
+ * and so does what is pushed to it later. An array of a fixed length is filled up with zeros
  */
 static ct_value_t *ct_convert(ct_ctx_t *ctx, ct_value_t *value, type_t t, int line, int column) {
-    if (value->kind == CT_ARRAY && t.kind == TYPE_VEC && is_integer(t.vec->element_type.kind)) {
-        value->element = t.vec->element_type.kind;
+    if (value->kind == CT_ARRAY && (t.kind == TYPE_VEC || t.kind == TYPE_ARR)) {
+        type_t element = t.kind == TYPE_VEC ? t.vec->element_type : t.array->element_type;
+        if (!is_integer(element.kind)) {
+            return value;
+        }
+        value->element = element.kind;
         for (int i = 0; i < value->items->count; ++i) {
-            value->items->take[i] = ct_convert(ctx, value->items->take[i], t.vec->element_type, line, column);
+            value->items->take[i] = ct_convert(ctx, value->items->take[i], element, line, column);
+        }
+        if (t.kind == TYPE_ARR) {
+            ast_expr_t *length_expr = t.array->length_expr;
+            int64_t length = ct_must_int(ctx, ct_eval_expr(ctx, length_expr), length_expr);
+            CT_ASSERTF(value->items->count <= length, line, column,
+                       "array literal length overflow, expect=%" PRId64 ", actual=%d", length, value->items->count);
+            while (value->items->count < length) {
+                slice_push(value->items, ct_int_of(0, element.kind));
+            }
         }
         return value;
     }
@@ -336,14 +351,70 @@ static void ct_define(ct_ctx_t *ctx, char *ident, ct_value_t *value) {
     table_set(ctx->scopes->take[ctx->scopes->count - 1], ident, value);
 }
 
+/**
+ * The value of a global const, NULL when module.ident is none. Its initializer is a literal once the analyzer ran, as
+ * for an inst; a macro is expanded before that and evaluates it here, in the file that declares the const
+ */
+static ct_value_t *ct_const(ct_ctx_t *ctx, char *module_ident, char *ident, int line, int column) {
+    symbol_t *s = symbol_table_get_noref(ident_with_prefix(module_ident, ident));
+    if (!s || s->type != SYMBOL_CONST) {
+        return NULL;
+    }
+    CT_ASSERTF(s->is_pub || s->owner == ctx->source->module, line, column, "'%s' is not pub", ident);
+
+    ast_constdef_stmt_t *constdef = s->ast_value;
+    if (constdef->right->assert_type == AST_EXPR_LITERAL) {
+        return ct_eval_expr(ctx, constdef->right);
+    }
+
+    CT_ASSERTF(!constdef->processing, line, column, "const initialization cycle");
+    constdef->processing = true;
+    slice_t *scopes = ctx->scopes;
+    source_file_t *source = ctx->source;
+    char *rel_path = ctx->m->rel_path;
+    ctx->scopes = slice_new();
+    ctx->source = constdef->source;
+    ctx->m->rel_path = constdef->source->rel_path;
+
+    ct_value_t *value = ct_eval_expr(ctx, constdef->right);
+
+    ctx->m->rel_path = rel_path;
+    ctx->source = source;
+    ctx->scopes = scopes;
+    constdef->processing = false;
+    return value;
+}
+
+// a variable of the macro code, else a const the file names without a module
 static ct_value_t *ct_lookup(ct_ctx_t *ctx, char *ident, int line, int column) {
     table_t *scope = ct_scope_of(ctx, ident);
-    CT_ASSERTF(scope, line, column, "'%s' is not defined in macro code", ident);
-    return table_get(scope, ident);
+    if (scope) {
+        return table_get(scope, ident);
+    }
+
+    ct_value_t *value = ct_const(ctx, ctx->source->module->ident, ident, line, column);
+    ast_import_select_t *selected = table_get(ctx->source->selective_import_table, ident);
+    if (!value && selected) {
+        value = ct_const(ctx, selected->module_ident, selected->original_ident, line, column);
+    }
+    CT_ASSERTF(value, line, column, "'%s' is not defined in macro code", ident);
+    return value;
 }
 
 static ct_value_t *ct_eval_select(ct_ctx_t *ctx, ast_expr_t *expr) {
     ast_expr_select_t *select = expr->value;
+
+    // util.K, a const of an imported module
+    if (select->left.assert_type == AST_EXPR_IDENT) {
+        char *alias = ((ast_ident *) select->left.value)->literal;
+        ast_import_t *import = ct_scope_of(ctx, alias) ? NULL : table_get(ctx->source->import_table, alias);
+        if (import) {
+            char *module_ident = import->module_key ? import->module_key : import->module_ident;
+            ct_value_t *value = ct_const(ctx, module_ident, select->key, expr->line, expr->column);
+            CT_ASSERTF(value, expr->line, expr->column, "'%s.%s' is not a const", alias, select->key);
+            return value;
+        }
+    }
     ct_value_t *left = ct_eval_expr(ctx, &select->left);
 
     // the read-only properties of an inst operand, such as rd.id
@@ -613,7 +684,7 @@ static ct_value_t *ct_eval_call(ct_ctx_t *ctx, ast_expr_t *expr) {
             return bit_result;
         }
 
-        ast_fndef_t *const_fn = ctx->const_fns ? table_get(ctx->const_fns, ident->literal) : NULL;
+        ast_fndef_t *const_fn = table_get(ctx->source->module->const_fn_table, ident->literal);
         if (const_fn) {
             return ct_call_const_fn(ctx, const_fn, call, expr);
         }
@@ -714,10 +785,12 @@ static void ct_assign(ct_ctx_t *ctx, ast_expr_t *left, ct_value_t *value) {
     if (left->assert_type == AST_EXPR_IDENT) {
         ast_ident *ident = left->value;
         ct_value_t *old = ct_lookup(ctx, ident->literal, left->line, left->column);
+        table_t *scope = ct_scope_of(ctx, ident->literal);
+        CT_ASSERTF(scope, left->line, left->column, "const '%s' cannot be assigned", ident->literal);
         if (old->kind == CT_INT && old->width) {
             value = ct_convert(ctx, value, type_kind_new(old->width), left->line, left->column);
         }
-        table_set(ct_scope_of(ctx, ident->literal), ident->literal, value);
+        table_set(scope, ident->literal, value);
         return;
     }
 

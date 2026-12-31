@@ -38,7 +38,7 @@ reg_t *r_f16s, *r_f17s, *r_f18s, *r_f19s, *r_f20s, *r_f21s, *r_f22s, *r_f23s;
 reg_t *r_f24s, *r_f25s, *r_f26s, *r_f27s, *r_f28s, *r_f29s, *r_f30s, *r_f31s;
 
 /**
- * The register of a generic asm register: R0..R4 are t0..t4, R5..R8 are a0..a3, S0..S10 are s1..s11,
+ * The register of a generic asm register: R0..R4 are t0..t4, R5..R8 are a0..a3, S0..S8 are s1..s9,
  * F0..F7 are ft0..ft7 and F8..F11 are fa0..fa3. NULL outside this table.
  */
 reg_t *riscv64_reg_asm(char *name, type_kind kind) {
@@ -50,13 +50,13 @@ reg_t *riscv64_reg_asm(char *name, type_kind kind) {
     }
 
     static int8_t r_table[] = {5, 6, 7, 28, 29, 10, 11, 12, 13};
-    static int8_t s_table[] = {9, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27};
+    static int8_t s_table[] = {9, 18, 19, 20, 21, 22, 23, 24, 25};
     static int8_t f_table[] = {0, 1, 2, 3, 4, 5, 6, 7, 10, 11, 12, 13};
     int n = atoi(name + 1);
     int index = -1;
     if (name[0] == 'R' && n < 9) {
         index = r_table[n];
-    } else if (name[0] == 'S' && n < 11) {
+    } else if (name[0] == 'S' && n < 9) {
         index = s_table[n];
     } else if (name[0] == 'F' && n < 12) {
         index = f_table[n];
@@ -168,86 +168,86 @@ void riscv64_reg_init() {
     // ABI Name | Register | Description | Saver | Allocatable ID (offset by RISCV64_ALLOC_INT_REG_COUNT)
     int f_offset = RISCV64_ALLOC_INT_REG_COUNT;
 
-    r_f0 = reg_new("f0", 0, LIR_FLAG_ALLOC_FLOAT, QWORD, f_offset + 1); // ft0: FP temporary (Caller)
-    r_f1 = reg_new("f1", 1, LIR_FLAG_ALLOC_FLOAT, QWORD, f_offset + 2); // ft1: FP temporary (Caller)
-    r_f2 = reg_new("f2", 2, LIR_FLAG_ALLOC_FLOAT, QWORD, f_offset + 3); // ft2: FP temporary (Caller)
-    r_f3 = reg_new("f3", 3, LIR_FLAG_ALLOC_FLOAT, QWORD, f_offset + 4); // ft3: FP temporary (Caller)
-    r_f4 = reg_new("f4", 4, LIR_FLAG_ALLOC_FLOAT, QWORD, f_offset + 5); // ft4: FP temporary (Caller)
-    r_f5 = reg_new("f5", 5, LIR_FLAG_ALLOC_FLOAT, QWORD, f_offset + 6); // ft5: FP temporary (Caller)
-    r_f6 = reg_new("f6", 6, LIR_FLAG_ALLOC_FLOAT, QWORD, f_offset + 7); // ft6: FP temporary (Caller)
-    r_f7 = reg_new("f7", 7, LIR_FLAG_ALLOC_FLOAT, QWORD, f_offset + 8); // ft7: FP temporary (Caller)
+    r_f0 = reg_new("ft0", 0, LIR_FLAG_ALLOC_FLOAT, QWORD, f_offset + 1); // FP temporary (Caller)
+    r_f1 = reg_new("ft1", 1, LIR_FLAG_ALLOC_FLOAT, QWORD, f_offset + 2); // FP temporary (Caller)
+    r_f2 = reg_new("ft2", 2, LIR_FLAG_ALLOC_FLOAT, QWORD, f_offset + 3); // FP temporary (Caller)
+    r_f3 = reg_new("ft3", 3, LIR_FLAG_ALLOC_FLOAT, QWORD, f_offset + 4); // FP temporary (Caller)
+    r_f4 = reg_new("ft4", 4, LIR_FLAG_ALLOC_FLOAT, QWORD, f_offset + 5); // FP temporary (Caller)
+    r_f5 = reg_new("ft5", 5, LIR_FLAG_ALLOC_FLOAT, QWORD, f_offset + 6); // FP temporary (Caller)
+    r_f6 = reg_new("ft6", 6, LIR_FLAG_ALLOC_FLOAT, QWORD, f_offset + 7); // FP temporary (Caller)
+    r_f7 = reg_new("ft7", 7, LIR_FLAG_ALLOC_FLOAT, QWORD, f_offset + 8); // FP temporary (Caller)
 
-    r_f8 = reg_new("f8", 8, LIR_FLAG_ALLOC_FLOAT, QWORD, f_offset + 9); // fs0: FP saved register (Callee)
+    r_f8 = reg_new("fs0", 8, LIR_FLAG_ALLOC_FLOAT, QWORD, f_offset + 9); // FP saved register (Callee)
     r_f8->flag |= FLAG(LIR_FLAG_CALLEE_SAVED);
-    r_f9 = reg_new("f9", 9, LIR_FLAG_ALLOC_FLOAT, QWORD, f_offset + 10); // fs1: FP saved register (Callee)
+    r_f9 = reg_new("fs1", 9, LIR_FLAG_ALLOC_FLOAT, QWORD, f_offset + 10); // FP saved register (Callee)
     r_f9->flag |= FLAG(LIR_FLAG_CALLEE_SAVED);
 
-    r_f10 = reg_new("f10", 10, LIR_FLAG_ALLOC_FLOAT, QWORD, f_offset + 11); // fa0: FP argument/return value (Caller)
-    r_f11 = reg_new("f11", 11, LIR_FLAG_ALLOC_FLOAT, QWORD, f_offset + 12); // fa1: FP argument/return value (Caller)
-    r_f12 = reg_new("f12", 12, LIR_FLAG_ALLOC_FLOAT, QWORD, f_offset + 13); // fa2: FP argument (Caller)
-    r_f13 = reg_new("f13", 13, LIR_FLAG_ALLOC_FLOAT, QWORD, f_offset + 14); // fa3: FP argument (Caller)
-    r_f14 = reg_new("f14", 14, LIR_FLAG_ALLOC_FLOAT, QWORD, f_offset + 15); // fa4: FP argument (Caller)
-    r_f15 = reg_new("f15", 15, LIR_FLAG_ALLOC_FLOAT, QWORD, f_offset + 16); // fa5: FP argument (Caller)
-    r_f16 = reg_new("f16", 16, LIR_FLAG_ALLOC_FLOAT, QWORD, f_offset + 17); // fa6: FP argument (Caller)
-    r_f17 = reg_new("f17", 17, LIR_FLAG_ALLOC_FLOAT, QWORD, f_offset + 18); // fa7: FP argument (Caller)
+    r_f10 = reg_new("fa0", 10, LIR_FLAG_ALLOC_FLOAT, QWORD, f_offset + 11); // FP argument/return value (Caller)
+    r_f11 = reg_new("fa1", 11, LIR_FLAG_ALLOC_FLOAT, QWORD, f_offset + 12); // FP argument/return value (Caller)
+    r_f12 = reg_new("fa2", 12, LIR_FLAG_ALLOC_FLOAT, QWORD, f_offset + 13); // FP argument (Caller)
+    r_f13 = reg_new("fa3", 13, LIR_FLAG_ALLOC_FLOAT, QWORD, f_offset + 14); // FP argument (Caller)
+    r_f14 = reg_new("fa4", 14, LIR_FLAG_ALLOC_FLOAT, QWORD, f_offset + 15); // FP argument (Caller)
+    r_f15 = reg_new("fa5", 15, LIR_FLAG_ALLOC_FLOAT, QWORD, f_offset + 16); // FP argument (Caller)
+    r_f16 = reg_new("fa6", 16, LIR_FLAG_ALLOC_FLOAT, QWORD, f_offset + 17); // FP argument (Caller)
+    r_f17 = reg_new("fa7", 17, LIR_FLAG_ALLOC_FLOAT, QWORD, f_offset + 18); // FP argument (Caller)
 
-    r_f18 = reg_new("f18", 18, LIR_FLAG_ALLOC_FLOAT, QWORD, f_offset + 19); // fs2: FP saved register (Callee)
+    r_f18 = reg_new("fs2", 18, LIR_FLAG_ALLOC_FLOAT, QWORD, f_offset + 19); // FP saved register (Callee)
     r_f18->flag |= FLAG(LIR_FLAG_CALLEE_SAVED);
-    r_f19 = reg_new("f19", 19, LIR_FLAG_ALLOC_FLOAT, QWORD, f_offset + 20); // fs3: FP saved register (Callee)
+    r_f19 = reg_new("fs3", 19, LIR_FLAG_ALLOC_FLOAT, QWORD, f_offset + 20); // FP saved register (Callee)
     r_f19->flag |= FLAG(LIR_FLAG_CALLEE_SAVED);
-    r_f20 = reg_new("f20", 20, LIR_FLAG_ALLOC_FLOAT, QWORD, f_offset + 21); // fs4: FP saved register (Callee)
+    r_f20 = reg_new("fs4", 20, LIR_FLAG_ALLOC_FLOAT, QWORD, f_offset + 21); // FP saved register (Callee)
     r_f20->flag |= FLAG(LIR_FLAG_CALLEE_SAVED);
-    r_f21 = reg_new("f21", 21, LIR_FLAG_ALLOC_FLOAT, QWORD, f_offset + 22); // fs5: FP saved register (Callee)
+    r_f21 = reg_new("fs5", 21, LIR_FLAG_ALLOC_FLOAT, QWORD, f_offset + 22); // FP saved register (Callee)
     r_f21->flag |= FLAG(LIR_FLAG_CALLEE_SAVED);
-    r_f22 = reg_new("f22", 22, LIR_FLAG_ALLOC_FLOAT, QWORD, f_offset + 23); // fs6: FP saved register (Callee)
+    r_f22 = reg_new("fs6", 22, LIR_FLAG_ALLOC_FLOAT, QWORD, f_offset + 23); // FP saved register (Callee)
     r_f22->flag |= FLAG(LIR_FLAG_CALLEE_SAVED);
-    r_f23 = reg_new("f23", 23, LIR_FLAG_ALLOC_FLOAT, QWORD, f_offset + 24); // fs7: FP saved register (Callee)
+    r_f23 = reg_new("fs7", 23, LIR_FLAG_ALLOC_FLOAT, QWORD, f_offset + 24); // FP saved register (Callee)
     r_f23->flag |= FLAG(LIR_FLAG_CALLEE_SAVED);
-    r_f24 = reg_new("f24", 24, LIR_FLAG_ALLOC_FLOAT, QWORD, f_offset + 25); // fs8: FP saved register (Callee)
+    r_f24 = reg_new("fs8", 24, LIR_FLAG_ALLOC_FLOAT, QWORD, f_offset + 25); // FP saved register (Callee)
     r_f24->flag |= FLAG(LIR_FLAG_CALLEE_SAVED);
-    r_f25 = reg_new("f25", 25, LIR_FLAG_ALLOC_FLOAT, QWORD, f_offset + 26); // fs9: FP saved register (Callee)
+    r_f25 = reg_new("fs9", 25, LIR_FLAG_ALLOC_FLOAT, QWORD, f_offset + 26); // FP saved register (Callee)
     r_f25->flag |= FLAG(LIR_FLAG_CALLEE_SAVED);
-    r_f26 = reg_new("f26", 26, LIR_FLAG_ALLOC_FLOAT, QWORD, f_offset + 27); // fs10: FP saved register (Callee)
+    r_f26 = reg_new("fs10", 26, LIR_FLAG_ALLOC_FLOAT, QWORD, f_offset + 27); // FP saved register (Callee)
     r_f26->flag |= FLAG(LIR_FLAG_CALLEE_SAVED);
-    r_f27 = reg_new("f27", 27, LIR_FLAG_ALLOC_FLOAT, QWORD, f_offset + 28); // fs11: FP saved register (Callee)
+    r_f27 = reg_new("fs11", 27, LIR_FLAG_ALLOC_FLOAT, QWORD, f_offset + 28); // FP saved register (Callee)
     r_f27->flag |= FLAG(LIR_FLAG_CALLEE_SAVED);
 
-    r_f28 = reg_new("f28", 28, LIR_FLAG_ALLOC_FLOAT, QWORD, f_offset + 29); // ft8: FP temporary (Caller)
-    r_f29 = reg_new("f29", 29, LIR_FLAG_ALLOC_FLOAT, QWORD, f_offset + 30); // ft9: FP temporary (Caller)
-    r_f30 = reg_new("f30", 30, LIR_FLAG_ALLOC_FLOAT, QWORD, f_offset + 31); // ft10: FP temporary (Caller)
-    r_f31 = reg_new("f31", 31, LIR_FLAG_ALLOC_FLOAT, QWORD, f_offset + 32); // ft11: FP temporary (Caller)
+    r_f28 = reg_new("ft8", 28, LIR_FLAG_ALLOC_FLOAT, QWORD, f_offset + 29); // FP temporary (Caller)
+    r_f29 = reg_new("ft9", 29, LIR_FLAG_ALLOC_FLOAT, QWORD, f_offset + 30); // FP temporary (Caller)
+    r_f30 = reg_new("ft10", 30, LIR_FLAG_ALLOC_FLOAT, QWORD, f_offset + 31); // FP temporary (Caller)
+    r_f31 = reg_new("ft11", 31, LIR_FLAG_ALLOC_FLOAT, QWORD, f_offset + 32); // FP temporary (Caller)
 
-    // 32-bit floating-point registers initialization
-    r_f0s = reg_new("f0s", 0, LIR_FLAG_ALLOC_FLOAT, DWORD, 0);
-    r_f1s = reg_new("f1s", 1, LIR_FLAG_ALLOC_FLOAT, DWORD, 0);
-    r_f2s = reg_new("f2s", 2, LIR_FLAG_ALLOC_FLOAT, DWORD, 0);
-    r_f3s = reg_new("f3s", 3, LIR_FLAG_ALLOC_FLOAT, DWORD, 0);
-    r_f4s = reg_new("f4s", 4, LIR_FLAG_ALLOC_FLOAT, DWORD, 0);
-    r_f5s = reg_new("f5s", 5, LIR_FLAG_ALLOC_FLOAT, DWORD, 0);
-    r_f6s = reg_new("f6s", 6, LIR_FLAG_ALLOC_FLOAT, DWORD, 0);
-    r_f7s = reg_new("f7s", 7, LIR_FLAG_ALLOC_FLOAT, DWORD, 0);
-    r_f8s = reg_new("f8s", 8, LIR_FLAG_ALLOC_FLOAT, DWORD, 0);
-    r_f9s = reg_new("f9s", 9, LIR_FLAG_ALLOC_FLOAT, DWORD, 0);
-    r_f10s = reg_new("f10s", 10, LIR_FLAG_ALLOC_FLOAT, DWORD, 0);
-    r_f11s = reg_new("f11s", 11, LIR_FLAG_ALLOC_FLOAT, DWORD, 0);
-    r_f12s = reg_new("f12s", 12, LIR_FLAG_ALLOC_FLOAT, DWORD, 0);
-    r_f13s = reg_new("f13s", 13, LIR_FLAG_ALLOC_FLOAT, DWORD, 0);
-    r_f14s = reg_new("f14s", 14, LIR_FLAG_ALLOC_FLOAT, DWORD, 0);
-    r_f15s = reg_new("f15s", 15, LIR_FLAG_ALLOC_FLOAT, DWORD, 0);
-    r_f16s = reg_new("f16s", 16, LIR_FLAG_ALLOC_FLOAT, DWORD, 0);
-    r_f17s = reg_new("f17s", 17, LIR_FLAG_ALLOC_FLOAT, DWORD, 0);
-    r_f18s = reg_new("f18s", 18, LIR_FLAG_ALLOC_FLOAT, DWORD, 0);
-    r_f19s = reg_new("f19s", 19, LIR_FLAG_ALLOC_FLOAT, DWORD, 0);
-    r_f20s = reg_new("f20s", 20, LIR_FLAG_ALLOC_FLOAT, DWORD, 0);
-    r_f21s = reg_new("f21s", 21, LIR_FLAG_ALLOC_FLOAT, DWORD, 0);
-    r_f22s = reg_new("f22s", 22, LIR_FLAG_ALLOC_FLOAT, DWORD, 0);
-    r_f23s = reg_new("f23s", 23, LIR_FLAG_ALLOC_FLOAT, DWORD, 0);
-    r_f24s = reg_new("f24s", 24, LIR_FLAG_ALLOC_FLOAT, DWORD, 0);
-    r_f25s = reg_new("f25s", 25, LIR_FLAG_ALLOC_FLOAT, DWORD, 0);
-    r_f26s = reg_new("f26s", 26, LIR_FLAG_ALLOC_FLOAT, DWORD, 0);
-    r_f27s = reg_new("f27s", 27, LIR_FLAG_ALLOC_FLOAT, DWORD, 0);
-    r_f28s = reg_new("f28s", 28, LIR_FLAG_ALLOC_FLOAT, DWORD, 0);
-    r_f29s = reg_new("f29s", 29, LIR_FLAG_ALLOC_FLOAT, DWORD, 0);
-    r_f30s = reg_new("f30s", 30, LIR_FLAG_ALLOC_FLOAT, DWORD, 0);
-    r_f31s = reg_new("f31s", 31, LIR_FLAG_ALLOC_FLOAT, DWORD, 0);
+    // the same registers with an f32, asm finds the ones above by the name
+    r_f0s = reg_new("ft0", 0, LIR_FLAG_ALLOC_FLOAT, DWORD, 0);
+    r_f1s = reg_new("ft1", 1, LIR_FLAG_ALLOC_FLOAT, DWORD, 0);
+    r_f2s = reg_new("ft2", 2, LIR_FLAG_ALLOC_FLOAT, DWORD, 0);
+    r_f3s = reg_new("ft3", 3, LIR_FLAG_ALLOC_FLOAT, DWORD, 0);
+    r_f4s = reg_new("ft4", 4, LIR_FLAG_ALLOC_FLOAT, DWORD, 0);
+    r_f5s = reg_new("ft5", 5, LIR_FLAG_ALLOC_FLOAT, DWORD, 0);
+    r_f6s = reg_new("ft6", 6, LIR_FLAG_ALLOC_FLOAT, DWORD, 0);
+    r_f7s = reg_new("ft7", 7, LIR_FLAG_ALLOC_FLOAT, DWORD, 0);
+    r_f8s = reg_new("fs0", 8, LIR_FLAG_ALLOC_FLOAT, DWORD, 0);
+    r_f9s = reg_new("fs1", 9, LIR_FLAG_ALLOC_FLOAT, DWORD, 0);
+    r_f10s = reg_new("fa0", 10, LIR_FLAG_ALLOC_FLOAT, DWORD, 0);
+    r_f11s = reg_new("fa1", 11, LIR_FLAG_ALLOC_FLOAT, DWORD, 0);
+    r_f12s = reg_new("fa2", 12, LIR_FLAG_ALLOC_FLOAT, DWORD, 0);
+    r_f13s = reg_new("fa3", 13, LIR_FLAG_ALLOC_FLOAT, DWORD, 0);
+    r_f14s = reg_new("fa4", 14, LIR_FLAG_ALLOC_FLOAT, DWORD, 0);
+    r_f15s = reg_new("fa5", 15, LIR_FLAG_ALLOC_FLOAT, DWORD, 0);
+    r_f16s = reg_new("fa6", 16, LIR_FLAG_ALLOC_FLOAT, DWORD, 0);
+    r_f17s = reg_new("fa7", 17, LIR_FLAG_ALLOC_FLOAT, DWORD, 0);
+    r_f18s = reg_new("fs2", 18, LIR_FLAG_ALLOC_FLOAT, DWORD, 0);
+    r_f19s = reg_new("fs3", 19, LIR_FLAG_ALLOC_FLOAT, DWORD, 0);
+    r_f20s = reg_new("fs4", 20, LIR_FLAG_ALLOC_FLOAT, DWORD, 0);
+    r_f21s = reg_new("fs5", 21, LIR_FLAG_ALLOC_FLOAT, DWORD, 0);
+    r_f22s = reg_new("fs6", 22, LIR_FLAG_ALLOC_FLOAT, DWORD, 0);
+    r_f23s = reg_new("fs7", 23, LIR_FLAG_ALLOC_FLOAT, DWORD, 0);
+    r_f24s = reg_new("fs8", 24, LIR_FLAG_ALLOC_FLOAT, DWORD, 0);
+    r_f25s = reg_new("fs9", 25, LIR_FLAG_ALLOC_FLOAT, DWORD, 0);
+    r_f26s = reg_new("fs10", 26, LIR_FLAG_ALLOC_FLOAT, DWORD, 0);
+    r_f27s = reg_new("fs11", 27, LIR_FLAG_ALLOC_FLOAT, DWORD, 0);
+    r_f28s = reg_new("ft8", 28, LIR_FLAG_ALLOC_FLOAT, DWORD, 0);
+    r_f29s = reg_new("ft9", 29, LIR_FLAG_ALLOC_FLOAT, DWORD, 0);
+    r_f30s = reg_new("ft10", 30, LIR_FLAG_ALLOC_FLOAT, DWORD, 0);
+    r_f31s = reg_new("ft11", 31, LIR_FLAG_ALLOC_FLOAT, DWORD, 0);
 }

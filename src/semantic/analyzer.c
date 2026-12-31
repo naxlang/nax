@@ -1201,6 +1201,9 @@ static void analyzer_asm_operand(module_t *m, ast_fndef_t *fndef, ast_expr_t *ex
 static void analyzer_asm_mem(module_t *m, ast_expr_t *expr) {
     ast_asm_mem_t *mem = expr->value;
     ast_fndef_t *fndef = m->analyzer_current->fndef;
+    if (mem->type.kind) {
+        analyzer_type(m, &mem->type);
+    }
     analyzer_asm_operand(m, fndef, mem->base);
 
     for (int i = 0; i < mem->terms->count; ++i) {
@@ -1239,8 +1242,9 @@ static void analyzer_asm_mem(module_t *m, ast_expr_t *expr) {
         ANALYZER_ASSERTF(!mem->index, "memory operand has more than one index");
         ANALYZER_ASSERTF(scale == 1 || scale == 2 || scale == 4 || scale == 8,
                          "memory index scale must be 1, 2, 4 or 8");
-        ANALYZER_ASSERTF(BUILD_ARCH != ARCH_AMD64 || !analyzer_asm_is_sp(index),
-                         "SP cannot be an index register on amd64");
+        // the encoding has no sp there: none on amd64, the zero register on arm64
+        ANALYZER_ASSERTF(BUILD_ARCH == ARCH_RISCV64 || !analyzer_asm_is_sp(index), "SP cannot be an index register on %s",
+                         BUILD_ARCH == ARCH_AMD64 ? "amd64" : "arm64");
 
         mem->index = index;
         mem->scale = scale;
@@ -1260,6 +1264,14 @@ static void analyzer_asm_operand(module_t *m, ast_fndef_t *fndef, ast_expr_t *ex
                 return;
             }
             break;
+        case AST_EXPR_BINARY: {
+            // a scaled arch register, [R0 + arm64.X1 * 4]
+            ast_binary_expr_t *binary = expr->value;
+            if (binary->left.assert_type == AST_EXPR_SELECT) {
+                analyzer_asm_arch_reg(m, &binary->left, fndef->target_arch);
+            }
+            break;
+        }
         case AST_CALL: {
             // an arch register passed to a fn, CALL f(arm64.X0), the generic ones the parser already found
             ast_call_t *call = expr->value;
@@ -1311,17 +1323,35 @@ static bool analyzer_asm_macro_label(ast_macrodef_t *def, int index) {
     return false;
 }
 
+// a global of this module or one it imports by name, a variable or a fn
+static bool analyzer_asm_is_global(module_t *m, ast_ident *ident, symbol_type_t type) {
+    analyzer_scope_t scope = analyzer_name_scope(m, ident->source, ident->mark, ident->literal);
+    symbol_t *s = symbol_table_get_noref(ident_with_prefix(scope.module->ident, ident->literal));
+    ast_import_select_t *selected = table_get(scope.selective_import_table, ident->literal);
+    if (!s && selected) {
+        s = symbol_table_get_noref(ident_with_prefix(selected->module_ident, selected->original_ident));
+    }
+    return s && s->type == type;
+}
+
+// #naked asm may leave for another fn, JMP f or JMP f(R5, R8). A label named f comes first
+static bool analyzer_asm_is_fn_jump(module_t *m, ast_fndef_t *fndef, ast_asm_inst_t *inst, table_t *labels) {
+    if (!fndef->is_naked || inst->macro || inst->inst->kind != ASM_JMP) {
+        return false;
+    }
+    ast_expr_t *target = inst->srcs->take[0];
+    if (target->assert_type != AST_EXPR_IDENT) {
+        return target->assert_type == AST_CALL || target->assert_type == AST_EXPR_SELECT;
+    }
+    ast_ident *ident = target->value;
+    return !table_exist(labels, analyzer_asm_label_key(ident->literal, ident->mark)) &&
+           analyzer_asm_is_global(m, ident, SYMBOL_FN);
+}
+
 static void analyzer_asm_stmt(module_t *m, ast_fndef_t *fndef, ast_stmt_t *stmt, table_t *labels) {
     SET_LINE_COLUMN(stmt);
 
     if (stmt->assert_type == AST_STMT_ASM_LABEL) {
-        return;
-    }
-
-    if (stmt->assert_type == AST_STMT_ASM_STACK) {
-        ast_var_decl_t *decl = stmt->value;
-        ANALYZER_ASSERTF(!fndef->is_naked, "#naked asm cannot use stack slot '%s'", decl->ident);
-        analyzer_var_decl(m, decl, true);
         return;
     }
 
@@ -1331,11 +1361,14 @@ static void analyzer_asm_stmt(module_t *m, ast_fndef_t *fndef, ast_stmt_t *stmt,
 
     // the operands first, the destination may be declared by this line
     ast_asm_inst_t *inst = stmt->value;
+    if (!inst->macro && inst->inst->kind == ASM_ALLOCA) {
+        analyzer_type(m, &inst->slot);
+    }
     for (int i = 0; i < inst->srcs->count; ++i) {
         ast_expr_t *src = inst->srcs->take[i];
         bool is_label = inst->macro ? analyzer_asm_macro_label(inst->macro, i)
                                     : inst->inst->kind == ASM_JMP || (inst->inst->kind == ASM_BRANCH && i == 2);
-        if (is_label) {
+        if (is_label && !analyzer_asm_is_fn_jump(m, fndef, inst, labels)) {
             analyzer_asm_label_ref(m, src, labels);
             inst->label_mask |= 1u << i;
             continue;
@@ -1369,6 +1402,8 @@ static void analyzer_asm_stmt(module_t *m, ast_fndef_t *fndef, ast_stmt_t *stmt,
 
             // the first assignment declares the variable, infer gives it the type of the instruction
             ast_ident *ident = dst->expr->value;
+            ANALYZER_ASSERTF(!analyzer_asm_is_global(m, ident, SYMBOL_VAR),
+                             "global '%s' is in memory, write it with LEA and ST", ident->literal);
             ast_var_decl_t *decl = NEW(ast_var_decl_t);
             decl->ident = ident->literal;
             decl->mark = ident->mark;
@@ -1381,6 +1416,8 @@ static void analyzer_asm_stmt(module_t *m, ast_fndef_t *fndef, ast_stmt_t *stmt,
 
         analyzer_asm_operand(m, fndef, dst->expr);
         SET_LINE_COLUMN(dst->expr);
+        ANALYZER_ASSERTF(dst->expr->assert_type == AST_EXPR_ASM_REG || dst->expr->assert_type == AST_EXPR_ASM_MEM,
+                         "a result goes to a variable, a register or memory");
     }
 }
 
@@ -1814,7 +1851,7 @@ static void rewrite_select_expr(module_t *m, ast_expr_t *expr) {
     analyzer_expr(m, &select->left);
 }
 
-static void analyzer_constant_folding(module_t *m, ast_expr_t *expr) {
+void analyzer_constant_folding(module_t *m, ast_expr_t *expr) {
     if (expr->assert_type == AST_EXPR_BINARY) {
         ast_binary_expr_t *binary_expr = expr->value;
         if (binary_expr->left.assert_type != AST_EXPR_LITERAL || binary_expr->right.assert_type != AST_EXPR_LITERAL) {
@@ -1930,10 +1967,18 @@ static void analyzer_constant_folding(module_t *m, ast_expr_t *expr) {
                         result = left_val ^ right_val;
                         break;
                     case AST_OP_LSHIFT:
-                        result = left_val << right_val;
+                        if (right_val >= 0 && right_val < 64) {
+                            result = left_val << right_val;
+                        } else {
+                            can_fold = false; // infer reports the count
+                        }
                         break;
                     case AST_OP_RSHIFT:
-                        result = left_val >> right_val;
+                        if (right_val >= 0 && right_val < 64) {
+                            result = left_val >> right_val;
+                        } else {
+                            can_fold = false; // infer reports the count
+                        }
                         break;
                     default:
                         can_fold = false;

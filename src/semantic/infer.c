@@ -1320,6 +1320,20 @@ static bool type_confirmed(type_t t) {
 }
 
 /**
+ * A shift of a value of type t. The CPU reads the low bits of a count only, so x << 32 of 32 bits would leave x as it is
+ */
+static void infer_shift_count(module_t *m, ast_expr_t *count, type_t t) {
+    if (count->assert_type == AST_EXPR_AS) {
+        count = &((ast_as_expr_t *) count->value)->src;
+    }
+    if (count->assert_type != AST_EXPR_LITERAL) {
+        return;
+    }
+    int64_t n = literal_int64(((ast_literal_t *) count->value)->value, NULL);
+    INFER_ASSERTF(n >= 0 && n < type_sizeof(t) * 8, "shift count %" PRId64 " out of range for type '%s'", n, type_format(t));
+}
+
+/**
  * @param expr
  * @return
  */
@@ -1392,6 +1406,10 @@ static type_t infer_binary(module_t *m, ast_binary_expr_t *expr, type_t target_t
         INFER_ASSERTF(is_integer(left_type.kind) && is_integer(right_type.kind),
                       "binary operator '%s' only integer operand",
                       ast_expr_op_str[expr->op]);
+    }
+
+    if (expr->op == AST_OP_LSHIFT || expr->op == AST_OP_RSHIFT) {
+        infer_shift_count(m, &expr->right, left_type);
     }
 
     if (ast_is_arithmetic_op(expr->op)) {
@@ -2269,6 +2287,9 @@ static type_t infer_vec_new(module_t *m, ast_expr_t *expr, type_t target_type, t
         result.ident_kind = target_type.ident_kind;
         result.args = target_type.args;
 
+        INFER_ASSERTF(vec_new->elements->length <= type_array->length,
+                      "array literal length overflow, expect=%ld, actual=%ld", type_array->length,
+                      vec_new->elements->length);
         if (vec_new->elements->length == 0) {
             return reduction_type(m, result);
         }
@@ -5237,13 +5258,24 @@ static type_t asm_unknown_type() {
     return type_kind_new(TYPE_UNKNOWN);
 }
 
-// the values an asm body works on: integers, floats, bools and pointers
+// the values an asm fn takes and returns: integers, floats, bools and pointers
 static bool infer_asm_value_type(type_t t) {
     return is_number(t.kind) || t.kind == TYPE_BOOL || t.kind == TYPE_PTR || t.kind == TYPE_ANYPTR;
 }
 
+// a variable or a register of an asm body holds one of these, or a vector
+static void infer_asm_var_type(module_t *m, ast_expr_t *expr, type_t t) {
+    SET_LINE_COLUMN(expr);
+    INFER_ASSERTF(infer_asm_value_type(t) || is_vector(t.kind), "asm variable type '%s' is not supported", type_format(t));
+}
+
 static bool infer_asm_int_like(type_t t) {
     return is_integer(t.kind) || t.kind == TYPE_PTR || t.kind == TYPE_ANYPTR;
+}
+
+// a register of this type holds an address, or a distance between two
+static bool infer_asm_address(type_t t) {
+    return infer_asm_int_like(t) && type_sizeof(t) == POINTER_SIZE;
 }
 
 static type_t infer_asm_hw_type(reg_t *hw) {
@@ -5344,7 +5376,70 @@ static void infer_asm_reg_kind(module_t *m, ast_expr_t *expr) {
     INFER_ASSERTF(fits, "%s does not fit register '%s'", type_format(expr->type), reg->name);
 }
 
+// a literal goes where a value of its kind goes, an integer also to a float or a pointer
+static bool infer_asm_literal_fits(type_kind literal, type_t t) {
+    if (is_integer(literal)) {
+        return is_number(t.kind) || infer_asm_int_like(t);
+    }
+    if (is_float(literal)) {
+        return is_float(t.kind);
+    }
+    if (literal == TYPE_BOOL) {
+        return t.kind == TYPE_BOOL;
+    }
+    return literal == TYPE_NULL && (t.kind == TYPE_PTR || t.kind == TYPE_ANYPTR);
+}
+
+// arithmetic on numbers, @sizeof and @offsetof becomes one number, false when a part is known at run time only
+static bool infer_asm_fold(module_t *m, ast_expr_t *expr) {
+    switch (expr->assert_type) {
+        case AST_EXPR_LITERAL:
+            return true;
+        case AST_MACRO_EXPR_SIZEOF:
+        case AST_MACRO_EXPR_OFFSETOF: {
+            infer_right_expr(m, expr, asm_unknown_type());
+            int64_t value;
+            if (expr->assert_type == AST_MACRO_EXPR_SIZEOF) {
+                value = (int64_t) ((ast_macro_sizeof_expr_t *) expr->value)->target_type.storage_size;
+            } else {
+                ast_macro_offsetof_expr_t *ast = expr->value;
+                value = (int64_t) type_struct_offset(ast->target_type.struct_, ast->field);
+            }
+            ast_literal_t *literal = NEW(ast_literal_t);
+            literal->kind = TYPE_INT;
+            literal->value = dsprintf("%" PRId64, value);
+            expr->assert_type = AST_EXPR_LITERAL;
+            expr->value = literal;
+            return true;
+        }
+        case AST_EXPR_UNARY:
+            if (!infer_asm_fold(m, &((ast_unary_expr_t *) expr->value)->operand)) {
+                return false;
+            }
+            break;
+        case AST_EXPR_BINARY: {
+            ast_binary_expr_t *binary = expr->value;
+            if (!infer_asm_fold(m, &binary->left) || !infer_asm_fold(m, &binary->right)) {
+                return false;
+            }
+            break;
+        }
+        default:
+            return false;
+    }
+    analyzer_constant_folding(m, expr);
+    return expr->assert_type == AST_EXPR_LITERAL;
+}
+
+/**
+ * An operand is a variable, a register, a constant or memory. Anything else would be work the line does not show
+ */
 static void infer_asm_operand(module_t *m, ast_expr_t *expr, type_t t) {
+    SET_LINE_COLUMN(expr);
+
+    // 7 as u8, @sizeof(T) and 2 * 8 are numbers
+    ast_expr_t *number = expr->assert_type == AST_EXPR_AS ? &((ast_as_expr_t *) expr->value)->src : expr;
+    bool folded = infer_asm_fold(m, number);
     SET_LINE_COLUMN(expr);
 
     switch (expr->assert_type) {
@@ -5359,25 +5454,45 @@ static void infer_asm_operand(module_t *m, ast_expr_t *expr, type_t t) {
             type_t base_type = infer_asm_known_type(m, mem->base);
             infer_asm_operand(m, mem->base,
                               base_type.kind == TYPE_UNKNOWN ? type_kind_new(TYPE_UINT64) : base_type);
-            INFER_ASSERTF(infer_asm_int_like(mem->base->type), "memory base must be a pointer or an integer");
+            INFER_ASSERTF(mem->base->assert_type != AST_EXPR_LITERAL, "memory base must be a variable or a register");
+            INFER_ASSERTF(infer_asm_address(mem->base->type), "memory base must be a pointer or a 64 bit integer, actual=%s",
+                          type_format(mem->base->type));
 
             if (mem->index) {
                 type_t index_type = infer_asm_known_type(m, mem->index);
                 infer_asm_operand(m, mem->index,
                                   index_type.kind == TYPE_UNKNOWN ? type_kind_new(TYPE_UINT64) : index_type);
-                INFER_ASSERTF(is_integer(mem->index->type.kind), "memory index must be an integer");
+                INFER_ASSERTF(infer_asm_address(mem->index->type), "memory index must be a 64 bit integer, actual=%s",
+                              type_format(mem->index->type));
             }
 
             for (int i = 0; mem->layouts && i < mem->layouts->count; ++i) {
-                infer_asm_operand(m, mem->layouts->take[i], type_kind_new(TYPE_INT64));
+                ast_expr_t *term = mem->layouts->take[i];
+                infer_asm_fold(m, term);
+                mem->disp += literal_int64(((ast_literal_t *) term->value)->value, NULL);
             }
+            mem->layouts = NULL;
 
             expr->type = t;
             return;
         }
         case AST_EXPR_LITERAL: {
+            INFER_ASSERTF(!is_vector(t.kind), "type inconsistency, expect=%s, actual=literal, fill a vector with it first",
+                          type_format(t));
+            type_kind literal = ((ast_literal_t *) expr->value)->kind;
+            INFER_ASSERTF(literal != TYPE_STRING, "a string is no asm operand");
+            INFER_ASSERTF(t.kind == TYPE_UNKNOWN || infer_asm_literal_fits(literal, t),
+                          "type inconsistency, expect=%s, actual=%s", type_format(t), type_format(type_kind_new(literal)));
             expr->type = reduction_type(m, infer_literal(m, expr, t));
             return;
+        }
+        case AST_EXPR_AS: {
+            INFER_ASSERTF(folded, "an operand is a variable, a register or a constant, compute it on a line of its own");
+            type_t target = reduction_type(m, ((ast_as_expr_t *) expr->value)->target_type);
+            type_kind literal = ((ast_literal_t *) number->value)->kind;
+            INFER_ASSERTF(infer_asm_literal_fits(literal, target), "type inconsistency, expect=%s, actual=%s",
+                          type_format(target), type_format(type_kind_new(literal)));
+            break;
         }
         case AST_EXPR_IDENT: {
             ast_ident *ident = expr->value;
@@ -5386,11 +5501,12 @@ static void infer_asm_operand(module_t *m, ast_expr_t *expr, type_t t) {
                 ast_var_decl_t *decl = s->ast_value;
                 INFER_ASSERTF(decl->type.kind != TYPE_UNKNOWN, "variable '%s' used before assignment",
                               ident->display_literal);
+                INFER_ASSERTF(s->is_local, "global '%s' is in memory, read it with LEA and LD", ident->display_literal);
             }
             break;
         }
         default:
-            break;
+            INFER_ASSERTF(false, "an operand is a variable, a register or a constant, compute it on a line of its own");
     }
 
     type_t actual = infer_right_expr(m, expr, asm_unknown_type());
@@ -5413,12 +5529,14 @@ static type_t infer_asm_dst_type(module_t *m, ast_asm_dst_t *dst) {
         return asm_unknown_type();
     }
     dst->decl->type = reduction_type(m, dst->decl->type);
+    infer_asm_var_type(m, dst->expr, dst->decl->type);
     return dst->decl->type;
 }
 
 static void infer_asm_dst(module_t *m, ast_asm_dst_t *dst, type_t t) {
     // the first assignment of a variable gives it its type
     if (dst->decl && dst->decl->type.kind == TYPE_UNKNOWN) {
+        infer_asm_var_type(m, dst->expr, t);
         dst->decl->type = t;
     }
 
@@ -5435,43 +5553,49 @@ static type_t infer_asm_reg_default_type(module_t *m, ast_expr_t *expr) {
     return type_kind_new(TYPE_UINT64);
 }
 
-// the hardware register an asm register names, R5 and arm64.X5 are the same one. NULL outside the register table
-static reg_t *infer_asm_hw(ast_asm_reg_t *reg) {
-    if (reg->arch) {
-        return reg_find_asm(reg->name);
-    }
-    bool is_float = (reg->name[0] == 'F' && !str_equal(reg->name, "FP")) || reg->name[0] == 'V';
-    return reg_asm_generic(reg->name, is_float ? TYPE_FLOAT64 : TYPE_UINT64);
-}
-
 static bool infer_asm_same_reg(ast_expr_t *a, ast_expr_t *b) {
-    reg_t *x = infer_asm_hw(a->value);
-    reg_t *y = infer_asm_hw(b->value);
+    reg_t *x = reg_asm_named(((ast_asm_reg_t *) a->value)->arch, ((ast_asm_reg_t *) a->value)->name);
+    reg_t *y = reg_asm_named(((ast_asm_reg_t *) b->value)->arch, ((ast_asm_reg_t *) b->value)->name);
     return x && y && x->index == y->index &&
            (x->flag & FLAG(LIR_FLAG_ALLOC_FLOAT)) == (y->flag & FLAG(LIR_FLAG_ALLOC_FLOAT));
 }
 
-// a register CALL reads or writes keeps the type it was declared with
-static void infer_asm_call_reg(module_t *m, ast_expr_t *expr) {
+/**
+ * A vector an inst takes, or a #naked asm in a register, is in one register. When it is wider than those of the target
+ * the asm is code for an amd64 CPU with wider ones, AVX2 for 32 bytes and AVX-512 for 64: the compiler uses them in the
+ * whole asm, and the caller of the asm asks the CPU for them
+ */
+static void infer_asm_one_register(module_t *m, type_t t) {
+    ast_fndef_t *fn = m->current_fn;
+    if (BUILD_ARCH == ARCH_AMD64 && is_vector(t.kind)) {
+        fn->asm_vector_bytes = max(fn->asm_vector_bytes, vector_bytes(t.kind));
+    }
+}
+
+// a register CALL reads or writes keeps the type it was declared with, else it is the i-th of the signature
+static void infer_asm_call_reg(module_t *m, ast_expr_t *expr, list_t *signature, int i) {
     SET_LINE_COLUMN(expr);
     INFER_ASSERTF(expr->assert_type == AST_EXPR_ASM_REG,
                   "CALL reads and writes registers, nothing moves a variable into one");
-    INFER_ASSERTF(infer_asm_hw(expr->value), "CALL reads and writes registers, '%s' is outside the register table",
-                  ((ast_asm_reg_t *) expr->value)->name);
+    ast_asm_reg_t *reg = expr->value;
+    INFER_ASSERTF(reg_asm_named(reg->arch, reg->name),
+                  "CALL reads and writes registers, '%s' is outside the register table", reg->name);
     type_t t = infer_asm_reg_type(m, expr);
+    if (signature && i < signature->length) {
+        type_t expected = reduction_type(m, ((ast_var_decl_t *) ct_list_value(signature, i))->type);
+        infer_asm_one_register(m, expected);
+        t = t.kind == TYPE_UNKNOWN ? expected : t;
+    }
     infer_asm_operand(m, expr, t.kind == TYPE_UNKNOWN ? infer_asm_reg_default_type(m, expr) : t);
 }
 
-// R5 or arm64.X5, as the signature of #naked asm writes it
-static char *infer_asm_reg_text(ast_expr_t *expr) {
-    ast_asm_reg_t *reg = expr->value;
-    return reg->arch ? dsprintf("%s.%s", reg->arch, reg->name) : reg->name;
-}
-
-// CALL of #naked asm reads the registers of its parameters and writes those of its results, as its signature says
+// CALL and JMP of #naked asm read the registers of its parameters, and CALL writes those of its results, as its
+// signature says
 static void infer_asm_naked_call(module_t *m, ast_asm_inst_t *inst, ast_fndef_t *target, list_t *args) {
     int arg_count = args ? args->length : 0;
-    bool same = arg_count == target->params->length && inst->dsts->count == target->naked_results->length;
+    bool is_jump = inst->inst->kind == ASM_JMP;
+    bool same = arg_count == target->params->length &&
+                (is_jump || inst->dsts->count == target->naked_results->length);
     for (int i = 0; same && i < arg_count; ++i) {
         ast_var_decl_t *param = ct_list_value(target->params, i);
         same = infer_asm_same_reg(ct_list_value(args, i), param->reg);
@@ -5484,19 +5608,10 @@ static void infer_asm_naked_call(module_t *m, ast_asm_inst_t *inst, ast_fndef_t 
         return;
     }
 
-    char *text = "";
-    for (int i = 0; i < target->naked_results->length; ++i) {
-        ast_var_decl_t *result = ct_list_value(target->naked_results, i);
-        text = dsprintf("%s%s%s", text, i == 0 ? "" : ", ", infer_asm_reg_text(result->reg));
-    }
-    text = dsprintf("%s%sCALL %s(", text, target->naked_results->length > 0 ? " = " : "", target->fn_name);
-    for (int i = 0; i < target->params->length; ++i) {
-        ast_var_decl_t *param = ct_list_value(target->params, i);
-        text = dsprintf("%s%s%s", text, i == 0 ? "" : ", ", infer_asm_reg_text(param->reg));
-    }
     m->current_line = inst->line;
     m->current_column = inst->column;
-    INFER_ASSERTF(false, "#naked asm '%s' is called as %s)", target->fn_name, text);
+    INFER_ASSERTF(false, "#naked asm '%s' is called as %s", target->fn_name,
+                  ast_naked_call(target, inst->inst->name));
 }
 
 /**
@@ -5522,14 +5637,15 @@ static type_t infer_asm_default_type(module_t *m, ast_asm_inst_t *inst) {
     for (int i = 0; i < inst->srcs->count; ++i) {
         ast_expr_t *expr = inst->srcs->take[i];
         if (expr->assert_type == AST_EXPR_LITERAL) {
-            return reduction_type(m, type_kind_new(((ast_literal_t *) expr->value)->kind));
+            type_kind literal = ((ast_literal_t *) expr->value)->kind;
+            return type_kind_new(literal == TYPE_NULL ? TYPE_ANYPTR : literal);
         }
     }
 
     return type_kind_new(TYPE_UINT64);
 }
 
-// memory is reached through LD, ST and LEA only
+// memory is reached through LD, ST and LEA, and through the loads that UEXT and SEXT are
 static void infer_asm_mem_check(module_t *m, ast_asm_inst_t *inst) {
     asm_kind_t kind = inst->inst->kind;
     for (int i = 0; i < inst->dsts->count; ++i) {
@@ -5538,7 +5654,7 @@ static void infer_asm_mem_check(module_t *m, ast_asm_inst_t *inst) {
         if (kind == ASM_ST) {
             INFER_ASSERTF(expr->assert_type == AST_EXPR_ASM_MEM, "ST expects a memory destination");
         } else {
-            INFER_ASSERTF(expr->assert_type != AST_EXPR_ASM_MEM, "memory operand is only allowed in LD, ST and LEA");
+            INFER_ASSERTF(expr->assert_type != AST_EXPR_ASM_MEM, "a memory destination is only allowed in ST");
         }
     }
 
@@ -5547,8 +5663,9 @@ static void infer_asm_mem_check(module_t *m, ast_asm_inst_t *inst) {
         SET_LINE_COLUMN(expr);
         if (kind == ASM_LD) {
             INFER_ASSERTF(expr->assert_type == AST_EXPR_ASM_MEM, "LD expects a memory operand");
-        } else if (kind != ASM_LEA) {
-            INFER_ASSERTF(expr->assert_type != AST_EXPR_ASM_MEM, "memory operand is only allowed in LD, ST and LEA");
+        } else if (kind != ASM_LEA && !asm_inst_extends(inst->inst)) {
+            INFER_ASSERTF(expr->assert_type != AST_EXPR_ASM_MEM,
+                          "memory operand is only allowed in LD, ST, LEA, UEXT and SEXT");
         }
     }
 }
@@ -5561,9 +5678,6 @@ static void infer_asm_mem_check(module_t *m, ast_asm_inst_t *inst) {
 static bool infer_asm_vector_supports(asm_inst_t *inst, type_kind kind) {
     type_kind lane = vector_lane_kind(kind);
     switch (inst->code) {
-        case LIR_OPCODE_VADD:
-        case LIR_OPCODE_VSUB:
-            return lane != 0;
         case LIR_OPCODE_VMUL:
             return is_float(lane) || lane == TYPE_INT16 || lane == TYPE_UINT16 || lane == TYPE_INT32 ||
                    lane == TYPE_UINT32;
@@ -5572,6 +5686,43 @@ static bool infer_asm_vector_supports(asm_inst_t *inst, type_kind kind) {
         default:
             return inst->is_vector || inst->kind == ASM_MOV;
     }
+}
+
+// what a conversion converts, NULL when from and to are that
+static char *infer_asm_convert_mismatch(lir_opcode_t code, type_t from, type_t to) {
+    // a bool is 0 or 1 in a byte
+    bool from_int = infer_asm_int_like(from) || from.kind == TYPE_BOOL;
+    bool to_int = infer_asm_int_like(to) || to.kind == TYPE_BOOL;
+    int64_t from_size = type_sizeof(from);
+    int64_t to_size = type_sizeof(to);
+    switch (code) {
+        case LIR_OPCODE_SEXT:
+        case LIR_OPCODE_UEXT:
+            return from_int && to_int && from_size < to_size ? NULL : "an integer to a wider one";
+        case LIR_OPCODE_TRUNC:
+            return from_int && to_int && from_size > to_size ? NULL : "an integer to a narrower one";
+        case LIR_OPCODE_FEXT:
+            return is_float(from.kind) && is_float(to.kind) && from_size != to_size ? NULL
+                                                                                    : "f32 to f64 or f64 to f32";
+        case LIR_OPCODE_FTOSI:
+        case LIR_OPCODE_FTOUI:
+            return is_float(from.kind) && to_int ? NULL : "a float to an integer";
+        default:
+            assert(code == LIR_OPCODE_SITOF || code == LIR_OPCODE_UITOF);
+            return from_int && is_float(to.kind) ? NULL : "an integer to a float";
+    }
+}
+
+// the result of LEA and ALLOCA, own is its type when the destination brings none
+static void infer_asm_address_dst(module_t *m, ast_asm_inst_t *inst, ast_asm_dst_t *dst, type_t dst_type, type_t own) {
+    if (dst_type.kind == TYPE_UNKNOWN) {
+        dst_type = own;
+    }
+    m->current_line = inst->line;
+    m->current_column = inst->column;
+    INFER_ASSERTF(infer_asm_address(dst_type), "%s gives an address, actual=%s", inst->inst->name, type_format(dst_type));
+    infer_asm_dst(m, dst, dst_type);
+    inst->type = dst_type;
 }
 
 static void infer_asm_inst(module_t *m, ast_fndef_t *fn, ast_asm_inst_t *inst) {
@@ -5585,7 +5736,6 @@ static void infer_asm_inst(module_t *m, ast_fndef_t *fn, ast_asm_inst_t *inst) {
 
     switch (kind) {
         case ASM_NOP:
-        case ASM_JMP:
             return;
         case ASM_RET: {
             type_t ret = fn->return_type;
@@ -5614,21 +5764,20 @@ static void infer_asm_inst(module_t *m, ast_fndef_t *fn, ast_asm_inst_t *inst) {
             inst->type = ret;
             return;
         }
+        case ASM_JMP:
         case ASM_RAW_CALL: {
+            if (inst->label_mask) {
+                return;
+            }
+
             // a global fn by its name, CALL f(R5, R8) reads R5 and R8 and the registers before '=' are written,
-            // nothing moves them
+            // nothing moves them. JMP f(R5, R8) leaves #naked asm for f
             ast_expr_t *callee = inst->srcs->take[0];
             list_t *args = NULL;
             if (callee->assert_type == AST_CALL) {
                 ast_call_t *call = callee->value;
                 args = call->args;
-                for (int i = 0; i < args->length; ++i) {
-                    infer_asm_call_reg(m, ct_list_value(args, i));
-                }
                 callee = &call->left;
-            }
-            for (int i = 0; i < inst->dsts->count; ++i) {
-                infer_asm_call_reg(m, ((ast_asm_dst_t *) inst->dsts->take[i])->expr);
             }
             type_t callee_type = infer_right_expr(m, callee, asm_unknown_type());
 
@@ -5636,10 +5785,16 @@ static void infer_asm_inst(module_t *m, ast_fndef_t *fn, ast_asm_inst_t *inst) {
             if (callee->assert_type == AST_EXPR_IDENT) {
                 s = symbol_table_get(((ast_ident *) callee->value)->literal);
             }
-            INFER_ASSERTF(s && s->type == SYMBOL_FN, "CALL expects a fn name");
+            INFER_ASSERTF(s && s->type == SYMBOL_FN, "%s expects a fn name", inst->inst->name);
             INFER_ASSERTF(callee_type.fn->is_x, "calling .n fn '%s' from .x fn '%s' is not allowed.",
                           callee_type.fn->fn_name ? callee_type.fn->fn_name : "lambda", fn->fn_name);
             ast_fndef_t *target = s->ast_value;
+            for (int i = 0; args && i < args->length; ++i) {
+                infer_asm_call_reg(m, ct_list_value(args, i), target->is_naked ? target->params : NULL, i);
+            }
+            for (int i = 0; i < inst->dsts->count; ++i) {
+                infer_asm_call_reg(m, ((ast_asm_dst_t *) inst->dsts->take[i])->expr, target->naked_results, i);
+            }
             if (target->is_naked) {
                 infer_asm_naked_call(m, inst, target, args);
             }
@@ -5648,13 +5803,19 @@ static void infer_asm_inst(module_t *m, ast_fndef_t *fn, ast_asm_inst_t *inst) {
         case ASM_CONVERT:
         case ASM_BITCAST: {
             ast_expr_t *src = inst->srcs->take[0];
-            infer_asm_operand(m, src, infer_asm_known_type(m, src));
+            infer_asm_operand(m, src, src->assert_type == AST_EXPR_ASM_MEM
+                                              ? reduction_type(m, ((ast_asm_mem_t *) src->value)->type)
+                                              : infer_asm_known_type(m, src));
 
             m->current_line = inst->line;
             m->current_column = inst->column;
             INFER_ASSERTF(dst_type.kind != TYPE_UNKNOWN, "cannot infer type of the result of %s", inst->inst->name);
             if (kind == ASM_BITCAST) {
                 INFER_ASSERTF(type_sizeof(src->type) == type_sizeof(dst_type), "BITCAST needs operands of the same width");
+            } else {
+                char *mismatch = infer_asm_convert_mismatch(inst->inst->code, src->type, dst_type);
+                INFER_ASSERTF(!mismatch, "%s converts %s, actual=%s to %s", inst->inst->name, mismatch,
+                              type_format(src->type), type_format(dst_type));
             }
 
             infer_asm_dst(m, dst, dst_type);
@@ -5666,14 +5827,36 @@ static void infer_asm_inst(module_t *m, ast_fndef_t *fn, ast_asm_inst_t *inst) {
             if (src->assert_type == AST_EXPR_ASM_MEM) {
                 infer_asm_operand(m, src, type_kind_new(TYPE_UINT8));
             } else {
+                SET_LINE_COLUMN(src);
+                symbol_t *s = NULL;
+                if (src->assert_type == AST_EXPR_IDENT) {
+                    ast_ident *ident = src->value;
+                    s = symbol_table_get(ident->literal);
+                    INFER_ASSERTF(s->type != SYMBOL_VAR || !s->is_local,
+                                  "variable '%s' has no address, ALLOCA makes room in memory", ident->display_literal);
+                }
+                INFER_ASSERTF(s && (s->type == SYMBOL_VAR || s->type == SYMBOL_FN),
+                              "LEA expects [memory], a global variable or a fn");
                 infer_right_expr(m, src, asm_unknown_type());
             }
+            infer_asm_address_dst(m, inst, dst, dst_type, type_kind_new(TYPE_ANYPTR));
+            return;
+        }
+        case ASM_ALLOCA: {
+            m->current_line = inst->line;
+            m->current_column = inst->column;
+            inst->slot = reduction_type(m, inst->slot);
+            INFER_ASSERTF(inst->slot.storage_size > 0, "ALLOCA needs a type with a size, actual=%s",
+                          type_format(inst->slot));
+            infer_asm_address_dst(m, inst, dst, dst_type, type_ptrof(inst->slot));
 
-            if (dst_type.kind == TYPE_UNKNOWN) {
-                dst_type = type_kind_new(TYPE_ANYPTR);
+            // a slot of the frame is an aggregate
+            if (inst->slot.storage_kind != STORAGE_KIND_IND) {
+                type_array_t *one = NEW(type_array_t);
+                one->element_type = inst->slot;
+                one->length = 1;
+                inst->slot = reduction_type(m, type_new(TYPE_ARR, one));
             }
-            infer_asm_dst(m, dst, dst_type);
-            inst->type = dst_type;
             return;
         }
         default:
@@ -5702,10 +5885,17 @@ static void infer_asm_inst(module_t *m, ast_fndef_t *fn, ast_asm_inst_t *inst) {
     INFER_ASSERTF(!is_vector(t.kind) || infer_asm_vector_supports(inst->inst, t.kind), "%s does not support %s",
                   inst->inst->name, type_format(t));
 
-    // the integer instructions take integer operands, as the F instructions take float ones
-    bool integer_kind = kind == ASM_BINARY || kind == ASM_UNARY || kind == ASM_SET || kind == ASM_BRANCH;
+    // the integer instructions take integer operands, as the F instructions take float ones. A compare takes both, an
+    // unsigned one only integers
+    bool integer_kind = kind == ASM_BINARY || kind == ASM_UNARY || lir_unsigned_cmp(inst->inst->code);
     if (integer_kind && !inst->inst->is_float && !inst->inst->is_vector) {
         INFER_ASSERTF(!is_float(t.kind), "%s expects integer operands, actual=%s", inst->inst->name, type_format(t));
+    }
+
+    // true and false combine and flip, they have no sum and nothing to shift
+    if ((kind == ASM_BINARY || kind == ASM_UNARY) && !lir_code_logical(inst->inst->code) &&
+        inst->inst->code != LIR_OPCODE_NOT) {
+        INFER_ASSERTF(t.kind != TYPE_BOOL, "%s expects integer operands, actual=bool", inst->inst->name);
     }
 
     // a vector is set to zero by the literal 0
@@ -5726,6 +5916,7 @@ static void infer_asm_inst(module_t *m, ast_fndef_t *fn, ast_asm_inst_t *inst) {
         if (i == 1 && (code == LIR_OPCODE_USHL || code == LIR_OPCODE_USHR || code == LIR_OPCODE_SSHR)) {
             type_t own = infer_asm_known_type(m, src);
             infer_asm_operand(m, src, own.kind == TYPE_UNKNOWN ? t : own);
+            infer_shift_count(m, src, t);
             continue;
         }
 
@@ -5744,9 +5935,6 @@ static bool infer_asm_is_imm(ast_expr_t *expr) {
             return is_integer(((ast_literal_t *) expr->value)->kind);
         case AST_EXPR_AS:
             return ((ast_as_expr_t *) expr->value)->src.assert_type == AST_EXPR_LITERAL;
-        case AST_MACRO_EXPR_SIZEOF:
-        case AST_MACRO_EXPR_OFFSETOF:
-            return true;
         default:
             return false;
     }
@@ -5761,11 +5949,12 @@ static bool infer_asm_reg_matches(char *constraint, type_t t) {
         if (!hw) {
             return false;
         }
-        return (hw->flag & FLAG(LIR_FLAG_ALLOC_FLOAT)) ? is_float(t.kind) || is_vector(t.kind) : infer_asm_int_like(t);
+        return (hw->flag & FLAG(LIR_FLAG_ALLOC_FLOAT)) ? is_float(t.kind) || is_vector(t.kind)
+                                                       : infer_asm_int_like(t) || t.kind == TYPE_BOOL;
     }
 
     if (str_equal(constraint, "reg")) {
-        return infer_asm_int_like(t);
+        return infer_asm_int_like(t) || t.kind == TYPE_BOOL;
     }
     if (str_equal(constraint, "reg32")) {
         return infer_asm_int_like(t) && type_sizeof(t) == 4;
@@ -5775,6 +5964,12 @@ static bool infer_asm_reg_matches(char *constraint, type_t t) {
     }
     if (str_equal(constraint, "freg")) {
         return is_float(t.kind);
+    }
+    if (str_equal(constraint, "freg32")) {
+        return t.kind == TYPE_FLOAT32;
+    }
+    if (str_equal(constraint, "freg64")) {
+        return is_float(t.kind) && type_sizeof(t) == 8;
     }
     if (str_equal(constraint, "vreg")) {
         return is_vector(t.kind);
@@ -5820,11 +6015,14 @@ static type_t infer_asm_constraint_type(char *constraint) {
     if (str_equal(constraint, "reg32")) {
         return type_kind_new(TYPE_UINT32);
     }
-    if (str_equal(constraint, "freg")) {
+    if (str_equal(constraint, "freg32")) {
+        return type_kind_new(TYPE_FLOAT32);
+    }
+    if (str_equal(constraint, "freg") || str_equal(constraint, "freg64")) {
         return type_kind_new(TYPE_FLOAT64);
     }
     if (str_equal(constraint, "vreg")) {
-        return type_kind_new(TYPE_V128);
+        return type_kind_new(TYPE_U8X16);
     }
     return type_kind_new(TYPE_UINT64);
 }
@@ -5907,6 +6105,10 @@ static void infer_asm_macro(module_t *m, ast_asm_inst_t *inst) {
         type_t *t = dst_types->take[dst_index];
         infer_asm_dst(m, inst->dsts->take[dst_index++],
                       t->kind == TYPE_UNKNOWN ? infer_asm_constraint_type(output->constraint) : *t);
+        infer_asm_one_register(m, *t);
+    }
+    for (int i = 0; i < inst->srcs->count; ++i) {
+        infer_asm_one_register(m, ((ast_expr_t *) inst->srcs->take[i])->type);
     }
 }
 
@@ -5924,6 +6126,7 @@ static void infer_asm_reg_decls(module_t *m, ast_fndef_t *fn, ast_asm_inst_t *in
         ast_asm_reg_t *reg = dst->expr->value;
         char *key = infer_asm_reg_key(reg);
         type_t t = reduction_type(m, dst->reg_type);
+        infer_asm_var_type(m, dst->expr, t);
 
         type_t *declared = table_get(fn->asm_reg_types, key);
         if (declared) {
@@ -5944,8 +6147,7 @@ static void infer_naked_regs(module_t *m, ast_fndef_t *fn, list_t *decls) {
         ast_var_decl_t *decl = ct_list_value(decls, i);
         decl->type = reduction_type(m, decl->type);
         SET_LINE_COLUMN(decl->reg);
-        INFER_ASSERTF(infer_asm_value_type(decl->type), "asm param type '%s' is not supported",
-                      type_format(decl->type));
+        infer_asm_var_type(m, decl->reg, decl->type);
 
         ast_asm_reg_t *reg = decl->reg->value;
         char *key = infer_asm_reg_key(reg);
@@ -5958,6 +6160,16 @@ static void infer_naked_regs(module_t *m, ast_fndef_t *fn, list_t *decls) {
             table_set(fn->asm_reg_types, key, stored);
         }
         infer_asm_operand(m, decl->reg, decl->type);
+    }
+}
+
+// an inst of the body may take a vector as wide as one in the signature, so this comes after the body
+static void infer_naked_regs_fit(module_t *m, ast_fndef_t *fn, list_t *decls) {
+    for (int i = 0; i < decls->length; ++i) {
+        ast_var_decl_t *decl = ct_list_value(decls, i);
+        SET_LINE_COLUMN(decl->reg);
+        INFER_ASSERTF(reg_vector_parts(fn, decl->type.kind) == 1, "%s does not fit register '%s'",
+                      type_format(decl->type), ((ast_asm_reg_t *) decl->reg->value)->name);
     }
 }
 
@@ -5988,13 +6200,6 @@ static void infer_asm_body(module_t *m, ast_fndef_t *fn) {
             continue;
         }
 
-        if (stmt->assert_type == AST_STMT_ASM_STACK) {
-            ast_var_decl_t *decl = stmt->value;
-            decl->type = reduction_type(m, decl->type);
-            INFER_ASSERTF(decl->type.kind == TYPE_ARR, "stack slot '%s' must be an array", decl->ident);
-            continue;
-        }
-
         if (stmt->assert_type == AST_STMT_ASM) {
             ast_asm_inst_t *inst = stmt->value;
             infer_asm_reg_decls(m, fn, inst);
@@ -6007,6 +6212,11 @@ static void infer_asm_body(module_t *m, ast_fndef_t *fn) {
         }
 
         infer_stmt(m, stmt);
+    }
+
+    if (fn->is_naked) {
+        infer_naked_regs_fit(m, fn, fn->params);
+        infer_naked_regs_fit(m, fn, fn->naked_results);
     }
 }
 

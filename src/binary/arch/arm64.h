@@ -216,6 +216,21 @@ static inline arm64_build_temp_t *arm64_build_temp_new(arm64_asm_inst_t *operati
     return temp;
 }
 
+/**
+ * The code of an inst may be of any length, the next fn starts at a multiple of 4 again
+ */
+static inline void arm64_align_fn(closure_t *c, uint64_t *section_offset) {
+    if (*section_offset % 4 == 0) {
+        return;
+    }
+    arm64_build_temp_t *temp = arm64_build_temp_new(NULL);
+    temp->raw_count = 4 - *section_offset % 4;
+    temp->raw_bytes = mallocz(temp->raw_count);
+    *temp->offset = *section_offset;
+    slice_push(c->asm_build_temps, temp);
+    *section_offset += temp->raw_count;
+}
+
 static inline void
 elf_arm64_relocate(elf_context_t *ctx, Elf64_Rela *rel, int type, uint8_t *ptr, uint64_t addr, uint64_t val) {
     int sym_index = ELF64_R_SYM(rel->r_info);
@@ -494,6 +509,8 @@ static inline void elf_arm64_operation_encodings(elf_context_t *ctx, module_t *m
                 } while (0);
             }
         }
+
+        arm64_align_fn(c, &section_offset);
     }
 
     // 第二遍扫描处理重定位
@@ -717,6 +734,8 @@ static void mach_arm64_operation_encodings(mach_context_t *ctx, slice_t *closure
                 } while (0);
             }
         }
+
+        arm64_align_fn(c, &section_offset);
     }
 
     // 第二遍扫描处理重定位

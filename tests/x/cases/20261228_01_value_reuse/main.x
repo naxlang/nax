@@ -284,10 +284,15 @@ fn node_last(bool list, anyptr node, vec<int> v):int {
     return -1
 }
 
+#inline always
+fn right(u64 x, u64 n):u64 {
+    return x >> n
+}
+
 // a shift by the width of the value or more is none by zero bits less
 #inline never
 fn shifted_far(vec<int> v, u64 x):int {
-    var i = (x >> 64) as int
+    var i = right(x, 64) as int
     if i < v.len() {
         return v[i]
     }
