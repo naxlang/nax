@@ -1929,3 +1929,110 @@ fn main() {
 }
 --- output.txt
 nax-test/main.x:2:27: '_' is for a fixed register that inst 'A' destroys, not 'reg64'
+
+=== test_inst_two_operands_in_one_register[arch=arm64]
+--- main.x
+// what an inst does with its registers is its own business: both results are read from x9, and x9 is destroyed too
+#target arm64
+inst SUM2(reg64 a, reg64 b):(arm64.X9 d, arm64.X9 e, arm64.X9 _) -> {
+    return 0x8b000000 | (b.id << 16) | (a.id << 5) | d.id
+}
+
+asm f(u64 a, u64 b):u64 {
+    u64 r = 0
+    u64 s = 0
+    r, s = SUM2 a, b
+    r = MUL r, 100
+    r = ADD r, s
+    RET r
+}
+
+fn main() {
+    println(f(5, 5), f(1, 2))
+}
+--- output.txt
+1010 303
+
+=== test_inst_fixed_register_of_another_width[arch=amd64]
+--- main.x
+import arch.amd64
+
+// d = a << n, the count is in cl
+#target amd64
+inst SHIFT(reg32 a, amd64.RCX n):(reg32 d, amd64.RAX _) -> {
+    // mov eax, a; shl eax, cl; mov d, eax
+    u8 x = a.id as u8
+    u8 y = d.id as u8
+    return [0x40 | ((x >> 3) << 2), 0x89, 0xc0 | ((x & 7) << 3), 0xd3, 0xe0, 0x40 | (y >> 3), 0x89, 0xc0 | (y & 7)]
+}
+
+// the low 32 bits of 64
+#target amd64
+inst LOW(amd64.ECX a):(amd64.RDX d) -> {
+    // mov edx, ecx
+    return [0x89, 0xca]
+}
+
+#target amd64
+asm shift32(u32 a, u32 n):u32 {
+    u32 r = SHIFT a, n
+    RET r
+}
+
+#target amd64
+asm shift8(u32 a, u8 n):u32 {
+    u32 r = SHIFT a, n
+    RET r
+}
+
+#target amd64
+asm low(u64 a):u64 {
+    u64 r = LOW a
+    RET r
+}
+
+#target amd64
+asm body(u32 a, u8 b):u32 {
+    u32 amd64.RCX = ADD a, 1
+    u8 amd64.RDX = MOV b
+    u32 r = UEXT amd64.RDX
+    r = ADD r, amd64.RCX
+    RET r
+}
+
+fn main() {
+    println(shift32(3, 4), shift8(3, 5), low(0x500000007), body(10, 200))
+}
+--- output.txt
+48 96 7 211
+
+=== test_inst_of_any_length[exclude_arch=amd64]
+--- main.x
+// bytes behind a jump, the fns after them stay where a call can reach them
+#target arm64
+inst BYTES() -> { return [1 as u8, 2, 3, 4, 5] }
+#target riscv64
+inst BYTES() -> { return [1 as u8, 2, 3, 4, 5] }
+
+asm f(u64 a):u64 {
+    BNE a, 5, bytes
+    RET a
+bytes:
+    BYTES
+    RET a
+}
+
+asm g(u64 a):u64 {
+    a = ADD a, 1
+    RET a
+}
+
+fn h(int a):int {
+    return a * 3
+}
+
+fn main() {
+    println(f(5), g(5), h(5))
+}
+--- output.txt
+5 6 15

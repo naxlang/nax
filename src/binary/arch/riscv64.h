@@ -161,6 +161,21 @@ static inline riscv64_build_temp_t *riscv64_build_temp_new(riscv64_asm_inst_t *o
     return temp;
 }
 
+/**
+ * The code of an inst may be of any length, the next fn starts at an even address again
+ */
+static inline void riscv64_align_fn(closure_t *c, uint64_t *section_offset) {
+    if (*section_offset % 2 == 0) {
+        return;
+    }
+    riscv64_build_temp_t *temp = riscv64_build_temp_new(NULL);
+    temp->raw_count = 1;
+    temp->raw_bytes = mallocz(temp->raw_count);
+    *temp->offset = *section_offset;
+    slice_push(c->asm_build_temps, temp);
+    *section_offset += temp->raw_count;
+}
+
 static inline void
 elf_riscv64_relocate(elf_context_t *ctx, Elf64_Rela *rel, int type, uint8_t *ptr, uint64_t addr, uint64_t val) {
     uint64_t off64;
@@ -604,6 +619,8 @@ static inline void elf_riscv64_operation_encodings(elf_context_t *ctx, module_t 
                 } while (0);
             }
         }
+
+        riscv64_align_fn(c, &section_offset);
     }
 
     // 第二遍扫描处理重定位

@@ -5120,6 +5120,19 @@ static lir_operand_t *linear_asm_hw_operand(reg_t *reg, type_t t) {
     return operand;
 }
 
+/**
+ * The view of a general register that is as wide as a value of type t. An amd64 mov takes two registers of one width, so
+ * a u32 goes into RCX as ecx, which clears the bits above. The other archs mix their views
+ */
+static reg_t *linear_asm_reg_view(reg_t *reg, type_t t) {
+    int64_t size = type_value_size(t);
+    if (BUILD_ARCH != ARCH_AMD64 || !(reg->flag & FLAG(LIR_FLAG_ALLOC_INT)) || reg->size == size) {
+        return reg;
+    }
+    reg_t *view = reg_find(LIR_FLAG_ALLOC_INT, covert_alloc_reg(reg)->index, size);
+    return view ? view : reg;
+}
+
 static lir_operand_t *linear_asm_reg(module_t *m, ast_expr_t *expr, type_t t) {
     ast_asm_reg_t *reg = expr->value;
     if (reg->arch) {
@@ -5128,7 +5141,7 @@ static lir_operand_t *linear_asm_reg(module_t *m, ast_expr_t *expr, type_t t) {
 
         SET_LINE_COLUMN(expr);
         LINEAR_ASSERTF(reg_vector_parts(t.kind) == 1, "%s does not fit register '%s'", type_format(t), reg->name);
-        return linear_asm_hw_operand(hw, t);
+        return linear_asm_hw_operand(linear_asm_reg_view(hw, t), t);
     }
 
     reg_t *hw = reg_asm_generic(reg->name, t.map_imm_kind);
@@ -5643,9 +5656,9 @@ static void linear_asm_macro(module_t *m, ast_asm_inst_t *inst) {
             }
 
             // the register is only taken from its load to the op, see the uses and defs in interval.c
-            lir_operand_t *reg = linear_asm_hw_operand(fixed, src->type);
-            slice_push(loads, lir_op_move(reg, source));
-            slice_push(inputs, reg);
+            // the inst sees the register it names, the value goes in by its own width
+            slice_push(loads, lir_op_move(linear_asm_hw_operand(linear_asm_reg_view(fixed, src->type), src->type), source));
+            slice_push(inputs, linear_asm_hw_operand(fixed, src->type));
             continue;
         }
 
@@ -5676,9 +5689,9 @@ static void linear_asm_macro(module_t *m, ast_asm_inst_t *inst) {
                        type_format(dst->expr->type));
         lir_operand_t *target = linear_asm_operand(m, dst->expr);
         if (fixed) {
-            lir_operand_t *reg = linear_asm_hw_operand(fixed, dst->expr->type);
-            slice_push(outputs, reg);
-            slice_push(stores, lir_op_move(target, reg));
+            type_t t = dst->expr->type;
+            slice_push(outputs, linear_asm_hw_operand(fixed, t));
+            slice_push(stores, lir_op_move(target, linear_asm_hw_operand(linear_asm_reg_view(fixed, t), t)));
             continue;
         }
 
