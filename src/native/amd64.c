@@ -347,7 +347,7 @@ static slice_t *amd64_native_mov(closure_t *c, lir_op_t *op) {
     }
 
     // a byte or a word goes into the whole register: a write of its low part waits for what the register held before
-    if (!c->fndef->is_asm && op->output->assert_type == LIR_OPERAND_REG && output->size < DWORD &&
+    if (!c->in_asm && op->output->assert_type == LIR_OPERAND_REG && output->size < DWORD &&
         !asm_operand_equal(output, first)) {
         amd64_asm_operand_t *whole = AMD64_REG(reg_select(((reg_t *) output->value)->index, TYPE_UINT32));
         if (op->first->assert_type == LIR_OPERAND_IMM) {
@@ -1167,7 +1167,7 @@ static slice_t *amd64_native_scc(closure_t *c, lir_op_t *op) {
 
     // setcc writes a byte: the register is cleared first, not to wait for what it held before
     reg_t *out = op->output->assert_type == LIR_OPERAND_REG ? op->output->value : NULL;
-    if (out && !c->fndef->is_asm && !amd64_names_reg(op->first, out) && !amd64_names_reg(op->second, out)) {
+    if (out && !c->in_asm && !amd64_names_reg(op->first, out) && !amd64_names_reg(op->second, out)) {
         amd64_asm_operand_t *whole = AMD64_REG(reg_select(out->index, TYPE_UINT32));
         slice_push(operations, AMD64_INST("xor", whole, whole));
     }
@@ -1951,19 +1951,23 @@ slice_t *amd64_native_op(closure_t *c, lir_op_t *op) {
 
 static slice_t *amd64_native_block(closure_t *c, basic_block_t *block) {
     slice_t *operations = slice_new();
+    c->in_asm = block->is_asm;
     linked_node *current = linked_first(block->operations);
     while (current->value != NULL) {
         lir_op_t *op = current->value;
         slice_concat(operations, amd64_native_op(c, op));
         current = current->succ;
     }
+    SLICE_FOR(operations) {
+        ((amd64_asm_inst_t *) SLICE_VALUE(operations))->is_asm = block->is_asm;
+    }
     return operations;
 }
 
-// the label a jmp or a jcc goes to, NULL for any other instruction
+// the label a jmp or a jcc goes to, NULL for any other instruction and one of an asm line
 static char *amd64_jump_target(void *inst) {
     amd64_asm_inst_t *a = inst;
-    if (a->name[0] != 'j' || a->count != 1 || a->operands[0]->type != AMD64_ASM_OPERAND_TYPE_SYMBOL) {
+    if (a->is_asm || a->name[0] != 'j' || a->count != 1 || a->operands[0]->type != AMD64_ASM_OPERAND_TYPE_SYMBOL) {
         return NULL;
     }
     return ((asm_symbol_t *) a->operands[0]->value)->name;
@@ -2046,7 +2050,7 @@ static void *amd64_select(void *inst, void *move) {
     amd64_asm_inst_t *a = inst;
     amd64_asm_inst_t *m = move;
     char *inverse = amd64_jcc_inverse(a->name);
-    if (!inverse || !str_equal(m->name, "mov") || m->count != 2 || !amd64_plain_reg(m->operands[0]) ||
+    if (!inverse || m->is_asm || !str_equal(m->name, "mov") || m->count != 2 || !amd64_plain_reg(m->operands[0]) ||
         !amd64_plain_reg(m->operands[1]) || m->operands[0]->size != m->operands[1]->size) {
         return NULL;
     }
@@ -2059,7 +2063,7 @@ static void *amd64_select(void *inst, void *move) {
 // a run with a call is not copied: the jump a copy saves is little next to the call
 static void *amd64_copy(void *inst) {
     amd64_asm_inst_t *a = inst;
-    return a->raw || str_equal(a->name, "call") ? NULL : amd64_inst_copy(a);
+    return a->is_asm || str_equal(a->name, "call") ? NULL : amd64_inst_copy(a);
 }
 
 static void *amd64_invert(void *inst, void *jump) {
@@ -2097,7 +2101,7 @@ static bool amd64_zero_imm(amd64_asm_operand_t *o) {
 static void amd64_shorten(closure_t *c) {
     for (int i = 0; i < c->asm_operations->count; ++i) {
         amd64_asm_inst_t *a = c->asm_operations->take[i];
-        if (a->count != 2 || a->operands[0]->type != AMD64_ASM_OPERAND_TYPE_REG) {
+        if (a->is_asm || a->count != 2 || a->operands[0]->type != AMD64_ASM_OPERAND_TYPE_REG) {
             continue;
         }
         amd64_asm_operand_t *reg = a->operands[0];
@@ -2127,7 +2131,7 @@ static void amd64_fuse_adds(closure_t *c) {
         amd64_asm_inst_t *a = c->asm_operations->take[i];
         amd64_asm_inst_t *b = i + 1 < c->asm_operations->count ? c->asm_operations->take[i + 1] : NULL;
         slice_push(out, a);
-        if (!b || a->raw || b->raw || !str_equal(a->name, "mov") || a->count != 2 || !amd64_plain_reg(a->operands[0]) ||
+        if (!b || a->is_asm || !str_equal(a->name, "mov") || a->count != 2 || !amd64_plain_reg(a->operands[0]) ||
             !amd64_plain_reg(a->operands[1]) || b->count < 1 || !amd64_same_reg(a->operands[0], b->operands[0]) ||
             b->operands[0]->size != a->operands[0]->size || amd64_same_reg(a->operands[0], a->operands[1])) {
             continue;

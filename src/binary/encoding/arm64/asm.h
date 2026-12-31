@@ -431,6 +431,7 @@ typedef struct {
     uint8_t count;
     arm64_asm_operand_t *operands[4];
     void *raw; // lir_op_t* of R_RAW
+    bool is_asm; // of an asm line: no pass over the instructions changes, copies or drops it
 } arm64_asm_inst_t;
 
 #define R32 (1 << 0)

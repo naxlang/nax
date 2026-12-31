@@ -3960,7 +3960,7 @@ static ast_stmt_t *parser_label(module_t *m, char *macro) {
     }
 
     if (fndef->inline_kind != AST_INLINE_AUTO) {
-        PARSER_ASSERTF(is_fn, "#inline can only be applied to fn");
+        PARSER_ASSERTF(is_fn || parser_is(m, TOKEN_ASM), "#inline can only be applied to fn or asm");
     }
 
     // a macro, inst or const fn definition leaves no statement, it cannot be passed on, nor can a test

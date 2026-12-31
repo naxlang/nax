@@ -112,18 +112,26 @@ static void dce_operand(dce_t *d, dce_refs_t *refs, lir_operand_t *operand) {
     }
 }
 
-static void dce_scan(void *ctx, int i) {
-    dce_t *d = ctx;
-    LINKED_FOR(d->tasks[i].closure->operations) {
+static void dce_ops(dce_t *d, dce_refs_t *refs, linked_t *operations) {
+    LINKED_FOR(operations) {
         lir_op_t *op = LINKED_VALUE();
         if (op->code == LIR_OPCODE_LABEL) {
             continue; // names itself
         }
-        dce_operand(d, &d->refs[i], op->first);
-        dce_operand(d, &d->refs[i], op->second);
-        dce_operand(d, &d->refs[i], op->addend);
-        dce_operand(d, &d->refs[i], op->output);
+        if (op->asm_body) {
+            dce_ops(d, refs, op->asm_body->operations); // what inline_asm puts in place of the call
+        } else {
+            dce_operand(d, refs, op->first);
+        }
+        dce_operand(d, refs, op->second);
+        dce_operand(d, refs, op->addend);
+        dce_operand(d, refs, op->output);
     }
+}
+
+static void dce_scan(void *ctx, int i) {
+    dce_t *d = ctx;
+    dce_ops(d, &d->refs[i], d->tasks[i].closure->operations);
 }
 
 static void dce_index_data(dce_t *d, slice_t *symbols) {
@@ -154,6 +162,9 @@ static void dce_live_data(dce_t *d, slice_t *symbols, slice_t *out) {
 static void dce_check(void *ctx, closure_t *c) {
     (void) ctx;
     arena_scratch_begin();
+    if (c->entry) {
+        return; // an #inline always asm, inline_modules made its ssa
+    }
     if (c->fndef->rel_path) {
         c->module->rel_path = c->fndef->rel_path;
     }

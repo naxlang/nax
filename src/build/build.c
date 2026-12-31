@@ -1790,18 +1790,24 @@ static void backend_passes(void *ctx, closure_t *c) {
     arena_scratch_begin();
     debug_lir(c, "linear");
 
-    // 构造 cfg
-    cfg(c);
+    // inline_modules made the ssa of an #inline always asm
+    if (!c->entry) {
+        // 构造 cfg
+        cfg(c);
 
-    debug_block_lir(c, "cfg");
+        debug_block_lir(c, "cfg");
 
-    // 构造 ssa
-    ssa(c);
+        // 构造 ssa
+        ssa(c);
 
-    debug_block_lir(c, "ssa");
+        debug_block_lir(c, "ssa");
+    }
 
     ssa_opt(c);
     debug_block_lir(c, "ssa_opt");
+
+    inline_asm(c);
+    debug_block_lir(c, "inline_asm");
     mark_number(c);
 
     // lir 向 arch 靠拢
@@ -1814,11 +1820,8 @@ static void backend_passes(void *ctx, closure_t *c) {
         lir_dce(c);
         debug_block_lir(c, "peephole");
 
-        // an inst may leave something in the flags for the next one, asm stays in the order it is written
-        if (!c->fndef->is_asm) {
-            schedule(c);
-            debug_block_lir(c, "schedule");
-        }
+        schedule(c);
+        debug_block_lir(c, "schedule");
     }
 
     // 线性扫描寄存器分配
@@ -1846,6 +1849,9 @@ static void backend_run(void *ctx, int i) {
 static int backend_order(const void *a, const void *b) {
     const closure_task_t *x = *(closure_task_t *const *) a;
     const closure_task_t *y = *(closure_task_t *const *) b;
+    if (!x->closure->entry != !y->closure->entry) {
+        return x->closure->entry ? 1 : -1;
+    }
     int d = y->closure->operations->count - x->closure->operations->count;
     return d ? d : x->closure->id - y->closure->id;
 }
@@ -1858,15 +1864,19 @@ static void backend(slice_t *modules) {
     int n;
     closure_task_t *tasks = closure_tasks_new(modules, &n);
 
-    // the large ones first: one that starts last would run on while the other threads have nothing left
+    // the large ones first: one that starts last would run on while the other threads have nothing left. The
+    // #inline always asm after all of them, their passes rewrite the blocks inline_asm copies
     closure_task_t **order = mallocz(sizeof(closure_task_t *) * (n + 1));
+    int fns = n;
     for (int i = 0; i < n; ++i) {
         order[i] = &tasks[i];
+        fns -= tasks[i].closure->entry != NULL;
     }
     qsort(order, n, sizeof(closure_task_t *), backend_order);
 
     ct_rtype_frozen = true;
-    parallel_for(n, backend_run, order);
+    parallel_for(fns, backend_run, order);
+    parallel_for(n - fns, backend_run, order + fns);
     ct_rtype_frozen = false;
 
     for (int i = 0; i < n; ++i) {

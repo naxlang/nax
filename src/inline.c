@@ -8,11 +8,15 @@
 
 #include "src/agg_opt.h"
 #include "src/build/config.h"
+#include "src/cfg.h"
 #include "src/error.h"
 #include "src/lir.h"
 #include "src/lower/abi.h"
 #include "src/module.h"
 #include "src/parallel.h"
+#include "src/register/register.h"
+#include "src/ssa.h"
+#include "src/ssa_opt.h"
 #include "src/symbol/symbol.h"
 #include "utils/custom_links.h"
 #include "utils/linked.h"
@@ -248,6 +252,42 @@ static bool imm_position_ok(closure_t *c, lir_op_t *op, int slot, lir_operand_t 
     }
 }
 
+static bool always_asm(closure_t *c) {
+    return c->fndef->is_asm && c->fndef->inline_kind == AST_INLINE_ALWAYS;
+}
+
+// why the lines of an #inline always asm cannot stand in a fn, NULL when they can
+static const char *asm_reject(closure_t *c) {
+    if (c->fndef->is_naked) {
+        return "it is #naked";
+    }
+
+    slice_t *regs = slice_new();
+    LINKED_FOR(c->operations) {
+        lir_op_t *op = LINKED_VALUE();
+        if (op->code == LIR_OPCODE_CALL) {
+            return "it makes a call";
+        }
+        lir_op_operands(op, FLAG(LIR_OPERAND_REG), regs);
+        for (int i = 0; i < regs->count; ++i) {
+            // sp, fp and lr belong to the frame of the fn, the current coroutine to the runtime
+            reg_t *reg = ((lir_operand_t *) regs->take[i])->value;
+            reg_t *whole = covert_alloc_reg(reg);
+            if (!whole || !whole->alloc_id) {
+                return dsprintf("it names the reserved register %s", reg->name);
+            }
+        }
+    }
+
+    // cfg dropped the end when no path reaches it
+    SLICE_FOR(c->blocks) {
+        if (str_equal(((basic_block_t *) SLICE_VALUE(c->blocks))->name, c->end_label)) {
+            return NULL;
+        }
+    }
+    return "it never returns";
+}
+
 static callee_info_t *callee_analyze(closure_t *c) {
     callee_info_t *info = NEW(callee_info_t);
     info->labels = table_new();
@@ -258,7 +298,7 @@ static callee_info_t *callee_analyze(closure_t *c) {
     // slots only in the LEA that makes an aggregate: all of it can be cloned
     ast_fndef_t *fndef = c->fndef;
     if (fndef->is_asm) {
-        info->reject = "asm";
+        info->reject = always_asm(c) ? asm_reject(c) : "asm";
         return info;
     }
     if (fndef->captures->length > 0) {
@@ -543,16 +583,21 @@ static lir_operand_t *clone_operand(splice_t *s, lir_operand_t *o) {
             r->pos = o->pos;
             return r;
         }
-        case LIR_OPERAND_VARS: {
-            // the fields a call gives (abi_explode)
+        case LIR_OPERAND_VARS: // the fields a call gives (abi_explode)
+        case LIR_OPERAND_PHI_BODY: {
             slice_t *vars = o->value;
             slice_t *n = slice_new();
             for (int i = 0; i < vars->count; ++i) {
-                lir_var_t *v = lir_operand_copy(operand_new(LIR_OPERAND_VAR, vars->take[i]))->value;
-                rename_clone(s, v, vars->take[i]);
-                slice_push(n, v);
+                slice_push(n, clone_operand(s, operand_new(LIR_OPERAND_VAR, vars->take[i]))->value);
             }
-            lir_operand_t *r = operand_new(LIR_OPERAND_VARS, n);
+            lir_operand_t *r = operand_new(o->assert_type, n);
+            r->pos = o->pos;
+            return r;
+        }
+        case LIR_OPERAND_REG: {
+            // a register an asm names, its var has the type: every closure numbers that var for itself
+            lir_operand_t *r = lir_operand_copy(o);
+            r->ref_var = COPY_NEW(lir_var_t, o->ref_var);
             r->pos = o->pos;
             return r;
         }
@@ -579,6 +624,7 @@ static lir_op_t *new_op_like(splice_t *s, lir_op_t *op) {
     n->raw_call = op->raw_call;
     n->raw = op->raw;
     n->exploded = op->exploded;
+    n->asm_body = op->asm_body;
     if (op->line > 0) {
         // the callee keeps its own source position (file:line:column of a panic); the number of its file goes into
         // the column when it is not the caller's
@@ -1003,8 +1049,8 @@ static void site_no(closure_t *caller, closure_t *callee, lir_op_t *call, char *
         if (caller->fndef->rel_path) {
             m->rel_path = caller->fndef->rel_path;
         }
-        dump_errorf(m, CT_STAGE_LINEAR, call->line, lir_col(call->column), "cannot inline the call of #inline always fn '%s': %s",
-                    callee->fndef->fn_name ? callee->fndef->fn_name : target, why);
+        dump_errorf(m, CT_STAGE_LINEAR, call->line, lir_col(call->column), "cannot inline the call of #inline always %s '%s': %s",
+                    callee->fndef->is_asm ? "asm" : "fn", callee->fndef->fn_name ? callee->fndef->fn_name : target, why);
     }
 }
 
@@ -1749,6 +1795,14 @@ static void inline_closure(graph_t *g, inode_t *node) {
                     break;
                 }
 
+                if (callee->fndef->is_asm) {
+                    if (callee->fndef->asm_vector_bytes > reg_vector_bytes(caller->fndef)) {
+                        site_no(caller, callee, op, target, "its vectors are wider than the registers of the fn");
+                    }
+                    op->asm_body = callee;
+                    break;
+                }
+
                 // infer matched the args to the params: an aggregate goes in as a var holding its address
                 slice_t *args = op->second->value;
                 assert(args->count == info->params->count);
@@ -1835,6 +1889,15 @@ static void inline_edges(void *ctx, int i) {
 
 static void inline_node(void *ctx, closure_t *c) {
     graph_t *g = ctx;
+    if (always_asm(c)) {
+        // the blocks inline_asm copies. They are ready before the backend, where the callers compile side by side
+        if (c->fndef->rel_path) {
+            c->module->rel_path = c->fndef->rel_path;
+        }
+        cfg(c);
+        ssa(c);
+        return;
+    }
     inline_closure(g, &g->nodes[c->id]);
     // the aggregates the closure keeps are scalars from here on, also in the clones of it
     agg_opt(c);
@@ -1847,7 +1910,7 @@ static void inline_turn(void *ctx, int i) {
 
     // it numbers the vars of the closure too, the threads that clone it write nothing of it
     node->info = callee_analyze(node->c);
-    if (!node->info->reject) {
+    if (!node->info->reject && !node->c->fndef->is_asm) {
         heur_callee(g, node->c, node->info);
     }
 
@@ -1943,4 +2006,160 @@ void inline_modules(slice_t *modules) {
     }
     pthread_cond_destroy(&g.finished);
     pthread_mutex_destroy(&g.lock);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// #inline always asm
+//
+// Its call stays a call as long as the passes that optimize a fn run, they do not look into it, as LLVM's do not look
+// into inline asm: no value, load or store goes across. Then the blocks of the asm take the place of the call. The
+// passes after this one, which make machine code of both, leave a block that is_asm as it is written.
+// ---------------------------------------------------------------------------------------------------------------
+
+// The blocks of the asm take the place of the call at `node` of block and go into blocks. The ops after the call move to
+// the last one, the end of the asm, which is returned
+static basic_block_t *splice_asm(closure_t *caller, basic_block_t *block, linked_node *node, int site, slice_t *blocks) {
+    lir_op_t *call = node->value;
+    closure_t *callee = call->asm_body;
+    int count = callee->blocks->count;
+    callee_info_t info = {.labels = table_new()};
+    splice_t sp = {.caller = caller, .callee = callee, .info = &info, .line = call->line, .column = call->column};
+    snprintf(sp.var_suffix, sizeof(sp.var_suffix), ".a%d", site);
+    sp.vars = mallocz((callee->var_count + 1) * sizeof(clone_var_t));
+    sp.labels = mallocz(count * sizeof(char *));
+    sp.aggs = mallocz((callee->stack_aggs->count + 1) * sizeof(stack_agg_t *));
+
+    linked_t *rest = linked_new(); // the ops after the call
+    while (node->succ != block->operations->rear) {
+        linked_push(rest, node->succ->value);
+        linked_remove(block->operations, node->succ);
+    }
+    linked_remove(block->operations, node);
+
+    basic_block_t **clones = mallocz(count * sizeof(basic_block_t *)); // by the id of the callee's block
+    basic_block_t *end = NULL; // of the callee
+    for (int i = 0; i < count; ++i) {
+        basic_block_t *b = callee->blocks->take[i];
+        lir_op_t *label = lir_op_local_label(caller);
+        clones[i] = lir_new_block(op_label(label), 0);
+        push_op(&sp, clones[i]->operations, label);
+        slice_push(blocks, clones[i]);
+        sp.labels[i] = clones[i]->name;
+        table_set(info.labels, b->name, (void *) (intptr_t) (i + 1));
+        if (str_equal(b->name, callee->end_label)) {
+            end = b;
+        }
+        clones[i]->is_asm = b != end;
+    }
+    basic_block_t *post = clones[end->id];
+
+    lir_operand_t **results = mallocz(count * sizeof(lir_operand_t *)); // by the block that ends in the RET
+    for (int i = 0; i < count; ++i) {
+        basic_block_t *b = callee->blocks->take[i];
+        for (int k = 0; k < b->preds->count; ++k) {
+            slice_push(clones[i]->preds, clones[((basic_block_t *) b->preds->take[k])->id]);
+        }
+        for (int k = 0; k < b->succs->count; ++k) {
+            slice_push(clones[i]->succs, clones[((basic_block_t *) b->succs->take[k])->id]);
+        }
+
+        LINKED_FOR(b->operations) {
+            lir_op_t *op = LINKED_VALUE();
+            switch (op->code) {
+                case LIR_OPCODE_LABEL:
+                case LIR_OPCODE_FN_END:
+                    break;
+                case LIR_OPCODE_FN_BEGIN: {
+                    // both fns are in ssa: a var of the caller stands in for the param, else the param is a copy
+                    slice_t *params = op->output->value;
+                    slice_t *args = call->second->value;
+                    for (int k = 0; k < params->count; ++k) {
+                        lir_var_t *param = params->take[k];
+                        lir_operand_t *arg = args->take[k];
+                        if (arg->assert_type == LIR_OPERAND_VAR && scalar_compatible(arg, param)) {
+                            sp.vars[lir_var_id(callee, param)].forward = arg;
+                        } else {
+                            lir_operand_t *dst = clone_operand(&sp, operand_new(LIR_OPERAND_VAR, param));
+                            push_op(&sp, block->operations, lir_op_move(dst, arg));
+                        }
+                    }
+                    break;
+                }
+                case LIR_OPCODE_RETURN:
+                    if (op->first && call->output) {
+                        results[i] = end->preds->count == 1 ? call->output
+                                                            : temp_var_operand(caller->module, lir_operand_type(call->output));
+                        push_op(&sp, clones[i]->operations, lir_op_move(results[i], clone_operand(&sp, op->first)));
+                    }
+                    break;
+                case LIR_OPCODE_LEA:
+                    if (op->first->assert_type == LIR_OPERAND_STACK) {
+                        lir_operand_t *dst = clone_operand(&sp, op->output);
+                        push_op(&sp, clones[i]->operations, agg_lea(&sp, ((lir_stack_t *) op->first->value)->agg, dst));
+                        break;
+                    }
+                    push_op(&sp, clones[i]->operations, new_op_like(&sp, op));
+                    break;
+                default:
+                    push_op(&sp, clones[i]->operations, new_op_like(&sp, op));
+                    break;
+            }
+        }
+    }
+
+    if (results[((basic_block_t *) end->preds->take[0])->id] && end->preds->count > 1) {
+        slice_t *body = slice_new();
+        for (int k = 0; k < end->preds->count; ++k) {
+            slice_push(body, results[((basic_block_t *) end->preds->take[k])->id]->value);
+        }
+        push_op(&sp, post->operations,
+                lir_op_new(LIR_OPCODE_PHI, operand_new(LIR_OPERAND_PHI_BODY, body), NULL, call->output));
+    }
+    linked_concat(post->operations, rest);
+    push_op(&sp, block->operations, lir_op_bal(lir_label_operand(clones[0]->name, true)));
+
+    post->succs = block->succs;
+    for (int i = 0; i < post->succs->count; ++i) {
+        slice_t *preds = ((basic_block_t *) post->succs->take[i])->preds;
+        for (int k = 0; k < preds->count; ++k) {
+            preds->take[k] = preds->take[k] == block ? post : preds->take[k]; // in its place, the phis go by it
+        }
+    }
+    block->succs = slice_new();
+    slice_push(block->succs, clones[0]);
+    slice_push(clones[0]->preds, block);
+
+    caller->asm_wide_vector |= callee->asm_wide_vector;
+    return post;
+}
+
+void inline_asm(closure_t *c) {
+    int sites = 0;
+    slice_t *blocks = slice_new();
+    arena_keep_begin(); // the assembler reads the ops of the insts and the names of the labels
+    for (int i = 0; i < c->blocks->count; ++i) {
+        basic_block_t *block = c->blocks->take[i];
+        slice_push(blocks, block);
+        for (linked_node *node = block->operations->front; node != block->operations->rear;) {
+            if (!((lir_op_t *) node->value)->asm_body) {
+                node = node->succ;
+                continue;
+            }
+            block = splice_asm(c, block, node, sites++, blocks);
+            node = block->operations->front;
+        }
+    }
+    arena_keep_end();
+    if (sites == 0) {
+        return;
+    }
+
+    c->blocks = blocks;
+    for (int i = 0; i < blocks->count; ++i) {
+        basic_block_t *block = blocks->take[i];
+        block->id = i;
+        lir_set_quick_op(block);
+    }
+    ssa_domers(c);
+    recompute_live(c);
 }

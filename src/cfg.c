@@ -464,6 +464,7 @@ void cfg(closure_t *c) {
     SLICE_FOR(c->blocks) {
         basic_block_t *b = SLICE_VALUE(c->blocks);
         b->id = _i;
+        b->is_asm = c->fndef->is_asm;
     }
 
     // 添加入口块

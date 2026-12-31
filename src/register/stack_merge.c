@@ -62,7 +62,7 @@ static void alias_add(alias_t *alias, lir_var_t *var, merge_item_t *item) {
 
 // the vars whose value the op reads: a var, the vars of a call or a phi, and for a lea the base and index of the
 // address it computes. A var that is only the base of a load or a store gives an address the op reads or writes, not
-// a value the op passes on. An ARGS operand is only in an asm body, which the pass leaves alone.
+// a value the op passes on. An ARGS operand is one of an inst, the address of an aggregate it gets is pinned.
 static void value_vars(lir_operand_t *operand, slice_t *out, bool address) {
     if (!operand) {
         return;

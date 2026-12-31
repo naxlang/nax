@@ -397,11 +397,13 @@ static bool is_label_position(closure_t *c, int position) {
     return false;
 }
 
-// an asm function that pins most of the registers can leave a value no register to live in
+// the lines of an asm that pin most of the registers can leave a value no register to live in
 static void allocate_out_of_registers(closure_t *c) {
-    if (c->fndef->is_asm) {
-        dump_errorf(c->module, CT_STAGE_REG_ALLOC, c->fndef->line, c->fndef->column,
-                    "%s is out of registers, too many are pinned", c->fndef->fn_name);
+    SLICE_FOR(c->blocks) {
+        if (((basic_block_t *) SLICE_VALUE(c->blocks))->is_asm) {
+            dump_errorf(c->module, CT_STAGE_REG_ALLOC, c->fndef->line, c->fndef->column,
+                        "%s is out of registers, too many are pinned", c->fndef->fn_name);
+        }
     }
 }
 

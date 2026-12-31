@@ -1,0 +1,664 @@
+=== test_x_inline_asm_shapes
+--- main.x
+#inline always
+asm mad(i64 a, i64 b, i64 c):i64 {
+    i64 r = MUL a, b
+    r = ADD r, c
+    RET r
+}
+
+// it writes its parameters
+#inline always
+asm triangle(i64 n):i64 {
+    i64 s = 0
+    BLE n, 0, done
+again:
+    s = ADD s, n
+    n = SUB n, 1
+    BGT n, 0, again
+done:
+    RET s
+}
+
+#inline always
+asm clamp(i64 v, i64 lo, i64 hi):i64 {
+    BLT v, lo, low
+    BGT v, hi, high
+    RET v
+low:
+    RET lo
+high:
+    RET hi
+}
+
+#inline always
+asm same(i64 a):i64 {
+    RET a
+}
+
+#inline always
+asm seven():i64 {
+    RET 7
+}
+
+#inline always
+asm nothing(i64 a) {
+}
+
+#inline never
+fn once(i64 a):i64 {
+    return mad(a, 3, 1)
+}
+
+#inline never
+fn often(i64 a, i64 b):i64 {
+    i64 x = mad(a, b, a)
+    i64 y = mad(x, a, b)
+    nothing(y)
+    return mad(y, x, mad(a, a, 5)) + a - b
+}
+
+// the parameter the asm counts down is a value of its own
+#inline never
+fn keeps(i64 n):i64 {
+    i64 t = triangle(n)
+    return t * 100 + n + triangle(n) + triangle(4)
+}
+
+#inline never
+fn loops(i64 n):i64 {
+    i64 s = 0
+    for i64 i = 0; i < n; i += 1 {
+        s += clamp(triangle(i), 3, 20)
+        if clamp(i, 0, 5) == 5 {
+            continue
+        }
+        s += same(i) * seven()
+    }
+    return s
+}
+
+#inline always
+fn wrapped(i64 a, i64 b):i64 {
+    return clamp(mad(a, b, 1), -50, 50)
+}
+
+#inline never
+fn nested(i64 a):i64 {
+    i64 s = 0
+    for i64 i = 0; i < 4; i += 1 {
+        s = s * 3 + wrapped(a, i) + wrapped(i, i)
+    }
+    return s
+}
+
+// nothing reads the result, the lines stay
+#inline never
+fn unused(i64 a):i64 {
+    clamp(a, 1, 2)
+    triangle(a)
+    return a
+}
+
+fn main() {
+    println(once(5), often(2, 3), keeps(5), loops(12), nested(9), unused(4))
+    println(clamp(-3, 0, 9), clamp(4, 0, 9), clamp(12, 0, 9), same(6), seven())
+}
+--- output.txt
+16 160 1530 230 272 4
+0 4 9 6 7
+
+=== test_x_inline_asm_memory
+--- main.x
+#inline always
+asm bump(ptr<i64> p, i64 by) {
+    i64 v = LD [p]
+    v = ADD v, by
+    [p] = ST v
+}
+
+#inline always
+asm swap(ptr<i64> a, ptr<i64> b) {
+    i64 x = LD [a]
+    i64 y = LD [b]
+    [a] = ST y
+    [b] = ST x
+}
+
+// the room of ALLOCA is in the frame of the fn, each expansion has its own
+#inline always
+asm reversed(i64 a, i64 b, i64 c):i64 {
+    ptr<i64> room = ALLOCA [i64;3]
+    [room] = ST a
+    [room + 8] = ST b
+    [room + 16] = ST c
+    i64 r = 0
+    i64 i = 2
+again:
+    i64 v = LD [room + i*8]
+    r = MUL r, 10
+    r = ADD r, v
+    i = SUB i, 1
+    BGE i, 0, again
+    RET r
+}
+
+type pair_t = struct {
+    i64 x
+    i64 y
+}
+
+// what is stored before a line is there for it, what it stores is there after it
+#inline never
+fn order(ptr<i64> p):i64 {
+    *p = 10
+    bump(p, 1)
+    i64 a = *p
+    *p = 20
+    bump(p, 2)
+    i64 b = *p
+    bump(p, 3)
+    return a * 10000 + b * 100 + *p
+}
+
+#inline never
+fn frame(i64 a):i64 {
+    pair_t t = pair_t{x: a, y: a + 1}
+    swap(&t.x, &t.y)
+    i64 first = t.x
+    bump(&t.x, 5)
+    [i64;4] slots = [1, 2, 3, 4]
+    swap(&slots[0], &slots[3])
+    pair_t u = pair_t{x: slots[0], y: slots[3]}
+    return first * 1000 + t.x * 100 + t.y * 10 + u.x + u.y + reversed(a, 2, 3) * 10000 + reversed(3, a, 1) * 10000000
+}
+
+#inline never
+fn fill(ptr<i64> p, i64 n):i64 {
+    *p = 0
+    for i64 i = 0; i < n; i += 1 {
+        bump(p, i)
+        bump(p, reversed(i, 0, 0))
+    }
+    return *p
+}
+
+fn main() {
+    i64 v = 0
+    println(order(&v), v)
+    println(frame(4), fill(&v, 10), v)
+}
+--- output.txt
+112225 25
+1433246045 90 90
+
+=== test_x_inline_asm_float
+--- main.x
+#inline always
+asm lerp(f64 a, f64 b, f64 t):f64 {
+    f64 d = FSUB b, a
+    d = FMUL d, t
+    d = FADD d, a
+    RET d
+}
+
+#inline always
+asm smaller(f32 a, f32 b):f32 {
+    BLT a, b, first
+    RET b
+first:
+    RET a
+}
+
+#inline always
+asm half(f32 a):f64 {
+    f64 r = FCVT a
+    r = FMUL r, 0.5
+    RET r
+}
+
+#inline never
+fn mix(f64 a, f64 b, f32 c):f64 {
+    f64 s = 0.0
+    for int i = 0; i < 4; i += 1 {
+        s += lerp(a, b, i as f64 * 0.25) * a
+    }
+    return s + half(smaller(c, 2.5)) + half(1.0) - b
+}
+
+fn main() {
+    println(mix(2.0, 4.0, 1.5), mix(-1.0, 8.0, 9.0))
+}
+--- output.txt
+19.250000 -15.750000
+
+=== test_x_inline_asm_registers[exclude_arch=riscv64]
+--- main.x
+import arch.arm64
+import arch.amd64
+
+#target arm64
+inst GIVE(arm64.X1 a, arm64.X2 b):(arm64.X2 p, arm64.X1 q, arm64.X0 _, arm64.X3 _, arm64.X4 _, arm64.X19 _) -> {
+    return [0xd2800000 as u32, 0xd2800003 as u32, 0xd2800004 as u32, 0xd2800013 as u32]
+}
+#target amd64
+inst GIVE(amd64.RCX a, amd64.RDX b):(amd64.RDX p, amd64.RCX q, amd64.RAX _, amd64.RSI _, amd64.RDI _, amd64.RBX _) -> {
+    return [0x31, 0xc0, 0x31, 0xf6, 0x31, 0xff, 0x31, 0xdb]
+}
+
+// the inst reads and writes registers of its own and clears others
+#inline always
+asm minus(i64 a, i64 b):i64 {
+    p, q = GIVE a, b
+    i64 r = SUB p, q
+    RET r
+}
+
+#target arm64
+#inline always
+asm twice(i64 a):i64 {
+    i64 arm64.X0 = a
+    i64 arm64.X1 = ADD arm64.X0, arm64.X0
+    arm64.X0 = 0
+    RET arm64.X1
+}
+#target amd64
+#inline always
+asm twice(i64 a):i64 {
+    i64 amd64.RDI = a
+    i64 amd64.RAX = ADD amd64.RDI, amd64.RDI
+    amd64.RDI = 0
+    RET amd64.RAX
+}
+
+#inline never
+fn busy(i64 a, i64 b, i64 c, i64 d, i64 e, i64 f):i64 {
+    i64 g = a * b
+    i64 h = c * d
+    i64 i = e * f
+    i64 j = a + f
+    i64 k = b ^ e
+    i64 l = c - d
+    i64 m = a * c
+    i64 n = b * d
+    i64 s = 0
+    for i64 t = 0; t < 3; t += 1 {
+        s = s * 3 + minus(a + t, h)
+        s += twice(s) - minus(t, twice(n))
+    }
+    return s + a - b * 2 + c * 3 - d + e * 5 - f + g - h * 7 + i - j * 3 + k + l - m + n * 11
+}
+
+fn main() {
+    println(busy(3, 5, 7, 11, 13, 17), minus(9, 4), twice(21))
+}
+--- output.txt
+10446 -5 42
+
+=== test_x_inline_asm_flags[exclude_arch=riscv64]
+--- main.x
+#target arm64
+inst ADDS(reg64 a, reg64 b):(reg64 d) -> {
+    return 0xab000000 | (b.id << 16) | (a.id << 5) | d.id
+}
+#target arm64
+inst ADC(reg64 a, reg64 b):(reg64 d) -> {
+    return 0x9a000000 | (b.id << 16) | (a.id << 5) | d.id
+}
+#target amd64
+inst ADDS(reg64 a, reg64 b):(reg64 d) -> {
+    u8 into = (0x48 | ((d.id >> 3) << 0)) as u8
+    if d.id == b.id {
+        return [into | (((a.id >> 3) << 2) as u8), 0x01, (0xc0 | ((a.id & 7) << 3) | (d.id & 7)) as u8]
+    }
+    return [into | (((a.id >> 3) << 2) as u8), 0x89, (0xc0 | ((a.id & 7) << 3) | (d.id & 7)) as u8,
+            into | (((b.id >> 3) << 2) as u8), 0x01, (0xc0 | ((b.id & 7) << 3) | (d.id & 7)) as u8]
+}
+#target amd64
+inst ADC(reg64 a, reg64 b):(reg64 d) -> {
+    u8 into = (0x48 | ((d.id >> 3) << 0)) as u8
+    if d.id == b.id {
+        return [into | (((a.id >> 3) << 2) as u8), 0x11, (0xc0 | ((a.id & 7) << 3) | (d.id & 7)) as u8]
+    }
+    return [into | (((a.id >> 3) << 2) as u8), 0x89, (0xc0 | ((a.id & 7) << 3) | (d.id & 7)) as u8,
+            into | (((b.id >> 3) << 2) as u8), 0x11, (0xc0 | ((b.id & 7) << 3) | (d.id & 7)) as u8]
+}
+
+// ADC reads the carry ADDS leaves, nothing of the fn may come between them
+#inline always
+asm add_high(u64 al, u64 ah, u64 bl, u64 bh):u64 {
+    u64 low = ADDS al, bl
+    u64 high = ADC ah, bh
+    RET high
+}
+
+#inline never
+fn sum(u64 a, u64 b, u64 n):u64 {
+    u64 s = 0
+    for u64 i = 0; i < n; i += 1 {
+        s += add_high(a + i, i * 3, b - i, s & 7) * (i + 1)
+    }
+    return s
+}
+
+fn main() {
+    println(add_high(0xffffffffffffffff, 1, 1, 2), add_high(0xfffffffffffffffe, 1, 1, 2))
+    println(sum(0xfffffffffffffff0, 20, 9))
+}
+--- output.txt
+4 3
+939
+
+=== test_x_inline_asm_vector[exclude_arch=riscv64]
+--- main.x
+#inline always
+asm add4(ptr<f32> d, ptr<f32> a, ptr<f32> b) {
+    f32x4 x = VLD [a]
+    f32x4 y = VLD [b]
+    x = VADD x, y
+    x = VMUL x, y
+    [d] = VST x
+}
+
+#inline always
+asm fold(ptr<u8> p, i64 n):u64 {
+    u8x16 s = 0
+    i64 i = 0
+again:
+    u8x16 v = VLD [p + i]
+    s = VXOR s, v
+    i = ADD i, 16
+    BLT i, n, again
+    ptr<u8x16> room = ALLOCA u8x16
+    [room] = VST s
+    u64 low = LD [room]
+    u64 high = LD [room + 8]
+    low = XOR low, high
+    RET low
+}
+
+#inline never
+fn work(ptr<f32> d, ptr<f32> a, ptr<f32> b, f32 scale):f32 {
+    f32 s = scale * 2.0
+    for int i = 0; i < 3; i += 1 {
+        add4(d, a, b)
+        add4(a, d, b)
+        s = s * 0.5 + *d
+    }
+    return s + scale
+}
+
+fn main() {
+    [f32;4] a = [1.0, 2.0, 3.0, 4.0]
+    [f32;4] b = [0.5, 0.25, 1.0, -1.0]
+    [f32;4] d = []
+    println(work(&d[0], &a[0], &b[0], 3.0), a[1], d[2], a[3])
+    [u8;64] bytes = []
+    for int i = 0; i < 64; i += 1 {
+        bytes[i] = (i * 7 + 1) as u8
+    }
+    println(fold(&bytes[0], 64), fold(&bytes[16], 32))
+}
+--- output.txt
+4.734375 0.083801 8.000000 4.000000
+4647925922761048256 2305949115843870752
+
+=== test_x_inline_asm_modules
+--- main.n
+import "bits.x"
+
+type node_t = struct {
+    i64 value
+    ref<node_t>? next
+}
+
+// the values the collector looks after live across the lines and across the allocations between them
+fn build(int n):i64 {
+    [string] names = []
+    i64 s = 0
+    for int i = 0; i < n; i += 1 {
+        var text = 'item'
+        names.push(text)
+        i64 low = bits.lowest(i * 8 + 8)
+        [i64] list = [low, bits.lowest(12)]
+        s += list[0] + list[1] + bits.both(i) + names.len()
+    }
+    return s
+}
+
+fn main() {
+    println(build(100), bits.lowest(40), bits.both(6))
+}
+--- bits.x
+import "base.x"
+
+const MASK = 7
+
+#inline always
+pub asm lowest(i64 v):i64 {
+    i64 m = NEG v
+    m = AND m, v
+    RET m
+}
+
+#inline always
+pub fn both(i64 v):i64 {
+    return base.masked(v) + base.masked(v + 1)
+}
+--- base.x
+const MASK = 3
+i64 count = 0
+
+#inline always
+pub asm masked(i64 v):i64 {
+    ptr<i64> p = LEA count
+    i64 n = LD [p]
+    n = ADD n, 1
+    [p] = ST n
+    v = AND v, MASK
+    RET v
+}
+--- output.txt
+8758 8 5
+
+=== test_x_inline_asm_value
+--- main.x
+#inline always
+asm add(i64 a, i64 b):i64 {
+    i64 r = ADD a, b
+    RET r
+}
+
+fn work(i64 a):i64 {
+    return a * 2
+}
+
+// only the lines name work
+#inline always
+asm address():u64 {
+    u64 p = LEA work
+    RET p
+}
+
+// an asm calls another one, a fn value is one body for all
+asm calls(i64 a):i64 {
+    i64 r = add(a, 1)
+    RET r
+}
+
+#inline never
+fn apply(fn(i64, i64):i64 f, i64 a):i64 {
+    return f(a, 10) + add(a, 20)
+}
+
+fn main() {
+    var f = address() as anyptr
+    println(apply(add, 1), calls(4), f != null)
+}
+--- output.txt
+32 5 true
+
+=== test_x_inline_asm_naked
+--- main.x
+#naked
+#inline always
+asm first() {
+    RET
+}
+
+fn main() {
+    first()
+}
+--- output.txt
+nax-test/main.x:8:10: cannot inline the call of #inline always asm 'first': it is #naked
+
+=== test_x_inline_asm_call
+--- main.x
+fn work(i64 a):i64 {
+    return a * 2
+}
+
+#inline always
+asm calls(i64 a):i64 {
+    i64 r = work(a)
+    RET r
+}
+
+fn main() {
+    println(calls(1))
+}
+--- output.txt
+nax-test/main.x:12:19: cannot inline the call of #inline always asm 'calls': it makes a call
+
+=== test_x_inline_asm_recursive
+--- main.x
+#inline always
+asm down(i64 a):i64 {
+    BLE a, 0, end
+    a = SUB a, 1
+    a = down(a)
+end:
+    RET a
+}
+
+fn main() {
+    println(down(1))
+}
+--- output.txt
+nax-test/main.x:11:18: cannot inline the call of #inline always asm 'down': recursive
+
+=== test_x_inline_asm_sp[exclude_arch=amd64]
+--- main.x
+#inline always
+asm top():u64 {
+    u64 p = SP
+    RET p
+}
+
+fn main() {
+    println(top() == 0)
+}
+--- output.txt
+nax-test/main.x:8:16: cannot inline the call of #inline always asm 'top': it names the reserved register sp
+
+=== test_x_inline_asm_coroutine[arch=arm64]
+--- main.x
+import arch.arm64
+
+#target arm64
+#inline always
+asm current():u64 {
+    u64 p = arm64.X27
+    RET p
+}
+
+fn main() {
+    println(current() == 0)
+}
+--- output.txt
+nax-test/main.x:11:20: cannot inline the call of #inline always asm 'current': it names the reserved register x27
+
+=== test_x_inline_asm_endless
+--- main.x
+#inline always
+asm spin(i64 a) {
+again:
+    JMP again
+}
+
+fn main() {
+    spin(1)
+}
+--- output.txt
+nax-test/main.x:8:10: cannot inline the call of #inline always asm 'spin': it never returns
+
+=== test_x_inline_asm_wide[arch=amd64]
+--- main.x
+#target amd64
+inst KEEP(vreg a):(vreg d) -> {
+    @assert(a.size == 32 && a.id == d.id, 'KEEP works in place')
+    return [0x90]
+}
+
+// an inst that takes 32 bytes makes it code for a CPU with such registers, the fn is not
+#inline always
+asm copy(ptr<u8> d, ptr<u8> s) {
+    u8x32 v = VLD [s]
+    v = KEEP v
+    [d] = VST v
+}
+
+fn main() {
+    [u8;32] a = [1]
+    [u8;32] b = [2]
+    copy(&a[0], &b[0])
+    println(a[0])
+}
+--- output.txt
+nax-test/main.x:18:20: cannot inline the call of #inline always asm 'copy': its vectors are wider than the registers of the fn
+
+=== test_x_inline_asm_unassigned
+--- main.x
+#inline always
+asm bad(i64 a):i64 {
+    BEQ a, 0, skip
+    i64 b = ADD a, 1
+skip:
+    RET b
+}
+
+fn main() {
+    println(bad(1))
+}
+--- output.txt
+nax-test/main.x:6:9: variable 'b' used before assignment
+
+=== test_x_inline_asm_marks
+--- main.x
+#inline always
+asm marked(i64 a):i64 {
+    i64 r = NOT a
+    RET r
+}
+
+asm plain(i64 a):i64 {
+    i64 r = NOT a
+    RET r
+}
+
+#inline never
+asm kept(i64 a):i64 {
+    i64 r = NOT a
+    RET r
+}
+
+#inline never
+fn one(i64 a):i64 {
+    return marked(a)
+}
+
+fn main() {
+    println(one(5), marked(6), plain(7), kept(8))
+}
+--- output.txt
+-6 -7 -8 -9

@@ -257,6 +257,7 @@ typedef struct {
     int line;
     int column;
     void *raw; // lir_op_t* of a "raw" inst, the machine code of an inst
+    bool is_asm; // of an asm line: no pass over the instructions changes, copies or drops it
 } amd64_asm_inst_t;
 
 static inline amd64_asm_operand_t *amd64_asm_symbol_operand(amd64_asm_inst_t asm_inst) {

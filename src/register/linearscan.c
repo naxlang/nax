@@ -22,7 +22,7 @@ static void asm_thread_jumps(closure_t *c) {
     table_t *forward = table_new(); // label of a jump-only block -> the label it jumps to
     for (int i = 0; i < c->blocks->count; ++i) {
         basic_block_t *block = c->blocks->take[i];
-        char *target = block_jump_only(block);
+        char *target = block->is_asm ? block_jump_only(block) : NULL;
         if (target && !str_equal(target, block->name)) {
             table_set(forward, block->name, target);
         }
@@ -90,11 +90,8 @@ static void cold_blocks_last(closure_t *c) {
  */
 static void linear_posthandle(closure_t *c, slice_t *origin_blocks) {
     c->blocks = origin_blocks;
-    if (c->fndef->is_asm) {
-        asm_thread_jumps(c);
-    } else if (!c->fndef->is_naked) {
-        cold_blocks_last(c);
-    }
+    asm_thread_jumps(c);
+    cold_blocks_last(c);
 
     for (int i = 0; i < c->blocks->count; ++i) {
         basic_block_t *block = c->blocks->take[i];
@@ -509,9 +506,6 @@ static void coalesce_def_moves(closure_t *c) {
         basic_block_t *block = c->blocks->take[i];
         for (linked_node *n = linked_first(block->operations); n->value; n = n->succ) {
             lir_op_t *op = n->value;
-            if (op->code == LIR_OPCODE_RAW_ASM) {
-                return;
-            }
             count_var_uses(uses, op->first);
             count_var_uses(uses, op->second);
             count_var_uses(uses, op->addend);
@@ -524,6 +518,9 @@ static void coalesce_def_moves(closure_t *c) {
     bool three_address = BUILD_ARCH == ARCH_ARM64 || BUILD_ARCH == ARCH_RISCV64;
     for (int i = 0; i < c->blocks->count; ++i) {
         basic_block_t *block = c->blocks->take[i];
+        if (block->is_asm) {
+            continue;
+        }
         for (linked_node *n = linked_first(block->operations); n->value; n = n->succ) {
             lir_op_t *move = n->value;
             if (move->code != LIR_OPCODE_MOVE || !move->output || !move->first ||
@@ -668,9 +665,7 @@ void reg_alloc(closure_t *c) {
 
     split_stack_moves(c);
 
-    if (!c->fndef->is_asm) {
-        coalesce_def_moves(c);
-    }
+    coalesce_def_moves(c);
 
     linear_posthandle(c, origin_blocks);
 }

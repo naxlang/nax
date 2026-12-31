@@ -237,7 +237,7 @@ static linked_t *arm64_lower_ternary(closure_t *c, lir_op_t *op) {
     linked_t *list = linked_new();
 
     // 所有的三元运算的 output 和 first 必须是 var, 这样才能分配到寄存器
-    if (!lir_operand_in_reg(op->first) && !(c->fndef->is_asm && lir_op_extend_load(op))) {
+    if (!lir_operand_in_reg(op->first) && !(c->in_asm && lir_op_extend_load(op))) {
         op->first = arm64_convert_use_var(c, list, op->first);
     }
 
@@ -435,6 +435,7 @@ static void arm64_lower_fmath(closure_t *c, lir_op_t *op) {
 static void arm64_lower_block(closure_t *c, basic_block_t *block) {
     assert(c);
     assert(block);
+    c->in_asm = block->is_asm;
 
     linked_t *operations = linked_new();
     LINKED_FOR(block->operations) {
@@ -620,7 +621,7 @@ static void scalar_visit(table_t *temps, lir_operand_t **slot, uint8_t pos, lir_
             if (!t) {
                 return;
             }
-            if (op->code == LIR_OPCODE_LEA || addr->index || !is_number(addr->type.map_imm_kind)) {
+            if (op->code == LIR_OPCODE_LEA || addr->index || !is_number(addr->type.map_imm_kind) || block->is_asm) {
                 t->bad = true;
                 return;
             }
@@ -725,7 +726,7 @@ static bool scalar_temp_ok(scalar_temp_t *t) {
  * A struct in a stack slot that is only written and read field by field, each field written once before its reads,
  * keeps its fields in vars instead of the slot: the struct a fn builds to return in the float registers, the one a
  * call returns in them, a small rect or color made and read in place. The slot holds no pointer, nothing else takes
- * its address
+ * its address, and no asm line reads or writes it, those stay loads and stores
  */
 static void arm64_scalar_temps(closure_t *c) {
     table_t *temps = table_new();
@@ -749,7 +750,7 @@ static void arm64_scalar_temps(closure_t *c) {
             t->lea = op;
             t->block = block;
             t->node = node;
-            t->bad = !stack->agg || stack->agg->has_ptr;
+            t->bad = !stack->agg || stack->agg->has_ptr || block->is_asm;
             t->accesses = slice_new();
             table_set(temps, var->ident, t);
             slice_push(list, t);
@@ -804,9 +805,7 @@ void arm64_lower(closure_t *c) {
         // 设置 block 的首尾 op
         lir_set_quick_op(block);
     }
-    if (!c->fndef->is_asm) {
-        arm64_scalar_temps(c);
-    }
+    arm64_scalar_temps(c);
     SLICE_FOR(c->blocks) {
         lir_set_quick_op(SLICE_VALUE(c->blocks));
     }
