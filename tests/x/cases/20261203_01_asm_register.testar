@@ -915,10 +915,10 @@ asm div_mod(i64 riscv64.A0, i64 riscv64.A1): (i64 riscv64.A0, i64 riscv64.A1) {
 
 #target riscv64
 #naked
-asm mix(f64 riscv64.F10, i32 riscv64.A0, f64 riscv64.F11, i64 riscv64.A1): f64 riscv64.F10 {
-    riscv64.F12 = STOF riscv64.A1
-    riscv64.F10 = FADD riscv64.F10, riscv64.F11
-    riscv64.F10 = FADD riscv64.F10, riscv64.F12
+asm mix(f64 riscv64.FA0, i32 riscv64.A0, f64 riscv64.FA1, i64 riscv64.A1): f64 riscv64.FA0 {
+    riscv64.FA2 = STOF riscv64.A1
+    riscv64.FA0 = FADD riscv64.FA0, riscv64.FA1
+    riscv64.FA0 = FADD riscv64.FA0, riscv64.FA2
     RET
 }
 

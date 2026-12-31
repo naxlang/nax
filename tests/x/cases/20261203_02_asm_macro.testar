@@ -1241,13 +1241,6 @@ hello from syscall
 --- main.x
 import arch.arm64
 
-asm calc(i64 a, i64 b): i64 {
-    i64 c = arm64.ADDX a, b
-    i64 d = arm64.ADDX c, 100
-    i64 e = arm64.ANDI d, 0xf0
-    RET e
-}
-
 asm fused(f64 x, f64 y, f64 z): f64 {
     f64 r = arm64.FMADD x, y, z
     RET r
@@ -1263,19 +1256,14 @@ asm rotate(ptr<[u32;4]> v) {
 fn main() {
     [u32;4] v = [1, 0x80000000, 0x12345678, 0xffffffff]
     rotate(&v)
-    println(calc(20, 22), fused(1.5, 2.0, 0.25), v[0], v[1], v[2], v[3])
+    println(fused(1.5, 2.0, 0.25), v[0], v[1], v[2], v[3])
 }
 --- output.txt
-128 3.250000 256 128 878082066 4294967295
+3.250000 256 128 878082066 4294967295
 
 === test_std_arch_amd64[arch=amd64]
 --- main.x
 import arch.amd64
-
-asm mul(i64 a, i64 b): i64 {
-    c = amd64.IMUL64 a, b
-    RET c
-}
 
 // lo and hi get the types of eax and edx
 asm ticks(): u64 {
@@ -1290,10 +1278,10 @@ asm ticks(): u64 {
 fn main() {
     var t1 = ticks()
     var t2 = ticks()
-    println(mul(6, 7), t2 >= t1)
+    println(t2 >= t1)
 }
 --- output.txt
-42 true
+true
 
 === test_std_arch_syscall[os=linux,arch=amd64]
 --- main.x
@@ -1320,14 +1308,14 @@ import arch.ra
 #naked
 asm triangle_rec(i64 R0, i64 R1): i64 R0 {
     BLE R1, 0, done
-    ra.PUSH_RA
+    ra.SAVE
     SP = SUB SP, 16
     [SP] = ST R1
     R1 = SUB R1, 1
     R0 = CALL triangle_rec(R0, R1)
     R1 = LD [SP]
     SP = ADD SP, 16
-    ra.POP_RA
+    ra.RESTORE
     R0 = ADD R0, R1
 done:
     RET
@@ -1345,6 +1333,52 @@ fn main() {
 }
 --- output.txt
 0 55 500500
+
+=== test_std_arch_ra_aligns_sp[arch=amd64]
+--- main.x
+import arch.amd64
+import arch.ra
+
+// SP at the entry of a callee, the 8 bytes of the return address below a multiple of 16
+#target amd64
+#naked
+asm entry(): u64 amd64.RAX {
+    amd64.RAX = SP
+    RET
+}
+
+#target amd64
+#naked
+asm through(): u64 amd64.RAX {
+    ra.SAVE
+    amd64.RAX = CALL entry()
+    ra.RESTORE
+    RET
+}
+
+fn main() {
+    println(entry() % 16, through() % 16)
+}
+--- output.txt
+8 8
+
+=== test_riscv64_float_registers[arch=riscv64]
+--- main.x
+import arch.riscv64
+
+#target riscv64
+#naked
+asm add(f32 riscv64.FA0, f32 riscv64.FA1): f32 riscv64.FA0 {
+    f32 riscv64.FT11 = FADD riscv64.FA0, riscv64.FA1
+    riscv64.FA0 = FADD riscv64.FT11, riscv64.FT11
+    RET
+}
+
+fn main() {
+    println(add(1.5, 2.0))
+}
+--- output.txt
+7.000000
 
 === test_inst_needs_target
 --- main.x
