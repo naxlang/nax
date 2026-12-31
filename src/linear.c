@@ -5158,17 +5158,7 @@ static lir_operand_t *linear_asm_operand(module_t *m, ast_expr_t *expr);
 static lir_operand_t *linear_asm_mem(module_t *m, ast_expr_t *expr, type_t t, int64_t extra) {
     ast_asm_mem_t *mem = expr->value;
     lir_operand_t *base = linear_asm_operand(m, mem->base);
-    int64_t disp = mem->disp + extra;
-    for (int i = 0; mem->layouts && i < mem->layouts->count; ++i) {
-        ast_expr_t *term = mem->layouts->take[i];
-        if (term->assert_type == AST_MACRO_EXPR_OFFSETOF) {
-            ast_macro_offsetof_expr_t *ast = term->value;
-            disp += (int64_t) type_struct_offset(ast->target_type.struct_, ast->field);
-        } else {
-            disp += (int64_t) ((ast_macro_sizeof_expr_t *) term->value)->target_type.storage_size;
-        }
-    }
-    lir_operand_t *result = indirect_addr_operand(m, t, base, disp);
+    lir_operand_t *result = indirect_addr_operand(m, t, base, mem->disp + extra);
     if (mem->index) {
         lir_indirect_addr_t *addr = result->value;
         addr->index = linear_asm_operand(m, mem->index);
@@ -5192,15 +5182,6 @@ static lir_operand_t *linear_asm_operand(module_t *m, ast_expr_t *expr) {
                 return lir_var_operand(m, decl->ident);
             }
             break;
-        }
-        case AST_MACRO_EXPR_SIZEOF: {
-            ast_macro_sizeof_expr_t *ast = expr->value;
-            return integer_operand((int64_t) ast->target_type.storage_size, expr->type.map_imm_kind);
-        }
-        case AST_MACRO_EXPR_OFFSETOF: {
-            ast_macro_offsetof_expr_t *ast = expr->value;
-            uint64_t offset = type_struct_offset(ast->target_type.struct_, ast->field);
-            return integer_operand((int64_t) offset, expr->type.map_imm_kind);
         }
         case AST_EXPR_AS: {
             // `7 as u8` is an immediate of that width
@@ -5296,7 +5277,7 @@ static void linear_asm_vector_parts(module_t *m, ast_asm_inst_t *inst) {
                 break;
             }
             case ASM_BITCAST:
-                OP_PUSH(lir_op_new(LIR_OPCODE_BITCAST, linear_asm_vector_part(m, src, whole, part, k), NULL, out));
+                OP_PUSH(lir_op_move(out, linear_asm_vector_part(m, src, whole, part, k)));
                 break;
             case ASM_BINARY: {
                 lir_operand_t *a = linear_asm_vector_part(m, src, whole, part, k);
@@ -5438,6 +5419,7 @@ static void linear_asm_inst(module_t *m, ast_asm_inst_t *inst) {
 
     switch (def->kind) {
         case ASM_NOP:
+            OP_PUSH(lir_op_new(def->code, NULL, NULL, NULL));
             return;
         case ASM_JMP:
             OP_PUSH(lir_op_bal(lir_label_operand(linear_asm_label(srcs->take[0]), true)));
@@ -5517,10 +5499,27 @@ static void linear_asm_inst(module_t *m, ast_asm_inst_t *inst) {
             ast_expr_t *src = srcs->take[0];
             if (src->assert_type == AST_EXPR_ASM_MEM) {
                 OP_PUSH(lir_op_lea(out, linear_asm_operand(m, src)));
+                return;
+            }
+
+            ast_ident *ident = src->value;
+            symbol_t *s = linear_symbol(m, ident->literal);
+            if (s->type == SYMBOL_VAR) {
+                lir_symbol_var_t *symbol = NEW(lir_symbol_var_t);
+                symbol->ident = ident->literal;
+                symbol->t = ((ast_var_decl_t *) s->ast_value)->type;
+                OP_PUSH(lir_op_lea(out, operand_new(LIR_OPERAND_SYMBOL_VAR, symbol)));
             } else {
-                // a stack slot already holds its address
+                // the value of a fn is its address
                 OP_PUSH(lir_op_move(out, linear_asm_operand(m, src)));
             }
+            return;
+        }
+        case ASM_ALLOCA: {
+            // the slot is made once, a loop gets the same one in every turn
+            lir_operand_t *address = temp_var_operand(m, inst->type);
+            OP_PUSH(lir_stack_alloc(c, inst->slot, address));
+            OP_PUSH(lir_op_move(out, address));
             return;
         }
         case ASM_BITCAST: {
@@ -5529,6 +5528,11 @@ static void linear_asm_inst(module_t *m, ast_asm_inst_t *inst) {
             // the same bits as an integer of the other sign
             if (is_integer(src->type.map_imm_kind) && is_integer(inst->type.map_imm_kind)) {
                 linear_asm_move(m, out, a);
+                return;
+            }
+            // the same bits as other lanes, no scalar is as wide as a vector
+            if (is_vector(inst->type.kind)) {
+                OP_PUSH(lir_op_move(out, a));
                 return;
             }
             // the source is in a register, a literal goes into a variable first
@@ -5564,9 +5568,21 @@ static void linear_asm_inst(module_t *m, ast_asm_inst_t *inst) {
             return;
         }
         case ASM_UNARY:
-        case ASM_CONVERT:
-            linear_asm_compute(m, def->code, inst->type.map_imm_kind, linear_asm_operand(m, srcs->take[0]), NULL, out);
+        case ASM_CONVERT: {
+            // FCVT goes either way between f32 and f64, the type of the result says which
+            lir_opcode_t code = def->code;
+            if (code == LIR_OPCODE_FEXT && inst->type.map_imm_kind == TYPE_FLOAT32) {
+                code = LIR_OPCODE_FTRUNC;
+            }
+            // a bool is one bit in a byte, NOT flips that bit alone
+            lir_operand_t *flip = NULL;
+            if (code == LIR_OPCODE_NOT && inst->type.kind == TYPE_BOOL) {
+                code = LIR_OPCODE_XOR;
+                flip = bool_operand(true);
+            }
+            linear_asm_compute(m, code, inst->type.map_imm_kind, linear_asm_operand(m, srcs->take[0]), flip, out);
             return;
+        }
         case ASM_BINARY:
         case ASM_SET: {
             lir_operand_t *a = linear_asm_operand(m, srcs->take[0]);
@@ -5697,11 +5713,6 @@ static void linear_asm_body(module_t *m, ast_fndef_t *fndef) {
                 OP_PUSH(lir_op_label(label->unique, true));
                 break;
             }
-            case AST_STMT_ASM_STACK: {
-                ast_var_decl_t *decl = stmt->value;
-                OP_PUSH(lir_stack_alloc(m->current_closure, decl->type, lir_var_operand(m, decl->ident)));
-                break;
-            }
             case AST_STMT_ASM: {
                 ast_asm_inst_t *inst = stmt->value;
                 if (inst->macro) {
@@ -5715,6 +5726,12 @@ static void linear_asm_body(module_t *m, ast_fndef_t *fndef) {
                 linear_stmt(m, stmt);
                 break;
         }
+    }
+
+    // a body without a result may run off its end, it returns there
+    if (fndef->return_type.kind == TYPE_VOID) {
+        lir_operand_t *results = fndef->is_naked ? operand_new(LIR_OPERAND_ARGS, slice_new()) : NULL;
+        OP_PUSH(lir_op_new(LIR_OPCODE_RETURN, NULL, results, NULL));
     }
 }
 

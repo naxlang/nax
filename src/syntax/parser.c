@@ -3229,8 +3229,29 @@ static bool parser_asm_is_upper(char *name) {
     return true;
 }
 
+// an asm line shows the width of its values, int, uint and float are other names of i64, u64 and f64
+static void parser_asm_type_check(module_t *m, type_t t) {
+    if (t.ident_kind != TYPE_IDENT_BUILTIN) {
+        return;
+    }
+    char *name = str_equal(t.ident, "int")     ? "i64"
+                 : str_equal(t.ident, "uint")  ? "u64"
+                 : str_equal(t.ident, "float") ? "f64"
+                                               : NULL;
+    if (name) {
+        dump_errorf(m, CT_STAGE_PARSER, t.line, t.column, "type '%s' is written '%s' in asm", t.ident, name);
+    }
+}
+
+// the type of a value of an asm fn
+static type_t parser_asm_type(module_t *m) {
+    type_t type = parser_type(m);
+    parser_asm_type_check(m, type);
+    return type;
+}
+
 // rewrites the generic register names in an asm operand into register expressions
-static void parser_asm_regs(ast_expr_t *expr) {
+static void parser_asm_regs(module_t *m, ast_expr_t *expr) {
     switch (expr->assert_type) {
         case AST_EXPR_IDENT: {
             ast_ident *ident = expr->value;
@@ -3244,19 +3265,24 @@ static void parser_asm_regs(ast_expr_t *expr) {
         }
         case AST_EXPR_BINARY: {
             ast_binary_expr_t *binary = expr->value;
-            parser_asm_regs(&binary->left);
-            parser_asm_regs(&binary->right);
+            parser_asm_regs(m, &binary->left);
+            parser_asm_regs(m, &binary->right);
             return;
         }
         case AST_EXPR_UNARY: {
             ast_unary_expr_t *unary = expr->value;
-            parser_asm_regs(&unary->operand);
+            parser_asm_regs(m, &unary->operand);
+            return;
+        }
+        case AST_EXPR_AS: {
+            ast_as_expr_t *as = expr->value;
+            parser_asm_type_check(m, as->target_type);
             return;
         }
         case AST_CALL: {
             ast_call_t *call = expr->value;
             for (int i = 0; i < call->args->length; ++i) {
-                parser_asm_regs(ct_list_value(call->args, i));
+                parser_asm_regs(m, ct_list_value(call->args, i));
             }
             return;
         }
@@ -3281,7 +3307,7 @@ static ast_expr_t *parser_asm_mem(module_t *m) {
     mem->scale = 1;
     mem->base = expr_new_ptr(m);
     *mem->base = parser_precedence_expr(m, PRECEDENCE_FACTOR, 0);
-    parser_asm_regs(mem->base);
+    parser_asm_regs(m, mem->base);
 
     while (parser_is(m, TOKEN_PLUS) || parser_is(m, TOKEN_MINUS)) {
         bool minus = parser_is(m, TOKEN_MINUS);
@@ -3289,7 +3315,7 @@ static ast_expr_t *parser_asm_mem(module_t *m) {
 
         ast_expr_t *term = expr_new_ptr(m);
         *term = parser_precedence_expr(m, PRECEDENCE_FACTOR, 0);
-        parser_asm_regs(term);
+        parser_asm_regs(m, term);
 
         if (minus) {
             ast_unary_expr_t *neg = NEW(ast_unary_expr_t);
@@ -3326,7 +3352,7 @@ static ast_expr_t *parser_asm_operand(module_t *m, bool single) {
     } else {
         *expr = parser_expr_with_precedence(m);
     }
-    parser_asm_regs(expr);
+    parser_asm_regs(m, expr);
     return expr;
 }
 
@@ -3345,7 +3371,9 @@ static ast_stmt_t *parser_asm_inst(module_t *m, ast_stmt_t *stmt, slice_t *dsts)
     value->dsts = dsts;
     value->srcs = slice_new();
 
-    if (!parser_asm_is_end(m)) {
+    if (inst->kind == ASM_ALLOCA) {
+        value->slot = parser_type(m);
+    } else if (!parser_asm_is_end(m)) {
         do {
             slice_push(value->srcs, parser_asm_operand(m, false));
         } while (parser_consume(m, TOKEN_COMMA));
@@ -3373,6 +3401,9 @@ static ast_stmt_t *parser_asm_inst(module_t *m, ast_stmt_t *stmt, slice_t *dsts)
         case ASM_RET:
             src_count = value->srcs->count > 0 ? 1 : 0;
             dst_count = 0;
+            break;
+        case ASM_ALLOCA:
+            src_count = 0;
             break;
         case ASM_NOP:
             src_count = 0;
@@ -3445,6 +3476,11 @@ static ast_stmt_t *parser_asm_call(module_t *m, ast_stmt_t *stmt, slice_t *dsts)
 }
 
 static bool parser_asm_is_macro_call(module_t *m) {
+    // these two are numbers, x = @sizeof(T) copies one
+    if (parser_is(m, TOKEN_MACRO_IDENT) && (str_equal(parser_peek(m)->literal, MACRO_SIZEOF) ||
+                                            str_equal(parser_peek(m)->literal, MACRO_OFFSETOF))) {
+        return false;
+    }
     return parser_is(m, TOKEN_MACRO_IDENT) ||
            (parser_is(m, TOKEN_IDENT) && parser_next_is(m, 1, TOKEN_DOT) && parser_next_is(m, 2, TOKEN_MACRO_IDENT));
 }
@@ -3541,12 +3577,12 @@ static ast_stmt_t *parser_asm_macro_inst(module_t *m, ast_stmt_t *stmt, slice_t 
 /**
  * One line of an asm body:
  *   name:
- *   stack [T;N] name
  *   @macro(...)
  *   NAME operands...
  *   OP operands...
  *   dst, ... = NAME operands...
  *   dst, ... = OP operands...
+ *   dst = ALLOCA T
  *   dst = operand
  *   fn(args)
  *   dst = fn(args)
@@ -3566,13 +3602,6 @@ static ast_stmt_t *parser_asm_stmt(module_t *m) {
         stmt->column = token->column;
         stmt->assert_type = AST_STMT_ASM_LABEL;
         stmt->value = label;
-        return stmt;
-    }
-
-    if (parser_ident_is(m, "stack") && parser_next_is(m, 1, TOKEN_LEFT_SQUARE)) {
-        parser_advance(m);
-        stmt->assert_type = AST_STMT_ASM_STACK;
-        stmt->value = parser_var_decl(m);
         return stmt;
     }
 
@@ -3599,7 +3628,7 @@ static ast_stmt_t *parser_asm_stmt(module_t *m) {
     }
 
     if (is_type_begin_stmt(m)) {
-        type_t type = parser_type(m);
+        type_t type = parser_asm_type(m);
 
         // `T REG =` gives a register its type, a generic register such as F0 or an arch register such as amd64.RAX
         if (parser_is(m, TOKEN_IDENT) &&
@@ -3697,7 +3726,7 @@ static slice_t *parser_asm_body(module_t *m) {
 // a parameter or a result of #naked asm: a type and the register it is in, i64 R5 or i64 arm64.X5
 static ast_var_decl_t parser_naked_reg(module_t *m) {
     ast_var_decl_t decl = {0};
-    decl.type = parser_type(m);
+    decl.type = parser_asm_type(m);
     token_t *token = parser_peek(m);
     decl.ident = token->literal;
     decl.reg = parser_asm_operand(m, true);
@@ -3775,8 +3804,17 @@ static ast_stmt_t *parser_asm_fndef_stmt(module_t *m, ast_fndef_t *fndef) {
         parser_naked_signature(m, fndef);
     } else {
         parser_params(m, fndef);
+        for (int i = 0; i < fndef->params->length; ++i) {
+            ast_var_decl_t *param = ct_list_value(fndef->params, i);
+            parser_asm_type_check(m, param->type);
+            // the body reads the register, never the parameter
+            if (parser_asm_is_reg_name(param->ident)) {
+                dump_errorf(m, CT_STAGE_PARSER, param->type.line, param->type.column,
+                            "param '%s' has the name of a register", param->ident);
+            }
+        }
         if (parser_consume(m, TOKEN_COLON)) {
-            fndef->return_type = parser_type(m);
+            fndef->return_type = parser_asm_type(m);
         } else {
             fndef->return_type = type_kind_new(TYPE_VOID);
             fndef->return_type.line = parser_peek(m)->line;

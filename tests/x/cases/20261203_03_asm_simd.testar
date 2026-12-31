@@ -32,8 +32,7 @@ asm hsum(ptr<[f32;8]> a): f32 {
     f32x4 V0 = VLD [a]
     f32x4 V1 = VLD [a + 16]
     f32x4 s = VADD V0, V1
-    stack [f32;4] tmp
-    anyptr t = LEA tmp
+    t = ALLOCA f32x4
     [t] = VST s
     f32 e0 = LD [t]
     f32 e1 = LD [t + 4]
@@ -91,9 +90,9 @@ asm vec_u8(ptr<[u8;16]> a, ptr<[u8;16]> b) {
 }
 
 asm vec_bits(ptr<[u64;2]> a, ptr<[u64;2]> b, ptr<[u64;6]> out) {
-    v128 x = VLD [a]
-    v128 y = VLD [b]
-    v128 r = VAND x, y
+    u8x16 x = VLD [a]
+    u8x16 y = VLD [b]
+    u8x16 r = VAND x, y
     [out] = VST r
     r = VOR x, y
     [out + 16] = VST r
@@ -275,6 +274,65 @@ fn main() {
 --- output.txt
 nax-test/main.x:3:18: VDIV does not support i32x4
 
+=== test_simd_literal[exclude_arch=riscv64]
+--- main.x
+asm f(ptr<[f32;4]> a) {
+    f32x4 x = VLD [a]
+    x = VMUL x, 2.0
+    [a] = VST x
+    RET
+}
+
+fn main() {
+    [f32;4] a = [1.0, 2.0, 3.0, 4.0]
+    f(&a)
+}
+--- output.txt
+nax-test/main.x:3:19: type inconsistency, expect=f32x4, actual=literal, fill a vector with it first
+
+=== test_simd_bitcast[exclude_arch=riscv64]
+--- main.x
+// the lanes of 32 bits add without a carry into the next one, those of 64 bits with it
+asm f(ptr<[i64;4]> a) {
+    i64x2 x = VLD [a]
+    i32x4 y = BITCAST x
+    y = VADD y, y
+    x = VADD x, x
+    [a] = VST y
+    [a + 16] = VST x
+    RET
+}
+
+asm wide(ptr<[i64;4]> a) {
+    f64x4 x = VLD [a]
+    u32x8 y = BITCAST x
+    y = VADD y, y
+    [a] = VST y
+    RET
+}
+
+asm named(ptr<[i64;4]> a) {
+    f32x4 V0 = VLD [a]
+    i64x2 V1 = BITCAST V0
+    V1 = VADD V1, V1
+    [a] = VST V1
+    RET
+}
+
+fn main() {
+    [i64;4] a = [2147483648, 5, 0, 0]
+    f(&a)
+    println(a[0], a[1], a[2], a[3])
+    wide(&a)
+    println(a[0], a[1], a[2], a[3])
+    named(&a)
+    println(a[0], a[1], a[2], a[3])
+}
+--- output.txt
+0 10 4294967296 10
+0 20 8589934592 20
+0 40 8589934592 20
+
 === test_simd_wide[exclude_arch=riscv64]
 --- main.x
 fn churn(f64 x): f64 {
@@ -305,8 +363,8 @@ asm vec_int(ptr<[i32;16]> a, ptr<[i32;16]> out) {
     i32x8 s = VMUL x, y
     s = VADD s, x
     [out] = VST s
-    v256 b = VLD [a]
-    v256 c = VLD [a + 32]
+    u8x32 b = VLD [a]
+    u8x32 c = VLD [a + 32]
     b = VXOR b, c
     [out + 32] = VST b
     RET

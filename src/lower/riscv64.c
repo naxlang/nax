@@ -158,6 +158,15 @@ static linked_t *riscv64_lower_cmp(closure_t *c, lir_op_t *op) {
     return list;
 }
 
+// andi, ori and xori take 12 bits with a sign
+static bool riscv64_takes_logical_imm(lir_op_t *op) {
+    if (!lir_code_logical(op->code) || op->second->assert_type != LIR_OPERAND_IMM) {
+        return false;
+    }
+    lir_imm_t *imm = op->second->value;
+    return imm->kind == TYPE_BOOL || (imm->int_value >= -2048 && imm->int_value <= 2047);
+}
+
 /**
  * 处理三元运算（算术和逻辑操作）
  */
@@ -179,10 +188,8 @@ static linked_t *riscv64_lower_ternary(closure_t *c, lir_op_t *op) {
          op->code == LIR_OPCODE_UREM ||
          op->code == LIR_OPCODE_SDIV ||
          op->code == LIR_OPCODE_SREM ||
-         op->code == LIR_OPCODE_XOR ||
-         op->code == LIR_OPCODE_OR ||
-         op->code == LIR_OPCODE_AND) &&
-        !lir_operand_in_reg(op->second)) {
+         lir_code_logical(op->code)) &&
+        !lir_operand_in_reg(op->second) && !riscv64_takes_logical_imm(op)) {
         op->second = riscv64_convert_use_var(c, list, op->second);
     }
 

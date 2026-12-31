@@ -378,7 +378,8 @@ lir_operand_trans_arm64(closure_t *c, lir_op_t *op, lir_operand_t *operand, slic
 
         // 三元运算符的 second 如果是 imm，imm 有数字大小限制不能超过 4095, 超过时 it goes through the scratch register
         // a negative immediate below -4095 does not fit either, add and sub take its magnitude and flip the opcode
-        if (operand->pos == LIR_FLAG_SECOND && lir_op_ternary(op) &&
+        // the lower left and, orr and eor only the immediates they take
+        if (operand->pos == LIR_FLAG_SECOND && lir_op_ternary(op) && !lir_code_logical(op->code) &&
             (result->immediate > 4095 || result->immediate < -4095)) {
             arm64_asm_operand_t *free_reg = ARM64_REG(arm64_scratch(c, LIR_FLAG_ALLOC_INT, result->size <= 4 ? DWORD : QWORD));
             arm64_mov_imm(op, operations, free_reg, result->immediate);
@@ -603,10 +604,9 @@ static slice_t *arm64_native_bitcast(closure_t *c, lir_op_t *op) {
     return operations;
 }
 
-// the lane width the encoder needs for a vector register, 0 for v128
+// the lane width the encoder needs for a vector register
 static arm64_asm_operand_t *arm64_vector_operand(arm64_asm_operand_t *operand, type_kind kind) {
-    type_kind lane = vector_lane_kind(kind);
-    operand->lane = lane ? type_kind_sizeof(lane) : 0;
+    operand->lane = type_kind_sizeof(vector_lane_kind(kind));
     return operand;
 }
 
@@ -880,6 +880,12 @@ static slice_t *arm64_native_nop(closure_t *c, lir_op_t *op) {
     return slice_new();
 }
 
+static slice_t *arm64_native_asm_nop(closure_t *c, lir_op_t *op) {
+    slice_t *operations = slice_new();
+    slice_push(operations, ARM64_INST(R_NOP));
+    return operations;
+}
+
 // the assembler runs the inst once the layout is known, see macro_encode
 static slice_t *arm64_native_raw_asm(closure_t *c, lir_op_t *op) {
     slice_t *operations = slice_new();
@@ -1126,7 +1132,6 @@ static slice_t *arm64_native_fmath(closure_t *c, lir_op_t *op) {
 static slice_t *arm64_native_xor(closure_t *c, lir_op_t *op) {
     slice_t *operations = slice_new();
     assert(op->first->assert_type == LIR_OPERAND_REG);
-    assert(op->second->assert_type == LIR_OPERAND_REG);
     assert(op->output->assert_type == LIR_OPERAND_REG);
 
     // 参数转换
@@ -1149,7 +1154,6 @@ static slice_t *arm64_native_or(closure_t *c, lir_op_t *op) {
     arm64_asm_operand_t *result = lir_operand_trans_arm64(c, op, op->output, operations);
 
     assert(first->type == ARM64_ASM_OPERAND_REG);
-    assert(second->type == ARM64_ASM_OPERAND_REG);
     assert(result->type == ARM64_ASM_OPERAND_REG);
 
     // 使用 ORR 指令实现或操作
@@ -1198,6 +1202,12 @@ static slice_t *arm64_native_shift(closure_t *c, lir_op_t *op) {
     arm64_asm_operand_t *source = lir_operand_trans_arm64(c, op, op->first, operations);
     arm64_asm_operand_t *shift_amount = lir_operand_trans_arm64(c, op, op->second, operations);
     arm64_asm_operand_t *result = lir_operand_trans_arm64(c, op, op->output, operations);
+
+    // the registers are of one width, and the shift reads only the low 5 or 6 bits of the amount
+    if (shift_amount->type == ARM64_ASM_OPERAND_REG) {
+        type_kind width = result->reg.size == QWORD ? TYPE_UINT64 : TYPE_UINT32;
+        shift_amount = ARM64_REG(reg_select(shift_amount->reg.index, width));
+    }
 
     // 根据 op->code 选择合适的移位指令
     switch (op->code) {
@@ -1360,7 +1370,7 @@ static slice_t *arm64_native_label(closure_t *c, lir_op_t *op) {
 
 static slice_t *arm64_native_fn_end(closure_t *c, lir_op_t *op) {
     slice_t *operations = slice_new();
-    if (c->fndef->return_type.kind == TYPE_VOID) {
+    if (lir_returns_at_end(c)) {
         operations = arm64_native_return(c, op);
     }
 
@@ -1743,6 +1753,7 @@ arm64_native_fn arm64_native_table[] = {
     [LIR_OPCODE_VXOR] = arm64_native_vector,
     [LIR_OPCODE_CLV] = arm64_native_clv,
     [LIR_OPCODE_NOP] = arm64_native_nop,
+    [LIR_OPCODE_ASM_NOP] = arm64_native_asm_nop,
     [LIR_OPCODE_RAW_ASM] = arm64_native_raw_asm,
     [LIR_OPCODE_CALL] = arm64_native_call,
     [LIR_OPCODE_RT_CALL] = arm64_native_call,

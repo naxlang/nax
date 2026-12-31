@@ -95,7 +95,6 @@ typedef enum {
     AST_STMT_ENV_CLOSURE, // closure def
     AST_STMT_ASM, // one instruction of an asm body
     AST_STMT_ASM_LABEL, // name: inside an asm body
-    AST_STMT_ASM_STACK, // stack [T;N] name inside an asm body
 
     AST_MACRO_CALL,
 } ast_type_t;
@@ -325,7 +324,8 @@ typedef enum {
     ASM_MOV = 1, // dst = MOV src, `dst = src` is the same
     ASM_LD, // dst = LD [mem]
     ASM_ST, // [mem] = ST src
-    ASM_LEA, // dst = LEA [mem], a stack slot or a global symbol
+    ASM_LEA, // dst = LEA [mem], or the address of a global symbol
+    ASM_ALLOCA, // dst = ALLOCA T, the address of room for a T in the frame
     ASM_BINARY, // dst = OP a, b
     ASM_UNARY, // dst = OP a
     ASM_CONVERT, // dst = OP a, between two widths or between int and float
@@ -365,7 +365,7 @@ typedef struct {
     ast_expr_t *index; // a variable or a register, NULL without one
     uint8_t scale;
     int64_t disp;
-    slice_t *layouts; // ast_expr_t*, the @offsetof and @sizeof terms: infer resolves them, linear adds them to disp
+    slice_t *layouts; // ast_expr_t*, the @offsetof and @sizeof terms: infer adds them to disp
 } ast_asm_mem_t;
 
 typedef struct {
@@ -460,6 +460,7 @@ typedef struct {
     slice_t *dsts; // ast_asm_dst_t*
     slice_t *srcs; // ast_expr_t*, the label of a branch is an ident, CALL has a single call expression
     type_t type; // the type the instruction works on, set by infer
+    type_t slot; // ALLOCA: the type it makes room for
 
     // a call of a declared inst, the built-in instruction above is NULL then
     ast_macrodef_t *macro;

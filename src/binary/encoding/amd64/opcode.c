@@ -275,6 +275,8 @@ amd64_opcode_inst_t lea_r32_m = {"lea", "lea", 0, {0x8D}, {OPCODE_EXT_SLASHR}, {
 
 amd64_opcode_inst_t syscall_inst = {"syscall_inst", "syscall_inst", 0, {0x0F, 0x05}, {}, {}};
 
+amd64_opcode_inst_t nop = {"nop", "nop", 0, {0x90}, {}, {}};
+
 // sign extend the dividend of idiv into rdx:rax, edx:eax, dx:ax or ax
 amd64_opcode_inst_t cqo = {"cqo", "cqo", 0, {0x99}, {OPCODE_EXT_REX_W}, {}};
 amd64_opcode_inst_t cdq = {"cdq", "cdq", 0, {0x99}, {}, {}};
@@ -616,6 +618,7 @@ void amd64_opcode_init() {
     opcode_tree_build(&lea_r64_m);
     opcode_tree_build(&lea_r32_m);
     opcode_tree_build(&syscall_inst);
+    opcode_tree_build(&nop);
     opcode_tree_build(&cqo);
     opcode_tree_build(&cdq);
     opcode_tree_build(&cwd);

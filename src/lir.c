@@ -270,7 +270,7 @@ linked_t *lir_memory_mov(module_t *m, uint64_t size, lir_operand_t *dst, lir_ope
             linked_push(result, lir_op_move(count, int_operand(size / lir_memcpy_step())));
             slice_push(inputs, count);
         }
-        lir_operand_t *data = temp_var_operand(m, type_kind_new(BUILD_ARCH == ARCH_RISCV64 ? TYPE_FLOAT64 : TYPE_V128));
+        lir_operand_t *data = temp_var_operand(m, type_kind_new(BUILD_ARCH == ARCH_RISCV64 ? TYPE_FLOAT64 : TYPE_U8X16));
         linked_push(result, lir_op_memcpy(inputs, data, size));
         return result;
     }
@@ -462,13 +462,13 @@ static int merge_zero_window(closure_t *c, linked_t *operations, lir_op_t **ops,
             continue;
         }
         if (!none) {
-            none = temp_var_operand(c->module, type_kind_new(TYPE_V128));
+            none = temp_var_operand(c->module, type_kind_new(TYPE_U8X16));
             linked_push(operations, lir_op_with_pos(LIR_OPCODE_CLR, NULL, NULL, none, ops[from]->line, ops[from]->column));
         }
         for (int64_t o = start; o < i; o += OWORD) {
             // the last one ends where the zeros do
             int64_t offset = low + (o + OWORD <= i ? o : i - OWORD);
-            lir_operand_t *dst = indirect_addr_operand(c->module, type_kind_new(TYPE_V128), base, offset);
+            lir_operand_t *dst = indirect_addr_operand(c->module, type_kind_new(TYPE_U8X16), base, offset);
             linked_push(operations,
                         lir_op_with_pos(LIR_OPCODE_VSTORE, none, NULL, dst, ops[from]->line, ops[from]->column));
         }

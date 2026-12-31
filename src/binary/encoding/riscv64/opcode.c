@@ -355,7 +355,8 @@ static unsigned char *asm_2ri(riscv64_asm_inst_t *inst) {
     int rs = inst->operands[1]->reg.index;
     int64_t imm = inst->operands[2]->immediate;
 
-    if (inst->opcode == O_ADDI && imm == 0) {
+    // addi zero, zero, 0 is the nop
+    if (inst->opcode == O_ADDI && imm == 0 && (rd != 0 || rs != 0)) {
         if (rd != rs)
             return asm_mv(inst);
         return inst->opcode_data;

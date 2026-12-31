@@ -550,6 +550,7 @@ typedef enum {
     LIR_OPCODE_SAFEPOINT,
 
     LIR_OPCODE_NOP, // 空的，不做任何操作的指令，但是将用于 ssa 的完整 use-def
+    LIR_OPCODE_ASM_NOP, // NOP of an asm body, one nop instruction
 
     // an inst call: first holds the inputs, second the outputs, output the label of a branch
     LIR_OPCODE_RAW_ASM,
@@ -590,6 +591,8 @@ typedef enum {
     LIR_OPCODE_SELECT,
     LIR_OPCODE_FMIN,
     LIR_OPCODE_FMAX,
+
+    AMD64_OPCODE_CQO, // rdx = the sign of rax, the high half of the dividend of idiv
 } lir_opcode_t;
 
 typedef struct lir_operand_t lir_operand_t;

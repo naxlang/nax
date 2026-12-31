@@ -67,7 +67,7 @@ fn churn(i64 n): i64 {
 asm pressure(i64 seed): i64 {
     i64 x = ADD seed, 21
     i64 S11 = ADD seed, 22
-    f64 f = SITOF seed
+    f64 f = STOF seed
     i64 v1 = ADD seed, 1
     i64 v2 = ADD seed, 2
     i64 v3 = ADD seed, 3
@@ -111,7 +111,7 @@ asm pressure(i64 seed): i64 {
     r = ADD r, x
     r = ADD r, S11
     r = ADD r, t
-    i64 g = FTOSI f
+    i64 g = FTOS f
     r = ADD r, g
     RET r
 }
@@ -284,8 +284,7 @@ asm sp_ops(i64 a, i64 b): i64 {
     FP = ADD FP, 16
     SP = ADD SP, 16
     i64 low = AND SP, 15
-    stack [u64;1] slot
-    anyptr p = LEA slot
+    p = ALLOCA u64
     [p] = ST SP
     u64 saved = LD [p]
     bool same = SEQ saved, SP
@@ -883,11 +882,11 @@ fn main() {
 --- output.txt
 nax-test/main.x:6:6: #naked asm 'f' runs out of registers
 
-=== test_naked_stack
+=== test_naked_alloca
 --- main.x
 #naked
 asm f() {
-    stack [u8;16] buf
+    p = ALLOCA [u8;16]
     RET
 }
 
@@ -895,7 +894,7 @@ fn main() {
     f()
 }
 --- output.txt
-nax-test/main.x:3:9: #naked asm cannot use stack slot 'buf'
+nax-test/main.x:3:5: #naked asm has no frame for ALLOCA
 
 === test_naked_register_outside_table
 --- main.x

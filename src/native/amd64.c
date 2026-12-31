@@ -284,7 +284,7 @@ static slice_t *amd64_native_vector(closure_t *c, lir_op_t *op) {
     amd64_asm_operand_t *result = lir_operand_trans_amd64(c, op, op->output);
 
     type_kind lane = vector_lane_kind(lir_operand_type(op->output).kind);
-    int64_t bytes = lane ? type_kind_sizeof(lane) : 0;
+    int64_t bytes = type_kind_sizeof(lane);
     char *name;
     switch (op->code) {
         case LIR_OPCODE_VADD:
@@ -469,6 +469,12 @@ static slice_t *amd64_native_nop(closure_t *c, lir_op_t *op) {
     return operations;
 }
 
+static slice_t *amd64_native_asm_nop(closure_t *c, lir_op_t *op) {
+    slice_t *operations = slice_new();
+    slice_push(operations, AMD64_INST("nop"));
+    return operations;
+}
+
 // the assembler runs the inst once the layout is known, see macro_encode
 static slice_t *amd64_native_raw_asm(closure_t *c, lir_op_t *op) {
     slice_t *operations = slice_new();
@@ -524,14 +530,8 @@ static slice_t *amd64_native_div(closure_t *c, lir_op_t *op) {
 
         amd64_asm_operand_t *second = lir_operand_trans_amd64(c, op, op->second);
 
-        if (op->code == LIR_OPCODE_SDIV) {
-            // the lower cleared the high half, idiv needs the sign of the dividend there
-            static char *sign_extends[] = {[WORD] = "cwd", [DWORD] = "cdq", [QWORD] = "cqo"};
-            slice_push(operations, AMD64_INST(sign_extends[output_reg->size]));
-            slice_push(operations, AMD64_INST("idiv", second));
-        } else {
-            slice_push(operations, AMD64_INST("div", second));
-        }
+        // the lower set the high half of the dividend
+        slice_push(operations, AMD64_INST(op->code == LIR_OPCODE_SDIV ? "idiv" : "div", second));
         return operations;
     }
 
@@ -543,6 +543,13 @@ static slice_t *amd64_native_div(closure_t *c, lir_op_t *op) {
     // 浮点数是 amd64 常见的双操作数指令 mulss rm -> reg
     asm_mov(operations, op, result, first);
     slice_push(operations, AMD64_INST("fdiv", result, second));
+    return operations;
+}
+
+static slice_t *amd64_native_cqo(closure_t *c, lir_op_t *op) {
+    static char *names[] = {[WORD] = "cwd", [DWORD] = "cdq", [QWORD] = "cqo"};
+    slice_t *operations = slice_new();
+    slice_push(operations, AMD64_INST(names[((reg_t *) op->output->value)->size]));
     return operations;
 }
 
@@ -1634,7 +1641,7 @@ slice_t *amd64_native_return(closure_t *c, lir_op_t *op) {
 
 static slice_t *amd64_native_fn_end(closure_t *c, lir_op_t *op) {
     slice_t *operations = slice_new();
-    if (c->fndef->return_type.kind == TYPE_VOID) {
+    if (lir_returns_at_end(c)) {
         operations = amd64_native_return(c, op);
     }
 
@@ -1852,6 +1859,7 @@ amd64_native_fn amd64_native_table[] = {
     [LIR_OPCODE_VXOR] = amd64_native_vector,
     [LIR_OPCODE_CLV] = amd64_native_clv,
     [LIR_OPCODE_NOP] = amd64_native_nop,
+    [LIR_OPCODE_ASM_NOP] = amd64_native_asm_nop,
     [LIR_OPCODE_RAW_ASM] = amd64_native_raw_asm,
     [LIR_OPCODE_CALL] = amd64_native_call,
     [LIR_OPCODE_RT_CALL] = amd64_native_call,
@@ -1906,6 +1914,7 @@ amd64_native_fn amd64_native_table[] = {
     [LIR_OPCODE_SUB] = amd64_native_sub,
     [LIR_OPCODE_UDIV] = amd64_native_div,
     [LIR_OPCODE_SDIV] = amd64_native_div,
+    [AMD64_OPCODE_CQO] = amd64_native_cqo,
     [LIR_OPCODE_MUL] = amd64_native_mul,
     [LIR_OPCODE_UMULH] = amd64_native_mulh,
     [LIR_OPCODE_SMULH] = amd64_native_mulh,

@@ -975,6 +975,10 @@ static slice_t *riscv64_native_bcc(closure_t *c, lir_op_t *op) {
 static slice_t *riscv64_native_bal(closure_t *c, lir_op_t *op) {
     slice_t *operations = slice_new();
 
+    if (need_eliminate_bal_fn_end(c, op)) {
+        return operations;
+    }
+
     riscv64_asm_operand_t *target = lir_operand_trans_riscv64(c, op, op->output, operations);
 
     assert(target->type == RISCV64_ASM_OPERAND_SYMBOL);
@@ -1217,7 +1221,7 @@ static slice_t *riscv64_native_return(closure_t *c, lir_op_t *op) {
 
 static slice_t *riscv64_native_fn_end(closure_t *c, lir_op_t *op) {
     slice_t *operations = slice_new();
-    if (c->fndef->return_type.kind == TYPE_VOID) {
+    if (lir_returns_at_end(c)) {
         operations = riscv64_native_return(c, op);
     }
 
@@ -1262,6 +1266,12 @@ static slice_t *riscv64_native_lea(closure_t *c, lir_op_t *op) {
  */
 static slice_t *riscv64_native_nop(closure_t *c, lir_op_t *op) {
     slice_t *operations = slice_new();
+    return operations;
+}
+
+static slice_t *riscv64_native_asm_nop(closure_t *c, lir_op_t *op) {
+    slice_t *operations = slice_new();
+    slice_push(operations, RISCV64_INST(RV_ADDI, RO_REG(ZEROREG), RO_REG(ZEROREG), RO_IMM(0)));
     return operations;
 }
 
@@ -1618,6 +1628,7 @@ static riscv64_native_fn riscv64_native_table[] = {
         [LIR_OPCODE_CLR] = riscv64_native_clr,
         [LIR_OPCODE_CLV] = riscv64_native_clv,
         [LIR_OPCODE_NOP] = riscv64_native_nop,
+        [LIR_OPCODE_ASM_NOP] = riscv64_native_asm_nop,
         [LIR_OPCODE_RAW_ASM] = riscv64_native_raw_asm,
         [LIR_OPCODE_CALL] = riscv64_native_call,
         [LIR_OPCODE_RT_CALL] = riscv64_native_call,

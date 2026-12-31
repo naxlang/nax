@@ -151,7 +151,7 @@ asm int_ops(ptr<[i64;16]> out, i64 a, i64 b, u64 ua, u64 ub) {
     [out + 72] = ST v
     v = SHL a, 2
     [out + 80] = ST v
-    v = SAR a, 1
+    v = SSHR a, 1
     [out + 88] = ST v
     v = ADD a, STRIDE * 4
     [out + 96] = ST v
@@ -159,7 +159,7 @@ asm int_ops(ptr<[i64;16]> out, i64 a, i64 b, u64 ua, u64 ub) {
     [out + 104] = ST u
     u = UREM ua, ub
     [out + 112] = ST u
-    u = SHR ua, 60
+    u = USHR ua, 60
     [out + 120] = ST u
     RET
 }
@@ -218,28 +218,28 @@ asm int_conv(ptr<[i64;4]> out, i32 small) {
 }
 
 asm float_conv(ptr<[f64;5]> fout, ptr<[i64;4]> iout, f64 x, f32 y, i64 n, u64 un) {
-    f64 a = FEXT y
+    f64 a = FCVT y
     [fout] = ST a
-    f32 b = FTRUNC x
-    a = FEXT b
+    f32 b = FCVT x
+    a = FCVT b
     [fout + 8] = ST a
-    a = SITOF n
+    a = STOF n
     [fout + 16] = ST a
-    a = UITOF un
+    a = UTOF un
     [fout + 24] = ST a
-    i64 c = FTOSI x
+    i64 c = FTOS x
     [iout] = ST c
-    u64 d = FTOUI y
+    u64 d = FTOU y
     [iout + 8] = ST d
     u32 bits = BITCAST y
     i64 e = UEXT bits
     [iout + 16] = ST e
     f32 back = BITCAST bits
-    a = FEXT back
+    a = FCVT back
     [fout + 32] = ST a
     u64 xbits = BITCAST x
     f64 xback = BITCAST xbits
-    i64 f = FTOSI xback
+    i64 f = FTOS xback
     [iout + 24] = ST f
     RET
 }
@@ -430,11 +430,11 @@ false true true true false false
 // integer in the other sign, and == compares the whole register
 asm narrow(i8 a, u8 b, i16 c, u16 d): i64 {
     i64 m = 0
-    i8 s8 = SHR a, 1
+    i8 s8 = USHR a, 1
     BNE s8, 124, l1
     m = OR m, 0x1
 l1:
-    u8 u8v = SAR b, 1
+    u8 u8v = SSHR b, 1
     BNE u8v, 252, l2
     m = OR m, 0x2
 l2:
@@ -472,11 +472,11 @@ l11:
     BEQ r, false, l12
     m = OR m, 0x200
 l12:
-    f64 f = SITOF b
+    f64 f = STOF b
     BNE f, -8.0, l13
     m = OR m, 0x400
 l13:
-    f = UITOF c
+    f = UTOF c
     BNE f, 65528.0, l14
     m = OR m, 0x800
 l14:
@@ -661,7 +661,7 @@ fn main() {
 11.500000
 7 9 55 0 55
 
-=== test_asm_stack
+=== test_asm_alloca
 --- main.x
 type pair_t = struct{
     i64 a
@@ -670,8 +670,7 @@ type pair_t = struct{
 }
 
 asm stack_ops(i64 x): i64 {
-    stack [u8;32] buf
-    anyptr p = LEA buf
+    p = ALLOCA [u8;32]
     [p] = ST x
     [p + 8] = ST 5 as i64
     i64 y = LD [p]
@@ -687,6 +686,128 @@ fn main() {
 }
 --- output.txt
 133
+
+=== test_asm_alloca_types
+--- main.x
+type pair_t = struct{
+    i64 a
+    i64 b
+}
+
+fn add_one(ptr<i64> p) {
+    *p += 1
+}
+
+// every type that has a size, the result is a pointer to it
+asm rooms(i64 x): i64 {
+    n = ALLOCA i64
+    b = ALLOCA u8
+    d = ALLOCA f64
+    pair = ALLOCA pair_t
+    text = ALLOCA string
+    [n] = ST x
+    [b] = ST 200 as u8
+    [d] = ST 2.5
+    [pair + @offsetof(pair_t, a)] = ST 1000
+    [pair + @offsetof(pair_t, b)] = ST 2000
+    [text] = ST 0
+    add_one(n)
+    r = LD [n]
+    u8 small = LD [b]
+    i64 wide = UEXT small
+    r = ADD r, wide
+    f64 half = LD [d]
+    i64 whole = FTOS half
+    r = ADD r, whole
+    i64 a = LD [pair]
+    r = ADD r, a
+    a = LD [pair + 8]
+    r = ADD r, a
+    RET r
+}
+
+// the room belongs to the call of the asm: a loop gets the same one every time
+asm same_room(i64 times): i64 {
+    i64 moved = 0
+    first = ALLOCA i64
+    i64 last = 0
+    i64 i = 0
+again:
+    p = ALLOCA [i64;128]
+    BEQ i, 0, keep
+    BEQ p, last, keep
+    moved = ADD moved, 1
+keep:
+    last = p
+    BNE p, first, next
+    moved = ADD moved, 1000
+next:
+    i = ADD i, 1
+    BLT i, times, again
+    RET moved
+}
+
+fn main() {
+    println(rooms(5), same_room(100000))
+}
+--- output.txt
+3208 0
+
+=== test_asm_lea_global
+--- main.x
+i64 counter = 40
+[i32;4] table = [10, 20, 30, 40]
+
+asm next(): i64 {
+    p = LEA counter
+    i64 n = LD [p]
+    n = ADD n, 2
+    [p] = ST n
+    RET n
+}
+
+asm pick(i64 i): i32 {
+    p = LEA table
+    i32 r = LD [p + i * 4]
+    RET r
+}
+
+fn main() {
+    println(next(), next(), counter, pick(2))
+}
+--- output.txt
+42 44 44 30
+
+=== test_asm_constant_operand
+--- main.x
+type pair_t = struct{
+    i64 a
+    i32 b
+    i32 c
+}
+
+const K = 5
+
+asm constants(i64 x): i64 {
+    i64 r = ADD x, K * 4
+    r = ADD r, @sizeof(pair_t) * 2
+    r = ADD r, 1 << 10
+    u32 size = @sizeof(pair_t)
+    i64 wide = UEXT size
+    r = ADD r, wide
+    wide = @offsetof(pair_t, c)
+    r = ADD r, wide
+    f64 one = 1
+    wide = FTOS one
+    r = ADD r, wide
+    RET r
+}
+
+fn main() {
+    println(constants(1))
+}
+--- output.txt
+1106
 
 === test_asm_call
 --- main.x
@@ -725,8 +846,7 @@ asm calls(i64 x): i64 {
     i64 t = twice(x)
     i64 u = add3(t, x, 1)
     i64 w = sum10(1, 2, 3, 4, 5, 6, 7, 8, 9, u)
-    stack [i64;1] cell
-    anyptr p = LEA cell
+    anyptr p = ALLOCA i64
     [p] = ST w
     bump(p)
     i64 r = LD [p]
@@ -751,6 +871,64 @@ fn main() {
 }
 --- output.txt
 62 610
+
+=== test_asm_ret_without_result
+--- main.x
+// RET in the middle, at the end and none at all
+asm put(ptr<i64> p, i64 a) {
+    BEQ a, 0, zero
+    [p] = ST a
+    RET
+zero:
+    [p] = ST 9 as i64
+    RET
+}
+
+asm fall(ptr<i64> p, i64 a) {
+    BEQ a, 0, out
+    [p] = ST a
+    RET
+out:
+    [p] = ST 7 as i64
+}
+
+#naked
+asm bump(i64 R1) {
+    BEQ R1, 0, out
+    RET
+out:
+    NOP
+}
+
+asm twice(ptr<i64> p, i64 a) {
+    i64 R1 = a
+    CALL bump(R1)
+    put(p, a)
+    RET
+}
+
+fn main() {
+    i64 v = 0
+    put(&v, 0)
+    println(v)
+    put(&v, 4)
+    println(v)
+    fall(&v, 0)
+    println(v)
+    fall(&v, 5)
+    println(v)
+    twice(&v, 0)
+    println(v)
+    twice(&v, 6)
+    println(v)
+}
+--- output.txt
+9
+4
+7
+5
+9
+6
 
 === test_asm_raw_call
 --- main.x
@@ -1028,6 +1206,103 @@ fn main() {
 --- output.txt
 nax-test/main.x:2:11: ADD expects integer operands, actual=f64
 
+=== test_asm_add_on_bool
+--- main.x
+asm add(bool a, bool b): bool {
+    bool r = ADD a, b
+    RET r
+}
+
+fn main() {
+    println(add(true, true))
+}
+--- output.txt
+nax-test/main.x:2:16: ADD expects integer operands, actual=bool
+
+=== test_asm_shift_on_bool
+--- main.x
+asm shift(bool a): bool {
+    bool r = SHL a, 1
+    RET r
+}
+
+fn main() {
+    println(shift(true))
+}
+--- output.txt
+nax-test/main.x:2:16: SHL expects integer operands, actual=bool
+
+=== test_asm_not_bool
+--- main.x
+asm flip(bool a): i64 {
+    bool r = NOT a
+    BEQ r, false, no
+    BEQ r, true, yes
+    RET 9
+no:
+    RET 0
+yes:
+    RET 1
+}
+
+fn main() {
+    println(flip(true), flip(false))
+}
+--- output.txt
+0 1
+
+=== test_asm_shift_amount_type
+--- main.x
+// the amount is of another width than the value
+asm wide(i64 a, u8 n): i64 {
+    i64 r = SHL a, n
+    r = SSHR r, n
+    r = SHL r, n
+    RET r
+}
+
+asm narrow(u32 a, i64 n): u32 {
+    u32 r = USHR a, n
+    RET r
+}
+
+fn main() {
+    println(wide(-3, 40), narrow(4294967295, 28))
+}
+--- output.txt
+-3298534883328 15
+
+=== test_asm_logical_immediate
+--- main.x
+// arm64 takes a rotated run of ones in the instruction, riscv64 12 bits, any other number goes through a register
+asm mask32(u32 a): u32 {
+    u32 r = AND a, 0xff00ff00
+    r = OR r, 0x80000001
+    r = XOR r, 0x12345678
+    RET r
+}
+
+asm mask64(i64 a): i64 {
+    i64 r = AND a, -16
+    r = OR r, 0x5555555555555555
+    r = XOR r, 7
+    r = AND r, 0x123456789
+    RET r
+}
+
+asm mask8(i8 a): i64 {
+    i8 r = AND a, -2
+    r = XOR r, 0x55
+    i64 w = SEXT r
+    RET w
+}
+
+fn main() {
+    println(mask32(0xdeadbeef), mask64(-1), mask8(-3))
+}
+--- output.txt
+3426019449 4886718336 -87
+
 === test_asm_unsigned_compare_on_float
 --- main.x
 asm less(f64 a, f64 b): bool {
@@ -1044,7 +1319,7 @@ nax-test/main.x:2:17: SULT expects integer operands, actual=f64
 === test_asm_convert_int_as_float
 --- main.x
 asm convert(i64 a): i64 {
-    i64 r = FTOSI a
+    i64 r = FTOS a
     RET r
 }
 
@@ -1052,7 +1327,7 @@ fn main() {
     println(convert(1))
 }
 --- output.txt
-nax-test/main.x:2:17: FTOSI converts a float to an integer, actual=i64 to i64
+nax-test/main.x:2:16: FTOS converts a float to an integer, actual=i64 to i64
 
 === test_asm_convert_sext_narrows
 --- main.x
@@ -1080,10 +1355,10 @@ fn main() {
 --- output.txt
 nax-test/main.x:2:17: TRUNC converts an integer to a narrower one, actual=i32 to i64
 
-=== test_asm_convert_fext_narrows
+=== test_asm_convert_fcvt_same_width
 --- main.x
-asm convert(f64 a): f32 {
-    f32 r = FEXT a
+asm convert(f64 a): f64 {
+    f64 r = FCVT a
     RET r
 }
 
@@ -1091,7 +1366,7 @@ fn main() {
     println(convert(1.0))
 }
 --- output.txt
-nax-test/main.x:2:16: FEXT converts f32 to f64, actual=f64 to f32
+nax-test/main.x:2:16: FCVT converts f32 to f64 or f64 to f32, actual=f64 to f64
 
 === test_asm_memory_needs_ld
 --- main.x
@@ -1106,6 +1381,366 @@ fn main() {
 }
 --- output.txt
 nax-test/main.x:2:13: memory operand is only allowed in LD, ST and LEA
+
+=== test_asm_type_int
+--- main.x
+asm f(i64 n, anyptr p): i64 {
+    int r = n
+    RET 1
+}
+
+fn main() {
+    println(f(1, null))
+}
+--- output.txt
+nax-test/main.x:2:7: type 'int' is written 'i64' in asm
+
+=== test_asm_type_uint
+--- main.x
+asm f(i64 n, anyptr p): i64 {
+    uint R0 = n
+    RET 1
+}
+
+fn main() {
+    println(f(1, null))
+}
+--- output.txt
+nax-test/main.x:2:8: type 'uint' is written 'u64' in asm
+
+=== test_asm_type_float
+--- main.x
+asm f(float n): i64 {
+    RET 1
+}
+
+fn main() {
+    println(f(1.0))
+}
+--- output.txt
+nax-test/main.x:1:12: type 'float' is written 'f64' in asm
+
+=== test_asm_type_v128
+--- main.x
+asm f(i64 n, anyptr p): i64 {
+    v128 x = VLD [p]
+    RET 1
+}
+
+fn main() {
+    println(f(1, null))
+}
+--- output.txt
+nax-test/main.x:2:8: type 'v128' undeclared
+
+=== test_asm_type_struct
+--- main.x
+type px_t = struct{
+    i64 a
+}
+
+asm f(i64 n, anyptr p): i64 {
+    px_t x = LD [p]
+    RET 1
+}
+
+fn main() {
+    println(f(1, null))
+}
+--- output.txt
+nax-test/main.x:6:10: asm variable type 'main.px_t(struct)' is not supported
+
+=== test_asm_type_string
+--- main.x
+asm f(i64 n, anyptr p): i64 {
+    string x = LD [p]
+    RET 1
+}
+
+fn main() {
+    println(f(1, null))
+}
+--- output.txt
+nax-test/main.x:2:12: asm variable type 'string' is not supported
+
+=== test_asm_type_array
+--- main.x
+asm f(i64 n, anyptr p): i64 {
+    [i64;2] x = LD [p]
+    RET 1
+}
+
+fn main() {
+    println(f(1, null))
+}
+--- output.txt
+nax-test/main.x:2:13: asm variable type '[i64;2]' is not supported
+
+=== test_asm_type_register
+--- main.x
+asm f(i64 n, anyptr p): i64 {
+    string R0 = LD [p]
+    RET 1
+}
+
+fn main() {
+    println(f(1, null))
+}
+--- output.txt
+nax-test/main.x:2:13: asm variable type 'string' is not supported
+
+=== test_asm_constant_float_as_int
+--- main.x
+asm f(i64 n, anyptr p): i64 {
+    i64 x = 1.5
+    RET 1
+}
+
+fn main() {
+    println(f(1, null))
+}
+--- output.txt
+nax-test/main.x:2:15: type inconsistency, expect=i64, actual=f64
+
+=== test_asm_constant_int_as_bool
+--- main.x
+asm f(i64 n, anyptr p): i64 {
+    bool x = 1
+    RET 1
+}
+
+fn main() {
+    println(f(1, null))
+}
+--- output.txt
+nax-test/main.x:2:14: type inconsistency, expect=bool, actual=i64
+
+=== test_asm_constant_bool_as_int
+--- main.x
+asm f(i64 n, anyptr p): i64 {
+    i64 x = ADD n, true
+    RET 1
+}
+
+fn main() {
+    println(f(1, null))
+}
+--- output.txt
+nax-test/main.x:2:23: type inconsistency, expect=i64, actual=bool
+
+=== test_asm_constant_string
+--- main.x
+asm f(i64 n, anyptr p): i64 {
+    i64 x = 'ab'
+    RET 1
+}
+
+fn main() {
+    println(f(1, null))
+}
+--- output.txt
+nax-test/main.x:2:14: a string is no asm operand
+
+=== test_asm_operand_expression
+--- main.x
+asm f(i64 n, anyptr p): i64 {
+    i64 x = ADD n, n * 2
+    RET 1
+}
+
+fn main() {
+    println(f(1, null))
+}
+--- output.txt
+nax-test/main.x:2:22: an operand is a variable, a register or a constant, compute it on a line of its own
+
+=== test_asm_operand_negated
+--- main.x
+asm f(i64 n, anyptr p): i64 {
+    i64 x = -n
+    RET 1
+}
+
+fn main() {
+    println(f(1, null))
+}
+--- output.txt
+nax-test/main.x:2:13: an operand is a variable, a register or a constant, compute it on a line of its own
+
+=== test_asm_operand_field
+--- main.x
+type px_t = struct{
+    i64 a
+}
+
+asm f(i64 n, anyptr p): i64 {
+    ptr<px_t> q = p
+    i64 x = ADD n, q.a
+    RET 1
+}
+
+fn main() {
+    println(f(1, null))
+}
+--- output.txt
+nax-test/main.x:7:21: an operand is a variable, a register or a constant, compute it on a line of its own
+
+=== test_asm_operand_call
+--- main.x
+fn one(): i64 {
+    return 1
+}
+
+asm f(i64 n, anyptr p): i64 {
+    i64 x = ADD n, one()
+    RET 1
+}
+
+fn main() {
+    println(f(1, null))
+}
+--- output.txt
+nax-test/main.x:6:23: an operand is a variable, a register or a constant, compute it on a line of its own
+
+=== test_asm_operand_global
+--- main.x
+i64 g = 1
+
+asm f(i64 n, anyptr p): i64 {
+    i64 x = ADD n, g
+    RET 1
+}
+
+fn main() {
+    println(f(1, null))
+}
+--- output.txt
+nax-test/main.x:4:20: global 'g' is in memory, read it with LEA and LD
+
+=== test_asm_result_global
+--- main.x
+i64 g = 1
+
+asm f(i64 n, anyptr p): i64 {
+    g = ADD n, 1
+    RET 1
+}
+
+fn main() {
+    println(f(1, null))
+}
+--- output.txt
+nax-test/main.x:4:5: global 'g' is in memory, write it with LEA and ST
+
+=== test_asm_result_constant
+--- main.x
+asm f(i64 n, anyptr p): i64 {
+    5 = ADD n, 1
+    RET 1
+}
+
+fn main() {
+    println(f(1, null))
+}
+--- output.txt
+nax-test/main.x:2:5: a result goes to a variable, a register or memory
+
+=== test_asm_result_field
+--- main.x
+type px_t = struct{
+    i64 a
+}
+
+asm f(i64 n, anyptr p): i64 {
+    ptr<px_t> q = p
+    q.a = ADD n, 1
+    RET 1
+}
+
+fn main() {
+    println(f(1, null))
+}
+--- output.txt
+nax-test/main.x:7:6: a result goes to a variable, a register or memory
+
+=== test_asm_lea_variable
+--- main.x
+asm f(i64 n, anyptr p): i64 {
+    x = LEA n
+    RET 1
+}
+
+fn main() {
+    println(f(1, null))
+}
+--- output.txt
+nax-test/main.x:2:13: variable 'n' has no address, ALLOCA makes room in memory
+
+=== test_asm_lea_narrow
+--- main.x
+asm f(i64 n, anyptr p): i64 {
+    u8 x = LEA [p]
+    RET 1
+}
+
+fn main() {
+    println(f(1, null))
+}
+--- output.txt
+nax-test/main.x:2:14: LEA gives an address, actual=u8
+
+=== test_asm_alloca_void
+--- main.x
+asm f(i64 n, anyptr p): i64 {
+    x = ALLOCA void
+    RET 1
+}
+
+fn main() {
+    println(f(1, null))
+}
+--- output.txt
+nax-test/main.x:2:14: ALLOCA needs a type with a size, actual=void
+
+=== test_asm_memory_index_narrow
+--- main.x
+asm f(i64 n, anyptr p): i64 {
+    i32 i = 1
+    i64 x = LD [p + i * 8]
+    RET 1
+}
+
+fn main() {
+    println(f(1, null))
+}
+--- output.txt
+nax-test/main.x:3:21: memory index must be a 64 bit integer, actual=i32
+
+=== test_asm_memory_base_narrow
+--- main.x
+asm f(i64 n, anyptr p): i64 {
+    u32 b = 1
+    i64 x = LD [b]
+    RET 1
+}
+
+fn main() {
+    println(f(1, null))
+}
+--- output.txt
+nax-test/main.x:3:17: memory base must be a pointer or a 64 bit integer, actual=u32
+
+=== test_asm_param_register_name
+--- main.x
+asm f(i64 R1): i64 {
+    RET R1
+}
+
+fn main() {
+    println(f(1))
+}
+--- output.txt
+nax-test/main.x:1:10: param 'R1' has the name of a register
 
 === test_asm_label_undeclared
 --- main.x

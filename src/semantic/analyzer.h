@@ -19,4 +19,7 @@ void analyzer_import(module_t *m, ast_import_t *import);
 
 char *analyzer_force_unique_ident(module_t *m);
 
+// an operator whose operands are literals becomes a literal
+void analyzer_constant_folding(module_t *m, ast_expr_t *expr);
+
 #endif//NAX_SRC_AST_ANALYZER_H_

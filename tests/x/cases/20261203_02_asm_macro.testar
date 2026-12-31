@@ -36,7 +36,7 @@ macro zero_n(reg base, imm n) -> {
 
 macro rotl32(reg x, imm n) -> quote {
     hi = SHL $x, $n
-    lo = SHR $x, $(32 - n.val)
+    lo = USHR $x, $(32 - n.val)
     $x = OR hi, lo
 }
 
@@ -72,9 +72,9 @@ macro double_round(reg x0, reg x1, reg x2, reg x3, reg x4, reg x5, reg x6, reg x
 macro butterfly(reg a, reg b, reg c, reg d) -> quote {
     e = ADD $a, $c
     f = SUB $a, $c
-    hb = SAR $b, 1
+    hb = SSHR $b, 1
     g = SUB hb, $d
-    hd = SAR $d, 1
+    hd = SSHR $d, 1
     h = ADD $b, hd
     $a = ADD e, h
     $b = ADD f, g
@@ -1333,6 +1333,50 @@ fn main() {
 }
 --- output.txt
 256
+
+=== test_nop_is_one_instruction
+--- main.x
+// an inst knows how far away a label is: the bytes of three NOP
+#target arm64
+inst DISTANCE(label target):(reg d) -> {
+    // movz d, #offset
+    return 0xd2800000 | ((target.offset as u32) << 5) | d.id
+}
+
+#target amd64
+inst DISTANCE(label target):(reg64 d) -> {
+    // mov d, imm32
+    u32 n = target.offset as u32
+    return [(0x48 | (d.id >> 3)) as u8, 0xc7, (0xc0 | (d.id & 7)) as u8, @bits(n, 7, 0) as u8, @bits(n, 15, 8) as u8, 0, 0]
+}
+
+#target riscv64
+inst DISTANCE(label target):(reg d) -> {
+    // addi d, zero, offset
+    return ((target.offset as u32) << 20) | (d.id << 7) | 0x13
+}
+
+asm none(): i64 {
+    i64 n = DISTANCE done
+done:
+    RET n
+}
+
+asm three(): i64 {
+    i64 n = DISTANCE done
+    NOP
+    NOP
+    NOP
+done:
+    RET n
+}
+
+fn main() {
+    i64 bytes = three() - none()
+    println(bytes == 12 || bytes == 3)
+}
+--- output.txt
+true
 
 === test_label_macro_length_change
 --- main.x

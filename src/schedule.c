@@ -79,6 +79,10 @@ static bool schedule_is_fixed(lir_op_t *op) {
     if (op->code == LIR_OPCODE_CALL || op->code == LIR_OPCODE_RT_CALL || op->code == LIR_OPCODE_MEMCPY) {
         return true;
     }
+    // it stands where it is written
+    if (op->code == LIR_OPCODE_ASM_NOP) {
+        return true;
+    }
     // 控制流指令必须保持在末尾
     if (lir_op_branch(op) ||
         op->code == LIR_OPCODE_RET ||

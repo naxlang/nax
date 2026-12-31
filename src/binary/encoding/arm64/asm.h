@@ -217,6 +217,9 @@ typedef enum {
     AND,
     ORR,
     EOR,
+    AND_I,
+    ORR_I,
+    EOR_I,
     EON,
     CMP_R,
     CMP_I,
@@ -607,6 +610,10 @@ typedef struct {
 #define W_EOR_S(sz, rd, rn, rm, imm) (0x4a000000U | ((sz) << 31) | ((rm) << 16) | (((imm) & ((1U << 6) - 1)) << 10) | ((rn) << 5) | (rd))
 #define W_EON_S(sz, rd, rn, rm, imm) (0x4a200000U | ((sz) << 31) | ((rm) << 16) | (((imm) & ((1U << 6) - 1)) << 10) | ((rn) << 5) | (rd))
 
+// bits is what arm64_logical_imm gives
+#define W_AND_I(sz, rd, rn, bits) (0x12000000U | ((sz) << 31) | ((uint32_t) (bits) << 10) | ((rn) << 5) | (rd))
+#define W_ORR_I(sz, rd, rn, bits) (0x32000000U | ((sz) << 31) | ((uint32_t) (bits) << 10) | ((rn) << 5) | (rd))
+#define W_EOR_I(sz, rd, rn, bits) (0x52000000U | ((sz) << 31) | ((uint32_t) (bits) << 10) | ((rn) << 5) | (rd))
 #define W_LSLV(sz, rd, rn, rm) (0x1ac02000U | ((sz) << 31) | ((rm) << 16) | ((rn) << 5) | (rd))
 #define W_LSRV(sz, rd, rn, rm) (0x1ac02400U | ((sz) << 31) | ((rm) << 16) | ((rn) << 5) | (rd))
 #define W_ASRV(sz, rd, rn, rm) (0x1ac02800U | ((sz) << 31) | ((rm) << 16) | ((rn) << 5) | (rd))

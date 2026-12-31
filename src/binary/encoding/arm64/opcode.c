@@ -1,6 +1,7 @@
 #include "opcode.h"
 
 #include "asm.h"
+#include "logical_imm.h"
 #include "src/register/arch/arm64.h"
 
 
@@ -166,6 +167,23 @@ static uint32_t asm_3r(arm64_asm_inst_t *inst) {
             break;
         default:
             assert(false);
+    }
+}
+
+static uint32_t asm_logical_imm(arm64_asm_inst_t *inst) {
+    reg_t *rd = &inst->operands[0]->reg;
+    reg_t *rn = &inst->operands[1]->reg;
+    assert(rd->size == rn->size);
+    uint32_t sz = rd->size == QWORD ? 1 : 0;
+    int32_t bits = arm64_logical_imm(inst->operands[2]->immediate, rd->size);
+    assert(bits >= 0);
+    switch (inst->opcode) {
+        case AND_I:
+            return W_AND_I(sz, rd->index, rn->index, bits);
+        case ORR_I:
+            return W_ORR_I(sz, rd->index, rn->index, bits);
+        default:
+            return W_EOR_I(sz, rd->index, rn->index, bits);
     }
 }
 
@@ -955,9 +973,9 @@ arm64_opr_flags_list arm64_opcode_map[] = {
         [R_SMULH] = {1, (arm64_opr_flags *[]) {&(arm64_opr_flags) {SMULH, {R64, R64, R64}}}},
         [R_MADD] = {2, (arm64_opr_flags *[]) {&(arm64_opr_flags) {MADD, {R32, R32, R32, R32}}, &(arm64_opr_flags) {MADD, {R64, R64, R64, R64}}}},
         [R_MSUB] = {2, (arm64_opr_flags *[]) {&(arm64_opr_flags) {MSUB, {R32, R32, R32, R32}}, &(arm64_opr_flags) {MSUB, {R64, R64, R64, R64}}}},
-        [R_AND] = {5, (arm64_opr_flags *[]) {&(arm64_opr_flags) {AND, {R32, R32, R32}}, &(arm64_opr_flags) {AND, {R64, R64, R64}}, &(arm64_opr_flags) {AND, {R32, R32, R32, EXT}}, &(arm64_opr_flags) {AND, {R64, R64, R64, EXT}}, &(arm64_opr_flags) {AND_V, {V128, V128, V128}}}},
-        [R_ORR] = {5, (arm64_opr_flags *[]) {&(arm64_opr_flags) {ORR, {R32, R32, R32}}, &(arm64_opr_flags) {ORR, {R64, R64, R64}}, &(arm64_opr_flags) {ORR, {R32, R32, R32, EXT}}, &(arm64_opr_flags) {ORR, {R64, R64, R64, EXT}}, &(arm64_opr_flags) {ORR_V, {V128, V128, V128}}}},
-        [R_EOR] = {5, (arm64_opr_flags *[]) {&(arm64_opr_flags) {EOR, {R32, R32, R32}}, &(arm64_opr_flags) {EOR, {R64, R64, R64}}, &(arm64_opr_flags) {EOR, {R32, R32, R32, EXT}}, &(arm64_opr_flags) {EOR, {R64, R64, R64, EXT}}, &(arm64_opr_flags) {EOR_V, {V128, V128, V128}}}},
+        [R_AND] = {7, (arm64_opr_flags *[]) {&(arm64_opr_flags) {AND_I, {R32, R32, IMM}}, &(arm64_opr_flags) {AND_I, {R64, R64, IMM}}, &(arm64_opr_flags) {AND, {R32, R32, R32}}, &(arm64_opr_flags) {AND, {R64, R64, R64}}, &(arm64_opr_flags) {AND, {R32, R32, R32, EXT}}, &(arm64_opr_flags) {AND, {R64, R64, R64, EXT}}, &(arm64_opr_flags) {AND_V, {V128, V128, V128}}}},
+        [R_ORR] = {7, (arm64_opr_flags *[]) {&(arm64_opr_flags) {ORR_I, {R32, R32, IMM}}, &(arm64_opr_flags) {ORR_I, {R64, R64, IMM}}, &(arm64_opr_flags) {ORR, {R32, R32, R32}}, &(arm64_opr_flags) {ORR, {R64, R64, R64}}, &(arm64_opr_flags) {ORR, {R32, R32, R32, EXT}}, &(arm64_opr_flags) {ORR, {R64, R64, R64, EXT}}, &(arm64_opr_flags) {ORR_V, {V128, V128, V128}}}},
+        [R_EOR] = {7, (arm64_opr_flags *[]) {&(arm64_opr_flags) {EOR_I, {R32, R32, IMM}}, &(arm64_opr_flags) {EOR_I, {R64, R64, IMM}}, &(arm64_opr_flags) {EOR, {R32, R32, R32}}, &(arm64_opr_flags) {EOR, {R64, R64, R64}}, &(arm64_opr_flags) {EOR, {R32, R32, R32, EXT}}, &(arm64_opr_flags) {EOR, {R64, R64, R64, EXT}}, &(arm64_opr_flags) {EOR_V, {V128, V128, V128}}}},
         [R_EON] = {2, (arm64_opr_flags *[]) {&(arm64_opr_flags) {EON, {R32, R32, R32}}, &(arm64_opr_flags) {EON, {R64, R64, R64}}}},
         [R_CMP] = {3, (arm64_opr_flags *[]) {
                               &(arm64_opr_flags) {CMP_R, {R32, R32}},
@@ -1283,6 +1301,9 @@ static arm64_opcode_handle_fn arm64_opcode_handle_table[] = {
         [AND] = asm_3r,
         [ORR] = asm_3r,
         [EOR] = asm_3r,
+        [AND_I] = asm_logical_imm,
+        [ORR_I] = asm_logical_imm,
+        [EOR_I] = asm_logical_imm,
         [EON] = asm_3r,
         [CMP_R] = asm_2r,
         [CMP_I] = asm_ri,

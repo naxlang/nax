@@ -1311,17 +1311,21 @@ static bool analyzer_asm_macro_label(ast_macrodef_t *def, int index) {
     return false;
 }
 
+// a global variable of this module or one it imports by name
+static bool analyzer_asm_is_global_var(module_t *m, ast_ident *ident) {
+    analyzer_scope_t scope = analyzer_name_scope(m, ident->source, ident->mark, ident->literal);
+    symbol_t *s = symbol_table_get_noref(ident_with_prefix(scope.module->ident, ident->literal));
+    ast_import_select_t *selected = table_get(scope.selective_import_table, ident->literal);
+    if (!s && selected) {
+        s = symbol_table_get_noref(ident_with_prefix(selected->module_ident, selected->original_ident));
+    }
+    return s && s->type == SYMBOL_VAR;
+}
+
 static void analyzer_asm_stmt(module_t *m, ast_fndef_t *fndef, ast_stmt_t *stmt, table_t *labels) {
     SET_LINE_COLUMN(stmt);
 
     if (stmt->assert_type == AST_STMT_ASM_LABEL) {
-        return;
-    }
-
-    if (stmt->assert_type == AST_STMT_ASM_STACK) {
-        ast_var_decl_t *decl = stmt->value;
-        ANALYZER_ASSERTF(!fndef->is_naked, "#naked asm cannot use stack slot '%s'", decl->ident);
-        analyzer_var_decl(m, decl, true);
         return;
     }
 
@@ -1331,6 +1335,10 @@ static void analyzer_asm_stmt(module_t *m, ast_fndef_t *fndef, ast_stmt_t *stmt,
 
     // the operands first, the destination may be declared by this line
     ast_asm_inst_t *inst = stmt->value;
+    if (!inst->macro && inst->inst->kind == ASM_ALLOCA) {
+        ANALYZER_ASSERTF(!fndef->is_naked, "#naked asm has no frame for ALLOCA");
+        analyzer_type(m, &inst->slot);
+    }
     for (int i = 0; i < inst->srcs->count; ++i) {
         ast_expr_t *src = inst->srcs->take[i];
         bool is_label = inst->macro ? analyzer_asm_macro_label(inst->macro, i)
@@ -1369,6 +1377,8 @@ static void analyzer_asm_stmt(module_t *m, ast_fndef_t *fndef, ast_stmt_t *stmt,
 
             // the first assignment declares the variable, infer gives it the type of the instruction
             ast_ident *ident = dst->expr->value;
+            ANALYZER_ASSERTF(!analyzer_asm_is_global_var(m, ident),
+                             "global '%s' is in memory, write it with LEA and ST", ident->literal);
             ast_var_decl_t *decl = NEW(ast_var_decl_t);
             decl->ident = ident->literal;
             decl->mark = ident->mark;
@@ -1381,6 +1391,8 @@ static void analyzer_asm_stmt(module_t *m, ast_fndef_t *fndef, ast_stmt_t *stmt,
 
         analyzer_asm_operand(m, fndef, dst->expr);
         SET_LINE_COLUMN(dst->expr);
+        ANALYZER_ASSERTF(dst->expr->assert_type == AST_EXPR_ASM_REG || dst->expr->assert_type == AST_EXPR_ASM_MEM,
+                         "a result goes to a variable, a register or memory");
     }
 }
 
@@ -1814,7 +1826,7 @@ static void rewrite_select_expr(module_t *m, ast_expr_t *expr) {
     analyzer_expr(m, &select->left);
 }
 
-static void analyzer_constant_folding(module_t *m, ast_expr_t *expr) {
+void analyzer_constant_folding(module_t *m, ast_expr_t *expr) {
     if (expr->assert_type == AST_EXPR_BINARY) {
         ast_binary_expr_t *binary_expr = expr->value;
         if (binary_expr->left.assert_type != AST_EXPR_LITERAL || binary_expr->right.assert_type != AST_EXPR_LITERAL) {

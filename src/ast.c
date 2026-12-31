@@ -33,6 +33,7 @@ static asm_inst_t asm_insts[] = {
         {"LD", ASM_LD, LIR_OPCODE_MOVE, false},
         {"ST", ASM_ST, LIR_OPCODE_MOVE, false},
         {"LEA", ASM_LEA, LIR_OPCODE_LEA, false},
+        {"ALLOCA", ASM_ALLOCA, LIR_OPCODE_LEA, false},
 
         {"ADD", ASM_BINARY, LIR_OPCODE_ADD, false},
         {"SUB", ASM_BINARY, LIR_OPCODE_SUB, false},
@@ -64,18 +65,17 @@ static asm_inst_t asm_insts[] = {
         {"XOR", ASM_BINARY, LIR_OPCODE_XOR, false},
         {"NOT", ASM_UNARY, LIR_OPCODE_NOT, false},
         {"SHL", ASM_BINARY, LIR_OPCODE_USHL, false},
-        {"SHR", ASM_BINARY, LIR_OPCODE_USHR, false},
-        {"SAR", ASM_BINARY, LIR_OPCODE_SSHR, false},
+        {"USHR", ASM_BINARY, LIR_OPCODE_USHR, false},
+        {"SSHR", ASM_BINARY, LIR_OPCODE_SSHR, false},
 
         {"SEXT", ASM_CONVERT, LIR_OPCODE_SEXT, false},
         {"UEXT", ASM_CONVERT, LIR_OPCODE_UEXT, false},
         {"TRUNC", ASM_CONVERT, LIR_OPCODE_TRUNC, false},
-        {"FEXT", ASM_CONVERT, LIR_OPCODE_FEXT, false},
-        {"FTRUNC", ASM_CONVERT, LIR_OPCODE_FTRUNC, false},
-        {"FTOSI", ASM_CONVERT, LIR_OPCODE_FTOSI, false},
-        {"FTOUI", ASM_CONVERT, LIR_OPCODE_FTOUI, false},
-        {"SITOF", ASM_CONVERT, LIR_OPCODE_SITOF, false},
-        {"UITOF", ASM_CONVERT, LIR_OPCODE_UITOF, false},
+        {"FCVT", ASM_CONVERT, LIR_OPCODE_FEXT, false}, // to an f32 it is LIR_OPCODE_FTRUNC
+        {"FTOS", ASM_CONVERT, LIR_OPCODE_FTOSI, false},
+        {"FTOU", ASM_CONVERT, LIR_OPCODE_FTOUI, false},
+        {"STOF", ASM_CONVERT, LIR_OPCODE_SITOF, false},
+        {"UTOF", ASM_CONVERT, LIR_OPCODE_UITOF, false},
         {"BITCAST", ASM_BITCAST, LIR_OPCODE_BITCAST, false},
 
         {"SEQ", ASM_SET, LIR_OPCODE_SEE, false},
@@ -103,7 +103,7 @@ static asm_inst_t asm_insts[] = {
 
         {"CALL", ASM_RAW_CALL, LIR_OPCODE_CALL, false},
         {"RET", ASM_RET, LIR_OPCODE_RETURN, false},
-        {"NOP", ASM_NOP, LIR_OPCODE_NOP, false},
+        {"NOP", ASM_NOP, LIR_OPCODE_ASM_NOP, false},
 };
 
 // not in the table, `fn(args)` is not written with a mnemonic

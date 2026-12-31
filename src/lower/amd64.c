@@ -306,17 +306,15 @@ static linked_t *amd64_lower_factor(closure_t *c, lir_op_t *op) {
     lir_operand_t *ax_operand = lir_reg_operand(rax->index, output_type);
     lir_operand_t *dx_operand = lir_reg_operand(rdx->index, output_type);
 
-    // 清零高位寄存器
-    if (output_type.map_imm_kind == TYPE_UINT16 || output_type.map_imm_kind == TYPE_INT16) {
-        // 16位除法：清零DX
-        linked_push(list, lir_op_new(LIR_OPCODE_CLR, NULL, NULL, lir_reg_operand(rdx->index, type_kind_new(TYPE_UINT16))));
-    } else {
-        // 32位及以上：清零EDX/RDX
-        linked_push(list, lir_op_new(LIR_OPCODE_CLR, NULL, NULL, dx_operand));
-    }
-
     // 将被除数加载到AX/EAX/RAX
     linked_push(list, lir_op_move(ax_operand, op->first));
+
+    // the high half of the dividend: its sign, or zero
+    if (op_code == LIR_OPCODE_SDIV) {
+        linked_push(list, lir_op_new(AMD64_OPCODE_CQO, ax_operand, NULL, dx_operand));
+    } else {
+        linked_push(list, lir_op_new(LIR_OPCODE_CLR, NULL, NULL, dx_operand));
+    }
 
     // 选择结果寄存器
     lir_operand_t *result_operand = ax_operand; // 商

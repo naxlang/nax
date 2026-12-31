@@ -1910,6 +1910,10 @@ static inline bool lir_can_call_arg_op(lir_opcode_t code) {
 }
 
 
+static inline bool lir_code_logical(lir_opcode_t code) {
+    return code == LIR_OPCODE_AND || code == LIR_OPCODE_OR || code == LIR_OPCODE_XOR;
+}
+
 static inline bool lir_op_factor(lir_op_t *op) {
     return op->code == LIR_OPCODE_UDIV ||
            op->code == LIR_OPCODE_MUL ||
@@ -2017,9 +2021,14 @@ static inline bool lir_can_lea(lir_op_t *op) {
     return false;
 }
 
+// a fn without a result returns at its end. asm does so at each RET, nothing arrives at its end
+static inline bool lir_returns_at_end(closure_t *c) {
+    return c->fndef->return_type.kind == TYPE_VOID && !c->fndef->is_asm;
+}
+
 static inline bool need_eliminate_bal_fn_end(closure_t *c, lir_op_t *op) {
     // void 需要 fn_end 进行返回值处理
-    if (c->fndef->return_type.kind == TYPE_VOID) {
+    if (lir_returns_at_end(c)) {
         return false;
     }
 
