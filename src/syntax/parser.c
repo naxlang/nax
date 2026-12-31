@@ -3476,20 +3476,14 @@ static ast_stmt_t *parser_asm_call(module_t *m, ast_stmt_t *stmt, slice_t *dsts)
 }
 
 static bool parser_asm_is_macro_call(module_t *m) {
-    // these two are numbers, x = @sizeof(T) copies one
-    if (parser_is(m, TOKEN_MACRO_IDENT) && (str_equal(parser_peek(m)->literal, MACRO_SIZEOF) ||
-                                            str_equal(parser_peek(m)->literal, MACRO_OFFSETOF))) {
-        return false;
-    }
     return parser_is(m, TOKEN_MACRO_IDENT) ||
            (parser_is(m, TOKEN_IDENT) && parser_next_is(m, 1, TOKEN_DOT) && parser_next_is(m, 2, TOKEN_MACRO_IDENT));
 }
 
 /**
- * @macro(...) in an asm body expands into asm statements. dsts = @name(...) is recorded too, macro_expand_call
- * refuses it: a macro has no results and an inst is not called with @
+ * @macro(...) as a line of an asm body expands into asm statements. After dst = and as an operand it is a value
  */
-static ast_stmt_t *parser_asm_macro_stmt(module_t *m, ast_stmt_t *stmt, slice_t *dsts) {
+static ast_stmt_t *parser_asm_macro_stmt(module_t *m, ast_stmt_t *stmt) {
     int call_count = m->macro_calls->count;
     ast_expr_t expr = parser_expr_with_precedence(m);
     ast_expr_fake_stmt_t *value = NEW(ast_expr_fake_stmt_t);
@@ -3509,7 +3503,6 @@ static ast_stmt_t *parser_asm_macro_stmt(module_t *m, ast_stmt_t *stmt, slice_t 
 
     call->stmt = stmt;
     call->in_asm = true;
-    call->dsts = dsts;
     return stmt;
 }
 
@@ -3606,7 +3599,7 @@ static ast_stmt_t *parser_asm_stmt(module_t *m) {
     }
 
     if (parser_asm_is_macro_call(m)) {
-        return parser_asm_macro_stmt(m, stmt, NULL);
+        return parser_asm_macro_stmt(m, stmt);
     }
 
     slice_t *dsts = slice_new();
@@ -3666,10 +3659,6 @@ static ast_stmt_t *parser_asm_stmt(module_t *m) {
 
     if (parser_asm_is_call(m)) {
         return parser_asm_call(m, stmt, dsts);
-    }
-
-    if (parser_asm_is_macro_call(m)) {
-        return parser_asm_macro_stmt(m, stmt, dsts);
     }
 
     if (parser_asm_is_macro_inst(m, dsts)) {

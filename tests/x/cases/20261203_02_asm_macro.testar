@@ -379,6 +379,70 @@ fn main() {
 --- output.txt
 22 36
 
+=== test_macro_is_a_value
+--- main.x
+import "util.x"
+
+const K = 2
+
+macro times8(imm n) -> quote { $n * 8 }
+
+macro half() -> quote { 1.5 }
+
+macro same(reg x) -> quote { $x }
+
+macro put(reg x, imm n) -> quote {
+    $x = @times8($n)
+}
+
+// a macro that gives a number stands after = as it does in an operand and in a fn
+asm values(i64 a, i64 b): i64 {
+    a = @times8(2)
+    i64 c = @times8(K)
+    R0 = @times8(1)
+    d = util.@seven()
+    b = @same(b)
+    i64 e = 0
+    @put(e, 5)
+    r = ADD a, c
+    r = ADD r, R0
+    r = ADD r, d
+    r = ADD r, b
+    r = ADD r, e
+    r = ADD r, @times8(1)
+    RET r
+}
+
+asm float_value(): f64 {
+    f64 h = @half()
+    h = FMUL h, h
+    RET h
+}
+
+fn main() {
+    var a = @times8(2)
+    println(values(0, 1000), float_value(), a)
+}
+--- util.x
+pub macro seven() -> quote { 7 }
+--- output.txt
+1095 2.250000 16
+
+=== test_macro_with_a_result_needs_at
+--- main.x
+macro times8(imm n) -> quote { $n * 8 }
+
+asm f(i64 a): i64 {
+    a = times8 2
+    RET a
+}
+
+fn main() {
+    println(f(1))
+}
+--- output.txt
+nax-test/main.x:4:14: macro 'times8' must be called as @times8(2)
+
 === test_macro_imm_is_a_constant
 --- main.x
 import "util.x"
@@ -1167,7 +1231,7 @@ fn main() {
     println(f())
 }
 --- output.txt
-nax-test/main.x:18:12: inst 'NOTHING' cannot be called with @
+nax-test/main.x:18:12: inst 'NOTHING' cannot be called with @, it is an instruction of asm
 
 === test_macro_returns_machine_code
 --- main.x

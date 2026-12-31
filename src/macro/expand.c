@@ -545,11 +545,10 @@ static void macro_expand_call(module_t *m, table_t *module_table, ast_macro_call
 
     // an inst is called as an instruction: NAME operands
     if (def->is_inst) {
-        MACRO_ASSERTF(call->in_asm, call, "inst '%s' can only be used in asm", call->ident);
-        MACRO_ASSERTF(call->inst_form, call, "inst '%s' cannot be called with @", call->ident);
+        MACRO_ASSERTF(call->inst_form, call, "inst '%s' cannot be called with @, it is an instruction of asm",
+                      call->ident);
         return macro_inst_call(m, call, def);
     }
-    MACRO_ASSERTF(!call->dsts, call, "macro '%s' is not an inst", call->ident);
     if (call->inst_form) {
         // only an inst is written as NAME operands, a macro keeps the @ so it reads apart from an instruction
         char *args = "";
