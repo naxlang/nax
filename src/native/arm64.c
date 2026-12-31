@@ -852,7 +852,7 @@ static slice_t *arm64_native_return(closure_t *c, lir_op_t *op) {
     if (c->fndef->is_naked || c->frameless) {
         // JMP f goes there instead
         slice_push(operations, op->output ? ARM64_INST(R_B, lir_operand_trans_arm64(c, op, op->output, operations))
-                                       : ARM64_INST(R_RET));
+                                          : ARM64_INST(R_RET));
         return operations;
     }
 

@@ -3633,7 +3633,7 @@ static ast_stmt_t *parser_asm_stmt(module_t *m) {
         // `T REG =` gives a register its type, a generic register such as F0 or an arch register such as amd64.RAX
         token_t *next = parser_peek(m);
         if (next->type == TOKEN_IDENT && (parser_next_is(m, 1, TOKEN_DOT) ||
-                                           parser_asm_is_reg_name(m, next->literal, next->line, next->column))) {
+                                          parser_asm_is_reg_name(m, next->literal, next->line, next->column))) {
             ast_asm_dst_t *dst = NEW(ast_asm_dst_t);
             dst->expr = parser_asm_operand(m, true);
             dst->is_reg_decl = true;

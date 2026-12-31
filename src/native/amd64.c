@@ -1591,7 +1591,7 @@ slice_t *amd64_native_return(closure_t *c, lir_op_t *op) {
     // #naked asm has no frame to take down, JMP f goes there instead
     if (c->fndef->is_naked) {
         slice_push(operations, op->output ? AMD64_INST("jmp", lir_operand_trans_amd64(c, op, op->output))
-                                       : AMD64_INST("ret"));
+                                          : AMD64_INST("ret"));
         return operations;
     }
 
