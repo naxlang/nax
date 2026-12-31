@@ -87,6 +87,9 @@ reg_t *reg_find(lir_flag_t alloc_type, uint8_t index, size_t size);
 
 reg_t *reg_find_asm(char *name);
 
+// the hardware register an asm register names, R5 and arm64.X5 are the same one. NULL outside the register table
+reg_t *reg_asm_named(char *arch, char *name);
+
 // the register of a fixed register constraint such as amd64.RAX, NULL for the other constraints
 reg_t *reg_find_fixed(char *constraint);
 

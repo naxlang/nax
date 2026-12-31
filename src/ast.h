@@ -351,6 +351,9 @@ typedef struct {
 
 asm_inst_t *asm_inst_find(char *name);
 
+// R5 = CALL f(R5, arm64.X8), or without the results JMP f(R5, arm64.X8), as the signature of #naked asm f writes it
+char *ast_naked_call(ast_fndef_t *fn, char *inst);
+
 // `fn(args)` is a call without a mnemonic
 asm_inst_t *asm_inst_call();
 

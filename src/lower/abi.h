@@ -46,6 +46,9 @@ typedef struct {
     uint8_t nf;
 } abi_regs_t;
 
+// a call passes the parameters of #naked asm in the registers its signature names, and reads its results from those
+bool abi_naked(ast_fndef_t *fn);
+
 /**
  * Before sroa: `RETURN p` of an aggregate returned in registers also gives the fields of p, read before it, in its
  * second operand, and `CALL -> r` gives the fields in its output, stored into a slot r points to after it. sroa keeps

@@ -128,7 +128,7 @@ static inline bool riscv64_is_imm_operand(riscv64_asm_operand_t *operand) {
 }
 
 static inline bool riscv64_is_call_op(riscv64_asm_inst_t *operation) {
-    return operation->raw_opcode == RV_CALL || operation->raw_opcode == RV_JALR;
+    return operation->raw_opcode == RV_CALL || operation->raw_opcode == RV_TAIL || operation->raw_opcode == RV_JALR;
 }
 
 static inline bool riscv64_is_branch_op(riscv64_asm_inst_t *operation) {
@@ -678,6 +678,7 @@ static inline void elf_riscv64_operation_encodings(elf_context_t *ctx, module_t 
                     reloc_type = R_RISCV_JAL;
                     break;
                 case RV_CALL:
+                case RV_TAIL:
                     reloc_type = R_RISCV_CALL;
                     break;
                 default:

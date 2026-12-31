@@ -147,6 +147,7 @@ typedef enum {
     RV_BLTU,
     RV_BGEU,
     RV_CALL,
+    RV_TAIL, // call that leaves no return address
     RV_RET,
     RV_ECALL,
 
@@ -315,6 +316,7 @@ static char *riscv64_raw_op_names[] = {
         "bltu",
         "bgeu",
         "call",
+        "tail",
         "ret",
         "ecall",
 
@@ -455,6 +457,7 @@ typedef enum {
     O_BLTU,
     O_BGEU,
     O_CALL,
+    O_TAIL,
     O_RET,
     O_ECALL,
 

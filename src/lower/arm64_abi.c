@@ -308,7 +308,8 @@ linked_t *arm64_lower_fn_begin(closure_t *c, lir_op_t *op) {
     slice_t *params = op->output->value;
     type_t return_type = c->fndef->return_type;
 
-    if (return_type.kind != TYPE_VOID) {
+    // the results of #naked asm are in the registers its signature names, never where the caller points
+    if (return_type.kind != TYPE_VOID && !c->fndef->is_naked) {
         // 生成在 return 时可能需要的 operand, 用于接受 caller 的大数据存储指针等
 
         int32_t fsize = 0;

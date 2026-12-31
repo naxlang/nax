@@ -5532,43 +5532,37 @@ static type_t infer_asm_reg_default_type(module_t *m, ast_expr_t *expr) {
     return type_kind_new(TYPE_UINT64);
 }
 
-// the hardware register an asm register names, R5 and arm64.X5 are the same one. NULL outside the register table
-static reg_t *infer_asm_hw(ast_asm_reg_t *reg) {
-    if (reg->arch) {
-        return reg_find_asm(reg->name);
-    }
-    bool is_float = (reg->name[0] == 'F' && !str_equal(reg->name, "FP")) || reg->name[0] == 'V';
-    return reg_asm_generic(reg->name, is_float ? TYPE_FLOAT64 : TYPE_UINT64);
-}
-
 static bool infer_asm_same_reg(ast_expr_t *a, ast_expr_t *b) {
-    reg_t *x = infer_asm_hw(a->value);
-    reg_t *y = infer_asm_hw(b->value);
+    reg_t *x = reg_asm_named(((ast_asm_reg_t *) a->value)->arch, ((ast_asm_reg_t *) a->value)->name);
+    reg_t *y = reg_asm_named(((ast_asm_reg_t *) b->value)->arch, ((ast_asm_reg_t *) b->value)->name);
     return x && y && x->index == y->index &&
            (x->flag & FLAG(LIR_FLAG_ALLOC_FLOAT)) == (y->flag & FLAG(LIR_FLAG_ALLOC_FLOAT));
 }
 
-// a register CALL reads or writes keeps the type it was declared with
-static void infer_asm_call_reg(module_t *m, ast_expr_t *expr) {
+// a register CALL reads or writes keeps the type it was declared with, else it is the i-th of the signature
+static void infer_asm_call_reg(module_t *m, ast_expr_t *expr, list_t *signature, int i) {
     SET_LINE_COLUMN(expr);
     INFER_ASSERTF(expr->assert_type == AST_EXPR_ASM_REG,
                   "CALL reads and writes registers, nothing moves a variable into one");
-    INFER_ASSERTF(infer_asm_hw(expr->value), "CALL reads and writes registers, '%s' is outside the register table",
-                  ((ast_asm_reg_t *) expr->value)->name);
-    type_t t = infer_asm_reg_type(m, expr);
-    infer_asm_operand(m, expr, t.kind == TYPE_UNKNOWN ? infer_asm_reg_default_type(m, expr) : t);
-}
-
-// R5 or arm64.X5, as the signature of #naked asm writes it
-static char *infer_asm_reg_text(ast_expr_t *expr) {
     ast_asm_reg_t *reg = expr->value;
-    return reg->arch ? dsprintf("%s.%s", reg->arch, reg->name) : reg->name;
+    INFER_ASSERTF(reg_asm_named(reg->arch, reg->name),
+                  "CALL reads and writes registers, '%s' is outside the register table", reg->name);
+    type_t t = infer_asm_reg_type(m, expr);
+    if (t.kind == TYPE_UNKNOWN) {
+        t = signature && i < signature->length
+                    ? reduction_type(m, ((ast_var_decl_t *) ct_list_value(signature, i))->type)
+                    : infer_asm_reg_default_type(m, expr);
+    }
+    infer_asm_operand(m, expr, t);
 }
 
-// CALL of #naked asm reads the registers of its parameters and writes those of its results, as its signature says
+// CALL and JMP of #naked asm read the registers of its parameters, and CALL writes those of its results, as its
+// signature says
 static void infer_asm_naked_call(module_t *m, ast_asm_inst_t *inst, ast_fndef_t *target, list_t *args) {
     int arg_count = args ? args->length : 0;
-    bool same = arg_count == target->params->length && inst->dsts->count == target->naked_results->length;
+    bool is_jump = inst->inst->kind == ASM_JMP;
+    bool same = arg_count == target->params->length &&
+                (is_jump || inst->dsts->count == target->naked_results->length);
     for (int i = 0; same && i < arg_count; ++i) {
         ast_var_decl_t *param = ct_list_value(target->params, i);
         same = infer_asm_same_reg(ct_list_value(args, i), param->reg);
@@ -5581,19 +5575,10 @@ static void infer_asm_naked_call(module_t *m, ast_asm_inst_t *inst, ast_fndef_t 
         return;
     }
 
-    char *text = "";
-    for (int i = 0; i < target->naked_results->length; ++i) {
-        ast_var_decl_t *result = ct_list_value(target->naked_results, i);
-        text = dsprintf("%s%s%s", text, i == 0 ? "" : ", ", infer_asm_reg_text(result->reg));
-    }
-    text = dsprintf("%s%sCALL %s(", text, target->naked_results->length > 0 ? " = " : "", target->fn_name);
-    for (int i = 0; i < target->params->length; ++i) {
-        ast_var_decl_t *param = ct_list_value(target->params, i);
-        text = dsprintf("%s%s%s", text, i == 0 ? "" : ", ", infer_asm_reg_text(param->reg));
-    }
     m->current_line = inst->line;
     m->current_column = inst->column;
-    INFER_ASSERTF(false, "#naked asm '%s' is called as %s)", target->fn_name, text);
+    INFER_ASSERTF(false, "#naked asm '%s' is called as %s", target->fn_name,
+                  ast_naked_call(target, inst->inst->name));
 }
 
 /**
@@ -5717,7 +5702,6 @@ static void infer_asm_inst(module_t *m, ast_fndef_t *fn, ast_asm_inst_t *inst) {
 
     switch (kind) {
         case ASM_NOP:
-        case ASM_JMP:
             return;
         case ASM_RET: {
             type_t ret = fn->return_type;
@@ -5746,21 +5730,20 @@ static void infer_asm_inst(module_t *m, ast_fndef_t *fn, ast_asm_inst_t *inst) {
             inst->type = ret;
             return;
         }
+        case ASM_JMP:
         case ASM_RAW_CALL: {
+            if (inst->label_mask) {
+                return;
+            }
+
             // a global fn by its name, CALL f(R5, R8) reads R5 and R8 and the registers before '=' are written,
-            // nothing moves them
+            // nothing moves them. JMP f(R5, R8) leaves #naked asm for f
             ast_expr_t *callee = inst->srcs->take[0];
             list_t *args = NULL;
             if (callee->assert_type == AST_CALL) {
                 ast_call_t *call = callee->value;
                 args = call->args;
-                for (int i = 0; i < args->length; ++i) {
-                    infer_asm_call_reg(m, ct_list_value(args, i));
-                }
                 callee = &call->left;
-            }
-            for (int i = 0; i < inst->dsts->count; ++i) {
-                infer_asm_call_reg(m, ((ast_asm_dst_t *) inst->dsts->take[i])->expr);
             }
             type_t callee_type = infer_right_expr(m, callee, asm_unknown_type());
 
@@ -5768,10 +5751,16 @@ static void infer_asm_inst(module_t *m, ast_fndef_t *fn, ast_asm_inst_t *inst) {
             if (callee->assert_type == AST_EXPR_IDENT) {
                 s = symbol_table_get(((ast_ident *) callee->value)->literal);
             }
-            INFER_ASSERTF(s && s->type == SYMBOL_FN, "CALL expects a fn name");
+            INFER_ASSERTF(s && s->type == SYMBOL_FN, "%s expects a fn name", inst->inst->name);
             INFER_ASSERTF(callee_type.fn->is_x, "calling .n fn '%s' from .x fn '%s' is not allowed.",
                           callee_type.fn->fn_name ? callee_type.fn->fn_name : "lambda", fn->fn_name);
             ast_fndef_t *target = s->ast_value;
+            for (int i = 0; args && i < args->length; ++i) {
+                infer_asm_call_reg(m, ct_list_value(args, i), target->is_naked ? target->params : NULL, i);
+            }
+            for (int i = 0; i < inst->dsts->count; ++i) {
+                infer_asm_call_reg(m, ((ast_asm_dst_t *) inst->dsts->take[i])->expr, target->naked_results, i);
+            }
             if (target->is_naked) {
                 infer_asm_naked_call(m, inst, target, args);
             }
@@ -6117,10 +6106,11 @@ static void infer_naked_regs(module_t *m, ast_fndef_t *fn, list_t *decls) {
         ast_var_decl_t *decl = ct_list_value(decls, i);
         decl->type = reduction_type(m, decl->type);
         SET_LINE_COLUMN(decl->reg);
-        INFER_ASSERTF(infer_asm_value_type(decl->type), "asm param type '%s' is not supported",
-                      type_format(decl->type));
+        infer_asm_var_type(m, decl->reg, decl->type);
 
         ast_asm_reg_t *reg = decl->reg->value;
+        INFER_ASSERTF(reg_vector_parts(decl->type.kind) == 1, "%s does not fit register '%s'",
+                      type_format(decl->type), reg->name);
         char *key = infer_asm_reg_key(reg);
         type_t *declared = table_get(fn->asm_reg_types, key);
         if (declared) {

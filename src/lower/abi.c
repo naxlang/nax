@@ -63,6 +63,61 @@ bool abi_parts(type_t t, abi_parts_t *out) {
     }
 }
 
+static bool abi_named(ast_var_decl_t *decl, bool is_float, uint8_t index) {
+    ast_asm_reg_t *named = decl->reg->value;
+    reg_t *reg = reg_asm_named(named->arch, named->name);
+    return reg && reg->index == index && !(reg->flag & FLAG(LIR_FLAG_ALLOC_FLOAT)) == !is_float;
+}
+
+bool abi_naked(ast_fndef_t *fn) {
+    static const uint8_t sysv_args[] = {7, 6, 2, 1, 8, 9}; // rdi, rsi, rdx, rcx, r8, r9
+    static const uint8_t windows_args[] = {1, 2, 8, 9}; // rcx, rdx, r8, r9
+    static const uint8_t amd64_results[] = {0, 2}; // rax, rdx
+    bool is_amd64 = BUILD_ARCH == ARCH_AMD64;
+    bool is_windows = is_amd64 && BUILD_OS == OS_WINDOWS;
+    const uint8_t *args = is_windows ? windows_args : sysv_args;
+    // x0, v0 and xmm0 begin a run of 8 registers, a0 and fa0 are x10 and f10
+    uint8_t first = BUILD_ARCH == ARCH_RISCV64 ? 10 : 0;
+
+    int ni = 0;
+    int nf = 0;
+    for (int i = 0; i < fn->params->length; ++i) {
+        ast_var_decl_t *param = ct_list_value(fn->params, i);
+        bool is_float_arg = is_float(param->type.map_imm_kind);
+        // windows counts int and float arguments together
+        int n = is_windows ? i : is_float_arg ? nf++ : ni++;
+        int count = is_windows ? 4 : is_amd64 && !is_float_arg ? 6 : 8;
+        if (is_vector(param->type.kind) || n >= count ||
+            !abi_named(param, is_float_arg, is_amd64 && !is_float_arg ? args[n] : first + n)) {
+            return false;
+        }
+    }
+
+    // several results are a tuple, each has a register of its own when it is a part of its own
+    int count = fn->naked_results->length;
+    abi_field_t fields[ABI_FIELDS_MAX];
+    abi_parts_t parts;
+    type_t t = fn->type.fn->return_type;
+    if (count > 1 && (!abi_parts(t, &parts) || parts.count != count || abi_fields(t, fields) != count)) {
+        return false;
+    }
+    ni = 0;
+    nf = 0;
+    for (int i = 0; i < count; ++i) {
+        ast_var_decl_t *result = ct_list_value(fn->naked_results, i);
+        bool is_float_result = is_float(result->type.map_imm_kind);
+        if (is_vector(result->type.kind) || (count > 1 && (fields[i].offset != parts.parts[i].offset ||
+                                                           is_float_result != parts.parts[i].is_float))) {
+            return false;
+        }
+        int n = is_float_result ? nf++ : ni++;
+        if (!abi_named(result, is_float_result, is_amd64 && !is_float_result ? amd64_results[n] : first + n)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 static lir_operand_t *abi_memory(lir_operand_t *p, int64_t offset, type_t t) {
     lir_indirect_addr_t *addr = NEW(lir_indirect_addr_t);
     addr->base = lir_operand_copy(p);

@@ -78,8 +78,8 @@ static interval_t *_interval_child_at(interval_t *i, int op_id, bool is_input) {
  * @return
  */
 static alloc_kind_e alloc_kind_of_def(closure_t *c, lir_op_t *op, lir_var_t *var) {
-    // #naked asm has no frame, every value the compiler adds lives in a register
-    if (c->fndef->is_naked) {
+    // #naked asm has no frame, every value the compiler adds lives in a register, a constant is made again at its uses
+    if (c->fndef->is_naked && !(var->flag & FLAG(LIR_FLAG_CONST))) {
         return ALLOC_KIND_MUST;
     }
 

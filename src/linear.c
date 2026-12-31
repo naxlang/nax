@@ -6,6 +6,7 @@
 
 #include "src/debug/debug.h"
 #include "src/error.h"
+#include "src/lower/abi.h"
 #include "src/parallel.h"
 #include "utils/linked.h"
 
@@ -2674,6 +2675,12 @@ select_end:*/
     OP_PUSH(lir_op_label(select_end_ident, true));
 }
 
+// a call moves its arguments and results by the abi, #naked asm has them where its signature says
+static void linear_naked_abi_check(module_t *m, ast_fndef_t *fn) {
+    LINEAR_ASSERTF(!fn->is_naked || abi_naked(fn), "#naked asm '%s' has other registers than a call, it is called as %s",
+                   fn->fn_name, ast_naked_call(fn, "CALL"));
+}
+
 /**
  * - 函数参数使用 param var 存储,按约定从左到右(code.result 为 param, code.first 为实参)
  * - code.operand 模仿 phi body 弄成列表的形式！
@@ -2756,6 +2763,7 @@ static lir_operand_t *linear_call_impl(module_t *m, ast_expr_t expr, lir_operand
             }
         } else {
             is_global_fn = true;
+            linear_naked_abi_check(m, symbol_table_get(((ast_ident *) call->left.value)->literal)->ast_value);
         }
 
         type_fn = is_box ? call->left.type.ptr->value_type.fn : call->left.type.fn;
@@ -4891,6 +4899,7 @@ static lir_operand_t *linear_literal(module_t *m, ast_expr_t expr, lir_operand_t
 }
 
 static lir_operand_t *linear_fn_value(module_t *m, ast_fndef_t *fn, lir_operand_t *target) {
+    linear_naked_abi_check(m, fn);
     type_t ptr = type_kind_new(TYPE_ANYPTR);
     if (fn->is_async) {
         // The coroutine owns its entry beyond the lifetime of the launching frame.
@@ -5406,6 +5415,34 @@ static void linear_asm_compute(module_t *m, lir_opcode_t code, type_kind line, l
     linear_asm_move(m, out, result);
 }
 
+// f or f(R5, R8) of CALL and JMP: the label of f, and the registers it reads go into reads
+static lir_operand_t *linear_asm_callee(module_t *m, ast_expr_t *callee, slice_t *reads) {
+    if (callee->assert_type == AST_CALL) {
+        ast_call_t *call = callee->value;
+        for (int i = 0; i < call->args->length; ++i) {
+            slice_push(reads, linear_asm_operand(m, ct_list_value(call->args, i)));
+        }
+        callee = &call->left;
+    }
+    return global_fn_symbol(m, *callee);
+}
+
+// the registers the signature of #naked asm names
+static slice_t *linear_naked_regs(module_t *m, list_t *decls) {
+    slice_t *regs = slice_new();
+    for (int i = 0; i < decls->length; ++i) {
+        slice_push(regs, linear_asm_operand(m, ((ast_var_decl_t *) ct_list_value(decls, i))->reg));
+    }
+    return regs;
+}
+
+// #naked asm ends in a ret, or in a jump to the fn target. The registers reads hold a value there, nothing moves them
+static void linear_naked_return(module_t *m, slice_t *reads, lir_operand_t *target) {
+    closure_t *c = m->current_closure;
+    OP_PUSH(lir_op_new(LIR_OPCODE_RETURN, NULL, operand_new(LIR_OPERAND_ARGS, reads), target));
+    OP_PUSH(lir_op_bal(lir_label_operand(c->end_label, false)));
+}
+
 /**
  * One asm line is one lir op, and the extensions of the narrow integers it reads or writes in the other sign
  */
@@ -5434,9 +5471,19 @@ static void linear_asm_inst(module_t *m, ast_asm_inst_t *inst) {
         case ASM_NOP:
             OP_PUSH(lir_op_new(def->code, NULL, NULL, NULL));
             return;
-        case ASM_JMP:
-            OP_PUSH(lir_op_bal(lir_label_operand(linear_asm_label(srcs->take[0]), true)));
+        case ASM_JMP: {
+            if (inst->label_mask) {
+                OP_PUSH(lir_op_bal(lir_label_operand(linear_asm_label(srcs->take[0]), true)));
+                return;
+            }
+
+            // JMP f without a list hands on the registers this fn got
+            ast_expr_t *callee = srcs->take[0];
+            slice_t *reads = callee->assert_type == AST_CALL ? slice_new() : linear_naked_regs(m, c->fndef->params);
+            lir_operand_t *target = linear_asm_callee(m, callee, reads);
+            linear_naked_return(m, reads, target);
             return;
+        }
         case ASM_BRANCH: {
             lir_operand_t *a = linear_asm_operand(m, srcs->take[0]);
             lir_operand_t *b = linear_asm_operand(m, srcs->take[1]);
@@ -5445,15 +5492,8 @@ static void linear_asm_inst(module_t *m, ast_asm_inst_t *inst) {
             return;
         }
         case ASM_RET: {
-            // #naked asm reads its results in the registers its signature names, nothing moves them
             if (c->fndef->is_naked) {
-                slice_t *results = slice_new();
-                for (int i = 0; i < c->fndef->naked_results->length; ++i) {
-                    ast_var_decl_t *result = ct_list_value(c->fndef->naked_results, i);
-                    slice_push(results, linear_asm_operand(m, result->reg));
-                }
-                OP_PUSH(lir_op_new(LIR_OPCODE_RETURN, NULL, operand_new(LIR_OPERAND_ARGS, results), NULL));
-                OP_PUSH(lir_op_bal(lir_label_operand(c->end_label, false)));
+                linear_naked_return(m, linear_naked_regs(m, c->fndef->naked_results), NULL);
                 return;
             }
 
@@ -5487,21 +5527,13 @@ static void linear_asm_inst(module_t *m, ast_asm_inst_t *inst) {
         case ASM_RAW_CALL: {
             // the call instruction alone: CALL f(R5, R8) reads R5 and R8, the registers before '=' are written,
             // nothing moves, saves or releases them
-            ast_expr_t *callee = srcs->take[0];
             slice_t *reads = slice_new();
-            if (callee->assert_type == AST_CALL) {
-                ast_call_t *call = callee->value;
-                for (int i = 0; i < call->args->length; ++i) {
-                    slice_push(reads, linear_asm_operand(m, ct_list_value(call->args, i)));
-                }
-                callee = &call->left;
-            }
+            lir_operand_t *target = linear_asm_callee(m, srcs->take[0], reads);
             slice_t *writes = slice_new();
             for (int i = 0; i < inst->dsts->count; ++i) {
                 slice_push(writes, linear_asm_operand(m, ((ast_asm_dst_t *) inst->dsts->take[i])->expr));
             }
 
-            lir_operand_t *target = global_fn_symbol(m, *callee);
             lir_operand_t *output = writes->count > 0 ? operand_new(LIR_OPERAND_ARGS, writes) : NULL;
             lir_op_t *op = lir_op_new(LIR_OPCODE_CALL, target, operand_new(LIR_OPERAND_ARGS, reads), output);
             op->raw_call = true;
@@ -5523,8 +5555,7 @@ static void linear_asm_inst(module_t *m, ast_asm_inst_t *inst) {
                 symbol->t = ((ast_var_decl_t *) s->ast_value)->type;
                 OP_PUSH(lir_op_lea(out, operand_new(LIR_OPERAND_SYMBOL_VAR, symbol)));
             } else {
-                // the value of a fn is its address
-                OP_PUSH(lir_op_move(out, linear_asm_operand(m, src)));
+                OP_PUSH(lir_op_lea(out, global_fn_symbol(m, *src)));
             }
             return;
         }
@@ -5741,10 +5772,11 @@ static void linear_asm_body(module_t *m, ast_fndef_t *fndef) {
         }
     }
 
-    // a body without a result may run off its end, it returns there
-    if (fndef->return_type.kind == TYPE_VOID) {
-        lir_operand_t *results = fndef->is_naked ? operand_new(LIR_OPERAND_ARGS, slice_new()) : NULL;
-        OP_PUSH(lir_op_new(LIR_OPCODE_RETURN, NULL, results, NULL));
+    // a body without a result may run off its end, it returns there, and so does #naked asm, its RET names no result
+    if (fndef->is_naked) {
+        linear_naked_return(m, linear_naked_regs(m, fndef->naked_results), NULL);
+    } else if (fndef->return_type.kind == TYPE_VOID) {
+        OP_PUSH(lir_op_new(LIR_OPCODE_RETURN, NULL, NULL, NULL));
     }
 }
 

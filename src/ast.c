@@ -118,6 +118,21 @@ asm_inst_t *asm_inst_find(char *name) {
     return NULL;
 }
 
+static char *ast_naked_regs(list_t *decls) {
+    char *text = "";
+    for (int i = 0; i < decls->length; ++i) {
+        ast_asm_reg_t *reg = ((ast_var_decl_t *) ct_list_value(decls, i))->reg->value;
+        text = dsprintf("%s%s%s%s%s", text, i ? ", " : "", reg->arch ? reg->arch : "", reg->arch ? "." : "", reg->name);
+    }
+    return text;
+}
+
+char *ast_naked_call(ast_fndef_t *fn, char *inst) {
+    bool has_results = fn->naked_results->length > 0 && str_equal(inst, "CALL");
+    return dsprintf("%s%s%s %s(%s)", has_results ? ast_naked_regs(fn->naked_results) : "", has_results ? " = " : "", inst,
+                    fn->fn_name, ast_naked_regs(fn->params));
+}
+
 asm_inst_t *asm_inst_call() {
     return &asm_call_inst;
 }

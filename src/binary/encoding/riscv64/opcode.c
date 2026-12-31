@@ -85,6 +85,7 @@ riscv64_opr_flags_list riscv64_opcode_map[] = {
         [RV_BLTU] = {1, (riscv64_opr_flags *[]) {&(riscv64_opr_flags) {O_BLTU, {RISCV64_R64, RISCV64_R64, RISCV64_SYM | RISCV64_IMM}}}},
         [RV_BGEU] = {1, (riscv64_opr_flags *[]) {&(riscv64_opr_flags) {O_BGEU, {RISCV64_R64, RISCV64_R64, RISCV64_SYM | RISCV64_IMM}}}},
         [RV_CALL] = {1, (riscv64_opr_flags *[]) {&(riscv64_opr_flags) {O_CALL, {RISCV64_SYM}}}},
+        [RV_TAIL] = {1, (riscv64_opr_flags *[]) {&(riscv64_opr_flags) {O_TAIL, {RISCV64_SYM}}}},
         [RV_RET] = {1, (riscv64_opr_flags *[]) {&(riscv64_opr_flags) {O_RET}}},
         [RV_ECALL] = {1, (riscv64_opr_flags *[]) {&(riscv64_opr_flags) {O_ECALL}}},
 
@@ -793,6 +794,12 @@ static unsigned char *asm_call_d(riscv64_asm_inst_t *inst) {
         return 0;
     }
 
+    if (inst->opcode == O_TAIL) {
+        // through t1, ra stays
+        W_AUIPC(6, offset);
+        W_JALR(0, 6, offset);
+        return inst->opcode_data;
+    }
     W_AUIPC(OPCODE_RA, offset);
     W_JALR(OPCODE_RA, OPCODE_RA, offset);
     return inst->opcode_data;
@@ -1238,6 +1245,7 @@ static riscv64_opcode_handle_fn riscv64_opcode_handle_table[] = {
         [O_BLTU] = asm_bxx,
         [O_BGEU] = asm_bxx,
         [O_CALL] = asm_call_d,
+        [O_TAIL] = asm_call_d,
         [O_RET] = asm_ret,
         [O_ECALL] = asm_ecall,
 

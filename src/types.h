@@ -781,7 +781,7 @@ typedef struct closure_t {
     reg_t *scratch[2][2]; // [is_float][n]
     bool scratch_lent[2][2];
 
-    bool asm_wide_vector; // the asm body writes a ymm or zmm, vzeroupper goes before RET and CALL
+    bool asm_wide_vector; // the asm body writes a ymm or zmm, vzeroupper goes before a call and RET, not in #naked asm
 
     ast_fndef_t *fndef;
 } closure_t;

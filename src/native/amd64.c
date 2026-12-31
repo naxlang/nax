@@ -1583,15 +1583,16 @@ static slice_t *amd64_native_fn_begin(closure_t *c, lir_op_t *op) {
 slice_t *amd64_native_return(closure_t *c, lir_op_t *op) {
     slice_t *operations = slice_new();
 
+    // #naked asm has no frame to take down, JMP f goes there instead
+    if (c->fndef->is_naked) {
+        slice_push(operations, op->output ? AMD64_INST("jmp", lir_operand_trans_amd64(c, op, op->output))
+                                       : AMD64_INST("ret"));
+        return operations;
+    }
+
     // the caller may run SSE code, the upper halves a ymm or zmm left are cleared first
     if (c->asm_wide_vector) {
         slice_push(operations, AMD64_INST("vzeroupper"));
-    }
-
-    // #naked asm has no frame to take down
-    if (c->fndef->is_naked) {
-        slice_push(operations, AMD64_INST("ret"));
-        return operations;
     }
 
     if (BUILD_OS == OS_WINDOWS) {

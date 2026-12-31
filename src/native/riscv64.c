@@ -1182,6 +1182,13 @@ static slice_t *riscv64_native_return(closure_t *c, lir_op_t *op) {
 
     // #naked asm has no frame to take down
     if (c->fndef->is_naked) {
+        if (op->output) {
+            // JMP f goes there instead
+            riscv64_asm_operand_t *target = lir_operand_trans_riscv64(c, op, op->output, operations);
+            target->symbol.reloc_type = ASM_RISCV64_RELOC_CALL;
+            slice_push(operations, RISCV64_INST(RV_TAIL, target));
+            return operations;
+        }
         slice_push(operations, RISCV64_INST(RV_RET));
         return operations;
     }
