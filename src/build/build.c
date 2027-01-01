@@ -705,30 +705,41 @@ static void assembler_module(module_t *m, char *object_file_name) {
             os_to_string(BUILD_OS), arch_to_string(BUILD_ARCH));
 }
 
+static void elf_options_init(ld_options_t *options) {
+    ld_options_init(options);
+    options->os = LD_OS_LINUX;
+    if (BUILD_ARCH == ARCH_ARM64) {
+        options->arch = LD_ARCH_ARM64;
+    } else if (BUILD_ARCH == ARCH_AMD64) {
+        options->arch = LD_ARCH_AMD64;
+    } else if (BUILD_ARCH == ARCH_RISCV64) {
+        options->arch = LD_ARCH_RISCV64;
+    } else {
+        assertf(false, "unsupported Linux ELF target architecture");
+    }
+}
+
+// the archives that every program is linked with
+static void elf_add_archives(ld_options_t *options) {
+    char *files[] = {LIB_RUNTIME_FILE, LIBUV_FILE, LIBC_FILE, LIBGCC_FILE};
+    for (int i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
+        assertf(ld_add_input(options, lib_file_path(files[i])) == LD_OK, "cannot add Linux archive '%s'", files[i]);
+    }
+}
+
 /**
  * modules modules
  * @param modules
  */
 static void ld_elf_exe(slice_t *modules, char *ldflags) {
     ld_options_t options;
-    ld_options_init(&options);
-    options.os = LD_OS_LINUX;
+    elf_options_init(&options);
     options.output_path = BUILD_OUTPUT;
     options.entry_symbol = "_start";
     options.pie = false;
     options.adhoc_codesign = false;
     options.dead_strip = true;
     options.no_relro = true; // musl protects nothing in a static program
-
-    if (BUILD_ARCH == ARCH_ARM64) {
-        options.arch = LD_ARCH_ARM64;
-    } else if (BUILD_ARCH == ARCH_AMD64) {
-        options.arch = LD_ARCH_AMD64;
-    } else if (BUILD_ARCH == ARCH_RISCV64) {
-        options.arch = LD_ARCH_RISCV64;
-    } else {
-        assertf(false, "unsupported Linux ELF target architecture");
-    }
 
     assertf(ld_add_input(&options, lib_file_path(LIB_START_FILE)) == LD_OK,
             "cannot add Linux ELF startup object");
@@ -744,14 +755,7 @@ static void ld_elf_exe(slice_t *modules, char *ldflags) {
         assertf(ld_add_input(&options, path) == LD_OK,
                 "cannot add Linux package link '%s'", path);
     }
-    assertf(ld_add_input(&options, lib_file_path(LIB_RUNTIME_FILE)) == LD_OK,
-            "cannot add Linux runtime archive");
-    assertf(ld_add_input(&options, lib_file_path(LIBUV_FILE)) == LD_OK,
-            "cannot add Linux libuv archive");
-    assertf(ld_add_input(&options, lib_file_path(LIBC_FILE)) == LD_OK,
-            "cannot add Linux libc archive");
-    assertf(ld_add_input(&options, lib_file_path(LIBGCC_FILE)) == LD_OK,
-            "cannot add Linux libgcc archive");
+    elf_add_archives(&options);
 
     char library_dir[PATH_MAX];
     int library_dir_length = snprintf(
@@ -1063,31 +1067,6 @@ static char *find_syslibroot() {
 #endif
 }
 
-#ifdef __DARWIN
-static pthread_t sdk_thread;
-static bool sdk_started = false;
-
-static void *sdk_run(void *arg) {
-    (void) arg;
-    char *sysroot = find_syslibroot();
-    if (sysroot) {
-        ld_preload_system(sysroot);
-    }
-    return sysroot;
-}
-#endif
-
-static char *sdk_sysroot() {
-#ifdef __DARWIN
-    void *sysroot = NULL;
-    pthread_join(sdk_thread, &sysroot);
-    sdk_started = false;
-    return sysroot;
-#else
-    return NULL;
-#endif
-}
-
 // 新增函数：获取 macOS SDK 版本
 static char *get_macos_sdk_version() {
     if (BUILD_OS != OS_DARWIN) {
@@ -1119,6 +1098,7 @@ static char *get_macos_sdk_version() {
     }
 
     // 关闭管道。pclose 会等待命令完成。
+    sdk_version_pipe = NULL;
     if (pclose(fp) == -1) {
         log_warn("Warning: pclose failed after trying to get SDK version");
     }
@@ -1132,22 +1112,56 @@ static char *get_macos_sdk_version() {
 #endif
 }
 
-// what the link of a darwin target needs of the SDK is asked for and read while the program is compiled
-static void sdk_start() {
-#ifdef __DARWIN
+// what every link needs besides the program is read while the program is compiled
+static pthread_t preload_thread;
+static bool preload_started = false;
+
+static void *preload_run(void *arg) {
+    (void) arg;
     if (BUILD_OS == OS_DARWIN) {
-        // The tests build many programs in one process, and one with an error ends before its link, which waits
-        // for the thread. Two threads at once would take the same preloaded dylibs from each other.
-        if (sdk_started) {
-            free(sdk_sysroot());
-            free(get_macos_sdk_version());
+        char *sysroot = find_syslibroot();
+        if (sysroot) {
+            ld_preload_system(sysroot);
         }
+        return sysroot;
+    }
+    ld_options_t options;
+    elf_options_init(&options);
+    elf_add_archives(&options);
+    ld_preload_archives(&options);
+    return NULL;
+}
+
+// the sysroot of the SDK, for a darwin target
+static char *preload_wait() {
+    void *sysroot = NULL;
+    if (preload_started) {
+        pthread_join(preload_thread, &sysroot);
+        preload_started = false;
+    }
+    return sysroot;
+}
+
+static void preload_start() {
+    // The tests build many programs in one process, and one with an error ends before its link
+    preload_wait();
+    bool needed = BUILD_OS == OS_LINUX && strlen(USE_LD) == 0;
+#ifdef __DARWIN
+    if (sdk_version_pipe) {
+        pclose(sdk_version_pipe);
+        sdk_version_pipe = NULL;
+    }
+    if (BUILD_OS == OS_DARWIN) {
         sdk_version_pipe = popen(XCRUN_SDK_VERSION, "r");
-        int error = pthread_create(&sdk_thread, NULL, sdk_run, NULL);
-        assertf(!error, "cannot start a thread: %s", strerror(error));
-        sdk_started = true;
+        needed = true;
     }
 #endif
+    if (!needed) {
+        return;
+    }
+    int error = pthread_create(&preload_thread, NULL, preload_run, NULL);
+    assertf(!error, "cannot start a thread: %s", strerror(error));
+    preload_started = true;
 }
 
 /**
@@ -1205,7 +1219,7 @@ static void custom_ld_mach_exe(slice_t *modules, const char *use_ld,
     }
 
     // 获取 syslibroot 路径
-    char *syslibroot = sdk_sysroot();
+    char *syslibroot = preload_wait();
     char syslibroot_option[PATH_MAX + 32] = "";
     if (syslibroot) {
         snprintf(syslibroot_option, sizeof(syslibroot_option), "-syslibroot %s ", syslibroot);
@@ -1336,7 +1350,7 @@ static void ld_mach_exe(slice_t *modules, char *ldflags) {
     options.diagnostic = ld_diagnostic;
     options.min_os_version = ld_macos_version(11, 0, 0);
 
-    char *sysroot = sdk_sysroot();
+    char *sysroot = preload_wait();
     char *sdk_version = get_macos_sdk_version();
     options.sysroot = sysroot;
     char nax_library_path[PATH_MAX];
@@ -1993,7 +2007,7 @@ void build(char *build_entry, bool is_archive) {
     config_print();
 
     if (!is_archive) {
-        sdk_start();
+        preload_start();
     }
 
     // 解析 package_conf
@@ -2045,6 +2059,7 @@ void build(char *build_entry, bool is_archive) {
 #endif
             }
         } else if (BUILD_OS == OS_LINUX) {
+            preload_wait();
             ld_elf_exe(objects, LDFLAGS);
         } else {
             assertf(BUILD_OS == OS_WINDOWS,

@@ -2061,6 +2061,42 @@ static int ld_elf_load_script(ld_elf_context_t *ctx, ld_elf_file_t *file) {
     return status;
 }
 
+/* What ld_preload_archives has read, one context for each input. A link takes the ones it asks for by the same path. */
+static ld_elf_context_t *ld_elf_preloaded;
+static size_t ld_elf_preloaded_count;
+
+void ld_preload_archives(const ld_options_t *options) {
+    ld_elf_preloaded = calloc(options->inputs.count, sizeof(*ld_elf_preloaded));
+    ld_elf_preloaded_count = ld_elf_preloaded ? options->inputs.count : 0U;
+    for (size_t i = 0; i < ld_elf_preloaded_count; i++) {
+        ld_elf_context_t *ready = &ld_elf_preloaded[i];
+        ld_elf_context_init(ready, options);
+        /* the link reads it again and reports the error */
+        if (ld_elf_load_input(ready, options->inputs.items[i]) != LD_OK) ld_elf_context_deinit(ready);
+    }
+}
+
+static int ld_elf_take_preloaded(ld_elf_context_t *ctx, const char *path, bool *taken) {
+    for (size_t i = 0; i < ld_elf_preloaded_count; i++) {
+        ld_elf_context_t *ready = &ld_elf_preloaded[i];
+        if (ready->files.count == 0U || strcmp(ready->files.items[0]->path, path) != 0) continue;
+        int status = LD_OK;
+        for (size_t j = 0; status == LD_OK && j < ready->files.count; j++) {
+            status = ld_elf_file_push(ctx, ready->files.items[j]);
+        }
+        for (size_t j = 0; status == LD_OK && j < ready->archives.count; j++) {
+            status = ld_elf_archive_push(ctx, ready->archives.items[j]);
+        }
+        for (size_t j = 0; status == LD_OK && j < ready->objects.count; j++) {
+            status = ld_elf_object_push(ctx, ready->objects.items[j]);
+        }
+        memset(ready, 0, sizeof(*ready));
+        *taken = true;
+        return status == LD_OK ? LD_OK : ld_elf_fail(ctx, status, "out of memory recording ELF input '%s'", path);
+    }
+    return LD_OK;
+}
+
 int ld_elf_load_input(ld_elf_context_t *ctx, const char *path) {
     if (!ctx || !ctx->options || !path || !*path) return LD_INVALID_ARGUMENT;
     if (ld_elf_expected_machine(ctx->options->arch) == 0U) {
@@ -2097,7 +2133,10 @@ int ld_elf_load_input(ld_elf_context_t *ctx, const char *path) {
 int ld_elf_load_options_inputs(ld_elf_context_t *ctx) {
     if (!ctx || !ctx->options) return LD_INVALID_ARGUMENT;
     for (size_t i = 0; i < ctx->options->inputs.count; i++) {
-        int status = ld_elf_load_input(ctx, ctx->options->inputs.items[i]);
+        const char *path = ctx->options->inputs.items[i];
+        bool taken = false;
+        int status = ld_elf_take_preloaded(ctx, path, &taken);
+        if (status == LD_OK && !taken) status = ld_elf_load_input(ctx, path);
         if (status != LD_OK) return status;
     }
     return LD_OK;

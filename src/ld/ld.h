@@ -119,6 +119,9 @@ int ld_link(const ld_options_t *options);
    that one starts. */
 void ld_preload_system(const char *sysroot);
 
+/* The same for the ELF archives among the inputs of options. */
+void ld_preload_archives(const ld_options_t *options);
+
 static inline uint32_t ld_macos_version(uint32_t major, uint32_t minor, uint32_t patch) {
     return (major << 16U) | (minor << 8U) | patch;
 }
