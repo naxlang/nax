@@ -10,6 +10,12 @@ import libc
 const F64_BITS = 52
 const F32_BITS = 23
 
+[u64;20] powers = [
+    1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000, 1000000000, 10000000000, 100000000000,
+    1000000000000, 10000000000000, 100000000000000, 1000000000000000, 10000000000000000, 100000000000000000,
+    1000000000000000000, 10000000000000000000,
+]
+
 const PAIRS = '00010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899'
 
 // the high half of a * b
@@ -62,7 +68,7 @@ fn put(anyptr p, int i, u8 c) { *((p + i as anyptr) as ptr<u8>) = c }
 fn count_digits(u64 v):int {
     v = v | 1
     int n = log10_pow2(64 - clz(v) as int)
-    return v >= *((pow10.WHOLE.ref() + (n * 8) as anyptr) as ptr<u64>) ? n + 1 : n
+    return v >= powers[n] ? n + 1 : n
 }
 
 // writes v to p, with zeros in front when it has less than min digits, and returns how many bytes that are
@@ -137,8 +143,8 @@ pub fn read_uint(ptr<uint_t> out, anyptr p, int n, u64 base) {
 // x * 2^e * 10^p for s = scale_shift(e, p), as four times the value with its last bit set when anything was cut off:
 // that is enough to round it in any way. x has its highest bit set, and s is in 0..63
 fn scale(u64 x, int p, int s):u64 {
-    anyptr at = pow10.POWERS.ref() + ((p - pow10.MIN) * 16) as anyptr
-    u64 power = *(at as ptr<u64>)
+    int at = (p - pow10.MIN) * 2
+    u64 power = pow10.table[at]
     u64 hi = mulhi(x, power)
     if hi >> (s as u64) << (s as u64) != hi {
         return hi >> (s as u64) | 1
@@ -146,7 +152,7 @@ fn scale(u64 x, int p, int s):u64 {
 
     // the low half of the power decides only when all the bits to cut off are 0
     u64 mid = x * power
-    u64 mid2 = mulhi(x, *((at + 8) as ptr<u64>))
+    u64 mid2 = mulhi(x, pow10.table[at + 1])
     if mid < mid2 {
         hi -= 1
     }
