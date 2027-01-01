@@ -89,10 +89,13 @@ void cmd_entry(int argc, char **argv) {
                 } else if (str_equal(target, "windows_amd64")) {
                     BUILD_OS = OS_WINDOWS;
                     BUILD_ARCH = ARCH_AMD64;
+                } else if (str_equal(target, "windows_arm64")) {
+                    BUILD_OS = OS_WINDOWS;
+                    BUILD_ARCH = ARCH_ARM64;
                 } else {
                     printf("Invalid target: %s\n", target);
                     printf("Available targets: linux_amd64, linux_arm64, linux_riscv64, "
-                           "darwin_amd64, darwin_arm64, windows_amd64\n");
+                           "darwin_amd64, darwin_arm64, windows_amd64, windows_arm64\n");
                     exit(EXIT_FAILURE);
                 }
                 break;

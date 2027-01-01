@@ -2,7 +2,7 @@
 #define NAX_BINARY_COFF_WRITER_H
 
 /*
- * Portable AMD64 COFF relocatable-object builder.
+ * Portable COFF relocatable-object builder for AMD64 and ARM64.
  *
  * The wire layout and auxiliary-record encodings follow LLVM's
  * WinCOFFObjectWriter and llvm/Object/COFF definitions.
@@ -66,6 +66,21 @@ coff_object_t *coff_object_create(const char *source_name);
  * If source_name is non-empty, a standard .file symbol is also emitted.
  */
 coff_object_t *coff_object_create_amd64(const char *source_name);
+
+/* The same object for ARM64. */
+coff_object_t *coff_object_create_arm64(const char *source_name);
+
+uint16_t coff_object_machine(const coff_object_t *object);
+
+/* The relocations of data that every machine has under a number of its own. */
+typedef enum {
+    COFF_DATA_ADDR64,
+    COFF_DATA_ADDR32NB,
+    COFF_DATA_REL32,
+} coff_data_relocation_t;
+
+uint16_t coff_data_relocation_type(const coff_object_t *object,
+                                   coff_data_relocation_t relocation);
 
 void coff_object_destroy(coff_object_t *object);
 
@@ -171,7 +186,7 @@ coff_writer_status_t coff_object_mark_comdat(
 
 /*
  * Adds a relocation without changing the implicit addend already encoded in
- * the relocated field.
+ * the relocated field: the one of an ARM64 instruction is in its immediate.
  */
 coff_writer_status_t coff_section_add_relocation(
         coff_section_t *section, uint32_t offset, uint32_t symbol_index,

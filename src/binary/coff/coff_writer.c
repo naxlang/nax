@@ -1,5 +1,5 @@
 /*
- * Portable AMD64 COFF relocatable-object builder.
+ * Portable COFF relocatable-object builder for AMD64 and ARM64.
  *
  * The layout, long-name table, relocation-overflow record, section-definition
  * aux record, and weak-external aux record follow LLVM's COFF object writer.
@@ -80,6 +80,7 @@ struct coff_section {
 };
 
 struct coff_object {
+    uint16_t machine;
     char *source_name;
     coff_section_t **sections;
     size_t section_count;
@@ -324,6 +325,7 @@ static coff_writer_status_t coff_add_symbol_internal(
 coff_object_t *coff_object_create(const char *source_name) {
     coff_object_t *object = calloc(1U, sizeof(*object));
     if (!object) return NULL;
+    object->machine = LD_COFF_MACHINE_AMD64;
     if (source_name) {
         object->source_name = coff_strdup(source_name);
         if (!object->source_name) {
@@ -345,6 +347,31 @@ coff_object_t *coff_object_create_amd64(const char *source_name) {
         return NULL;
     }
     return object;
+}
+
+coff_object_t *coff_object_create_arm64(const char *source_name) {
+    coff_object_t *object = coff_object_create_amd64(source_name);
+    if (object) object->machine = LD_COFF_MACHINE_ARM64;
+    return object;
+}
+
+uint16_t coff_object_machine(const coff_object_t *object) {
+    return object->machine;
+}
+
+uint16_t coff_data_relocation_type(const coff_object_t *object,
+                                   coff_data_relocation_t relocation) {
+    static const uint16_t amd64[] = {
+            [COFF_DATA_ADDR64] = LD_COFF_REL_AMD64_ADDR64,
+            [COFF_DATA_ADDR32NB] = LD_COFF_REL_AMD64_ADDR32NB,
+            [COFF_DATA_REL32] = LD_COFF_REL_AMD64_REL32,
+    };
+    static const uint16_t arm64[] = {
+            [COFF_DATA_ADDR64] = LD_COFF_REL_ARM64_ADDR64,
+            [COFF_DATA_ADDR32NB] = LD_COFF_REL_ARM64_ADDR32NB,
+            [COFF_DATA_REL32] = LD_COFF_REL_ARM64_REL32,
+    };
+    return (object->machine == LD_COFF_MACHINE_ARM64 ? arm64 : amd64)[relocation];
 }
 
 void coff_object_destroy(coff_object_t *object) {
@@ -837,7 +864,26 @@ coff_writer_status_t coff_object_mark_comdat(
     return status;
 }
 
-static size_t coff_relocation_width(uint16_t type) {
+static size_t coff_relocation_width(uint16_t machine, uint16_t type) {
+    if (machine == LD_COFF_MACHINE_ARM64) {
+        switch (type) {
+            case LD_COFF_REL_ARM64_ABSOLUTE:
+                return 0U;
+            case LD_COFF_REL_ARM64_ADDR64:
+                return 8U;
+            case LD_COFF_REL_ARM64_ADDR32:
+            case LD_COFF_REL_ARM64_ADDR32NB:
+            case LD_COFF_REL_ARM64_REL32:
+            case LD_COFF_REL_ARM64_BRANCH26:
+            case LD_COFF_REL_ARM64_BRANCH19:
+            case LD_COFF_REL_ARM64_PAGEBASE_REL21:
+            case LD_COFF_REL_ARM64_PAGEOFFSET_12A:
+            case LD_COFF_REL_ARM64_PAGEOFFSET_12L:
+                return 4U;
+            default:
+                return SIZE_MAX;
+        }
+    }
     switch (type) {
         case LD_COFF_REL_AMD64_ABSOLUTE:
             return 0U;
@@ -868,10 +914,10 @@ static coff_writer_status_t coff_validate_relocation(
                          COFF_WRITER_INVALID_ARGUMENT,
                          "COFF relocation cannot target uninitialized data");
     }
-    const size_t width = coff_relocation_width(type);
+    const size_t width = coff_relocation_width(section->object->machine, type);
     if (width == SIZE_MAX) {
         return coff_fail(section->object, COFF_WRITER_UNSUPPORTED,
-                         "unsupported AMD64 COFF relocation 0x%x", type);
+                         "unsupported COFF relocation 0x%x", type);
     }
     if (!coff_find_symbol_by_raw_index(section->object, symbol_index)) {
         return coff_fail(section->object, COFF_WRITER_INVALID_ARGUMENT,
@@ -920,7 +966,7 @@ coff_writer_status_t coff_section_add_relocation_with_addend(
     coff_writer_status_t status =
             coff_validate_relocation(section, offset, symbol_index, type);
     if (status != COFF_WRITER_OK) return status;
-    const size_t width = coff_relocation_width(type);
+    const size_t width = coff_relocation_width(section->object->machine, type);
     uint8_t encoded[8] = {0};
     if (width == 0U) {
         if (implicit_addend != 0) {
@@ -1296,7 +1342,7 @@ coff_writer_status_t coff_object_serialize(const coff_object_t *object,
                                "out of memory creating COFF image");
     }
 
-    coff_write_u16(bytes, LD_COFF_MACHINE_AMD64);
+    coff_write_u16(bytes, object->machine);
     coff_write_u16(bytes + 2U, (uint16_t) object->section_count);
     coff_write_u32(bytes + 4U, 0U);
     coff_write_u32(bytes + 8U, (uint32_t) symbol_table_offset);

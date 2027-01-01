@@ -432,6 +432,10 @@ typedef struct {
     arm64_asm_operand_t *operands[4];
     void *raw; // lir_op_t* of R_RAW
     bool is_asm; // of an asm line: no pass over the instructions changes, copies or drops it
+    // Windows: the unwind code in .xdata of an instruction of the prologue or of an epilogue, a code of several bytes
+    // with the first one highest. 0: any other instruction
+    uint32_t unwind;
+    bool epilogue;
 } arm64_asm_inst_t;
 
 #define R32 (1 << 0)

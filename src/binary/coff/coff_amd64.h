@@ -46,15 +46,6 @@ coff_writer_status_t coff_encode_amd64_module_ex(
         coff_object_t *object, module_t *module, char *error,
         size_t error_capacity);
 
-/*
- * Creates a standard AMD64 object, encodes module, writes output_path, and on
- * success stores a copied output path in module->object_file.
- */
-coff_writer_status_t coff_assembler_module(module_t *module,
-                                           const char *output_path,
-                                           char *error,
-                                           size_t error_capacity);
-
 #ifdef __cplusplus
 }
 #endif

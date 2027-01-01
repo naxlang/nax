@@ -92,9 +92,9 @@ void arm64_reg_init() {
     x15 = reg_new("x15", 15, LIR_FLAG_ALLOC_INT, QWORD, 16);
     x16 = reg_new("x16", 16, LIR_FLAG_ALLOC_INT, QWORD, 17);
     x17 = reg_new("x17", 17, LIR_FLAG_ALLOC_INT, QWORD, 18);
-    // x18 is the platform register of darwin
+    // x18 is the platform register of darwin and of windows, where it holds the TEB
     uint8_t n = 19;
-    x18 = reg_new("x18", 18, LIR_FLAG_ALLOC_INT, QWORD, BUILD_OS == OS_DARWIN ? 0 : n++);
+    x18 = reg_new("x18", 18, LIR_FLAG_ALLOC_INT, QWORD, BUILD_OS == OS_LINUX ? n++ : 0);
     x19 = reg_new("x19", 19, LIR_FLAG_ALLOC_INT, QWORD, n++);
     x19->flag |= FLAG(LIR_FLAG_CALLEE_SAVED);
     x20 = reg_new("x20", 20, LIR_FLAG_ALLOC_INT, QWORD, n++);
