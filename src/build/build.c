@@ -553,8 +553,8 @@ static void elf_assembler_module(module_t *m, char *object_file_name) {
     for (int i = 0; i < m->asm_global_symbols->count; ++i) {
         asm_global_symbol_t *symbol = m->asm_global_symbols->take[i];
         // 写入到数据段
-        uint64_t offset =
-                elf_put_data_aligned(ctx->data_section, symbol->value, symbol->size, symbol->alignment);
+        section_t *section = asm_global_symbol_is_zero(symbol) ? ctx->bss_section : ctx->data_section;
+        uint64_t offset = elf_put_data_aligned(section, symbol->value, symbol->size, symbol->alignment);
         data_offsets[i] = offset;
 
         // 写入符号表
@@ -562,7 +562,7 @@ static void elf_assembler_module(module_t *m, char *object_file_name) {
                 .st_size = symbol->size,
                 .st_info = ELF64_ST_INFO(STB_GLOBAL, STT_OBJECT),
                 .st_other = 0,
-                .st_shndx = ctx->data_section->sh_index, // 定义符号的段
+                .st_shndx = section->sh_index, // 定义符号的段
                 .st_value = offset, // 定义符号的位置，基于段的偏移
         };
         elf_put_sym(ctx->symtab_section, ctx->symtab_hash, &sym, symbol->name);
@@ -604,14 +604,6 @@ static void elf_assembler_module(module_t *m, char *object_file_name) {
     m->object_file = output;
 }
 
-// a variable without a value, or whose value is all zeros
-static bool global_symbol_is_zero(const asm_global_symbol_t *symbol) {
-    for (size_t i = 0; symbol->value && i < symbol->size; ++i) {
-        if (symbol->value[i] != 0) return false;
-    }
-    return true;
-}
-
 static void mach_assembler_module(module_t *m, char *object_file_name) {
 
     char *output = path_join(TEMP_DIR, object_file_name);
@@ -625,10 +617,10 @@ static void mach_assembler_module(module_t *m, char *object_file_name) {
     for (int i = 0; i < m->asm_global_symbols->count; ++i) {
         asm_global_symbol_t *symbol = m->asm_global_symbols->take[i];
         // 写入到数据段
-        mach_section_t *section = symbol->is_vtable               ? ctx->const_section
-                                  : symbol->is_literal            ? literal_section
-                                  : global_symbol_is_zero(symbol) ? bss_section
-                                                                  : ctx->data_section;
+        mach_section_t *section = symbol->is_vtable                   ? ctx->const_section
+                                  : symbol->is_literal                ? literal_section
+                                  : asm_global_symbol_is_zero(symbol) ? bss_section
+                                                                      : ctx->data_section;
         uint64_t offset = mach_put_data_aligned(section, symbol->value, symbol->size, symbol->alignment);
 
         // 写入符号表

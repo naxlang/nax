@@ -1,0 +1,71 @@
+=== test_flipped_literal
+--- main.x
+// ~7 has no type of its own: it takes that of the other side, and the bits above it do not count
+const KEEP = ~7
+u32 mask = ~0xff
+
+fn take(u16 v):u16 { return v }
+
+fn main() {
+    u8 a = 255
+    u16 b = 65535
+    u32 c = 4294967295
+    u64 d = 18446744073709551615
+    i32 e = -1
+    println(a & ~7, b & ~7, c & ~7, d & ~7, e & ~7)
+    println(c & KEEP, c & ~0, ~7 & c, mask, take(~1))
+    a &= ~1
+    c = c & ~(8 - 1)
+    [u32;2] list = [~0, ~1]
+    println(a, c, c == ~7, list[1])
+}
+--- output.txt
+248 65528 4294967288 18446744073709551608 -8
+4294967288 4294967295 4294967288 4294967040 65534
+254 4294967288 true 4294967294
+
+=== test_flipped_literal_out_of_range
+--- main.x
+fn main() {
+    u8 a = 255
+    println(a & ~256)
+}
+--- output.txt
+nax-test/main.x:3:17: literal '-257' out of range for type 'u8'
+
+=== test_cast_of_an_address
+--- main.x
+// p as anyptr as t is the t at address p, wherever it is put
+type pair_t = struct{
+    int a
+    int b
+}
+
+type box_t = struct{
+    u8 tag
+    pair_t pair
+    int end
+}
+
+fn make(ptr<pair_t> p):box_t { return box_t{tag: 1, pair: p as anyptr as pair_t, end: 9} }
+
+fn load(ptr<pair_t> p):pair_t { return p as anyptr as pair_t }
+
+fn sum(pair_t p):int { return p.a * 10 + p.b }
+
+fn main() {
+    var p = pair_t{a: 3, b: 4}
+    var box = make(&p)
+    println(box.tag, box.pair.a, box.pair.b, box.end)
+
+    p.a = 5
+    box.pair = &p as anyptr as pair_t
+    [pair_t;2] list = [&p as anyptr as pair_t, pair_t{a: 1, b: 2}]
+    list[1] = &p as anyptr as pair_t
+    var copy = &p as anyptr as pair_t
+    p.a = 7 // a copy each time
+    println(box.pair.a, box.pair.b, list[0].a, list[1].b, copy.a, load(&p).a, sum(&p as anyptr as pair_t))
+}
+--- output.txt
+1 3 4 9
+5 4 5 4 5 7 74

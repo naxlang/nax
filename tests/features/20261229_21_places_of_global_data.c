@@ -68,9 +68,42 @@ static void check_segments(void) {
 }
 #endif
 
+#ifdef __LINUX
+#include <elf.h>
+
+// Variables that start as zero have no bytes in the file.
+static void check_segments(void) {
+    FILE *f = fopen(BUILD_OUTPUT, "rb");
+    assertf(f, "cannot open %s", BUILD_OUTPUT);
+    fseek(f, 0, SEEK_END);
+    size_t size = (size_t) ftell(f);
+    rewind(f);
+    uint8_t *image = mallocz(size);
+    assert_true(fread(image, 1, size, f) == size);
+    fclose(f);
+
+    const Elf64_Ehdr *header = (const Elf64_Ehdr *) image;
+    const Elf64_Shdr *sections = (const Elf64_Shdr *) (image + header->e_shoff);
+    int zeros = 0;
+    for (int i = 0; i < header->e_shnum; ++i) {
+        if (sections[i].sh_type != SHT_SYMTAB) continue;
+        const Elf64_Sym *symbols = (const Elf64_Sym *) (image + sections[i].sh_offset);
+        const char *names = (const char *) image + sections[sections[i].sh_link].sh_offset;
+        for (size_t j = 0; j < sections[i].sh_size / sizeof(Elf64_Sym); ++j) {
+            const char *name = names + symbols[j].st_name;
+            if (!strstr(name, ".zero_")) continue;
+            const Elf64_Shdr *zero = &sections[symbols[j].st_shndx];
+            assertf(zero->sh_type == SHT_NOBITS, "%s has bytes in the file", name);
+            zeros++;
+        }
+    }
+    assertf(zeros == 3, "found %d zeros", zeros);
+}
+#endif
+
 int main(void) {
     feature_testar_test(NULL);
-#ifdef __DARWIN
+#if defined(__DARWIN) || defined(__LINUX)
     check_segments();
 #endif
 }
