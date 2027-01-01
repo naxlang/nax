@@ -257,6 +257,10 @@ if (WIN32)
                     "-DOUTPUT_EXE=${WINDOWS_C_ABI_FIXTURE_DIR}/abi.exe"
                     -P "${CMAKE_CURRENT_SOURCE_DIR}/windows/run_c_nax_abi.cmake")
     set_property(TEST test_windows_c_nax_abi PROPERTY TIMEOUT 120)
+
+    add_executable(test_ld_replace_output test_ld_replace_output.c)
+    target_link_libraries(test_ld_replace_output nax_common_test m)
+    add_test(test_ld_replace_output test_ld_replace_output)
 endif ()
 
 add_executable(test_ld_tapi test_ld_tapi.c)
