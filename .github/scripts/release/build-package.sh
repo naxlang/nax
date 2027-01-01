@@ -80,7 +80,7 @@ release_dir="release"
 toolchain="${PWD}/cmake/${target}-toolchain.cmake"
 # The package builds programs for all of these, so it holds the runtime of each,
 # made by build-runtime.sh.
-lib_targets=(linux_amd64 linux_arm64 linux_riscv64 darwin_amd64 darwin_arm64 windows_amd64)
+lib_targets=(linux_amd64 linux_arm64 linux_riscv64 darwin_amd64 darwin_arm64 windows_amd64 windows_arm64)
 
 test -f "${toolchain}"
 for lib_target in "${lib_targets[@]}"; do
