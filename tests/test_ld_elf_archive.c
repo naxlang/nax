@@ -186,6 +186,43 @@ static void test_elf_archive_names(void) {
     unlink(bsd_path);
 }
 
+/* Only the symbols of a member are read until something needs it. */
+static void test_elf_archive_reads_selected_members(void) {
+    size_t object_size;
+    uint8_t *good = make_test_elf_object(LD_ELF_EM_AARCH64, true, false, &object_size);
+    uint8_t *bad = make_test_elf_object(LD_ELF_EM_AARCH64, true, false, &object_size);
+    /* sh_entsize of .rel.text, the last section */
+    test_elf_write_u64(bad + object_size - sizeof(uint64_t), 1U);
+
+    for (size_t first = 0; first < 2U; first++) {
+        size_t capacity = LD_ELF_AR_MAGIC_SIZE + 2U * (LD_ELF_AR_HEADER_SIZE + object_size + 1U);
+        uint8_t *archive = calloc(1, capacity);
+        assert(archive != NULL);
+        memcpy(archive, LD_ELF_AR_MAGIC, LD_ELF_AR_MAGIC_SIZE);
+        size_t cursor = LD_ELF_AR_MAGIC_SIZE;
+        test_archive_append(archive, capacity, &cursor, "first.o/", first == 0U ? good : bad, object_size);
+        test_archive_append(archive, capacity, &cursor, "second.o/", first == 0U ? bad : good, object_size);
+        char archive_path[] = "/tmp/nax-ld-lazy-archive-XXXXXX";
+        write_fixture(archive_path, archive, cursor);
+        free(archive);
+
+        static const char output_path[] = "/tmp/nax-ld-lazy-output";
+        diagnostic_capture_t capture = {0};
+        const char *inputs[] = {archive_path};
+        int status = link_test_elf_inputs(output_path, inputs, 1U, &capture);
+        if (first == 0U) {
+            assert(status == LD_OK && capture.count == 0U);
+            unlink(output_path);
+        } else {
+            assert(status == LD_INVALID_INPUT && capture.count == 1U);
+            assert(strstr(capture.message, "relocation entry size in section '.rel.text'") != NULL);
+        }
+        unlink(archive_path);
+    }
+    free(good);
+    free(bad);
+}
+
 static void test_elf_thin_archive_link(void) {
     char directory[] = "/tmp/nax-ld-thin-link-XXXXXX";
     make_fixture_directory(directory);
@@ -405,6 +442,7 @@ static void test_elf_thin_archive_malformed(void) {
 void test_ld_elf_archive(void) {
     test_elf_archive_wire_decoder();
     test_elf_archive_names();
+    test_elf_archive_reads_selected_members();
     test_elf_thin_archive_link();
     test_elf_thin_archive_missing_member();
     test_elf_thin_archive_architecture_mismatch();

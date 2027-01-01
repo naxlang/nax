@@ -31,7 +31,7 @@ type foo_t = struct{
 
 fn main() {
     var ar = arena.init(4096)
-    println(ar.current.used)
+    println(ar.current.used) // the arena itself (40) is at the start of its first block
 
     ptr<foo_t> f = ar.new(foo_t{a: 'hello', c: 1.1})
     println(f.a, f.c)
@@ -44,10 +44,38 @@ fn main() {
 }
 
 --- output.txt
-0
+40
 hello 1.100000
 true
-49
+89
+
+=== test_arena_blocks
+--- main.x
+import allocator.arena
+
+fn main() {
+    var ar = arena.init(100)
+    defer ar.deinit()
+
+    // a block for each that the current one has no space for, one of them larger than the size of a block
+    var first = ar.alloc(64) as ptr<int>
+    *first = 1
+    var last = (ar.alloc(100000) + 99999) as ptr<u8>
+    *last = 7
+    println(ar.head.next == ar.current, ar.current.capacity, *first, *last)
+    for int i = 0; i < 1000; i += 1 {
+        *(ar.alloc(80) as ptr<int>) = i
+    }
+
+    ar.reset()
+    println(ar.current == ar.head, ar.head.used, ar.head.next == null)
+    println(ar.alloc(64) == first as anyptr)
+}
+
+--- output.txt
+true 100000 1 7
+true 40 true
+true
 
 === test_defer_alloc
 --- main.x
@@ -71,7 +99,7 @@ fn main() {
 
 --- output.txt
 hello 1.100000
-56
+96
 
 === test_vec_basic
 --- main.x
@@ -103,7 +131,7 @@ fn main() {
     defer ar.deinit()
 
     var list = vec<int>.alloc(ar, 0, 3)
-    // only the elements (24) come from the arena, the header holds the allocator itself
+    // only the elements (24) come from the arena, after itself (40). The header holds the allocator
     println(ar.current.used)
     for int i = 0; i < 3; i += 1 {
         list[i] = i * 10
@@ -113,7 +141,7 @@ fn main() {
 }
 
 --- output.txt
-24
+64
 4 0 20 99
 
 === test_vec_from_n

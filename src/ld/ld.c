@@ -228,16 +228,6 @@ int ld_write_file_atomic(const ld_options_t *options, const char *path,
 #else
     (void) executable;
 #endif
-#ifdef __WINDOWS
-    if (status == LD_OK && _commit(fd) != 0) {
-#else
-    if (status == LD_OK && fsync(fd) != 0) {
-#endif
-        int saved = errno;
-        status = ld_report_option_error(options, LD_OUTPUT_ERROR,
-                                        "cannot flush output '%s': %s", output,
-                                        strerror(saved));
-    }
     if (close(fd) != 0 && status == LD_OK) {
         int saved = errno;
         status = ld_report_option_error(options, LD_OUTPUT_ERROR,

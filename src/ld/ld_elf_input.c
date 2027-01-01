@@ -616,9 +616,12 @@ static int ld_elf_decompress_debug_sections(ld_elf_context_t *ctx,
     return LD_OK;
 }
 
-static int ld_elf_parse_sections(ld_elf_context_t *ctx, ld_elf_object_t *object,
-                                 ld_elf_view_t view) {
+/* The number of section headers, and the index of the one of their names, after the checks of the table itself. */
+static int ld_elf_section_table(ld_elf_context_t *ctx, ld_elf_object_t *object, ld_elf_view_t view,
+                                size_t *count_result, uint32_t *name_index_result) {
     ld_elf64_ehdr_t *header = &object->header;
+    *count_result = 0U;
+    *name_index_result = LD_ELF_SHN_UNDEF;
     uint64_t section_count_u64 = header->e_shnum;
     uint32_t section_name_index = header->e_shstrndx;
     ld_elf64_shdr_t section_zero;
@@ -681,6 +684,18 @@ static int ld_elf_parse_sections(ld_elf_context_t *ctx, ld_elf_object_t *object,
                            "ELF section-name table index %u is out of range in '%s'",
                            section_name_index, object->display_name);
     }
+    *count_result = section_count;
+    *name_index_result = section_name_index;
+    return LD_OK;
+}
+
+static int ld_elf_parse_sections(ld_elf_context_t *ctx, ld_elf_object_t *object,
+                                 ld_elf_view_t view) {
+    ld_elf64_ehdr_t *header = &object->header;
+    size_t section_count;
+    uint32_t section_name_index;
+    int table_status = ld_elf_section_table(ctx, object, view, &section_count, &section_name_index);
+    if (table_status != LD_OK || section_count == 0U) return table_status;
 
     object->sections = calloc(section_count, sizeof(*object->sections));
     if (!object->sections) {
@@ -1446,6 +1461,55 @@ static int ld_elf_parse_eh_frames(ld_elf_context_t *ctx,
     return LD_OK;
 }
 
+/* What an archive member is asked for before it is selected: only its global symbols, left as they are in the file. */
+static int ld_elf_parse_lazy_symbols(ld_elf_context_t *ctx, ld_elf_object_t *object, ld_elf_view_t view) {
+    size_t section_count;
+    uint32_t section_name_index;
+    int status = ld_elf_section_table(ctx, object, view, &section_count, &section_name_index);
+    if (status != LD_OK) return status;
+    const uint8_t *headers = view.bytes + (size_t) object->header.e_shoff;
+    for (size_t i = 0; i < section_count; i++) {
+        const uint8_t *header = headers + i * LD_ELF64_SHDR_SIZE;
+        if (ld_elf_read_u32(header + 4U) != LD_ELF_SHT_SYMTAB) continue;
+        ld_elf64_shdr_t symtab, strtab = {0};
+        ld_elf_decode_section(header, &symtab);
+        if (symtab.sh_link < section_count) ld_elf_decode_section(headers + symtab.sh_link * LD_ELF64_SHDR_SIZE, &strtab);
+        uint64_t count = symtab.sh_size / LD_ELF64_SYM_SIZE;
+        const uint8_t *symbols = ld_elf_view_range(view, symtab.sh_offset, symtab.sh_size);
+        const uint8_t *names = ld_elf_view_range(view, strtab.sh_offset, strtab.sh_size);
+        if (!symbols || !names || strtab.sh_type != LD_ELF_SHT_STRTAB || strtab.sh_size == 0U ||
+            names[strtab.sh_size - 1U] != '\0' || symtab.sh_info > count) {
+            return ld_elf_fail(ctx, LD_INVALID_INPUT, "invalid ELF symbol table in '%s'", object->display_name);
+        }
+        object->lazy_symbols = symbols + symtab.sh_info * LD_ELF64_SYM_SIZE;
+        object->lazy_symbol_count = (size_t) (count - symtab.sh_info);
+        object->symbol_names = (const char *) names;
+        object->symbol_names_size = (size_t) strtab.sh_size;
+        return LD_OK;
+    }
+    return LD_OK;
+}
+
+const char *ld_elf_lazy_definition_at(const ld_elf_object_t *object, size_t index, ld_elf64_sym_t *entry) {
+    ld_elf_decode_symbol(object->lazy_symbols + index * LD_ELF64_SYM_SIZE, entry);
+    uint8_t binding = LD_ELF_SYM_BIND(entry->st_info);
+    bool global = binding == LD_ELF_STB_GLOBAL || binding == LD_ELF_STB_WEAK || binding == LD_ELF_STB_GNU_UNIQUE;
+    if (!global || entry->st_shndx == LD_ELF_SHN_UNDEF || entry->st_name >= object->symbol_names_size) return NULL;
+    const char *name = object->symbol_names + entry->st_name;
+    return name[0] ? name : NULL;
+}
+
+/* All of an object that is linked. An archive member waits with it until it is selected. */
+static int ld_elf_parse_contents(ld_elf_context_t *ctx, ld_elf_object_t *object) {
+    ld_elf_view_t view = {.bytes = object->bytes, .size = object->size};
+    int status = ld_elf_parse_sections(ctx, object, view);
+    if (status == LD_OK) status = ld_elf_parse_symbols(ctx, object, view);
+    if (status == LD_OK) status = ld_elf_parse_groups(ctx, object);
+    if (status == LD_OK) status = ld_elf_parse_relocations(ctx, object, view);
+    if (status == LD_OK) status = ld_elf_parse_eh_frames(ctx, object);
+    return status;
+}
+
 static int ld_elf_parse_object_view(ld_elf_context_t *ctx, ld_elf_file_t *file,
                                     uint64_t file_offset, size_t size,
                                     const char *member_name,
@@ -1566,19 +1630,7 @@ static int ld_elf_parse_object_view(ld_elf_context_t *ctx, ld_elf_file_t *file,
         }
     }
 
-    int parse_result = ld_elf_parse_sections(ctx, object, view);
-    if (parse_result == LD_OK) {
-        parse_result = ld_elf_parse_symbols(ctx, object, view);
-    }
-    if (parse_result == LD_OK) {
-        parse_result = ld_elf_parse_groups(ctx, object);
-    }
-    if (parse_result == LD_OK) {
-        parse_result = ld_elf_parse_relocations(ctx, object, view);
-    }
-    if (parse_result == LD_OK) {
-        parse_result = ld_elf_parse_eh_frames(ctx, object);
-    }
+    int parse_result = lazy ? ld_elf_parse_lazy_symbols(ctx, object, view) : ld_elf_parse_contents(ctx, object);
     if (parse_result != LD_OK) {
         ld_elf_object_destroy(object);
         return parse_result;
@@ -2107,6 +2159,8 @@ int ld_elf_select_object(ld_elf_context_t *ctx, ld_elf_object_t *object) {
                            "attempted to select an object outside this ELF context");
     }
     if (object->selected) return LD_OK;
+    int status = ld_elf_parse_contents(ctx, object);
+    if (status != LD_OK) return status;
     object->selected = true;
     if (object->archive) object->archive->selected_member_count++;
     return LD_OK;

@@ -204,12 +204,11 @@ endif()
 if(BUILD_NLS)
     install(PROGRAMS ${LSP_BINARY_PATH} DESTINATION nax/bin)
 endif()
-install(DIRECTORY lib/ DESTINATION nax/lib)
+# libuv_gcc.a is for tests/CMakeLists.txt
+install(DIRECTORY lib/ DESTINATION nax/lib PATTERN libuv_gcc.a EXCLUDE)
 install(DIRECTORY std/ DESTINATION nax/std)
 install(FILES LICENSE-MIT DESTINATION nax/)
 install(FILES LICENSE-APACHE DESTINATION nax/)
-# in lib/linux_*/libruntime.a, and so in every program built for Linux
-install(FILES runtime/mimalloc/LICENSE DESTINATION nax/ RENAME LICENSE-mimalloc)
 install(FILES "${NAX_VERSION_FILE}" DESTINATION nax/ RENAME VERSION)
 
 

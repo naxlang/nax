@@ -3,7 +3,6 @@ include(CTest)
 # runtime test
 ENABLE_LANGUAGE(ASM)
 FILE(GLOB_RECURSE RUNTIMES ../runtime/*c ../runtime/aco/acosw.S)
-list(FILTER RUNTIMES EXCLUDE REGEX "/runtime/(mimalloc/|malloc\\.c$)")
 
 if (CMAKE_SYSTEM_NAME STREQUAL "darwin")
     set(LIBC_STATIC "")

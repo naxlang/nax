@@ -299,19 +299,18 @@ static void test_relro_classification_and_plan(void) {
     assert(ld_elf_relro_add_section(
                    &plan, ".got", LD_ELF_SHT_PROGBITS, write,
                    0x4020U, 0x404020U, 8U, 8U) == LD_ELF_RELRO_OK);
-    uint64_t next_file = 0U;
     uint64_t next_address = 0U;
     assert(ld_elf_relro_finalize(
                    &plan, 0x1000U, 0x4028U, 0x404028U,
-                   &next_file, &next_address) == LD_ELF_RELRO_OK);
+                   &next_address) == LD_ELF_RELRO_OK);
     assert(plan.present && plan.finalized);
     assert(plan.file_offset == 0x4000U && plan.address == 0x404000U);
     assert(plan.file_size == 0x28U && plan.memory_size == 0x1000U);
     assert(plan.protection_end == 0x405000U);
-    assert(next_file == 0x5000U && next_address == 0x405000U);
+    assert(next_address == 0x405028U);
     assert(ld_elf_relro_finalize(
-                   &plan, 0x1000U, next_file, next_address,
-                   &next_file, &next_address) == LD_ELF_RELRO_FINALIZED);
+                   &plan, 0x1000U, 0x4028U, next_address,
+                   &next_address) == LD_ELF_RELRO_FINALIZED);
     assert(ld_elf_relro_add_section(
                    &plan, ".got", LD_ELF_SHT_PROGBITS, write,
                    0x5000U, 0x405000U, 8U, 8U) ==
@@ -321,12 +320,11 @@ static void test_relro_classification_and_plan(void) {
 static void test_relro_plan_failures(void) {
     const uint64_t write = LD_ELF_SHF_ALLOC | LD_ELF_SHF_WRITE;
     ld_elf_relro_plan_t plan;
-    uint64_t next_file;
     uint64_t next_address;
 
     ld_elf_relro_plan_init(&plan);
     assert(ld_elf_relro_finalize(
-                   &plan, 3U, 0U, 0U, &next_file, &next_address) ==
+                   &plan, 3U, 0U, 0U, &next_address) ==
            LD_ELF_RELRO_INVALID_ALIGNMENT);
 
     ld_elf_relro_plan_init(&plan);
@@ -345,7 +343,7 @@ static void test_relro_plan_failures(void) {
                    0x4008U, 0x404000U, 8U, 8U) == LD_ELF_RELRO_OK);
     assert(ld_elf_relro_finalize(
                    &plan, 0x1000U, 0x4010U, 0x404008U,
-                   &next_file, &next_address) ==
+                   &next_address) ==
            LD_ELF_RELRO_INCONGRUENT_LAYOUT);
 
     ld_elf_relro_plan_init(&plan);
@@ -360,9 +358,9 @@ static void test_relro_plan_failures(void) {
     ld_elf_relro_plan_init(&plan);
     assert(ld_elf_relro_finalize(
                    &plan, 0x1000U, 0x123U, 0x456U,
-                   &next_file, &next_address) == LD_ELF_RELRO_OK);
+                   &next_address) == LD_ELF_RELRO_OK);
     assert(!plan.present && plan.finalized);
-    assert(next_file == 0x123U && next_address == 0x456U);
+    assert(next_address == 0x456U);
 }
 
 static void test_relro_output_for_arch(ld_arch_t arch, uint16_t machine,
@@ -392,7 +390,7 @@ static void test_relro_output_for_arch(ld_arch_t arch, uint16_t machine,
     size_t image_size;
     uint8_t *image = read_test_fixture(output_path, &image_size, NULL);
     assert(test_elf_read_u16(image + 18U) == machine);
-    assert(test_elf_read_u16(image + 56U) == 6U);
+    assert(test_elf_read_u16(image + 56U) == 7U);
 
     size_t relro_count;
     const uint8_t *relro = find_test_elf_program(
@@ -443,7 +441,7 @@ static void test_relro_output_for_arch(ld_arch_t arch, uint16_t machine,
     assert(relro_offset == test_elf_read_u64(tdata + 24U));
     assert(relro_address == test_elf_read_u64(tdata + 16U));
     assert(relro_memory_size != 0U &&
-           relro_memory_size % page_size == 0U);
+           relro_memory_end % page_size == 0U);
     for (size_t i = 0; i < sizeof(protected_sections) /
                                    sizeof(protected_sections[0]);
          i++) {
@@ -460,10 +458,12 @@ static void test_relro_output_for_arch(ld_arch_t arch, uint16_t machine,
 
     uint64_t data_offset = test_elf_read_u64(data + 24U);
     uint64_t data_address = test_elf_read_u64(data + 16U);
-    assert(data_offset == relro_offset + relro_memory_size);
-    assert(data_address == relro_memory_end);
-    assert(data_offset % page_size == 0U &&
-           data_address % page_size == 0U);
+    /* no gap in the file, and the data on the page after the protected one */
+    assert(data_offset >= relro_file_end &&
+           data_offset - relro_file_end < test_elf_read_u64(data + 48U));
+    assert(data_address >= relro_memory_end &&
+           data_address - relro_memory_end < page_size);
+    assert(data_offset % page_size == data_address % page_size);
     assert(test_elf_read_u64(bss + 16U) >= data_address +
                                                    test_elf_read_u64(data + 32U));
 
@@ -510,15 +510,21 @@ static void test_relro_output_for_arch(ld_arch_t arch, uint16_t machine,
         uint64_t file_size = test_elf_read_u64(program + 32U);
         uint64_t memory_size = test_elf_read_u64(program + 40U);
         uint64_t alignment = test_elf_read_u64(program + 48U);
-        assert(offset == relro_offset && address == relro_address);
         assert(offset % alignment == address % alignment);
-        assert(data_offset + test_elf_read_u64(data + 32U) <=
-               offset + file_size);
+        if (rw_load_count == 1U) {
+            assert(offset == relro_offset && address == relro_address);
+            assert(file_size == relro_file_size && memory_size == relro_memory_size);
+            continue;
+        }
+        assert(data_offset >= offset &&
+               data_offset + test_elf_read_u64(data + 32U) <=
+                       offset + file_size);
+        assert(data_address - address == data_offset - offset);
         assert(test_elf_read_u64(bss + 16U) +
                        test_elf_read_u64(bss + 32U) <=
                address + memory_size);
     }
-    assert(rw_load_count == 1U);
+    assert(rw_load_count == 2U);
 
     free(image);
     unlink(object_path);
