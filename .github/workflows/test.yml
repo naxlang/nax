@@ -124,9 +124,21 @@ jobs:
           args: --timeout 80 -j${{ steps.parallelism.outputs.j_flag }}
 
   test-windows:
-    name: Test (windows-amd64)
-    runs-on: windows-latest
+    name: Test (windows-${{ matrix.arch }})
+    runs-on: ${{ matrix.runs_on }}
     timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runs_on: windows-latest
+            msystem: UCRT64
+            compiler: gcc
+          - arch: arm64
+            runs_on: windows-11-arm
+            msystem: CLANGARM64
+            compiler: clang
     defaults:
       run:
         shell: msys2 {0}
@@ -158,21 +170,20 @@ jobs:
       - name: Setup MSYS2 for Windows
         uses: msys2/setup-msys2@v2
         with:
-          msystem: UCRT64
+          msystem: ${{ matrix.msystem }}
           path-type: inherit
           update: true
-          install: >-
-            git
-            mingw-w64-ucrt-x86_64-binutils
-            mingw-w64-ucrt-x86_64-cmake
-            mingw-w64-ucrt-x86_64-gcc
-            mingw-w64-ucrt-x86_64-ninja
-            mingw-w64-ucrt-x86_64-python
+          install: git
+          pacboy: >-
+            cmake:p
+            ${{ matrix.compiler }}:p
+            ninja:p
+            python:p
 
       - name: Setup ccache
         uses: hendrikmuhs/ccache-action@v1.2
         with:
-          key: windows-amd64
+          key: windows-${{ matrix.arch }}
 
       - name: Setup Zig for Windows runtime
         uses: mlugg/setup-zig@v2
@@ -207,18 +218,18 @@ jobs:
           test "$(zig version)" = 0.14.1
           cmake -S runtime -B build-runtime -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_TOOLCHAIN_FILE="$(cygpath -m "$PWD/cmake/windows-amd64-toolchain.cmake")" \
-            -DCMAKE_SYSTEM_PROCESSOR=amd64
+            -DCMAKE_TOOLCHAIN_FILE="$(cygpath -m "$PWD/cmake/windows-${{ matrix.arch }}-toolchain.cmake")" \
+            -DCMAKE_SYSTEM_PROCESSOR=${{ matrix.arch }}
           cmake --build build-runtime \
             --target runtime \
             --parallel "${{ steps.parallelism.outputs.j_flag }}"
-          test -s lib/windows_amd64/libruntime.a
+          test -s lib/windows_${{ matrix.arch }}/libruntime.a
 
       - name: Build Project
         run: |
           cmake -S . -B build-release -G Ninja \
             -DCMAKE_BUILD_TYPE=${BUILD_TYPE} \
-            -DCMAKE_SYSTEM_PROCESSOR=amd64 \
+            -DCMAKE_SYSTEM_PROCESSOR=${{ matrix.arch }} \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache
           cmake --build build-release \
             --parallel "${{ steps.parallelism.outputs.j_flag }}"
