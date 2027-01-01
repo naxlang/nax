@@ -1245,7 +1245,7 @@ fn os_part(): i64 {
 #target linux_amd64, darwin_amd64, windows_amd64
 const PLATFORM_PART = 1
 
-#target linux_arm64, darwin_arm64
+#target linux_arm64, darwin_arm64, windows_arm64
 const PLATFORM_PART = 1
 
 #target linux_riscv64

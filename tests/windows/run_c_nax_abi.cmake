@@ -5,8 +5,7 @@ endif ()
 
 execute_process(
         COMMAND "${CMAKE_COMMAND}" -E env "NAX_ROOT=${NAX_ROOT}"
-                "${NAX_BIN}" build --target windows_amd64
-                -o "${OUTPUT_EXE}" windows_c_nax_abi.n
+                "${NAX_BIN}" build -o "${OUTPUT_EXE}" windows_c_nax_abi.n
         WORKING_DIRECTORY "${FIXTURE_DIR}"
         RESULT_VARIABLE BUILD_RESULT
         OUTPUT_VARIABLE BUILD_STDOUT

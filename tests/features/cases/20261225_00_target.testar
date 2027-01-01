@@ -14,7 +14,7 @@ var g_var = 10
 #target linux_amd64, darwin_amd64, windows_amd64
 int g_typed = 20
 
-#target linux_arm64, darwin_arm64
+#target linux_arm64, darwin_arm64, windows_arm64
 int g_typed = 20
 
 #target linux_riscv64
