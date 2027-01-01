@@ -280,6 +280,20 @@ static inline bool is_rtcall(string target) {
            str_equal(target, RT_CALL_UNION_TO_ANY) || str_equal(target, RT_CALL_UNION_TO_ANY_X);
 }
 
+// Whether a panic can look for the place of a call: a C fn that panics tells where it was called from. So a call of a
+// fn compiled here is not among them, but for an asm fn, which can jump to a C fn. target is NULL for a call through a
+// pointer
+static inline bool is_panic_site(string target) {
+    symbol_t *s = target ? symbol_table_get_noref(target) : NULL;
+    if (s && s->type == SYMBOL_FN) {
+        ast_fndef_t *fndef = s->ast_value;
+        if (fndef->closure && !fndef->is_asm) {
+            return false;
+        }
+    }
+    return !is_rtcall(target);
+}
+
 static inline lir_operand_t *int64_operand(uint64_t val) {
     lir_imm_t *imm_operand = NEW(lir_imm_t);
     imm_operand->kind = TYPE_INT64;

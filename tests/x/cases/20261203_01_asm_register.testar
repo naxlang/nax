@@ -613,6 +613,47 @@ fn main() {
 --- output.txt
 42
 
+=== test_naked_jump_to_c
+--- main.x
+import arch.amd64
+import arch.arm64
+import arch.riscv64
+
+#linkid rt_assert
+fn c_assert(bool ok)
+
+// it does not return here, so the panic tells the place check is called from
+#target arm64
+#naked
+asm check(i64 arm64.X0) {
+    JMP c_assert
+}
+
+#target linux_amd64, darwin_amd64
+#naked
+asm check(i64 amd64.RDI) {
+    JMP c_assert
+}
+
+#target windows_amd64
+#naked
+asm check(i64 amd64.RCX) {
+    JMP c_assert
+}
+
+#target riscv64
+#naked
+asm check(i64 riscv64.A0) {
+    JMP c_assert
+}
+
+fn main() {
+    check(1)
+    check(0)
+}
+--- output.txt
+panic: 'assertion failed' at nax-test/main.x:35:11
+
 === test_naked_call[exclude_arch=riscv64,exclude_os=windows]
 --- main.x
 import arch.amd64

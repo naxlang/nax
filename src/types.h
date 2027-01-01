@@ -661,7 +661,7 @@ typedef struct {
     lir_operand_t *operand; // the LIR_OPERAND_STACK of its slot
 } stack_agg_t;
 
-// a call the runtime can name in a trace, see callers_collect
+// a call the runtime can tell the place of in a panic, is_panic_site
 typedef struct {
     uint64_t offset; // from the start of the fn to the end of the call
     int line;
