@@ -12,7 +12,7 @@ Convert object to json string.
 
 - A float is written as the shortest text that reads back to the same value: `1.5`, `0.1`, `1e-7`, `1e+21`. An infinity and a nan are `json.OUT_OF_RANGE`.
 - The keys of a map are strings, whole numbers or floats; numbers stand in quotes: `{"1":"a"}`. Other keys are `json.UNSUPPORTED_TYPE`.
-- A value nested deeper than 10000 levels, such as a map that holds itself, is `json.TOO_DEEP`.
+- A value nested deeper than 1000 levels, such as a map that holds itself, is `json.TOO_DEEP`.
 
 ## fn deserialize
 

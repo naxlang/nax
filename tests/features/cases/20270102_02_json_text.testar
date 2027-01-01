@@ -302,6 +302,11 @@ fn try(any v) {
     println(s.len())
 }
 
+fn size(any v):int {
+    var s = json.serialize(v) catch e { '' }
+    return s.len()
+}
+
 fn nest(int depth):any {
     any v = 1
     for i in 1..depth {
@@ -312,8 +317,12 @@ fn nest(int depth):any {
 }
 
 fn main() {
-    try(nest(10000))
-    try(nest(10001))
+    try(nest(1000))
+    try(nest(1001))
+
+    // a coroutine has less stack than main
+    var deepest = go size(nest(1000))
+    println(deepest.await())
 
     {string:any} m = {'x': 1}
     m['x'] = m
@@ -322,6 +331,7 @@ fn main() {
 }
 
 --- output.txt
-20001
+2001
 JSON nesting too deep
+2001
 JSON nesting too deep

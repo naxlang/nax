@@ -26,7 +26,7 @@ var number_hash = @reflect_hash(number)
 
 const DEFAULT_MAX_DEPTH = 256
 const DEFAULT_MAX_BYTES = 16777216
-const MAX_WRITE_DEPTH = 10000       // a map that holds itself has no end
+const MAX_WRITE_DEPTH = 1000        // a map that holds itself has no end, and the stack of a coroutine does. As in Jackson
 
 // The types as they are in the program, reflect.typeof_hash would allocate each of them
 #linkid rt_find_rtype

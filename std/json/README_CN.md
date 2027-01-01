@@ -12,7 +12,7 @@ fn serialize<T>(T object):string!
 
 - 浮点数输出为能读回同一个值的最短文本：`1.5`、`0.1`、`1e-7`、`1e+21`。无穷大和 nan 以 `json.OUT_OF_RANGE` 出错。
 - map 的键可以是字符串、整数或浮点数，数字键带引号输出：`{"1":"a"}`。其他类型的键以 `json.UNSUPPORTED_TYPE` 出错。
-- 嵌套超过 10000 层的值（例如包含自身的 map）以 `json.TOO_DEEP` 出错。
+- 嵌套超过 1000 层的值（例如包含自身的 map）以 `json.TOO_DEEP` 出错。
 
 ## fn deserialize
 
