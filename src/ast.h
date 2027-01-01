@@ -452,7 +452,7 @@ typedef struct {
     ast_fndef_t *bound_fn; // Statically known callback target of an immutable local.
     bool written; // Assigned or addressed anywhere in the lexical scope.
     bool shared_capture; // The variable lives in a shared .n cell.
-    bool address_taken; // A local scalar with an explicit address needs a stable slot across SSA definitions.
+    bool address_taken; // `&x`, or a call that takes *self: a local scalar then needs a stable slot across SSA definitions.
     uint32_t mark; // the macro expansion the name was written in, 0 outside macros, see local_ident_t
     ast_expr_t *reg; // #naked asm: the register a parameter or a result is in
 } ast_var_decl_t;
