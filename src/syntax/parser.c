@@ -59,8 +59,6 @@ static ast_expr_t parser_precedence_expr(module_t *m, parser_precedence preceden
 
 static ast_stmt_t *parser_asm_stmt(module_t *m);
 
-static int64_t parser_test_unique = 0;
-
 static table_t *parser_clone_type_params_table(table_t *source) {
     table_t *target = table_new();
     if (!source || source->count == 0) {
@@ -3178,10 +3176,6 @@ static ast_stmt_t *parser_test_stmt(module_t *m) {
     fndef->is_test = true;
     fndef->is_errable = true;
     fndef->test_name = name_token->literal;
-    fndef->symbol_name =
-            dsprintf("__test_%" PRId64, parser_test_unique++);
-    fndef->fn_name = fndef->symbol_name;
-    fndef->fn_name_with_pkg = ident_with_prefix(m->ident, fndef->symbol_name);
 
     fndef->params = ct_list_new(sizeof(ast_var_decl_t));
     fndef->return_type = type_kind_new(TYPE_VOID);

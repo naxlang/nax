@@ -1575,14 +1575,10 @@ static slice_t *build_modules(toml_table_t *package_conf) {
     qsort(builtin_modules->take, (size_t) builtin_modules->count,
           sizeof(builtin_modules->take[0]), build_path_compare);
 
-    // builtin module build
-    linked_t *work_list = linked_new();
-
     for (int i = 0; i < builtin_modules->count; ++i) {
-        char *builtin_file = builtin_modules->take[i];
-        module_t *builtin = module_build(NULL, builtin_file, MODULE_TYPE_BUILTIN);
-        slice_push(modules, builtin);
-        linked_push(work_list, builtin);
+        slice_t *sources = slice_new();
+        slice_push(sources, builtin_modules->take[i]);
+        slice_push(modules, module_new(NULL, sources, MODULE_TYPE_BUILTIN));
     }
 
     // main build
@@ -1634,54 +1630,50 @@ static slice_t *build_modules(toml_table_t *package_conf) {
     table_t *links_handled = table_new();
     table_set(links_handled, main_import.package_dir, (void *) 1);
 
-    module_t *main_package = module_build_sources(&main_import, main_sources, MODULE_TYPE_MAIN);
+    module_t *main_package = module_new(&main_import, main_sources, MODULE_TYPE_MAIN);
     slice_push(modules, main_package);
     table_set(module_table, main_package->ident, main_package);
 
-    linked_push(work_list, main_package);
+    // breadth first: the modules that a level imports are the next level
+    slice_t *level = modules;
+    while (level->count > 0) {
+        modules_parse(level);
 
-    while (work_list->count > 0) {
-        // module_build time has perfected import
-        module_t *m = linked_pop(work_list);
+        slice_t *imported = slice_new();
+        SLICE_FOR(level) {
+            // a module's dependencies are the union of all its parts' imports
+            module_t *m = SLICE_VALUE(level);
+            for (int j = 0; j < m->module_imports->count; ++j) {
+                ast_import_t *import = m->module_imports->take[j];
 
-        // a module's dependencies are the union of all its parts' imports
-        for (int j = 0; j < m->module_imports->count; ++j) {
-            ast_import_t *import = m->module_imports->take[j];
-
-            // one ModuleId is built exactly once, no matter how many import paths reach it
-            char *module_key = import->module_key ? import->module_key : import->module_ident;
-            if (table_exist(module_table, module_key)) {
-                continue;
-            }
-
-            if (import->use_links && !table_exist(links_handled, import->package_dir)) {
-                links = package_links(import->package_dir, import->package_conf);
-                if (links && links->count > 0) {
-                    for (int i = 0; i < links->count; ++i) {
-                        char *link_path = links->take[i];
-                        slice_push(linker_libs, link_path);
-                    }
+                // one ModuleId is built exactly once, no matter how many import paths reach it
+                char *module_key = import->module_key ? import->module_key : import->module_ident;
+                if (table_exist(module_table, module_key)) {
+                    continue;
                 }
 
-                table_set(links_handled, import->package_dir, import);
+                if (import->use_links && !table_exist(links_handled, import->package_dir)) {
+                    links = package_links(import->package_dir, import->package_conf);
+                    if (links) {
+                        slice_concat(linker_libs, links);
+                    }
+                    table_set(links_handled, import->package_dir, import);
+                }
+
+                slice_t *import_sources = slice_new();
+                if (import->module_unit) {
+                    slice_concat(import_sources, import->module_unit->sources);
+                } else {
+                    slice_push(import_sources, import->full_path);
+                }
+
+                module_t *new_module = module_new(import, import_sources, import->module_type);
+                table_set(module_table, module_key, new_module);
+                slice_push(imported, new_module);
             }
-
-            // new module dep all imports handled
-            slice_t *import_sources = slice_new();
-            if (import->module_unit) {
-                slice_concat(import_sources, import->module_unit->sources);
-            } else {
-                slice_push(import_sources, import->full_path);
-            }
-
-            module_t *new_module = module_build_sources(import, import_sources, import->module_type);
-
-            linked_push(work_list, new_module);
-            table_set(module_table, module_key, new_module);
-
-            // 按照层级进入到 modules 中(广度优先)
-            slice_push(modules, new_module);
         }
+        slice_concat(modules, imported);
+        level = imported;
     }
 
     if (BUILD_TEST) {

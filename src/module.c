@@ -110,32 +110,26 @@ static void module_source_parse(module_t *m, source_file_t *sf) {
     slice_remove(sf->stmt_list, 0);
 }
 
-// what the parser finds in source i goes into a copy of the module
+// what the parser finds in a source goes into a copy of its module
+typedef struct {
+    source_file_t *source;
+    module_t view;
+} module_parse_t;
+
 static void module_parse_run(void *ctx, int i) {
-    module_t *view = (module_t *) ctx + i;
-    view->errors = slice_new();
-    view->macro_table = table_new();
-    view->const_fn_table = table_new();
-    view->macro_calls = slice_new();
-    module_source_parse(view, view->sources->take[i]);
+    module_parse_t *p = (module_parse_t *) ctx + i;
+    p->view.errors = slice_new();
+    p->view.macro_table = table_new();
+    p->view.const_fn_table = table_new();
+    p->view.macro_calls = slice_new();
+    module_source_parse(&p->view, p->source);
 }
 
-/**
- * The sources of a module are parsed on all cores, then the macros, const fns and macro calls of each are added to the
- * module in the order of the sources.
- */
-static void module_parse(module_t *m) {
-    int count = m->sources->count;
-    module_t *views = mallocz(sizeof(module_t) * count);
-    for (int i = 0; i < count; ++i) {
-        views[i] = *m;
-    }
-    parallel_for(count, module_parse_run, views);
-
-    for (int i = 0; i < count; ++i) {
-        source_file_t *sf = m->sources->take[i];
-        module_t *view = &views[i];
-        module_set_current_source(m, sf);
+// the macros, const fns and macro calls of each source are added to the module in the order of the sources
+static void module_parse_merge(module_t *m, module_parse_t *parsed) {
+    for (int i = 0; i < m->sources->count; ++i) {
+        module_t *view = &parsed[i].view;
+        module_set_current_source(m, parsed[i].source);
         for (int j = 0; j < view->macro_table->capacity; ++j) {
             table_entry *entry = &view->macro_table->entries[j];
             ast_macrodef_t *def = entry->value;
@@ -274,6 +268,11 @@ static void module_register_decl(module_t *m, source_file_t *sf, ast_stmt_t *stm
 
     if (stmt->assert_type == AST_FNDEF) {
         ast_fndef_t *fndef = stmt->value;
+        if (fndef->is_test) {
+            fndef->symbol_name = dsprintf("__test_%d", m->test_count++);
+            fndef->fn_name = fndef->symbol_name;
+            fndef->fn_name_with_pkg = ident_with_prefix(m->ident, fndef->symbol_name);
+        }
 
         if (fndef->impl_type.kind == 0) {
             fndef->symbol_name = ident_with_prefix(m->ident, fndef->symbol_name); // 全局函数改名
@@ -303,13 +302,7 @@ static void module_source_register_symbols(module_t *m, source_file_t *sf) {
     module_register_decls(m, sf, sf->stmt_list);
 }
 
-/**
- * @param import  the import for this module (may be NULL for a builtin module)
- * @param source_paths char*, all active source parts of the module
- * @param type
- * @return
- */
-module_t *module_build_sources(ast_import_t *import, slice_t *source_paths, module_type_t type) {
+module_t *module_new(ast_import_t *import, slice_t *source_paths, module_type_t type) {
     assert(source_paths && source_paths->count > 0);
 
     module_t *m = NEW(module_t);
@@ -370,27 +363,36 @@ module_t *module_build_sources(ast_import_t *import, slice_t *source_paths, modu
     assert(m->label_prefix);
 
     module_set_current_source(m, primary);
-
-    // 1. scanner + parser
-    module_parse(m);
-
-    // 2. resolve imports, an import only takes effect in the file declaring it
-    for (int i = 0; i < m->sources->count; ++i) {
-        module_source_imports(m, m->sources->take[i]);
-    }
-
-    // 3. register top-level declarations, shared by the whole module
-    for (int i = 0; i < m->sources->count; ++i) {
-        module_source_register_symbols(m, m->sources->take[i]);
-    }
-
-    module_set_current_source(m, primary);
-
     return m;
 }
 
-module_t *module_build(ast_import_t *import, char *source_path, module_type_t type) {
-    slice_t *source_paths = slice_new();
-    slice_push(source_paths, source_path);
-    return module_build_sources(import, source_paths, type);
+void modules_parse(slice_t *modules) {
+    int count = 0;
+    SLICE_FOR(modules) {
+        count += ((module_t *) SLICE_VALUE(modules))->sources->count;
+    }
+    module_parse_t *parsed = mallocz(sizeof(module_parse_t) * count);
+    count = 0;
+    SLICE_FOR(modules) {
+        module_t *m = SLICE_VALUE(modules);
+        for (int i = 0; i < m->sources->count; ++i) {
+            parsed[count++] = (module_parse_t) {.source = m->sources->take[i], .view = *m};
+        }
+    }
+    parallel_for(count, module_parse_run, parsed);
+
+    SLICE_FOR(modules) {
+        module_t *m = SLICE_VALUE(modules);
+        module_parse_merge(m, parsed);
+        parsed += m->sources->count;
+
+        // an import only takes effect in the file declaring it
+        for (int i = 0; i < m->sources->count; ++i) {
+            module_source_imports(m, m->sources->take[i]);
+        }
+        for (int i = 0; i < m->sources->count; ++i) {
+            module_source_register_symbols(m, m->sources->take[i]);
+        }
+        module_set_current_source(m, m->sources->take[0]);
+    }
 }

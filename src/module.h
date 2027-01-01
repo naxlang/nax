@@ -75,9 +75,14 @@ static inline char *var_unique_ident(module_t *m, char *ident) {
     return ident_with_count(m->ident, ident, m->var_unique_count++);
 }
 
-module_t *module_build(ast_import_t *import, char *source_path, module_type_t type);
+/**
+ * @param import  the import for this module (may be NULL for a builtin module)
+ * @param source_paths char*, all active source parts of the module
+ */
+module_t *module_new(ast_import_t *import, slice_t *source_paths, module_type_t type);
 
-module_t *module_build_sources(ast_import_t *import, slice_t *source_paths, module_type_t type);
+// parses the sources of the new modules on all cores, then resolves their imports and registers what they declare
+void modules_parse(slice_t *modules);
 
 void module_set_current_source(module_t *m, source_file_t *sf);
 
