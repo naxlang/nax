@@ -24,6 +24,17 @@ typedef struct {
     atomic_int next;
 } parallel_t;
 
+// the threads wait here for the next loop, so each goes on with the chunks of its arena
+static struct {
+    pthread_mutex_t lock;
+    pthread_cond_t start;
+    pthread_cond_t done;
+    int made;
+    parallel_t *loop;
+    int seats; // how many threads may still join the loop
+    int running;
+} pool = {.lock = PTHREAD_MUTEX_INITIALIZER, .start = PTHREAD_COND_INITIALIZER, .done = PTHREAD_COND_INITIALIZER};
+
 static int core_count() {
 #ifdef _WIN32
     int cores = pthread_num_processors_np();
@@ -33,8 +44,7 @@ static int core_count() {
     return cores > 0 ? cores : 1;
 }
 
-static void *parallel_run(void *arg) {
-    parallel_t *p = arg;
+static void parallel_run(parallel_t *p) {
     int i;
     while ((i = atomic_fetch_add_explicit(&p->next, 1, memory_order_relaxed)) < p->n) {
         jmp_buf caught;
@@ -46,10 +56,43 @@ static void *parallel_run(void *arg) {
         }
         error_catch = NULL;
     }
+}
+
+static void *parallel_thread(void *arg) {
+    (void) arg;
+    pthread_mutex_lock(&pool.lock);
+    while (true) {
+        while (pool.seats == 0) {
+            pthread_cond_wait(&pool.start, &pool.lock);
+        }
+        pool.seats--;
+        pool.running++;
+        parallel_t *loop = pool.loop;
+        pthread_mutex_unlock(&pool.lock);
+        parallel_run(loop);
+        pthread_mutex_lock(&pool.lock);
+        if (--pool.running == 0) {
+            pthread_cond_signal(&pool.done);
+        }
+    }
     return NULL;
 }
 
+static bool parallel_thread_new() {
+    pthread_t thread;
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setstacksize(&attr, PARALLEL_STACK_SIZE);
+    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+    bool made = pthread_create(&thread, &attr, parallel_thread, NULL) == 0;
+    pthread_attr_destroy(&attr);
+    return made;
+}
+
 void parallel_for(int n, void (*fn)(void *ctx, int i), void *ctx) {
+    if (n == 0) {
+        return;
+    }
     parallel_t p = {.n = n, .fn = fn, .ctx = ctx, .failed = mallocz(sizeof(module_t *) * (n + 1))};
     atomic_init(&p.next, 0);
 
@@ -61,20 +104,24 @@ void parallel_for(int n, void (*fn)(void *ctx, int i), void *ctx) {
     threads = threads > PARALLEL_MAX_THREADS ? PARALLEL_MAX_THREADS : threads;
 
     // this thread works too. A thread that cannot be made leaves its share to the others
-    pthread_t made[PARALLEL_MAX_THREADS];
-    int count = 0;
-    pthread_attr_t attr;
-    pthread_attr_init(&attr);
-    pthread_attr_setstacksize(&attr, PARALLEL_STACK_SIZE);
-    while (count < threads - 1 && pthread_create(&made[count], &attr, parallel_run, &p) == 0) {
-        count++;
+    pthread_mutex_lock(&pool.lock);
+    while (pool.made < threads - 1 && parallel_thread_new()) {
+        pool.made++;
     }
-    pthread_attr_destroy(&attr);
+    pool.loop = &p;
+    pool.seats = threads - 1;
+    pthread_cond_broadcast(&pool.start);
+    pthread_mutex_unlock(&pool.lock);
 
     parallel_run(&p);
-    for (int i = 0; i < count; ++i) {
-        pthread_join(made[i], NULL);
+
+    pthread_mutex_lock(&pool.lock);
+    pool.seats = 0;
+    while (pool.running > 0) {
+        pthread_cond_wait(&pool.done, &pool.lock);
     }
+    pthread_mutex_unlock(&pool.lock);
+
     for (int i = 0; i < n; ++i) {
         if (p.failed[i]) {
             dump_errors_exit(p.failed[i]);
