@@ -864,6 +864,9 @@ uint64_t elf_put_data_aligned(section_t *s, uint8_t *data, uint64_t size, uint64
         alignment = 1;
     }
     size_t offset = elf_section_data_forward(s, size, alignment);
+    if (s->sh_type == SHT_NOBITS) { // has a size, but no bytes in the file
+        return offset;
+    }
     uint8_t *ptr = s->data + offset;
     // 如果 data 为 null, 则填入 0
     if (data) {

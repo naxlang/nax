@@ -335,10 +335,16 @@ static bool coff_amd64_test_unwind_object(void) {
             .size = sizeof(regular_data),
             .value = regular_data,
     };
-    void *global_items[] = {&private_plan, &regular_symbol};
+    uint8_t zero_data[64] = {0};
+    asm_global_symbol_t zero_symbol = {
+            .name = "zero_data",
+            .size = sizeof(zero_data),
+            .value = zero_data,
+    };
+    void *global_items[] = {&private_plan, &regular_symbol, &zero_symbol};
     slice_t globals = {
-            .count = 2,
-            .capacity = 2,
+            .count = 3,
+            .capacity = 3,
             .take = global_items,
     };
 
@@ -552,6 +558,7 @@ static bool coff_amd64_test_unwind_object(void) {
     COFF_AMD64_TEST_CHECK(caller->line == 17U);
     COFF_AMD64_TEST_CHECK(caller->column == 9U);
     COFF_AMD64_TEST_CHECK(coff_section_size(coff_object_data(object)) == 4U);
+    COFF_AMD64_TEST_CHECK(coff_section_size(coff_object_bss(object)) == 64U);
     COFF_AMD64_TEST_CHECK(!coff_object_find_symbol(
             object, "__nax_unwind_plan$entry", NULL));
 

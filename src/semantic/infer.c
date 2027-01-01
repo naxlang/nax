@@ -3839,6 +3839,12 @@ static type_t infer_literal(module_t *m, ast_expr_t *expr, type_t target_type) {
         if (target_kind == TYPE_ANYPTR) {
             target_kind = TYPE_UINT;
         }
+        // x & ~7 of a u32, as in Rust: 7 takes the type, then its bits flip
+        int64_t bits = literal_int64(literal->value, NULL);
+        if (literal->flipped && is_unsigned(target_kind) && integer_range_check(target_kind, ~bits)) {
+            bits &= (int64_t) (UINT64_MAX >> (64 - 8 * type_kind_sizeof(target_kind)));
+            literal->value = utoa((uint64_t) bits);
+        }
         if (integer_literal_fits(target_kind, literal->value)) {
             // range 匹配直接返回，否则应该直接报错
             literal->kind = target_kind;

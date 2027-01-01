@@ -6,6 +6,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "utils/arena_malloc.h"
+
 /*
  * The local-before-global ordering, section-symbol convention, sh_info
  * boundary, and linked string-table model follow Elf.updateSymtabSize and

@@ -1,3 +1,4 @@
+#include "src/binary/arch/amd64.h"
 #include "src/binary/encoding/amd64/asm.h"
 #include "src/binary/encoding/amd64/opcode.h"
 #include "src/build/config.h"
@@ -221,8 +222,43 @@ static void test_basic() {
     TEST_EQ(*inst, 0x0F, 0x10, 0x4C, 0x24, 0x20);
 }
 
+static amd64_asm_operand_t *foo_operand() {
+    amd64_asm_operand_t *foo = AMD64_SYMBOL("foo", false);
+    foo->size = QWORD;
+    return foo;
+}
+
+// Mach-O: an address in front of an immediate counts from the end of the instruction too, as in <mach-o/x86_64/reloc.h>
+static void test_mach_address_before_immediate() {
+    lir_op_t *op = NEW(lir_op_t);
+    closure_t *c = NEW(closure_t);
+    c->asm_operations = slice_new();
+    c->asm_build_temps = slice_new();
+    slice_push(c->asm_operations, AMD64_INST("label", AMD64_SYMBOL("entry", false)));
+    slice_push(c->asm_operations, AMD64_INST("mov", AMD64_REG(rax), foo_operand()));
+    slice_push(c->asm_operations, AMD64_INST("imul", AMD64_REG(rax), foo_operand(), AMD64_UINT8(7)));
+    slice_push(c->asm_operations, AMD64_INST("imul", AMD64_REG(rax), foo_operand(), AMD64_UINT32(7)));
+    slice_t *closures = slice_new();
+    slice_push(closures, c);
+
+    mach_context_t *ctx = mach_context_new("");
+    mach_amd64_operation_encodings(ctx, closures);
+
+    uint8_t expected[] = {0x48, 0x8B, 0x05, 0x00, 0x00, 0x00, 0x00, // mov rax, [foo]
+                          0x48, 0x6B, 0x05, 0xFF, 0xFF, 0xFF, 0xFF, 0x07, // imul rax, [foo], 7
+                          0x48, 0x69, 0x05, 0xFC, 0xFF, 0xFF, 0xFF, 0x07, 0x00, 0x00, 0x00};
+    assert(ctx->text_section->data_offset == sizeof(expected));
+    assert(memcmp(ctx->text_section->data, expected, sizeof(expected)) == 0);
+
+    struct relocation_info *relocs = (struct relocation_info *) ctx->text_section->relocate->data;
+    assert(ctx->text_section->section.nreloc == 3);
+    assert(relocs[0].r_address == 3);
+    assert(relocs[1].r_address == 10 && relocs[1].r_type == X86_64_RELOC_SIGNED && relocs[1].r_pcrel);
+    assert(relocs[2].r_address == 18 && relocs[2].r_type == X86_64_RELOC_SIGNED && relocs[2].r_pcrel);
+}
 
 int main(void) {
     setup();
     test_basic();
+    test_mach_address_before_immediate();
 }

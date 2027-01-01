@@ -12,10 +12,10 @@
 #include "tests/test.h"
 
 #define BUFFER_SIZE 4096
-#define SERVER_PORT 8080
 #define SERVER_HOST "127.0.0.1"
 
 char output[1024];
+static int server_port;
 
 static char *get_http_body(const char *response) {
     // 查找空行分隔的响应体数据
@@ -31,7 +31,7 @@ static int send_http_request() {
     int sockfd;
     struct sockaddr_in server_addr;
     char *host = SERVER_HOST;
-    int port = SERVER_PORT;
+    int port = server_port;
     char *path = "/";
 
     sockfd = socket(AF_INET, SOCK_STREAM, 0);
@@ -79,6 +79,17 @@ static int send_http_request() {
     return 0;
 }
 
+// a port that nobody has, for the server
+static int free_port() {
+    struct sockaddr_in addr = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+    socklen_t len = sizeof(addr);
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    assert_true(bind(fd, (struct sockaddr *) &addr, len) == 0);
+    assert_true(getsockname(fd, (struct sockaddr *) &addr, &len) == 0);
+    close(fd);
+    return ntohs(addr.sin_port);
+}
+
 // 启动HTTP服务器的子进程
 static pid_t start_server() {
     pid_t pid = fork();
@@ -109,6 +120,11 @@ static void stop_server(pid_t server_pid) {
 
 // 简化的curl函数，使用进程而不是线程
 static void curl() {
+    server_port = free_port();
+    char port[8];
+    snprintf(port, sizeof(port), "%d", server_port);
+    setenv("PORT", port, 1);
+
     pid_t server_pid = start_server();
     if (server_pid < 0) {
         log_debug("Failed to start server");

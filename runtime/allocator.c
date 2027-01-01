@@ -1495,7 +1495,7 @@ EXIT:
 void *gc_malloc(uint64_t rhash) {
     // uint64_t start = uv_hrtime();
 
-    rtype_t *rtype = sc_map_get_64v(&rt_rtype_map, rhash);
+    rtype_t *rtype = rt_find_rtype(rhash);
     assertf(rtype, "notfound rtype by hash=%ld", rhash);
 
     // uint64_t stage2 = uv_hrtime();

@@ -1,4 +1,5 @@
 #include "ld_internal.h"
+#include "ld_file.h"
 #include "ld_macho_dylib_paths.h"
 #include "ld_macho_platform.h"
 #include "ld_macho_symbols.h"
@@ -6,17 +7,13 @@
 
 #include <ctype.h>
 #include <errno.h>
-#include <fcntl.h>
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
 #include <unistd.h>
 
-#ifndef O_BINARY
-#define O_BINARY 0
-#endif
+#include "utils/arena_malloc.h"
 
 static int ld_object_push(ld_object_list_t *list, ld_object_t *object) {
     if (list->count == list->capacity) {
@@ -240,41 +237,13 @@ static char *ld_strndup0(const char *value, size_t size) {
 
 
 static int ld_read_file(ld_context_t *ctx, const char *path, ld_file_t **result) {
-    int fd = open(path, O_RDONLY | O_BINARY);
-    if (fd < 0) {
-        return ld_fail(ctx, LD_IO_ERROR, "cannot open '%s': %s", path, strerror(errno));
+    const uint8_t *bytes;
+    size_t size;
+    if (!ld_read_input(path, &bytes, &size)) {
+        return ld_fail(ctx, LD_IO_ERROR, "cannot read '%s': %s", path, strerror(errno));
     }
-    struct stat st;
-    if (fstat(fd, &st) != 0 || st.st_size < 0) {
-        int saved = errno;
-        close(fd);
-        return ld_fail(ctx, LD_IO_ERROR, "cannot stat '%s': %s", path, strerror(saved));
-    }
-    if ((uintmax_t) st.st_size > SIZE_MAX) {
-        close(fd);
-        return ld_fail(ctx, LD_IO_ERROR, "input '%s' is too large", path);
-    }
-    size_t size = (size_t) st.st_size;
-    uint8_t *bytes = size ? malloc(size) : NULL;
-    if (size && !bytes) {
-        close(fd);
-        return ld_fail(ctx, LD_IO_ERROR, "out of memory reading '%s'", path);
-    }
-    size_t done = 0;
-    while (done < size) {
-        ssize_t got = read(fd, bytes + done, size - done);
-        if (got <= 0) {
-            int saved = errno;
-            free(bytes);
-            close(fd);
-            return ld_fail(ctx, LD_IO_ERROR, "cannot read '%s': %s", path, got == 0 ? "unexpected EOF" : strerror(saved));
-        }
-        done += (size_t) got;
-    }
-    close(fd);
     ld_file_t *file = calloc(1, sizeof(*file));
     if (!file) {
-        free(bytes);
         return ld_fail(ctx, LD_IO_ERROR, "out of memory reading '%s'", path);
     }
     file->bytes = bytes;
@@ -283,7 +252,6 @@ static int ld_read_file(ld_context_t *ctx, const char *path, ld_file_t **result)
     file->path = strdup(path);
     if (!file->path || ld_file_push(&ctx->files, file) != LD_OK) {
         free(file->path);
-        free(file->bytes);
         free(file);
         return ld_fail(ctx, LD_IO_ERROR, "out of memory reading '%s'", path);
     }

@@ -533,6 +533,11 @@ static void uv_async_tcp_listen(n_tcp_server_t *server) {
     if (result == 0) {
         result = uv_listen((uv_stream_t *) &server->inner->handle, DEFAULT_BACKLOG, on_tcp_conn_cb);
     }
+    if (result == 0) { // for port 0 the system takes a free one
+        int len = sizeof(addr);
+        result = uv_tcp_getsockname(&server->inner->handle, (struct sockaddr *) &addr, &len);
+        server->port = ntohs(addr.sin_port);
+    }
 
     coroutine_t *co = server->inner->listen_co;
     if (result) {

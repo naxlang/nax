@@ -103,6 +103,11 @@ if [[ "${reported_version}" != "${release_tag}" ]]; then
     exit 1
 fi
 
+# The strip of a system knows only its own libraries.
+if [[ "${expected_os}" == Linux ]]; then
+    strip --strip-unneeded "lib/${target/-/_}"/*.a
+fi
+
 cmake --build "${project_build_dir}" --target package
 
 archive="${release_dir}/nax-${reported_version}-${target}.tar.gz"

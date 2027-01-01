@@ -8,6 +8,8 @@
 #include <string.h>
 #include <yaml.h>
 
+#include "utils/arena_malloc.h"
+
 #define LD_TAPI_DEFAULT_DYLIB_VERSION 0x00010000U
 #define LD_TAPI_MAX_SYMBOL_LENGTH 4096U
 #define LD_TAPI_MAX_INSTALL_NAME_LENGTH 4096U

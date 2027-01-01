@@ -34,7 +34,7 @@ typedef struct {
 } ld_coff_relocation_t;
 
 struct ld_coff_file {
-    uint8_t *bytes;
+    const uint8_t *bytes;
     size_t size;
     char *path;
 };

@@ -59,6 +59,8 @@ typedef struct {
 
 #define SYMBOL_RTYPE_COUNT "rt_rtype_count"
 #define SYMBOL_RTYPE_DATA "rt_rtype_data"
+#define SYMBOL_RTYPE_SLOTS_OFFSET "rt_rtype_slots_offset"
+#define SYMBOL_RTYPE_SLOTS_CAP "rt_rtype_slots_cap"
 
 #define SYMBOL_ERRSET_COUNT "rt_errset_count"
 #define SYMBOL_ERRSET_OFFSET "rt_errset_offset"
@@ -94,7 +96,11 @@ extern uint64_t rt_caller_count;
 extern caller_t rt_caller_data; // caller_reader_t reads it
 
 extern uint64_t rt_rtype_count;
-extern rtype_t rt_rtype_data;
+extern rtype_t rt_rtype_data[];
+
+// the table that finds a type by its hash, in rt_data: ct_rtype_slots as the compiler leaves it
+extern uint64_t rt_rtype_slots_offset;
+extern uint64_t rt_rtype_slots_cap;
 
 // the errset table in rt_data: for each errset, id 1 first, the strtable offsets of its display name and
 // its message
@@ -148,7 +154,8 @@ extern list_t *ct_rtype_list;
 // open addressing by hash: the index in ct_rtype_list + 1, 0 is free. A lookup writes nothing, threads can look types
 // up at the same time as long as none is registered
 extern uint32_t *ct_rtype_slots;
-extern uint32_t ct_rtype_slots_cap; // a power of two
+extern uint64_t ct_rtype_slots_cap; // a power of two
+extern uint64_t ct_rtype_slots_offset; // in ct_data, once the program is compiled
 extern bool ct_rtype_frozen; // the threads of the backend run: every type they need is registered
 extern atomic_bool *ct_rtype_used; // for each index in ct_rtype_list, whether the program carries the type, ct_rtype_use
 extern slice_t *ct_rtype_used_early; // hashes in use before their type is registered

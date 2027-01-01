@@ -41,6 +41,8 @@ void rti_vec_access(n_vec_t *l, uint64_t index, void *value_ref, uint64_t elemen
 
 void rti_vec_assign(n_vec_t *l, uint64_t index, void *ref, rtype_t *element_rtype);
 
+void rti_vec_push(n_vec_t *vec, rtype_t *element_rtype, void *ref);
+
 /**
  * @param l
  * @return

@@ -12,6 +12,8 @@
 #include <io.h>
 #endif
 
+#include "utils/arena_malloc.h"
+
 #ifndef O_BINARY
 #define O_BINARY 0
 #endif

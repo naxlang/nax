@@ -468,12 +468,14 @@ static coff_writer_status_t coff_amd64_emit_globals(
         if (coff_amd64_is_unwind_plan_name(symbol->name)) continue;
         uint32_t offset = 0U;
         uint32_t alignment = symbol->alignment ? symbol->alignment : 1U;
+        bool zero = asm_global_symbol_is_zero(symbol);
+        coff_section_t *section = zero ? coff_object_bss(context->object) : context->data;
         coff_writer_status_t status = coff_section_append(
-                context->data, symbol->value, symbol->size, alignment, &offset);
+                section, zero ? NULL : symbol->value, symbol->size, alignment, &offset);
         if (status != COFF_WRITER_OK)
             return coff_amd64_writer_status(context, status);
         status = coff_object_define_symbol(
-                context->object, symbol->name, context->data, offset, 0U,
+                context->object, symbol->name, section, offset, 0U,
                 LD_COFF_STORAGE_CLASS_EXTERNAL, NULL);
         if (status != COFF_WRITER_OK)
             return coff_amd64_writer_status(context, status);

@@ -11,6 +11,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "utils/arena_malloc.h"
+
 typedef struct {
     ld_object_t *object;
     uint32_t section; /* index in object->sections */

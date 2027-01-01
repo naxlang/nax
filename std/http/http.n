@@ -176,6 +176,7 @@ fn server_t.find_callback(&self, u8 method, string path):route {
 }
 
 // Without an addr it listens on all addresses.
+// Port 0 takes a free one, self.port says which
 pub fn server_t.listen(&self, int port):void! {
     if self.addr == '' {
         self.addr = '0.0.0.0'

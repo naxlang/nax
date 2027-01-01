@@ -9,6 +9,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "utils/arena_malloc.h"
+
 #define LD_PAGE_SIZE 0x4000ULL
 #define LD_CODE_PAGE_SIZE 0x1000ULL
 #define LD_MAX_PATH 4096

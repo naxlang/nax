@@ -8,6 +8,8 @@
 #include <direct.h>
 #endif
 
+#include "utils/arena_malloc.h"
+
 static bool ld_path_has_prefix(const char *path, const char *prefix) {
     size_t length = strlen(prefix);
     if (strncmp(path, prefix, length) != 0) return false;

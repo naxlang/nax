@@ -11,6 +11,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "utils/arena_malloc.h"
+
 typedef struct {
     uint8_t *bytes;
     size_t size;

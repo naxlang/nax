@@ -127,6 +127,8 @@ static void elf_custom_links() {
     };
     elf_put_sym(ctx->symtab_section, ctx->symtab_hash, &sym, SYMBOL_RTYPE_DATA);
     elf_put_global_symbol(ctx, SYMBOL_RTYPE_COUNT, &ct_rtype_count, QWORD);
+    elf_put_global_symbol(ctx, SYMBOL_RTYPE_SLOTS_OFFSET, &ct_rtype_slots_offset, QWORD);
+    elf_put_global_symbol(ctx, SYMBOL_RTYPE_SLOTS_CAP, &ct_rtype_slots_cap, QWORD);
 
     // fndef --------------------------------------------------------------------------
     ct_fndef_size = collect_fndef_list(ctx);
@@ -242,6 +244,8 @@ static void mach_custom_links() {
                  SYMBOL_RTYPE_DATA);
 
     macho_put_global_symbol(ctx, SYMBOL_RTYPE_COUNT, &ct_rtype_count, QWORD);
+    macho_put_global_symbol(ctx, SYMBOL_RTYPE_SLOTS_OFFSET, &ct_rtype_slots_offset, QWORD);
+    macho_put_global_symbol(ctx, SYMBOL_RTYPE_SLOTS_CAP, &ct_rtype_slots_cap, QWORD);
 
     // fndef --------------------------------------------------------------------------
     ct_fndef_size = collect_fndef_list(ctx);
@@ -465,6 +469,10 @@ static void coff_custom_links() {
                       ct_rtype_size);
     coff_put_metadata(object, globals, SYMBOL_RTYPE_COUNT, &ct_rtype_count,
                       sizeof(ct_rtype_count));
+    coff_put_metadata(object, globals, SYMBOL_RTYPE_SLOTS_OFFSET, &ct_rtype_slots_offset,
+                      sizeof(ct_rtype_slots_offset));
+    coff_put_metadata(object, globals, SYMBOL_RTYPE_SLOTS_CAP, &ct_rtype_slots_cap,
+                      sizeof(ct_rtype_slots_cap));
 
     ct_fndef_size = collect_fndef_list(object);
     ct_fndef_data = fndefs_serialize();
@@ -553,8 +561,8 @@ static void elf_assembler_module(module_t *m, char *object_file_name) {
     for (int i = 0; i < m->asm_global_symbols->count; ++i) {
         asm_global_symbol_t *symbol = m->asm_global_symbols->take[i];
         // 写入到数据段
-        uint64_t offset =
-                elf_put_data_aligned(ctx->data_section, symbol->value, symbol->size, symbol->alignment);
+        section_t *section = asm_global_symbol_is_zero(symbol) ? ctx->bss_section : ctx->data_section;
+        uint64_t offset = elf_put_data_aligned(section, symbol->value, symbol->size, symbol->alignment);
         data_offsets[i] = offset;
 
         // 写入符号表
@@ -562,7 +570,7 @@ static void elf_assembler_module(module_t *m, char *object_file_name) {
                 .st_size = symbol->size,
                 .st_info = ELF64_ST_INFO(STB_GLOBAL, STT_OBJECT),
                 .st_other = 0,
-                .st_shndx = ctx->data_section->sh_index, // 定义符号的段
+                .st_shndx = section->sh_index, // 定义符号的段
                 .st_value = offset, // 定义符号的位置，基于段的偏移
         };
         elf_put_sym(ctx->symtab_section, ctx->symtab_hash, &sym, symbol->name);
@@ -604,14 +612,6 @@ static void elf_assembler_module(module_t *m, char *object_file_name) {
     m->object_file = output;
 }
 
-// a variable without a value, or whose value is all zeros
-static bool global_symbol_is_zero(const asm_global_symbol_t *symbol) {
-    for (size_t i = 0; symbol->value && i < symbol->size; ++i) {
-        if (symbol->value[i] != 0) return false;
-    }
-    return true;
-}
-
 static void mach_assembler_module(module_t *m, char *object_file_name) {
 
     char *output = path_join(TEMP_DIR, object_file_name);
@@ -625,10 +625,10 @@ static void mach_assembler_module(module_t *m, char *object_file_name) {
     for (int i = 0; i < m->asm_global_symbols->count; ++i) {
         asm_global_symbol_t *symbol = m->asm_global_symbols->take[i];
         // 写入到数据段
-        mach_section_t *section = symbol->is_vtable               ? ctx->const_section
-                                  : symbol->is_literal            ? literal_section
-                                  : global_symbol_is_zero(symbol) ? bss_section
-                                                                  : ctx->data_section;
+        mach_section_t *section = symbol->is_vtable                   ? ctx->const_section
+                                  : symbol->is_literal                ? literal_section
+                                  : asm_global_symbol_is_zero(symbol) ? bss_section
+                                                                      : ctx->data_section;
         uint64_t offset = mach_put_data_aligned(section, symbol->value, symbol->size, symbol->alignment);
 
         // 写入符号表
@@ -718,6 +718,7 @@ static void ld_elf_exe(slice_t *modules, char *ldflags) {
     options.pie = false;
     options.adhoc_codesign = false;
     options.dead_strip = true;
+    options.no_relro = true; // musl protects nothing in a static program
 
     if (BUILD_ARCH == ARCH_ARM64) {
         options.arch = LD_ARCH_ARM64;

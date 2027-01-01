@@ -15,6 +15,7 @@ fn main() {
 import http.client
 import json
 import http
+import fmt
 import co
 
 type user_t = struct{
@@ -30,7 +31,7 @@ type msg_t = struct{
     string msg
 }
 
-fn server():void! {
+fn server():ref<http.server_t> {
     var app = http.server()
     app.post('register', fn(http.request_t req, ref<http.response_t> res):void! {
         var body = req.body
@@ -43,12 +44,15 @@ fn server():void! {
         res.send(str)
     })
 
-    app.listen(8888)
+    go app.listen(0)
+    for app.port == 0 {
+        co.sleep(1)
+    }
+    return app
 }
 
 fn main() {
-    go server()
-    co.sleep(1000)
+    var app = server()
 
     var u = user_t{
             username: 'hualaka',
@@ -59,7 +63,7 @@ fn main() {
         }
 
     var resp = client.new().json(u)
-            .get('http://127.0.0.1:8888/register')
+            .get(fmt.sprintf('http://127.0.0.1:%d/register', app.port))
             .send()
 
     var body = resp.text()
@@ -73,6 +77,7 @@ fn main() {
 import http.client
 import json
 import http
+import fmt
 import co
 
 type user_t = struct{
@@ -88,7 +93,7 @@ type msg_t = struct{
     string msg
 }
 
-fn server():void! {
+fn server():ref<http.server_t> {
     var app = http.server()
     app.post('/register', fn(http.request_t req, ref<http.response_t> res):void! {
         var body = req.body
@@ -101,12 +106,15 @@ fn server():void! {
         res.send(str)
     })
 
-    app.listen(8888)
+    go app.listen(0)
+    for app.port == 0 {
+        co.sleep(1)
+    }
+    return app
 }
 
 fn main() {
-    go server()
-    co.sleep(1000)
+    var app = server()
 
     var u = user_t{
             username: 'hualaka',
@@ -117,7 +125,7 @@ fn main() {
         }
 
     var body_str = json.serialize(u)
-    var resp = client.post('http://127.0.0.1:8888/register', body_str, client.config_t{})
+    var resp = client.post(fmt.sprintf('http://127.0.0.1:%d/register', app.port), body_str, client.config_t{})
 
     var body = resp.text()
     var msg = json.deserialize<msg_t>(body)
@@ -130,6 +138,7 @@ fn main() {
 import http.client
 import json
 import http
+import fmt
 import co
 
 type user_t = struct{
@@ -145,7 +154,7 @@ type msg_t = struct{
     string msg
 }
 
-fn server():void! {
+fn server():ref<http.server_t> {
     var app = http.server()
     app.post('/register', fn(http.request_t req, ref<http.response_t> res):void! {
         var body = req.body
@@ -158,12 +167,15 @@ fn server():void! {
         res.send(str)
     })
 
-    app.listen(8888)
+    go app.listen(0)
+    for app.port == 0 {
+        co.sleep(1)
+    }
+    return app
 }
 
 fn main() {
-    go server()
-    co.sleep(1000)
+    var app = server()
 
     var u = user_t{
             username: 'hualaka',
@@ -174,7 +186,7 @@ fn main() {
         }
 
     var resp = client.new().json(u)
-            .post('http://127.0.0.1:8888/register')
+            .post(fmt.sprintf('http://127.0.0.1:%d/register', app.port))
             .send()
 
     var body = resp.text()
@@ -188,6 +200,7 @@ fn main() {
 import http.client
 import json
 import http
+import fmt
 import co
 
 type msg_t = struct{
@@ -195,7 +208,7 @@ type msg_t = struct{
     string message
 }
 
-fn server():void! {
+fn server():ref<http.server_t> {
     var app = http.server()
     app.post('/register', fn(http.request_t req, ref<http.response_t> res):void! {
         var body = req.body
@@ -214,15 +227,18 @@ fn server():void! {
         `)
     })
 
-    app.listen(8888)
+    go app.listen(0)
+    for app.port == 0 {
+        co.sleep(1)
+    }
+    return app
 }
 
 fn main() {
-    go server()
-    co.sleep(1000)
+    var app = server()
 
     var resp = client.new().form({'username':'小明', 'email': 'test@example.com', 'password': '123456'})
-            .post('http://127.0.0.1:8888/register')
+            .post(fmt.sprintf('http://127.0.0.1:%d/register', app.port))
             .send()
 
     var body = resp.text()
@@ -236,6 +252,7 @@ fn main() {
 import http.client
 import json
 import http
+import fmt
 import co
 import fs
 import syscall
@@ -245,7 +262,7 @@ type msg_t = struct{
     string message
 }
 
-fn server():void! {
+fn server():ref<http.server_t> {
     var app = http.server()
     app.post('/upload', fn(http.request_t req, ref<http.response_t> res):void! {
         var body = req.body
@@ -260,12 +277,15 @@ fn server():void! {
         `)
     })
 
-    app.listen(8080)
+    go app.listen(0)
+    for app.port == 0 {
+        co.sleep(1)
+    }
+    return app
 }
 
 fn main() {
-    go server()
-    co.sleep(100)
+    var app = server()
 
     var f = fs.open('./test.txt', syscall.O_RDONLY, 0)
     var content =  f.content()
@@ -278,7 +298,7 @@ fn main() {
                  .text('message', 'hello from nax!')
                  .file('testfile', 'test.txt', content)
 
-            var resp = client.new().multipart(parts).post('http://127.0.0.1:8080/upload').send()
+            var resp = client.new().multipart(parts).post(fmt.sprintf('http://127.0.0.1:%d/upload', app.port)).send()
             var body = resp.text()
             var m = json.deserialize<msg_t>(body)
             println(m.status, m.message)
@@ -300,6 +320,7 @@ hello world file world
 import http.client
 import json
 import http
+import fmt
 import co
 
 type user_t = struct{
@@ -315,7 +336,7 @@ type msg_t = struct{
     string msg
 }
 
-fn server():void! {
+fn server():ref<http.server_t> {
     var app = http.server()
     app.post('/register', fn(http.request_t req, ref<http.response_t> res):void! {
         var body = req.body
@@ -327,12 +348,15 @@ fn server():void! {
         res.send(str)
     })
 
-    app.listen(8888)
+    go app.listen(0)
+    for app.port == 0 {
+        co.sleep(1)
+    }
+    return app
 }
 
 fn main() {
-    go server()
-    co.sleep(1000)
+    var app = server()
 
     var u = user_t{
             username: 'hualaka',
@@ -343,7 +367,7 @@ fn main() {
         }
 
     var resp = client.new().json(u)
-            .post('http://127.0.0.1:8888/register')
+            .post(fmt.sprintf('http://127.0.0.1:%d/register', app.port))
             .send()
 
     var body = resp.text()

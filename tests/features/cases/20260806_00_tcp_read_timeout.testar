@@ -1,11 +1,11 @@
 === test_tcp_read_timeout
 --- main.n
 import net.tcp
+import fmt
 import co
 import io
 
-fn serve():void! {
-    var server = tcp.listen('127.0.0.1:18995')
+fn serve(ref<tcp.server_t> server):void! {
     var conn = server.accept()
     co.sleep(300)
     conn.close()
@@ -13,9 +13,9 @@ fn serve():void! {
 }
 
 fn main() {
-    go serve()
-    co.sleep(100)
-    var conn = tcp.connect('127.0.0.1:18995')
+    var server = tcp.listen('127.0.0.1:0')
+    go serve(server)
+    var conn = tcp.connect(fmt.sprintf('127.0.0.1:%d', server.port))
     conn.set_read_timeout(50)
     assert(conn.read_timeout() == 50)
     var scratch = vec<u8>.new(0, 16)
@@ -31,6 +31,7 @@ fn main() {
 === test_close_cancels_pending_read
 --- main.n
 import net.tcp
+import fmt
 import co
 import io
 
@@ -40,8 +41,7 @@ type read_state_t = struct{
     errset_t error
 }
 
-fn serve():void! {
-    var server = tcp.listen('127.0.0.1:18996')
+fn serve(ref<tcp.server_t> server):void! {
     var conn = server.accept()
     co.sleep(200)
     conn.close()
@@ -59,9 +59,9 @@ fn read_pending(ref<tcp.conn_t> conn, ref<read_state_t> state) {
 }
 
 fn main() {
-    go serve()
-    co.sleep(100)
-    var conn = tcp.connect('127.0.0.1:18996')
+    var server = tcp.listen('127.0.0.1:0')
+    go serve(server)
+    var conn = tcp.connect(fmt.sprintf('127.0.0.1:%d', server.port))
     var state = new read_state_t()
     go read_pending(conn, state)
     for !state.started {

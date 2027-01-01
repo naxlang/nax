@@ -1,18 +1,14 @@
 #include "rtype.h"
 
-struct sc_map_64v rt_rtype_map;
 rtype_t *rt_null_rtype = NULL;
 
 // GC_RTYPE(TYPE_STRUCT, 4, TYPE_GC_SCAN, TYPE_GC_SCAN, TYPE_GC_SCAN, TYPE_GC_NOSCAN);
 rtype_t linkco_rtype = {0}; // rtype 预生成
 
-// 添加 hash table gc_rtype(TYPE_UINT8, 0);
+// gc_rtype(TYPE_UINT8, 0);
 rtype_t string_element_rtype = {0};
 
-// 添加 hash table gc_rtype(TYPE_UINT64, 0);
-rtype_t uint64_rtype = {0};
-
-// 添加 hash table  (GC_RTYPE(TYPE_STRING, 7, TYPE_GC_SCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN);)
+// (GC_RTYPE(TYPE_STRING, 7, TYPE_GC_SCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN);)
 rtype_t string_rtype = {0};
 
 rtype_t string_ref_rtype = {0};
@@ -26,9 +22,15 @@ rtype_t vec_rtype = {0};
 rtype_t pointer_slot_rtype = {0};
 
 rtype_t *rt_find_rtype(int64_t hash) {
-    rtype_t *result = sc_map_get_64v(&rt_rtype_map, hash);
-
-    return result;
+    uint32_t *slots = (uint32_t *) RTDATA(rt_rtype_slots_offset);
+    uint32_t mask = rt_rtype_slots_cap - 1;
+    for (uint32_t i = (uint32_t) hash & mask; slots[i]; i = (i + 1) & mask) {
+        rtype_t *rtype = &rt_rtype_data[slots[i] - 1];
+        if (rtype->hash == hash) {
+            return rtype;
+        }
+    }
+    return NULL;
 }
 
 void *rt_find_data(int64_t offset) {

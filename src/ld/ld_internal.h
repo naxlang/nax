@@ -41,7 +41,7 @@ typedef struct ld_string_set_entry {
 } ld_string_set_entry_t;
 
 typedef struct {
-    uint8_t *bytes;
+    const uint8_t *bytes;
     size_t size;
     char *path;
     size_t input_priority;

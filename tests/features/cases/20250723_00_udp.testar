@@ -1,6 +1,7 @@
 === test_gc_closure[exclude_os=windows]
 --- main.n
 import net.udp
+import fmt
 import co
 import runtime
 import time
@@ -8,9 +9,10 @@ import time
 fn server():void! {
     var buf = vec<u8>.new(0, 1024)
     for int i = 0; i < 100; i += 1 {
-        var socket = udp.bind('0.0.0.0:8088')
+        var socket = udp.bind('0.0.0.0:0')
+        var self_addr = fmt.sprintf('127.0.0.1:%d', socket.addr.port)
         for int i = 0; i < 1000; i += 1 {
-            socket.sendto('hello' as [u8], '127.0.0.1:8088')
+            socket.sendto('hello' as [u8], self_addr)
         }
         socket.close()
     }
@@ -24,15 +26,15 @@ fn main() {
 === test_basic
 --- main.n
 import net.udp
+import fmt
 import co
 import runtime
 import time
 
 var count = 0
 
-fn echo_server():void! {
+fn echo_server(ref<udp.socket_t> socket):void! {
     var buf = vec<u8>.new(0, 1024)
-    var socket = udp.bind('0.0.0.0:8088')
     for true {
         var (len, addr) = socket.recvfrom(buf)
         socket.sendto(buf[0..len], addr.to_string())
@@ -41,8 +43,8 @@ fn echo_server():void! {
     socket.close()
 }
 
-fn send():void! {
-    var conn = udp.connect('127.0.0.1:8088')
+fn send(string addr):void! {
+    var conn = udp.connect(addr)
     conn.write('hello world!!' as [u8])
     var buf = vec<u8>.new(0, 1024)
 
@@ -53,12 +55,13 @@ fn send():void! {
 
 fn main() {
     assert(@sizeof(udp.socket_t) == 64)
-    go echo_server()
-    co.sleep(500) // wait server start
+    var socket = udp.bind('0.0.0.0:0')
+    var addr = fmt.sprintf('127.0.0.1:%d', socket.addr.port)
+    go echo_server(socket)
 
     var start = time.now().ms_timestamp()
     for int i = 0; i < 100; i += 1 {
-        send()
+        send(addr)
     }
     var end = time.now().ms_timestamp()
     assert(end - start < 10000) // Windows needs about 4.7 s: a wait of 1 ms takes 16 there
@@ -177,9 +180,8 @@ import fmt
 
 var count = 0
 
-fn echo_server():void! {
+fn echo_server(ref<udp.socket_t> socket):void! {
     var buf = vec<u8>.new(0, 1024)
-    var socket = udp.bind('0.0.0.0:8088')
     for true {
         var (len, addr) = socket.recvfrom(buf)
         socket.sendto(buf.slice(0, len), addr.to_string())
@@ -188,8 +190,8 @@ fn echo_server():void! {
     socket.close()
 }
 
-fn send():void! {
-    var conn = udp.connect('127.0.0.1:8088')
+fn send(string addr):void! {
+    var conn = udp.connect(addr)
     conn.write('hello world!!' as [u8])
     var buf = vec<u8>.new(0, 1024)
 
@@ -204,12 +206,13 @@ fn send():void! {
 }
 
 fn main() {
-    go echo_server()
-    co.sleep(500) // wait server start
+    var socket = udp.bind('0.0.0.0:0')
+    var addr = fmt.sprintf('127.0.0.1:%d', socket.addr.port)
+    go echo_server(socket)
 
     var start = time.now().ms_timestamp()
     for int i = 0; i < 100; i += 1 {
-        send()
+        send(addr)
     }
     var end = time.now().ms_timestamp()
     assert(end - start < 5000)
@@ -217,7 +220,7 @@ fn main() {
 
 --- output.txt
 send success, recv msg hello world!!
-panic: 'io.CLOSED' at nax-test/main.n:30:31
+panic: 'io.CLOSED' at nax-test/main.n:29:31
 
 === test_dns[exclude_os=windows]
 --- main.n

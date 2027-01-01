@@ -251,7 +251,10 @@ later file-backed data retains the required `PT_LOAD` offset/address mapping.
 Zig commit `738d2be9` carries the `z_relro` option and sorts
 `.data.rel.ro`, but does not create `PT_GNU_RELRO`; this behavior therefore
 uses Zig's section/TLS layout model while following the GNU ELF ABI and GNU ld
-2.42 observations for the actual protection header.
+2.42 observations for the actual protection header. `no_relro`, `-z norelro`
+elsewhere, leaves out the header and the separate segment. `nax build` sets it:
+only a dynamic loader, or glibc's start-up, acts on `PT_GNU_RELRO`, and Nax
+programs for Linux are static and use musl.
 Allocated `SHF_LINK_ORDER` contributions retain their section name and are
 stably ordered by the final order of the section named by `sh_link`, including
 multi-level dependency chains and stable ties. A zero `sh_link` remains a

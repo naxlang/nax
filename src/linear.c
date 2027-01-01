@@ -4052,6 +4052,7 @@ static lir_operand_t *linear_as_expr(module_t *m, ast_expr_t expr, lir_operand_t
         return linear_super_move(m, expr.type, target, src_operand);
     }
 
+    lir_operand_t *dst = target;
     if (!target) {
         if (expr.type.kind != TYPE_UNION) {
             target = temp_var_operand_with_alloc(m, expr.type);
@@ -4416,7 +4417,12 @@ static lir_operand_t *linear_as_expr(module_t *m, ast_expr_t expr, lir_operand_t
         assertf(as_expr->src.type.kind != TYPE_FLOAT64, "anyptr cannot casting to float");
         assertf(as_expr->src.type.kind != TYPE_FLOAT32, "anyptr cannot casting to float");
 
-        if (as_expr->target_type.storage_size < POINTER_SIZE) {
+        if (as_expr->target_type.storage_kind == STORAGE_KIND_IND) {
+            // the pointer is the address of the value, dst takes a copy of what is there
+            lir_operand_t *value = temp_var_operand(m, as_expr->target_type);
+            OP_PUSH(lir_op_move(value, src_operand));
+            return linear_super_move(m, as_expr->target_type, dst, value);
+        } else if (as_expr->target_type.storage_size < POINTER_SIZE) {
             push_rt_call(m, RT_CALL_CASTING_TO_ANYPTR, target, 1, src_operand);
         } else {
             OP_PUSH(lir_op_move(target, src_operand));

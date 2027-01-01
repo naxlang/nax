@@ -52,7 +52,7 @@ Low-level TCP connection acceptance using libuv backend
 fn listen(string host):ref<server_t>!
 ```
 
-Create and start a TCP server listening on the specified host and port
+Create and start a TCP server listening on the specified host and port. Port 0 takes a free one, and `port` of the server says which.
 
 ## fn connect
 
@@ -247,7 +247,7 @@ Low-level UDP packet reception using libuv backend
 fn bind(string host):ref<socket_t>!
 ```
 
-Create and bind a UDP socket to the specified host and port
+Create and bind a UDP socket to the specified host and port. Port 0 takes a free one, and `addr.port` of the socket says which.
 
 ## fn connect
 

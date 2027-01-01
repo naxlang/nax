@@ -8,6 +8,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "utils/arena_malloc.h"
+
 static void test_compact_unwind_regular_page(void) {
     uint8_t compact_data[2U * sizeof(ld_compact_unwind_entry_t)] = {0};
     ld_compact_unwind_entry_t entries_in[2] = {

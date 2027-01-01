@@ -5,6 +5,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "utils/arena_malloc.h"
+
 /*
  * The DEFLATE state machine, canonical Huffman validation, and match-copy
  * rules are a portable C translation of the corresponding algorithms in

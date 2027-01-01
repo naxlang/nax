@@ -2054,6 +2054,7 @@ void analyzer_constant_folding(module_t *m, ast_expr_t *expr) {
                         result_literal->kind = TYPE_INT;
                         result_literal->value = malloc(32);
                         snprintf(result_literal->value, 32, "%" PRId64, result);
+                        result_literal->flipped = unary_expr->op == AST_OP_BNOT;
 
                         expr->assert_type = AST_EXPR_LITERAL;
                         expr->value = result_literal;

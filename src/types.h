@@ -95,6 +95,14 @@ typedef struct {
     int const_strlen; // of a constant
 } asm_global_symbol_t;
 
+// whether the symbol needs no bytes in the file, as a variable without a value
+static inline bool asm_global_symbol_is_zero(const asm_global_symbol_t *symbol) {
+    for (size_t i = 0; symbol->value && i < symbol->size; ++i) {
+        if (symbol->value[i] != 0) return false;
+    }
+    return !symbol->relocs;
+}
+
 typedef struct {
     string name;
     uint8_t index; // index 对应 intel 手册表中的索引，可以直接编译进 modrm 中

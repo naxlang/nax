@@ -18,7 +18,9 @@ uint64_t rt_caller_count;
 caller_t rt_caller_data; // 仅需要修复一下 gc_bits 数据即可
 
 uint64_t rt_rtype_count;
-rtype_t rt_rtype_data;
+rtype_t rt_rtype_data[1];
+uint64_t rt_rtype_slots_offset;
+uint64_t rt_rtype_slots_cap;
 
 uint8_t main_is_fn;
 void rt_run_main_x(void);

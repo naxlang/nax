@@ -19,7 +19,9 @@ uint64_t rt_fnframe_offset = 0;
 uint64_t rt_caller_count = 0;
 caller_t rt_caller_data = {0};
 uint64_t rt_rtype_count = 0;
-rtype_t rt_rtype_data = {0};
+rtype_t rt_rtype_data[4] = {0};
+uint64_t rt_rtype_slots_offset = 0;
+uint64_t rt_rtype_slots_cap = 8;
 uint64_t rt_errset_count = 0;
 uint64_t rt_errset_offset = 0;
 
@@ -28,6 +30,17 @@ static void check(bool condition, const char *message) {
         fprintf(stderr, "%s\n", message);
         exit(1);
     }
+}
+
+// the program carries this type
+static void add_rtype(rtype_t rtype) {
+    static uint32_t slots[8];
+    rt_data_ptr = (uint8_t *) slots;
+    if (rt_find_rtype(rtype.hash)) return;
+    rt_rtype_data[rt_rtype_count++] = rtype;
+    uint32_t i = (uint32_t) rtype.hash & (rt_rtype_slots_cap - 1);
+    while (slots[i]) i = (i + 1) & (rt_rtype_slots_cap - 1);
+    slots[i] = (uint32_t) rt_rtype_count;
 }
 
 static n_vec_t vector(void *data, uint64_t length) {
@@ -100,7 +113,7 @@ static void check_pointer_barrier(n_processor_t *processor, coroutine_t *corouti
 
 static void check_typed_barrier(coroutine_t *coroutine, void *old_pointer, void *new_pointer, void *numeric) {
     rtype_t mixed = GC_RTYPE(TYPE_STRUCT, 3, TYPE_GC_NOSCAN, TYPE_GC_SCAN, TYPE_GC_NOSCAN);
-    sc_map_put_64v(&rt_rtype_map, mixed.hash, &mixed);
+    add_rtype(mixed);
     uint64_t source[3] = {(uint64_t) numeric, (uint64_t) new_pointer, (uint64_t) numeric};
     uint64_t destination[3] = {(uint64_t) numeric, (uint64_t) old_pointer, (uint64_t) numeric};
     coroutine->gc_black = 0;
@@ -149,7 +162,10 @@ static void check_typed_barrier(coroutine_t *coroutine, void *old_pointer, void 
 static void check_vec_barrier(coroutine_t *coroutine, void *first, void *second, void *third) {
     coroutine->gc_black = 0;
     rtype_t pointer = GC_RTYPE(TYPE_PTR, 1, TYPE_GC_SCAN);
-    sc_map_put_64v(&rt_rtype_map, pointer.hash, &pointer);
+    rtype_t number = GC_RTYPE(TYPE_UINT64, 0);
+    add_rtype(pointer);
+    add_rtype(number);
+    add_rtype(string_element_rtype);
     void *values[3] = {first, second, third};
     n_vec_t source = vector(values, 2);
     n_vec_t destination = vector(values + 1, 2);
@@ -175,7 +191,7 @@ static void check_vec_barrier(coroutine_t *coroutine, void *first, void *second,
     uint64_t zeros[2] = {0};
     destination = vector(numbers, 2);
     source = vector(zeros, 2);
-    check(rt_vec_copy(&destination, &source, uint64_rtype.hash, sizeof(uint64_t)) == 2, "numeric copy count");
+    check(rt_vec_copy(&destination, &source, number.hash, sizeof(uint64_t)) == 2, "numeric copy count");
     expect_empty(&global_gc_worklist);
     numbers[0] = (uint64_t) first;
     numbers[1] = (uint64_t) second;
@@ -206,7 +222,7 @@ static void check_vec_barrier(coroutine_t *coroutine, void *first, void *second,
 // a coroutine that returns while its stack was not scanned yet: nothing but the future refers to its result then
 static void check_result_barrier(coroutine_t *coroutine, void *pointer) {
     rtype_t rtype = GC_RTYPE(TYPE_PTR, 1, TYPE_GC_SCAN);
-    sc_map_put_64v(&rt_rtype_map, rtype.hash, &rtype);
+    add_rtype(rtype);
     void *result = NULL;
     n_future_t future = {.size = sizeof(void *), .result = &result};
     coroutine->future = &future;

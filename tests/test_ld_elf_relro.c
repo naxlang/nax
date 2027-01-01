@@ -248,7 +248,7 @@ static const uint8_t *find_test_elf_program(const uint8_t *image,
 }
 
 static int link_test_elf_relro_object(ld_arch_t arch, const char *input_path,
-                                      const char *output_path,
+                                      const char *output_path, bool no_relro,
                                       diagnostic_capture_t *capture) {
     unlink(output_path);
     ld_options_t options;
@@ -258,6 +258,7 @@ static int link_test_elf_relro_object(ld_arch_t arch, const char *input_path,
     options.output_path = output_path;
     options.entry_symbol = "_start";
     options.pie = false;
+    options.no_relro = no_relro;
     options.diagnostic = capture_diagnostic;
     options.diagnostic_context = capture;
     assert(ld_add_input(&options, input_path) == LD_OK);
@@ -384,7 +385,7 @@ static void test_relro_output_for_arch(ld_arch_t arch, uint16_t machine,
                                       : default_output;
     diagnostic_capture_t capture = {0};
     assert(link_test_elf_relro_object(
-                   arch, object_path, output_path, &capture) == LD_OK);
+                   arch, object_path, output_path, false, &capture) == LD_OK);
     assert(capture.count == 0U);
 
     size_t image_size;
@@ -531,17 +532,18 @@ static void test_relro_output_for_arch(ld_arch_t arch, uint16_t machine,
     if (!retained || !retained[0]) unlink(output_path);
 }
 
-static void test_output_without_relro_has_no_header(void) {
+/* either the object has nothing to protect, or -z norelro */
+static void test_output_without_relro_has_no_header(bool no_relro) {
     size_t object_size;
     uint8_t *object = make_test_elf_relro_object(
-            LD_ELF_EM_AARCH64, false, &object_size);
+            LD_ELF_EM_AARCH64, no_relro, &object_size);
     char object_path[] = "/tmp/nax-ld-no-relro-object-XXXXXX";
     write_fixture(object_path, object, object_size);
     free(object);
     static const char output_path[] = "/tmp/nax-ld-no-relro-output";
     diagnostic_capture_t capture = {0};
     assert(link_test_elf_relro_object(
-                   LD_ARCH_ARM64, object_path, output_path, &capture) ==
+                   LD_ARCH_ARM64, object_path, output_path, no_relro, &capture) ==
            LD_OK);
     assert(capture.count == 0U);
 
@@ -551,7 +553,10 @@ static void test_output_without_relro_has_no_header(void) {
     assert(find_test_elf_program(
                    image, image_size, LD_ELF_PT_GNU_RELRO, &count) == NULL);
     assert(count == 0U);
-    assert(test_elf_read_u16(image + 56U) == 4U);
+    find_test_elf_program(image, image_size, LD_ELF_PT_LOAD, &count);
+    assert(count == 2U);
+    /* and PT_TLS */
+    assert(test_elf_read_u16(image + 56U) == (no_relro ? 5U : 4U));
     free(image);
     unlink(object_path);
     unlink(output_path);
@@ -566,5 +571,6 @@ void test_ld_elf_relro(void) {
                                "x86-64");
     test_relro_output_for_arch(LD_ARCH_RISCV64, LD_ELF_EM_RISCV,
                                "riscv64");
-    test_output_without_relro_has_no_header();
+    test_output_without_relro_has_no_header(false);
+    test_output_without_relro_has_no_header(true);
 }

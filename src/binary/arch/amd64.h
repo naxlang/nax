@@ -955,8 +955,8 @@ static void mach_amd64_operation_encodings(mach_context_t *ctx, slice_t *closure
 
                     // 将符号和 sym_index 关联,rel 记录了符号的使用位置， sym_index 记录的符号的信息(包括 linker 完成后的绝对虚拟地址)
                     // 计算重定位的起点信息
-                    uint64_t rel_offset = *temp->offset + rip_offset(temp->data_count, temp->operation);
-                    int64_t addend = (int64_t) (*temp->offset + temp->data_count) - (int64_t) rel_offset; // 下一条指令的其实位置
+                    uint64_t rip = rip_offset(temp->data_count, temp->operation);
+                    uint64_t rel_offset = *temp->offset + rip;
 
                     bool is_tls = symbol_operand->is_tls;
                     int reloc_type = X86_64_RELOC_BRANCH;
@@ -964,7 +964,15 @@ static void mach_amd64_operation_encodings(mach_context_t *ctx, slice_t *closure
                         reloc_type = X86_64_RELOC_TLV;
                     }
 
-                    // addend = 下一条指令的起始位置 - rel_offset, 这是一条 branch 类型的数据
+                    // The address counts from the end of the instruction: with an immediate behind it, the displacement
+                    // holds the distance, as in the examples of <mach-o/x86_64/reloc.h>
+                    int32_t behind = (int32_t) (temp->data_count - rip - 4);
+                    if (behind > 0) {
+                        reloc_type = X86_64_RELOC_SIGNED;
+                        int32_t disp = -behind;
+                        memcpy(temp->data + rip, &disp, sizeof(disp));
+                    }
+
                     temp->rel = mach_put_relocate(ctx, ctx->text_section, rel_offset, reloc_type, sym_index);
                     continue;
                 }

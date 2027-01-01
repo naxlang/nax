@@ -214,15 +214,10 @@ void rt_vec_grow(n_vec_t *vec, int64_t element_hash, int64_t custom_capacity) {
  * @param vec
  * @param ref
  */
-void rt_vec_push(n_vec_t *vec, int64_t element_hash, void *ref) {
-    assert(element_hash);
-
+void rti_vec_push(n_vec_t *vec, rtype_t *element_rtype, void *ref) {
     assert(ref > 0 && "ref must be a valid address");
 
-    DEBUGF("[rt_vec_push] vec=%p, ref=%p, len=%ld, cap=%ld", vec, ref, vec->length, vec->capacity);
-
-    rtype_t *element_rtype = rt_find_rtype(element_hash);
-    assert(element_rtype);
+    DEBUGF("[rti_vec_push] vec=%p, ref=%p, len=%ld, cap=%ld", vec, ref, vec->length, vec->capacity);
 
     DEBUGF("[vec_push] vec=%p,data=%p, current_length=%lu, value_ref=%p, value_data(uint64)=%0lx", vec, vec->data,
            vec->length, ref,
@@ -236,6 +231,12 @@ void rt_vec_push(n_vec_t *vec, int64_t element_hash, void *ref) {
 
     uint64_t index = vec->length++;
     rti_vec_assign(vec, index, ref, element_rtype);
+}
+
+void rt_vec_push(n_vec_t *vec, int64_t element_hash, void *ref) {
+    rtype_t *element_rtype = rt_find_rtype(element_hash);
+    assert(element_rtype);
+    rti_vec_push(vec, element_rtype, ref);
 }
 
 /**

@@ -22,6 +22,8 @@
 #include <string.h>
 #include <sys/stat.h>
 
+#include "utils/arena_malloc.h"
+
 /*
  * The phase ordering follows Elf.flushInner, Object.resolveSymbols, and
  * LinkerDefined.allocateSymbols from Zig commit
@@ -3230,6 +3232,11 @@ static int ld_elf_relayout_riscv_output(ld_elf_backend_t *backend,
     return LD_OK;
 }
 
+static bool ld_elf_is_relro(const ld_elf_backend_t *backend, const ld_elf_output_section_t *output) {
+    return !backend->ctx->options->no_relro &&
+           ld_elf_relro_section_is_protected(output->name, output->type, output->flags, output->size);
+}
+
 static int ld_elf_layout_outputs(ld_elf_backend_t *backend) {
     /* x86 GOTPCRELX fallback and RISC-V relaxation may repeat layout. */
     ld_elf_relro_plan_init(&backend->relro_plan);
@@ -3255,10 +3262,7 @@ static int ld_elf_layout_outputs(ld_elf_backend_t *backend) {
     bool has_tls = backend->tdata || backend->tbss;
     bool has_relro = false;
     for (size_t i = 0; i < backend->outputs.count; i++) {
-        const ld_elf_output_section_t *output = backend->outputs.items[i];
-        if (ld_elf_relro_section_is_protected(
-                    output->name, output->type, output->flags,
-                    output->size)) {
+        if (ld_elf_is_relro(backend, backend->outputs.items[i])) {
             has_relro = true;
             break;
         }
@@ -3306,8 +3310,7 @@ static int ld_elf_layout_outputs(ld_elf_backend_t *backend) {
         ld_elf_output_section_t *output = backend->outputs.items[i];
         if ((output->flags & LD_ELF_SHF_ALLOC) == 0U) continue;
         if ((output->flags & LD_ELF_SHF_WRITE) == 0U) continue;
-        bool protected = ld_elf_relro_section_is_protected(
-                output->name, output->type, output->flags, output->size);
+        bool protected = ld_elf_is_relro(backend, output);
         bool transparent = ld_elf_relro_section_is_transparent(
                 output->name, output->type, output->flags, output->size);
         if (!protected && !transparent && output->size != 0U &&

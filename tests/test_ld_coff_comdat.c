@@ -11,6 +11,8 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "utils/arena_malloc.h"
+
 typedef struct {
     char message[4096];
 } diagnostic_capture_t;

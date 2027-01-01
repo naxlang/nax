@@ -1,5 +1,6 @@
 #include "ld_internal.h"
 #include "ld_coff.h"
+#include "ld_file.h"
 #include "ld_macho_symbols.h"
 #include "ld_output.h"
 
@@ -15,7 +16,11 @@
 #ifdef __WINDOWS
 #include <io.h>
 #include <windows.h>
+#else
+#include <sys/mman.h>
 #endif
+
+#include "utils/arena_malloc.h"
 
 void *ld_realloc_array(void *old, size_t old_count, size_t new_count, size_t element_size) {
     if (element_size == 0 || new_count > SIZE_MAX / element_size) {
@@ -147,6 +152,38 @@ static int ld_report_option_error(const ld_options_t *options, int code, const c
         options->diagnostic(options->diagnostic_context, LD_DIAG_ERROR, message);
     }
     return code;
+}
+
+bool ld_read_input(const char *path, const uint8_t **bytes, size_t *size) {
+#ifdef __WINDOWS
+    int fd = open(path, O_RDONLY | O_BINARY);
+#else
+    int fd = open(path, O_RDONLY);
+#endif
+    if (fd < 0) return false;
+    struct stat status;
+    bool ok = fstat(fd, &status) == 0;
+    *bytes = NULL;
+    *size = ok ? (size_t) status.st_size : 0U;
+    if (*size > 0U) {
+#ifdef __WINDOWS
+        uint8_t *copy = malloc(*size);
+        for (size_t done = 0U; ok && done < *size;) {
+            ssize_t count = read(fd, copy + done, *size - done);
+            ok = count > 0;
+            done += (size_t) count;
+        }
+        *bytes = copy;
+#else
+        void *mapped = mmap(NULL, *size, PROT_READ, MAP_PRIVATE, fd, 0);
+        ok = mapped != MAP_FAILED;
+        *bytes = mapped;
+#endif
+    }
+    int saved = errno;
+    close(fd);
+    errno = saved;
+    return ok;
 }
 
 int ld_write_file_atomic(const ld_options_t *options, const char *path,
@@ -569,7 +606,6 @@ static void ld_context_deinit(ld_context_t *ctx) {
         free(object);
     }
     for (size_t i = 0; i < ctx->files.count; i++) {
-        free(ctx->files.items[i]->bytes);
         free(ctx->files.items[i]->path);
         free(ctx->files.items[i]);
     }

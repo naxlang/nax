@@ -10,8 +10,8 @@
 /**
  * The memory of the compiler. One build is one short process, what it allocates lives until it exits, so an allocation
  * is a pointer bump in the chunk of the thread and free does nothing, as tcc's TinyAlloc and the arenas of the Zig and
- * Go compilers do it. utils/helper.h maps malloc and its family here for every source that includes it: all but those of
- * the linker (src/ld), and of the runtime, which shares utils/. These keep the allocator of libc.
+ * Go compilers do it. arena_malloc.h maps malloc and its family here for every source that includes it, as helper.h does:
+ * all but those of the runtime, which shares utils/. These keep the allocator of libc.
  */
 typedef struct {
     uint8_t *cur;
