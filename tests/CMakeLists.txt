@@ -405,18 +405,6 @@ add_executable(test_features test_features.c ${TEST_CASE_SOURCES})
 target_include_directories(test_features PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 target_link_libraries(test_features nax_common_test m pthread)
 
-# the tests that listen on the same port do not run at the same time
-function(test_port_lock PORT)
-    foreach (TEST_NAME ${ARGN})
-        if (TEST ${TEST_NAME})
-            set_property(TEST ${TEST_NAME} APPEND PROPERTY RESOURCE_LOCK "port_${PORT}")
-        endif ()
-    endforeach ()
-endfunction()
-test_port_lock(8080 20230730_00_net 20250716_00_tcp 20250802_02_http)
-test_port_lock(8888 20241220_00_http 20250802_02_http)
-test_port_lock(18995 20260804_00_tcp_accept_close 20260806_00_tcp_read_timeout 20260813_00_http_request_write_all)
-
 # ---------------------------------- 通过环境变量启用 runtime main debug 测试 ------------------------------------------
 if (DEFINED ENV{RUNTIME_DEBUG_CASE})
     message("RUNTIME_DEBUG_CASE is defined: $ENV{RUNTIME_DEBUG_CASE}")

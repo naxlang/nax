@@ -50,6 +50,7 @@ fn parse_addr(string host):addr_t! {
     return addr
 }
 
+// Port 0 takes a free one, addr.port of the socket says which
 pub fn bind(string host):ref<socket_t>! {
     var s = new socket_t(addr = parse_addr(host))
     uv_udp_bind(s)

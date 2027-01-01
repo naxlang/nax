@@ -1,4 +1,5 @@
 import co
+import fmt
 import http
 import http.client
 
@@ -15,13 +16,16 @@ fn main():void! {
     })
 
     go fn():void! {
-        app.listen(8888)
+        app.listen(0)
         println('server is closed')
     }()
 
-    co.sleep(500)
-    var response = client.new().get('http://127.0.0.1:8888/').send()
+    for app.port == 0 {
+        co.sleep(1)
+    }
+    var url = fmt.sprintf('http://127.0.0.1:%d', app.port)
+    var response = client.new().get(url + '/').send()
     println(response.text())
-    client.new().get('http://127.0.0.1:8888/close').send()
+    client.new().get(url + '/close').send()
     co.sleep(500)
 }

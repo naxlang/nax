@@ -1,6 +1,7 @@
 === test_large_http_request
 --- main.n
 import co
+import fmt
 import http
 import http.client
 
@@ -12,17 +13,17 @@ fn main():void! {
         res.send('large request body completed')
     })
 
-    go fn():void! {
-        app.listen(18995)
-    }()
-    co.sleep(1000)
+    go app.listen(0)
+    for app.port == 0 {
+        co.sleep(1)
+    }
 
     var body = ''
     for int i = 0; i < 19016; i += 1 {
         body += 'x'
     }
 
-    var resp = client.new().post('http://127.0.0.1:18995/length').content(body).send()
+    var resp = client.new().post(fmt.sprintf('http://127.0.0.1:%d/length', app.port)).content(body).send()
     assert(resp.status == 200)
     assert(resp.text() == 'large request body completed')
     println('large request body completed')

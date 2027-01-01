@@ -20,7 +20,7 @@ fn wait_accept(ref<tcp.server_t> server, ref<state_t> state) {
 }
 
 fn main() {
-    var server = tcp.listen('127.0.0.1:18995')
+    var server = tcp.listen('127.0.0.1:0')
     var state_a = new state_t()
     var state_b = new state_t()
     go wait_accept(server, state_a)
@@ -38,11 +38,12 @@ fn main() {
 --- main.n
 import net.tcp
 import co
+import fmt
 
 fn main() {
-    var first = tcp.listen('127.0.0.1:18996')
+    var first = tcp.listen('127.0.0.1:0')
     first.close()
     co.sleep(20)
-    var second = tcp.listen('127.0.0.1:18996')
+    var second = tcp.listen(fmt.sprintf('127.0.0.1:%d', first.port))
     second.close()
 }

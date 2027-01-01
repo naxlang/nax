@@ -119,7 +119,7 @@ Register a DELETE route handler.
 fn server_t.listen(int port):void!
 ```
 
-Start the HTTP server on specified port.
+Start the HTTP server on specified port. Port 0 takes a free one, and `port` of the server says which.
 
 ### server_t.close
 

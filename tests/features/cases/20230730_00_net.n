@@ -11,14 +11,14 @@ fn main():void! {
     var addr = syscall.sockaddr_in {
         sin_family: syscall.AF_INET as u16,
         sin_addr: 0x00000000,
-        sin_port: libc.htons(8080),
+        sin_port: libc.htons(libc.atoi(syscall.cstr_of(syscall.get_env('PORT')) as libc.cstr) as u16),
         sin_zero: [],
     }
 
     syscall.bind(sockfd, addr) catch err {
         throw err
     }
-    println('bind :8080 success')
+    println('bind success')
 
     // 监听链接
     syscall.listen(sockfd, 10) catch err {

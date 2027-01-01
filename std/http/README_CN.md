@@ -119,7 +119,7 @@ fn server_t.delete(string path, callback_fn callback)
 fn server_t.listen(int port):void!
 ```
 
-在指定端口启动 HTTP 服务器。
+在指定端口启动 HTTP 服务器。端口写 0 时由系统分配一个空闲端口，可从 `port` 字段读到。
 
 ### server_t.close
 

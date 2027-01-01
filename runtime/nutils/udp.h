@@ -205,6 +205,11 @@ static void uv_async_udp_bind(n_udp_socket_t *s) {
     if (result == 0) {
         result = uv_fileno((uv_handle_t *) s->handle, &os_fd);
     }
+    if (result == 0) { // for port 0 the system takes a free one
+        int len = sizeof(addr);
+        result = uv_udp_getsockname(s->handle, (struct sockaddr *) &addr, &len);
+        s->addr.port = ntohs(addr.sin_port);
+    }
     if (result) {
         DEBUGF("[uv_async_udp_bind] bind failed: %s", uv_strerror(result));
         rti_co_throw(s->co, rti_uv_errset(result));

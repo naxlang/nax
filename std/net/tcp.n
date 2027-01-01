@@ -57,7 +57,7 @@ pub fn server_t.accept(&self):ref<conn_t>! {
     return conn
 }
 
-// host like 127.0.0.1:8080 or :8080
+// host like 127.0.0.1:8080 or :8080. Port 0 takes a free one, the port of the server says which
 pub fn listen(string host):ref<server_t>! {
     var (ip, port) = utils.split_host(host)
 

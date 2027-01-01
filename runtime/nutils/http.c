@@ -394,6 +394,11 @@ static void uv_async_http_listen(inner_http_server_t *inner) {
     if (result == 0) {
         result = uv_listen((uv_stream_t *) &inner->handle, DEFAULT_BACKLOG, on_http_conn_cb);
     }
+    if (result == 0) { // for port 0 the system takes a free one
+        int len = sizeof(addr);
+        result = uv_tcp_getsockname(&inner->handle, (struct sockaddr *) &addr, &len);
+        server->port = ntohs(addr.sin_port);
+    }
 
     if (result) {
         rti_co_throw(inner->listen_co, rti_uv_errset(result));
