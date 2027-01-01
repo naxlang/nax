@@ -140,6 +140,7 @@ static int ld_elf_object_push(ld_elf_context_t *ctx, ld_elf_object_t *object) {
         ctx->objects.items = items;
         ctx->objects.capacity = next;
     }
+    object->index = ctx->objects.count;
     ctx->objects.items[ctx->objects.count++] = object;
     return LD_OK;
 }
@@ -2104,17 +2105,6 @@ int ld_elf_load_options_inputs(ld_elf_context_t *ctx) {
 
 int ld_elf_select_object(ld_elf_context_t *ctx, ld_elf_object_t *object) {
     if (!ctx || !object) return LD_INVALID_ARGUMENT;
-    bool owned = false;
-    for (size_t i = 0; i < ctx->objects.count; i++) {
-        if (ctx->objects.items[i] == object) {
-            owned = true;
-            break;
-        }
-    }
-    if (!owned) {
-        return ld_elf_fail(ctx, LD_INVALID_ARGUMENT,
-                           "attempted to select an object outside this ELF context");
-    }
     if (object->selected) return LD_OK;
     int status = ld_elf_parse_contents(ctx, object);
     if (status != LD_OK) return status;

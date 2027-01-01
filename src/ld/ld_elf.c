@@ -140,10 +140,33 @@ typedef struct {
     int64_t resolver_addend;
 } ld_elf_irelative_t;
 
+/* A definition in an archive member that is not selected yet. */
+typedef struct ld_elf_lazy_definition {
+    const char *name;
+    ld_elf_object_t *object;
+    unsigned rank;
+    struct ld_elf_lazy_definition *next; /* of the same name */
+    UT_hash_handle hh;
+} ld_elf_lazy_definition_t;
+
+/* A definition that a reference can take. */
+typedef struct {
+    const ld_elf_lazy_definition_t *definition;
+    const ld_elf_global_t *global;
+} ld_elf_candidate_t;
+
+/* A binary heap, the candidate to take first is items[0]. */
+typedef struct {
+    ld_elf_candidate_t *items;
+    size_t count;
+    size_t capacity;
+} ld_elf_candidate_heap_t;
+
 typedef struct {
     ld_elf_context_t *ctx;
     ld_elf_global_t *globals;
-    ld_elf_global_t *open; /* the globals that ld_elf_next_member has not seen a definition of yet */
+    ld_elf_global_t *open; /* the globals that ld_elf_next_member has no candidates of yet */
+    ld_elf_candidate_heap_t candidates;
     ld_elf_output_list_t outputs;
     ld_elf_input_placement_list_t placements;
     ld_elf_output_section_t *init;
@@ -368,7 +391,10 @@ static ld_elf_synthetic_t ld_elf_synthetic_kind(
 static ld_elf_global_t *ld_elf_global_get(ld_elf_backend_t *backend,
                                           const char *name, bool create) {
     ld_elf_global_t *global = NULL;
-    HASH_FIND_STR(backend->globals, name, global);
+    size_t length = strlen(name);
+    unsigned hash;
+    HASH_VALUE(name, length, hash);
+    HASH_FIND_BYHASHVALUE(hh, backend->globals, name, length, hash, global);
     if (global || !create) return global;
     global = calloc(1, sizeof(*global));
     if (!global) return NULL;
@@ -382,7 +408,7 @@ static ld_elf_global_t *ld_elf_global_get(ld_elf_backend_t *backend,
     global->tlsgd_index = LD_ELF_NO_GOT;
     global->pltgot_index = LD_ELF_NO_GOT;
     global->synthetic = ld_elf_synthetic_kind(backend, name);
-    HASH_ADD_KEYPTR(hh, backend->globals, global->name, strlen(global->name), global);
+    HASH_ADD_KEYPTR_BYHASHVALUE(hh, backend->globals, global->name, length, hash, global);
     global->next_open = backend->open;
     backend->open = global;
     return global;
@@ -396,6 +422,7 @@ static void ld_elf_globals_clear(ld_elf_backend_t *backend) {
         free(global);
     }
     backend->open = NULL;
+    backend->candidates.count = 0U;
 }
 
 static bool ld_elf_is_eh_frame_section(const ld_elf_section_t *section) {
@@ -877,8 +904,14 @@ static int ld_elf_record_definition(ld_elf_backend_t *backend,
         global->common_tls = false;
         return LD_OK;
     }
-    if (!global->definition_weak && weak) return LD_OK;
-    if (global->definition_weak && weak) return LD_OK;
+    if (weak) {
+        /* of two weak ones the first in the order of the inputs, whichever member was found first */
+        if (global->definition_weak && object->index < global->object->index) {
+            global->definition = symbol;
+            global->object = object;
+        }
+        return LD_OK;
+    }
     return ld_elf_fail(backend->ctx, LD_SYMBOL_ERROR,
                        "duplicate strong ELF symbol '%s': '%s' and '%s'",
                        symbol->name, global->object->display_name,
@@ -1056,16 +1089,6 @@ static int ld_elf_add_member(ld_elf_backend_t *backend, ld_elf_object_t *object)
     return status;
 }
 
-/* A definition in an archive member that is not selected yet. */
-typedef struct ld_elf_lazy_definition {
-    const char *name;
-    ld_elf_object_t *object;
-    size_t object_index;
-    unsigned rank;
-    struct ld_elf_lazy_definition *next; /* of the same name */
-    UT_hash_handle hh;
-} ld_elf_lazy_definition_t;
-
 static int ld_elf_index_lazy_definitions(ld_elf_backend_t *backend, ld_elf_lazy_definition_t **items,
                                          ld_elf_lazy_definition_t **index) {
     size_t count = 0U;
@@ -1084,7 +1107,6 @@ static int ld_elf_index_lazy_definitions(ld_elf_backend_t *backend, ld_elf_lazy_
             item->name = ld_elf_lazy_definition_at(object, j, &symbol);
             if (!item->name) continue;
             item->object = object;
-            item->object_index = i;
             item->rank = symbol.st_shndx == LD_ELF_SHN_COMMON
                                  ? 2U
                                  : (LD_ELF_SYM_BIND(symbol.st_info) == LD_ELF_STB_WEAK ? 1U : 0U);
@@ -1105,32 +1127,85 @@ static int ld_elf_index_lazy_definitions(ld_elf_backend_t *backend, ld_elf_lazy_
     return LD_OK;
 }
 
-/* The member to select next: of the best rank, and of those the first one in the order of the inputs. */
-static ld_elf_object_t *ld_elf_next_member(ld_elf_backend_t *backend, ld_elf_lazy_definition_t *index) {
+/* Of the best rank, and of those the first one in the order of the inputs. */
+static bool ld_elf_definition_before(const ld_elf_lazy_definition_t *left, const ld_elf_lazy_definition_t *right) {
+    return left->rank != right->rank ? left->rank < right->rank : left->object->index < right->object->index;
+}
+
+static bool ld_elf_candidate_push(ld_elf_candidate_heap_t *heap, ld_elf_candidate_t candidate) {
+    if (heap->count == heap->capacity) {
+        size_t capacity = heap->capacity ? heap->capacity * 2U : 1024U;
+        ld_elf_candidate_t *items = realloc(heap->items, capacity * sizeof(*items));
+        if (!items) return false;
+        heap->items = items;
+        heap->capacity = capacity;
+    }
+    size_t at = heap->count++;
+    while (at > 0U) {
+        size_t parent = (at - 1U) / 2U;
+        if (!ld_elf_definition_before(candidate.definition, heap->items[parent].definition)) break;
+        heap->items[at] = heap->items[parent];
+        at = parent;
+    }
+    heap->items[at] = candidate;
+    return true;
+}
+
+static void ld_elf_candidate_pop(ld_elf_candidate_heap_t *heap) {
+    ld_elf_candidate_t last = heap->items[--heap->count];
+    size_t at = 0U;
+    for (size_t child = 1U; child < heap->count; child = at * 2U + 1U) {
+        if (child + 1U < heap->count &&
+            ld_elf_definition_before(heap->items[child + 1U].definition, heap->items[child].definition)) {
+            child++;
+        }
+        if (!ld_elf_definition_before(heap->items[child].definition, last.definition)) break;
+        heap->items[at] = heap->items[child];
+        at = child;
+    }
+    heap->items[at] = last;
+}
+
+/* The member to select next, NULL when nothing is missing that one has. */
+static int ld_elf_next_member(ld_elf_backend_t *backend, ld_elf_lazy_definition_t *index, ld_elf_object_t **member) {
     const ld_elf_lazy_definition_t *best = NULL;
     ld_elf_global_t **link = &backend->open;
     while (*link) {
         ld_elf_global_t *global = *link;
-        if (global->synthetic != LD_ELF_SYNTHETIC_NONE || (global->definition && !global->common)) {
+        if (global->synthetic != LD_ELF_SYNTHETIC_NONE || global->definition) {
+            *link = global->next_open;
+            continue;
+        }
+        const ld_elf_lazy_definition_t *item = NULL;
+        if (global->strong_reference) {
+            HASH_FIND_BYHASHVALUE(hh, index, global->name, global->hh.keylen, global->hh.hashv, item);
+            for (; item; item = item->next) {
+                if (!ld_elf_candidate_push(&backend->candidates, (ld_elf_candidate_t) {item, global})) {
+                    return ld_elf_fail(backend->ctx, LD_IO_ERROR, "out of memory selecting ELF archive members");
+                }
+            }
             *link = global->next_open;
             continue;
         }
         link = &global->next_open;
-        bool common_reference = global->common && global->common_reference;
-        if (!global->strong_reference && !common_reference) continue;
-        const ld_elf_lazy_definition_t *item = NULL;
-        HASH_FIND(hh, index, global->name, global->hh.keylen, item);
+        if (!global->common || !global->common_reference) continue;
+        /* only a regular definition takes the place of a common one */
+        HASH_FIND_BYHASHVALUE(hh, index, global->name, global->hh.keylen, global->hh.hashv, item);
         for (; item; item = item->next) {
-            if (item->object->selected) continue;
-            /* only a regular definition takes the place of a common one */
-            if (!global->strong_reference && item->rank == 2U) continue;
-            if (!best || item->rank < best->rank ||
-                (item->rank == best->rank && item->object_index < best->object_index)) {
-                best = item;
-            }
+            if (item->object->selected || item->rank == 2U) continue;
+            if (!best || ld_elf_definition_before(item, best)) best = item;
         }
     }
-    return best ? best->object : NULL;
+
+    ld_elf_candidate_heap_t *heap = &backend->candidates;
+    while (heap->count != 0U && (heap->items[0].definition->object->selected || heap->items[0].global->definition)) {
+        ld_elf_candidate_pop(heap);
+    }
+    if (heap->count != 0U && (!best || ld_elf_definition_before(heap->items[0].definition, best))) {
+        best = heap->items[0].definition;
+    }
+    *member = best ? best->object : NULL;
+    return LD_OK;
 }
 
 static int ld_elf_extract_archives(ld_elf_backend_t *backend) {
@@ -1138,15 +1213,17 @@ static int ld_elf_extract_archives(ld_elf_backend_t *backend) {
     int status = ld_elf_index_lazy_definitions(backend, &items, &index);
     if (status == LD_OK) status = ld_elf_rebuild_globals(backend);
     while (status == LD_OK) {
-        ld_elf_object_t *object = ld_elf_next_member(backend, index);
+        ld_elf_object_t *object = NULL;
+        status = ld_elf_next_member(backend, index, &object);
         if (!object) break;
         status = ld_elf_select_object(backend->ctx, object);
         if (status == LD_OK) status = ld_elf_add_member(backend, object);
     }
     HASH_CLEAR(hh, index);
     free(items);
-    /* the order of the globals is the order of the objects, not the one in which the members were found */
-    return status == LD_OK ? ld_elf_rebuild_globals(backend) : status;
+    /* The order of the globals is the order of the objects, not the one in which the members were found.
+       ld_elf_drop_unreached builds them again for itself. */
+    return status == LD_OK && !backend->ctx->options->dead_strip ? ld_elf_rebuild_globals(backend) : status;
 }
 
 static int ld_elf_merge_object_flags(ld_elf_backend_t *backend) {
@@ -7494,6 +7571,7 @@ static void ld_elf_backend_deinit(ld_elf_backend_t *backend) {
     }
     free(backend->outputs.items);
     free(backend->placements.items);
+    free(backend->candidates.items);
 }
 
 /*
@@ -7630,7 +7708,9 @@ static int ld_elf_drop_unreached(ld_elf_backend_t *backend) {
                                 ? backend->ctx->options->entry_symbol
                                 : "_start";
     const ld_elf_global_t *global = ld_elf_global_get(backend, entry, false);
-    if (!global || !global->definition || !global->definition->section) return LD_OK; /* reported later */
+    if (!global || !global->definition || !global->definition->section) {
+        return ld_elf_rebuild_globals(backend); /* reported later */
+    }
     ld_elf_reach(&list, global->object, global->definition->section);
     for (size_t i = 0; i < backend->ctx->objects.count; i++) {
         ld_elf_object_t *object = backend->ctx->objects.items[i];

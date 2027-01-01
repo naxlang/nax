@@ -172,6 +172,7 @@ struct ld_elf_object {
     size_t symbol_names_size;
     const uint8_t *lazy_symbols; /* ld_elf_lazy_definition_at, until the object is selected */
     size_t lazy_symbol_count;
+    size_t index; /* in the order of the inputs */
     uint32_t archive_member_index;
     bool archive_member;
     bool lazy;
