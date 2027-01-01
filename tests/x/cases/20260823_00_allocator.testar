@@ -17,7 +17,7 @@ fn main() {
 }
 
 --- output.txt
-hello 1.100000
+hello 1.1
 true
 
 === test_arena_alloc
@@ -45,7 +45,7 @@ fn main() {
 
 --- output.txt
 40
-hello 1.100000
+hello 1.1
 true
 89
 
@@ -98,7 +98,7 @@ fn main() {
 }
 
 --- output.txt
-hello 1.100000
+hello 1.1
 96
 
 === test_vec_basic

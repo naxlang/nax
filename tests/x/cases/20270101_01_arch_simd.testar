@@ -1331,8 +1331,8 @@ ANY false false FIRST8 16 16
 ANY true true FIRST8 5 5
 ANY true true FIRST8 14 14
 ANY true true FIRST8 0 0
-1.500000 7.750000 2.500000 2.250000
-1.500000 2.500000
+1.5 7.75 2.5 2.25
+1.5 2.5
 
 === test_simd_from_register_and_memory[exclude_arch=riscv64]
 --- main.x

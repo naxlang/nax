@@ -129,8 +129,8 @@ fn main() {
     println(ui.len, s.len(), e.len())
 }
 --- output.txt
-1 0 8 14.000000 1 5 true
-2 8 16 14.000000 1 5 true
+1 0 8 14 1 5 true
+2 8 16 14 1 5 true
 16 2374
 4 3 19 9
 7 0

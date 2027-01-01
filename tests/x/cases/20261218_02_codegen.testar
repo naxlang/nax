@@ -80,7 +80,7 @@ fn main() {
     println(flags(5, 4000000000 as u32, 3.0), flags(9, 1, 1.0))
 }
 --- output.txt
-5000068960.875000
+5.000068960875e+09
 44 26 35
 44 26 35
 2 1 2
@@ -107,7 +107,7 @@ fn main() {
     println(stored(&d, 1.0), d, stored_f32(&f, 2.0), f)
 }
 --- output.txt
-3.250000 2.250000 4.500000 1.500000
+3.25 2.25 4.5 1.5
 
 === test_x_codegen_vec_of_pointers
 --- main.x

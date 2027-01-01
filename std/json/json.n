@@ -134,7 +134,7 @@ fn serialize_t.write_float(*self, f64 v, bool single):void! {
         throw OUT_OF_RANGE              // JSON has no inf and no nan
     }
     self.out.reserve(25)
-    self.out.len += strconv.write_float(self.out.p + self.out.len as anyptr, v, single)
+    self.out.len += strconv.write_float(self.out.p + self.out.len as anyptr, v, single, true)
 }
 
 fn serialize_t.write_string(*self, string s) {

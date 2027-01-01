@@ -1,14 +1,55 @@
 #include "builtin.h"
 
 #include <assert.h>
+#include <float.h>
 #include <inttypes.h>
+#include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 
 #include "runtime.h"
 #include "runtime/memory.h"
 
 static char *space = " ";
+
+// The shortest text that reads back as v, in the form of Go's Println, as fmt.sprintf writes %v: %g with an exponent
+// from 1e6 on. single: v is an f32
+static int print_float(char *buf, double v, bool single) {
+    if (isnan(v)) {
+        return sprintf(buf, "nan"); // some C libraries print its sign
+    }
+    if (isinf(v)) {
+        return sprintf(buf, "%f", v);
+    }
+
+    // a text with this many digits comes back out of every normal float
+    int digits = single ? FLT_DIG : DBL_DIG;
+    if (fabs(v) < (single ? FLT_MIN : DBL_MIN)) {
+        digits = 1;
+    }
+    bool large = fabs(v) >= 1e6;
+    int n;
+    do {
+        n = large ? sprintf(buf, "%.*e", digits - 1, v) : sprintf(buf, "%.*g", digits, v);
+        digits++;
+    } while ((single ? strtof(buf, NULL) : strtod(buf, NULL)) != v);
+
+    if (large) { // %e keeps the zeros at the end
+        char *exp = strchr(buf, 'e');
+        char *end = exp;
+        while (end[-1] == '0') {
+            end--;
+        }
+        if (end[-1] == '.') {
+            end--;
+        }
+        memmove(end, exp, buf + n + 1 - exp);
+        n -= exp - end;
+    }
+    return n;
+}
 
 // type_any_t 是 nax 中的类型，在 c 中是认不出来的
 // 这里按理来说应该填写 void*, 写 type_any_t 就是为了语义明确
@@ -41,13 +82,13 @@ static void print_arg(n_any_t *arg) {
     }
 
     if (arg->rtype->kind == TYPE_FLOAT64 || arg->rtype->kind == TYPE_FLOAT) {
-        int n = sprintf(sprint_buf, "%f", arg->value.f64_value);
+        int n = print_float(sprint_buf, arg->value.f64_value, false);
         VOID write(STDOUT_FILENO, sprint_buf, n);
         return;
     }
 
     if (arg->rtype->kind == TYPE_FLOAT32) {
-        int n = sprintf(sprint_buf, "%f", arg->value.f32_value);
+        int n = print_float(sprint_buf, arg->value.f32_value, true);
         VOID write(STDOUT_FILENO, sprint_buf, n);
         return;
     }

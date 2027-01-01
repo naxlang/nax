@@ -47,6 +47,8 @@ fn write_hex(ptr<text.text_t> out, anyptr p, int kind, int precision, string dig
     }
 }
 
+fn load_float(anyptr p, int kind):f64 { return kind == reflect.F32 ? *(p as ptr<f32>) as f64 : *(p as ptr<f64>) }
+
 fn write_float(ptr<text.text_t> out, f64 v, int precision) {
     if v != v {
         out.append('nan'.ref(), 3)      // some C libraries print its sign
@@ -102,6 +104,12 @@ fn write_arg(ptr<text.text_t> out, u8 verb, int precision, any arg):bool {
             verb = ascii.S
         } else if kind == reflect.F32 || kind == reflect.F64 {
             verb = ascii.F
+            f64 f = load_float(p, kind)
+            if precision < 0 && libc.fabs(f) < 1.0 / 0.0 {
+                out.reserve(25)
+                out.len += strconv.write_float(out.p + out.len as anyptr, f, kind == reflect.F32, false)
+                return true
+            }
         } else {
             verb = ascii.D
         }
@@ -113,8 +121,7 @@ fn write_arg(ptr<text.text_t> out, u8 verb, int precision, any arg):bool {
         return true
     }
     if verb == ascii.F && (kind == reflect.F32 || kind == reflect.F64) {
-        f64 f = kind == reflect.F32 ? *(p as ptr<f32>) as f64 : *(p as ptr<f64>)
-        write_float(out, f, precision < 0 ? 6 : precision)
+        write_float(out, load_float(p, kind), precision < 0 ? 6 : precision)
         return true
     }
     if verb == ascii.C && arg is u8 c {

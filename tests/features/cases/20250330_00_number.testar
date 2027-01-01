@@ -76,7 +76,7 @@ fn main():void! {
 }
 
 --- output.txt
-314.159000
+314.159
 Float literal tests passed!
 
 

@@ -49,4 +49,4 @@ fn main() {
 
 --- output.txt
 hello
-1 false 1.100000
+1 false 1.1

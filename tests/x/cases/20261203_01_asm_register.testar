@@ -50,7 +50,7 @@ fn main() {
     println(dot_f32(&a, &b, 4), keep(2), mul_add(6, 7, 8))
 }
 --- output.txt
-11.500000 394 50
+11.5 394 50
 
 === test_register_pressure
 --- main.x
@@ -773,7 +773,7 @@ fn main() {
     println(sum(40, 2), fma(2.0, 3.0, 0.5), quot_rem(47, 10))
 }
 --- output.txt
-42 6.500000 407
+42 6.5 407
 
 === test_naked_temporary[arch=riscv64]
 --- main.x
@@ -927,7 +927,7 @@ fn main() {
     println(q, r, mix(1.5, 9, 2.0, 3))
 }
 --- output.txt
-4 7 6.500000
+4 7 6.5
 
 === test_naked_vector_signature[exclude_arch=riscv64]
 --- main.x
@@ -997,7 +997,7 @@ fn main() {
     println(run(2.5))
 }
 --- output.txt
--1.500000
+-1.5
 
 === test_naked_end
 --- main.x
@@ -1845,4 +1845,4 @@ fn main() {
     println(keep(&bytes[0], 1.5, 0.25), bytes[0], bytes[9], bytes[15])
 }
 --- output.txt
-25.500000 28 91 16
+25.5 28 91 16

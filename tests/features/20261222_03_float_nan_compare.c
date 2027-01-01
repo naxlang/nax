@@ -10,7 +10,7 @@ static void test_basic() {
                 "false false\n"
                 "240 240 195 90 60\n"
                 "4 1 2 6\n"
-                "true 0.000000 0.250000 1.000000\n"
+                "true 0 0.25 1\n"
                 "3\n"
                 "true false false true\n"
                 "86 41 78 86 49\n";

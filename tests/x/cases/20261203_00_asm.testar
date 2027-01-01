@@ -37,7 +37,7 @@ fn main() {
     println(ints(), floats())
 }
 --- output.txt
-116 1.500000
+116 1.5
 
 === test_asm_memory
 --- main.x
@@ -406,7 +406,7 @@ fn main() {
 }
 --- output.txt
 -5 4294967291 251 65531 -12
-1.500000 -2.750000 -3.000000 18446744073709551616.000000 1.500000
+1.5 -2.75 -3 1.8446744073709552e+19 1.5
 -2 1 1069547520 -2
 
 === test_asm_float
@@ -446,8 +446,8 @@ fn main() {
     println(mul_add(0.1, 10.0, -1.0) == 0.0)
 }
 --- output.txt
-10.000000 5.000000 18.750000 3.000000 -7.500000
-1.500000
+10 5 18.75 3 -7.5
+1.5
 true
 
 === test_asm_compare_branch
@@ -796,7 +796,7 @@ fn main() {
     println(pair[0], pair[1], count(10), count_down(0), count_down(10))
 }
 --- output.txt
-11.500000
+11.5
 7 9 55 0 55
 
 === test_asm_alloca
@@ -1197,7 +1197,7 @@ pub asm square(i64 v): i64 {
     RET r
 }
 --- output.txt
-25 10.000000
+25 10
 
 === test_asm_target
 --- main.x

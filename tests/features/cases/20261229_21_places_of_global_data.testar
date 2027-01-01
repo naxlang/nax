@@ -42,7 +42,7 @@ fn main() {
     println(zero_count, zero_list[99], zero_float)
 }
 --- output.txt
-0 0 0.000000 -inf
+0 0 0 -inf
 shapes 9
 shapes 20
-2 29 0.500000
+2 29 0.5

@@ -51,7 +51,7 @@ fn main() {
 
     var voice = ar.new(track_t{samples: [0.5; 1024], len: 1024})
     amplify(voice, voice.len)
-    println(voice.samples[0]) // 1.000000
+    println(voice.samples[0]) // 1
 }
 ```
 

@@ -20,7 +20,7 @@ fn main():void {
 --- output.txt
 Current timestamp > 0: true
 Clock ticks >= 0: true
-Time difference (1 hour): 3600.000000
+Time difference (1 hour): 3600
 
 
 === test_tm_struct_conversion

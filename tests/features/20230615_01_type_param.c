@@ -7,9 +7,9 @@ static void test_basic() {
                              "123\n"
                              "i8 area= 50\n"
                              "i8 area= 50\n"
-                             "float area= 18.910000\n"
-                             "float area= 18.910000\n"
-                             "float area= 18.910000\n");
+                             "float area= 18.91\n"
+                             "float area= 18.91\n"
+                             "float area= 18.91\n");
 }
 
 int main(void) {

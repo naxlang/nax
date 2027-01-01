@@ -29,6 +29,6 @@ fn main() {
 }
 --- output.txt
 true true 4 global
-12 3 1.500000
+12 3 1.5
 true 3
 panic: 'index out of range [7] with length 3' at nax-test/main.x:15:17

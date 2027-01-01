@@ -16,7 +16,7 @@ Format specifiers:
 - `%c` - Character (u8)
 - `%f` - Float (float, f32, f64) with precision support (e.g., %.2f)
 - `%x`, `%X` - Integer in hexadecimal, a negative one in two's complement
-- `%v` - Any value (automatic type detection)
+- `%v` - Any value (automatic type detection). A float is the shortest text that reads back to the same value, as in Go: `1.5`, `0.1`, `1e+06`
 - `%%` - Literal percent sign
 
 Width and padding:
