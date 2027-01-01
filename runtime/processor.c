@@ -1036,7 +1036,7 @@ void co_migrate(aco_t *aco, aco_share_stack_t *new_st) {
                                          ((addr_t) old_st->align_retptr - (addr_t) aco->reg[ACO_REG_IDX_BP]));
     aco->reg[ACO_REG_IDX_SP] = (void *) ((addr_t) new_st->align_retptr -
                                          ((addr_t) old_st->align_retptr - (addr_t) aco->reg[ACO_REG_IDX_SP]));
-#if defined(__AMD64) && defined(__WINDOWS)
+#ifdef __WINDOWS
     aco->reg[ACO_REG_IDX_STACK_BASE] = (void *) ((addr_t) new_st->real_ptr + new_st->real_sz);
     aco->reg[ACO_REG_IDX_STACK_LIMIT] = new_st->ptr;
 #endif

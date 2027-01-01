@@ -1,4 +1,4 @@
-#!target windows_amd64
+#!target windows
 mod syscall
 
 import libc

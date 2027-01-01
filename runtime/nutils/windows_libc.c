@@ -24,7 +24,7 @@ typedef struct {
 } rt_windows_tm_t;
 
 _Static_assert(sizeof(time_t) == sizeof(int64_t),
-               "windows_amd64 runtime requires 64-bit time_t");
+               "the Windows runtime requires 64-bit time_t");
 _Static_assert(offsetof(rt_windows_tm_t, tm_gmtoff) == 40,
                "Nax tm UTC offset must follow nine UCRT integer fields");
 _Static_assert(offsetof(rt_windows_tm_t, tm_zone) == 48,

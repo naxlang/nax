@@ -88,19 +88,30 @@ static void rt_windows_report_exception(EXCEPTION_POINTERS *exception) {
         rt_windows_write_crash_line(line);
     }
 
-#ifdef __x86_64__
+#ifdef __aarch64__
+    DWORD64 *context_pc = &context.Pc;
+    DWORD64 *context_sp = &context.Sp;
+    snprintf(line, sizeof(line),
+             "nax: pc=0x%llx sp=0x%llx fp=0x%llx lr=0x%llx\n",
+             (unsigned long long) context.Pc,
+             (unsigned long long) context.Sp,
+             (unsigned long long) context.Fp,
+             (unsigned long long) context.Lr);
+#else
+    DWORD64 *context_pc = &context.Rip;
+    DWORD64 *context_sp = &context.Rsp;
     snprintf(line, sizeof(line),
              "nax: rip=0x%llx rsp=0x%llx rbp=0x%llx\n",
              (unsigned long long) context.Rip,
              (unsigned long long) context.Rsp,
              (unsigned long long) context.Rbp);
+#endif
     rt_windows_write_crash_line(line);
     rt_windows_write_crash_line("nax: stack backtrace:\n");
 
-    HANDLE process = GetCurrentProcess();
-    for (unsigned i = 0; i < 64 && context.Rip != 0; ++i) {
-        DWORD64 pc = context.Rip;
-        DWORD64 rsp = context.Rsp;
+    for (unsigned i = 0; i < 64 && *context_pc != 0; ++i) {
+        DWORD64 pc = *context_pc;
+        DWORD64 sp = *context_sp;
         rt_windows_write_crash_frame(i, pc);
 
         DWORD64 image_base = 0;
@@ -113,21 +124,25 @@ static void rt_windows_report_exception(EXCEPTION_POINTERS *exception) {
                              &context, &handler_data, &establisher_frame,
                              NULL);
         } else {
+            // a leaf function, its return address is where the call left it
+#ifdef __aarch64__
+            context.Pc = context.Lr;
+#else
             DWORD64 return_address = 0;
             SIZE_T bytes_read = 0;
-            if (!ReadProcessMemory(process, (const void *) (uintptr_t) rsp,
+            if (!ReadProcessMemory(GetCurrentProcess(), (const void *) (uintptr_t) sp,
                                    &return_address, sizeof(return_address),
                                    &bytes_read) ||
                 bytes_read != sizeof(return_address)) {
                 break;
             }
             context.Rip = return_address;
-            context.Rsp = rsp + sizeof(return_address);
+            context.Rsp = sp + sizeof(return_address);
+#endif
         }
-        if ((context.Rip == pc && context.Rsp == rsp) || context.Rsp < rsp)
+        if ((*context_pc == pc && *context_sp == sp) || *context_sp < sp)
             break;
     }
-#endif
 }
 
 static LONG WINAPI
