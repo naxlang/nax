@@ -1,0 +1,88 @@
+=== test_self_of_a_scalar
+--- main.x
+// x.next() takes the address of x: what the method writes is what x is from there on
+fn u32.next(*self) { *self = *self * 3 + 1 }
+fn f64.half(*self) { *self = *self / 2 }
+fn bool.flip(*self) { *self = !*self }
+
+fn param(u32 x):u32 {
+    x.next()
+    return x + 1
+}
+
+fn local(u32 a):u32 {
+    u32 x = a
+    x.next()
+    x = x + 1
+    x.next()
+    return x % 10
+}
+
+fn loop(u32 x):u32 {
+    u32 sum = 0
+    for i in 0..5 {
+        x.next()
+        sum += x % 10
+        if x > 1000 { x = 3 }
+    }
+    return sum
+}
+
+fn others(f64 x, bool b):f64 {
+    x.half()
+    b.flip()
+    return b ? x + 1 : x
+}
+
+fn main() {
+    println(param(7), local(7), loop(7), others(3, false), others(3, true))
+}
+--- output.txt
+23 0 20 2.500000 1.500000
+
+=== test_index_of_different_integers
+--- main.x
+// a number literal in an index meets integers of any width
+fn ternary([u8;8] d, bool c, u32 a, i8 b, i64 e, u64 u) {
+    println(d[c ? 4 : a & 3], d[c ? 1 + 2 : a + 3], d[c ? (c ? 1 : 2) : a + 3], d[c ? 4 : b + 3], d[c ? 4 : e - 1], d[c ? 4 : u - 1])
+    println(d[c ? a : 5], d[c ? a + 1 : 5], d[c ? a : a + 1])
+}
+
+fn binary([u8;8] d, bool c, u32 a, i8 b) {
+    println(d[(c ? 1 : 2) + b], d[(c ? 1 : b) + 4], d[(c ? 1 : 2) * (a + 1)], d[1 + 2 + b], d[3 - a], d[1 << a])
+}
+
+fn matched([u8;8] d, u32 k, i8 b) {
+    println(d[match k {
+        0 -> 3
+        1 -> k + 1
+        2 -> b + 2
+        _ -> 7
+    }])
+}
+
+fn cut(string s, bool c, u32 a, i8 b) { println(s[(c ? 0 : a & 3)..(c ? 3 : b + 6)]) }
+
+fn main() {
+    [u8;8] d = [10, 11, 12, 13, 14, 15, 16, 17]
+    ternary(d, true, 2, -1, 3, 4)
+    ternary(d, false, 2, -1, 3, 4)
+    binary(d, true, 2, -1)
+    binary(d, false, 2, -1)
+    for i in 0..4 { matched(d, i as u32, -1) }
+    cut('abcdefgh', true, 2, -1)
+    cut('abcdefgh', false, 2, -1)
+}
+--- output.txt
+14 13 11 14 14 14
+12 13 12
+12 15 15 12 12 13
+15 15 13
+10 15 13 12 11 14
+11 13 16 12 11 14
+13
+12
+11
+17
+abc
+cde

@@ -1333,6 +1333,22 @@ static void infer_shift_count(module_t *m, ast_expr_t *count, type_t t) {
     INFER_ASSERTF(n >= 0 && n < type_sizeof(t) * 8, "shift count %" PRId64 " out of range for type '%s'", n, type_format(t));
 }
 
+// What an index asks for, integer_t: an integer of any width. A number literal in an index is of this type.
+static bool is_any_integer(type_t t) {
+    return t.ident_kind == TYPE_IDENT_BUILTIN && str_equal(t.ident, INTEGER_T_IDENT);
+}
+
+// Infers a value that meets one of the joined type in a binary, a ternary or a match. An integer of another width that
+// meets any integer is made an int: both are then of the same width.
+static type_t infer_joined(module_t *m, ast_expr_t *expr, type_t joined) {
+    type_t type = infer_right_expr(m, expr, joined);
+    if (is_any_integer(joined) && !is_any_integer(type)) {
+        *expr = ast_type_as(*expr, joined);
+        return joined;
+    }
+    return type;
+}
+
 /**
  * @param expr
  * @return
@@ -1350,7 +1366,7 @@ static type_t infer_binary(module_t *m, ast_binary_expr_t *expr, type_t target_t
     // the left's: 10 * k is of k's type, as k * 10 is.
     // An index asks for any integer (integer_t), which types such a literal no more than nothing does. A shift's
     // count says nothing of the type shifted.
-    bool any_integer = left_target_type.ident_kind == TYPE_IDENT_BUILTIN && str_equal(left_target_type.ident, INTEGER_T_IDENT);
+    bool any_integer = is_any_integer(left_target_type);
     if ((!is_number(left_target_type.kind) || any_integer) && expr->op != AST_OP_LSHIFT &&
         expr->op != AST_OP_RSHIFT && ast_is_number_literal(&expr->left) && !ast_is_number_literal(&expr->right)) {
         type_t right_first = infer_right_expr(m, &expr->right, any_integer ? left_target_type : type_kind_new(TYPE_UNKNOWN));
@@ -1366,7 +1382,7 @@ static type_t infer_binary(module_t *m, ast_binary_expr_t *expr, type_t target_t
         right_target_type = left_type;
     }
     if (is_number(right_target_type.kind)) right_target_type.in_heap = false;
-    type_t right_type = infer_right_expr(m, &expr->right, right_target_type);
+    type_t right_type = infer_joined(m, &expr->right, right_target_type);
 
     // left type 和 right type 必须相同
     if (!type_compare(left_type, right_type)) {
@@ -2039,6 +2055,17 @@ static type_t infer_type_eq_expr(module_t *m, ast_expr_t *expr) {
     return type_kind_new(TYPE_BOOL);
 }
 
+// The address of a local scalar is taken, by a & or by the call of a method with a *self
+static void mark_address_taken(ast_expr_t *operand) {
+    if (operand->assert_type != AST_EXPR_IDENT || operand->type.storage_kind != STORAGE_KIND_DIR) {
+        return;
+    }
+    symbol_t *s = symbol_table_get(((ast_ident *) operand->value)->literal);
+    if (s->is_local && s->type == SYMBOL_VAR) {
+        ((ast_var_decl_t *) s->ast_value)->address_taken = true;
+    }
+}
+
 /**
  * unary
  * @param expr
@@ -2068,13 +2095,7 @@ static type_t infer_unary(module_t *m, ast_unary_expr_t *expr, type_t target_typ
         INFER_ASSERTF(expr->operand.assert_type != AST_EXPR_LITERAL && expr->operand.assert_type != AST_CALL,
                       "cannot load address of an literal or call");
 
-        if (expr->operand.assert_type == AST_EXPR_IDENT && operand_type.storage_kind == STORAGE_KIND_DIR) {
-            ast_ident *id = expr->operand.value;
-            symbol_t *s = symbol_table_get(id->literal);
-            if (s->is_local && s->type == SYMBOL_VAR) {
-                ((ast_var_decl_t *) s->ast_value)->address_taken = true;
-            }
-        }
+        mark_address_taken(&expr->operand);
         return type_ptrof(operand_type);
     }
 
@@ -2121,7 +2142,7 @@ static type_t infer_ternary(module_t *m, ast_ternary_expr_t *expr, type_t target
     type_t cons_type = infer_with_target(m, &expr->consequent, target_type, true);
 
     // Infer alternate with consequent type as hint for type unification
-    type_t alt_type = infer_right_expr(m, &expr->alternate, cons_type);
+    type_t alt_type = infer_joined(m, &expr->alternate, cons_type);
 
     // Both branches must have compatible types
     INFER_ASSERTF(type_compare(cons_type, alt_type),
@@ -2977,6 +2998,7 @@ static ast_expr_t *self_arg_rewrite(module_t *m, type_fn_t *type_fn, ast_expr_t 
             return self_arg;
         }
 
+        mark_address_taken(self_arg);
         return ast_load_addr(self_arg);
     }
 
@@ -3764,7 +3786,7 @@ static void infer_ret(module_t *m, ast_ret_stmt_t *stmt) {
     assert(target_type);
 
     if (target_type->kind != TYPE_VOID) {
-        type_t new_handle_type = infer_right_expr(m, &stmt->expr, *target_type);
+        type_t new_handle_type = infer_joined(m, &stmt->expr, *target_type);
         if (target_type->kind == TYPE_UNKNOWN) {
             *target_type = new_handle_type;
         }
