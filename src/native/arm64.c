@@ -820,12 +820,13 @@ static arm64_asm_inst_t *arm64_frame_inst(arm64_asm_inst_t *inst, uint32_t unwin
 }
 
 /**
- * Moves sp by size: down with R_SUB, up with R_ADD. Windows grows the stack a page at a time, so __chkstk touches the
- * pages of a large frame first. It takes the size in units of 16 bytes in x15 and keeps every register but x16 and x17
+ * Moves sp by size: down with R_SUB, up with R_ADD
  */
-static void arm64_frame_move(lir_op_t *op, slice_t *operations, arm64_asm_raw_opcode_t code, int64_t size) {
+static void arm64_frame_move(lir_op_t *op, slice_t *operations, arm64_asm_raw_opcode_t code, int64_t size,
+                             bool probe) {
     int start = operations->count;
-    if (BUILD_OS == OS_WINDOWS && code == R_SUB && size >= 4096) {
+    if (probe) {
+        // __chkstk takes the size in units of 16 bytes in x15 and keeps every register but x16 and x17
         arm64_mov_imm(op, operations, ARM64_REG(x15), size / 16);
         slice_push(operations, ARM64_INST(R_BL, ARM64_SYM("__chkstk", false, 0, 0)));
         // 3 is lsl of the extended form, the one that takes sp
@@ -838,6 +839,11 @@ static void arm64_frame_move(lir_op_t *op, slice_t *operations, arm64_asm_raw_op
         arm64_frame_inst(operations->take[i],
                          i == operations->count - 1 ? arm64_unwind_alloc(size) : ARM64_UNWIND_NOP);
     }
+}
+
+// Windows grows the stack a page at a time, so __chkstk touches the pages of a large frame first
+static bool arm64_frame_probed(int64_t size) {
+    return BUILD_OS == OS_WINDOWS && size >= 4096;
 }
 
 /**
@@ -922,7 +928,7 @@ static slice_t *arm64_native_return(closure_t *c, lir_op_t *op) {
     // 恢复 callee-saved 寄存器
     int64_t outgoing = arm64_split_outgoing(c, c->stack_offset);
     if (outgoing) {
-        arm64_frame_move(op, operations, R_ADD, outgoing);
+        arm64_frame_move(op, operations, R_ADD, outgoing, false);
     }
     arm64_callee_saved_move(c, op, operations, false, c->call_stack_max_offset - outgoing);
 
@@ -938,7 +944,7 @@ static slice_t *arm64_native_return(closure_t *c, lir_op_t *op) {
         slice_push(operations, arm64_frame_inst(ARM64_INST(R_LDP, ARM64_REG(fp), ARM64_REG(lr),
                                                            ARM64_INDIRECT(sp, c->stack_offset, 0, OWORD)),
                                                 ARM64_UNWIND_SAVE_FPLR(c->stack_offset)));
-        arm64_frame_move(op, operations, R_ADD, c->stack_offset + 16);
+        arm64_frame_move(op, operations, R_ADD, c->stack_offset + 16, false);
     }
 
     // 返回
@@ -1519,10 +1525,10 @@ static slice_t *arm64_native_fn_begin(closure_t *c, lir_op_t *op) {
                                                 ARM64_UNWIND_SAVE_FPLR_X));
         slice_push(operations, arm64_frame_inst(ARM64_INST(R_ADD, ARM64_REG(fp), ARM64_REG(sp), ARM64_IMM(0)),
                                                 ARM64_UNWIND_SET_FP));
-        arm64_frame_move(op, operations, R_SUB, offset - outgoing);
+        arm64_frame_move(op, operations, R_SUB, offset - outgoing, arm64_frame_probed(offset));
     } else {
         // sp moves once, a call takes longer when it moves twice. +16: fp and lr
-        arm64_frame_move(op, operations, R_SUB, offset + 16);
+        arm64_frame_move(op, operations, R_SUB, offset + 16, false);
         slice_push(operations, arm64_frame_inst(ARM64_INST(R_STP, ARM64_REG(fp), ARM64_REG(lr),
                                                            ARM64_INDIRECT(sp, offset, 0, OWORD)),
                                                 ARM64_UNWIND_SAVE_FPLR(offset)));
@@ -1533,7 +1539,7 @@ static slice_t *arm64_native_fn_begin(closure_t *c, lir_op_t *op) {
     // 保存 callee-saved 寄存器
     arm64_callee_saved_move(c, op, operations, true, c->call_stack_max_offset - outgoing);
     if (outgoing) {
-        arm64_frame_move(op, operations, R_SUB, outgoing);
+        arm64_frame_move(op, operations, R_SUB, outgoing, arm64_frame_probed(outgoing));
     }
 
     // gc_bits 补 0
