@@ -311,7 +311,7 @@ pub fn string.to_int(self):int! {
         throw INVALID_NUMBER
     }
 
-    var result = 0
+    u64 result = 0
     var start = 0
     var negative = false
 
@@ -336,18 +336,27 @@ pub fn string.to_int(self):int! {
             throw INVALID_NUMBER
         }
 
-        if result > 0x7FFFFFFF / 10 {
+        if result > 0x7FFFFFFFFFFFFFFF / 10 {
             throw OUT_OF_RANGE
         }
 
-        result = result * 10 + (c - '0'.char()) as int
+        result = result * 10 + (c - '0'.char()) as u64
+    }
+
+    // the smallest int is one further from 0 than the largest
+    u64 limit = 0x7FFFFFFFFFFFFFFF
+    if negative {
+        limit += 1
+    }
+    if result > limit {
+        throw OUT_OF_RANGE
     }
 
     if negative {
-        result = -result
+        return -(result as int)
     }
 
-    return result
+    return result as int
 }
 
 pub fn string.to_float(self):float! {
