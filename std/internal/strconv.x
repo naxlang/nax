@@ -201,11 +201,9 @@ fn unpack(ptr<binary_t> out, f64 v, int mantissa_bits) {
     out.exp = exp - bias - shift as int
 }
 
-// Writes the shortest text that reads back as v, and returns how many bytes that are, at most 25. v is finite.
-// single: v is an f32.
-// json: in the form of JavaScript and of Go's encoding/json, with an exponent below 1e-6 and from 1e21 on. Otherwise in
-// the one of %g and of Go's %v: below 1e-4 and from 1e6 on, and it has at least two digits
-pub fn write_float(anyptr p, f64 v, bool single, bool json):int {
+// Writes the shortest text that reads back as v, and returns how many bytes that are, at most 25. The form is the one
+// of JavaScript and of Go's encoding/json: an exponent below 1e-6 and from 1e21 on. single: v is an f32. v is finite
+pub fn write_float(anyptr p, f64 v, bool single):int {
     int mantissa_bits = single ? F32_BITS : F64_BITS
     var b = binary_t{}
     unpack(&b, v, mantissa_bits)
@@ -270,7 +268,7 @@ pub fn write_float(anyptr p, f64 v, bool single, bool json):int {
     anyptr out = p + n as anyptr
     int count = count_digits(digits)
     int whole = count + exp             // digits before the point
-    if whole > (json ? 21 : 6) || whole < (json ? -5 : -3) {
+    if whole > 21 || whole < -5 {
         write_digits(out + 1, digits, count)
         put(out, 0, *((out + 1) as ptr<u8>))
         n += count
@@ -280,7 +278,7 @@ pub fn write_float(anyptr p, f64 v, bool single, bool json):int {
         }
         put(p, n, ascii.E)
         put(p, n + 1, whole > 0 ? ascii.PLUS : ascii.MINUS)
-        return n + 2 + write_uint(p + (n + 2) as anyptr, (whole > 0 ? whole - 1 : 1 - whole) as u64, json ? 1 : 2)
+        return n + 2 + write_uint(p + (n + 2) as anyptr, (whole > 0 ? whole - 1 : 1 - whole) as u64, 1)
     }
     if exp >= 0 {
         write_digits(out, digits, count)

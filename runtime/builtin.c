@@ -14,8 +14,8 @@
 
 static char *space = " ";
 
-// The shortest text that reads back as v, in the form of Go's Println, as fmt.sprintf writes %v: %g with an exponent
-// from 1e6 on. single: v is an f32
+// The shortest text that reads back as v, as fmt.sprintf writes %v and json a number: an exponent below 1e-6 and from
+// 1e21 on. single: v is an f32
 static int print_float(char *buf, double v, bool single) {
     if (isnan(v)) {
         return sprintf(buf, "nan"); // some C libraries print its sign
@@ -25,30 +25,45 @@ static int print_float(char *buf, double v, bool single) {
     }
 
     // a text with this many digits comes back out of every normal float
-    int digits = single ? FLT_DIG : DBL_DIG;
+    int precision = single ? FLT_DIG : DBL_DIG;
     if (fabs(v) < (single ? FLT_MIN : DBL_MIN)) {
-        digits = 1;
+        precision = 1;
     }
-    bool large = fabs(v) >= 1e6;
-    int n;
+    char text[32];
     do {
-        n = large ? sprintf(buf, "%.*e", digits - 1, v) : sprintf(buf, "%.*g", digits, v);
-        digits++;
-    } while ((single ? strtof(buf, NULL) : strtod(buf, NULL)) != v);
+        sprintf(text, "%.*e", precision - 1, fabs(v));
+        precision++;
+    } while ((single ? strtof(text, NULL) : strtod(text, NULL)) != fabs(v));
 
-    if (large) { // %e keeps the zeros at the end
-        char *exp = strchr(buf, 'e');
-        char *end = exp;
-        while (end[-1] == '0') {
-            end--;
+    char digits[20];
+    int count = 0;
+    char *p = text;
+    for (; *p != 'e'; p++) {
+        if (*p != '.') {
+            digits[count++] = *p;
         }
-        if (end[-1] == '.') {
-            end--;
-        }
-        memmove(end, exp, buf + n + 1 - exp);
-        n -= exp - end;
     }
-    return n;
+    int exp = (int) strtod(p + 1, NULL); // with the headers of glibc, atoi is a symbol that musl does not have
+    while (count > 1 && digits[count - 1] == '0') {
+        count--;
+    }
+
+    bool scientific = exp < -6 || exp >= 21;
+    int whole = scientific ? 1 : exp + 1; // digits before the point
+    char *out = buf;
+    if (signbit(v)) {
+        *out++ = '-';
+    }
+    for (int i = whole > 0 ? 0 : whole - 1; i < count || i < whole; i++) {
+        if (i == whole) {
+            *out++ = '.';
+        }
+        *out++ = i >= 0 && i < count ? digits[i] : '0';
+    }
+    if (scientific) {
+        out += sprintf(out, "e%+d", exp);
+    }
+    return out - buf;
 }
 
 // type_any_t 是 nax 中的类型，在 c 中是认不出来的

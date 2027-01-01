@@ -107,7 +107,7 @@ fn write_arg(ptr<text.text_t> out, u8 verb, int precision, any arg):bool {
             f64 f = load_float(p, kind)
             if precision < 0 && libc.fabs(f) < 1.0 / 0.0 {
                 out.reserve(25)
-                out.len += strconv.write_float(out.p + out.len as anyptr, f, kind == reflect.F32, false)
+                out.len += strconv.write_float(out.p + out.len as anyptr, f, kind == reflect.F32)
                 return true
             }
         } else {

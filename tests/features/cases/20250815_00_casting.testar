@@ -161,7 +161,7 @@ fn main() {
 }
 
 --- output.txt
-4.2949673e+09
+4294967300
 
 === test_u64_to_f
 --- main.n
@@ -176,7 +176,7 @@ fn main() {
 }
 
 --- output.txt
-9.223372036854776e+18
+9223372036854776000
 
 === test_f_to_u32
 --- main.n
@@ -221,4 +221,4 @@ fn main() {
     println(test1())
 }
 --- output.txt
-4.2949673e+09
+4294967300
