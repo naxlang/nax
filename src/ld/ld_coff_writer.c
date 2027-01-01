@@ -12,7 +12,7 @@
 #include "utils/arena_malloc.h"
 
 /*
- * Chunk grouping, AMD64 relocation, import synthesis, base relocations, and
+ * Chunk grouping, relocation, import synthesis, base relocations, and
  * PE32+ emission are semantic C ports of lld/COFF/Chunks.cpp and Writer.cpp.
  * Upstream commit: c58ba1cf51d2886994da7e667a05c1bfe4f4396b
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
@@ -262,15 +262,18 @@ static int ld_coff_prepare_imports(ld_coff_context_t *ctx) {
     for (size_t i = 0; i < ctx->import_count; i++)
         if (ctx->imports[i]->type == LD_COFF_IMPORT_CODE) code_count++;
     ld_coff_section_t *thunks = NULL;
+    // amd64: jmp [rip + iat]. arm64: adrp x16, iat; ldr x16, [x16, :lo12:iat]; br x16
+    const bool arm64 = ctx->machine == LD_COFF_MACHINE_ARM64;
+    const uint32_t thunk_size = arm64 ? 12U : 6U;
     if (code_count) {
-        if (code_count > UINT32_MAX / 6U)
+        if (code_count > UINT32_MAX / thunk_size)
             return ld_coff_fail(ctx, LD_OUTPUT_ERROR,
                                 "too many import thunks");
         thunks = ld_coff_new_synthetic(
                 ctx, ".text$imports",
                 LD_COFF_SCN_CNT_CODE | LD_COFF_SCN_MEM_EXECUTE |
                         LD_COFF_SCN_MEM_READ,
-                (uint32_t) code_count * 6U, 2U, false);
+                (uint32_t) code_count * thunk_size, arm64 ? 4U : 2U, false);
         if (!thunks) return ld_coff_fail(ctx, LD_IO_ERROR, "out of memory");
     }
     uint32_t thunk_offset = 0U;
@@ -301,7 +304,7 @@ static int ld_coff_prepare_imports(ld_coff_context_t *ctx) {
                 public_global->section = thunks;
                 public_global->value = thunk_offset;
             }
-            thunk_offset += 6U;
+            thunk_offset += thunk_size;
         } else if (public_global->import == import &&
                    public_global->kind == LD_COFF_GLOBAL_IMPORT_IAT) {
             public_global->section = addresses;
@@ -820,6 +823,143 @@ static bool ld_coff_add_signed_u64(uint64_t base, int64_t addend,
     return true;
 }
 
+static bool ld_coff_fits_signed(int64_t value, unsigned bits) {
+    return value >= -(INT64_C(1) << (bits - 1U)) &&
+           value < (INT64_C(1) << (bits - 1U));
+}
+
+// The immediate of adr (shift 0) or adrp (shift 12), the addend is the one it holds
+static bool ld_coff_arm64_address(uint8_t *field, uint64_t target,
+                                  uint64_t place, unsigned shift) {
+    uint32_t instruction;
+    ld_coff_read_u32((ld_coff_view_t) {field, 4U}, 0U, &instruction);
+    uint32_t held = (instruction >> 29U & 3U) | (instruction >> 3U & 0x1ffffcU);
+    target += (uint64_t) ((int64_t) ((uint64_t) held << 43U) >> 43U);
+    int64_t value = (int64_t) (target >> shift) - (int64_t) (place >> shift);
+    if (!ld_coff_fits_signed(value, 21U)) return false;
+    instruction &= ~UINT32_C(0x60ffffe0);
+    instruction |= ((uint32_t) value & 3U) << 29U;
+    instruction |= ((uint32_t) value & 0x1ffffcU) << 3U;
+    ld_coff_write_u32(field, 4U, 0U, instruction);
+    return true;
+}
+
+// The unsigned 12 bit immediate of add, in units of 1 << scale for a load or a store
+static void ld_coff_arm64_immediate(uint8_t *field, uint32_t value,
+                                    unsigned scale) {
+    uint32_t instruction;
+    ld_coff_read_u32((ld_coff_view_t) {field, 4U}, 0U, &instruction);
+    value += instruction >> 10U & 0xfffU;
+    instruction &= ~(UINT32_C(0xfff) << 10U);
+    instruction |= (value & (UINT32_C(0xfff) >> scale)) << 10U;
+    ld_coff_write_u32(field, 4U, 0U, instruction);
+}
+
+static bool ld_coff_arm64_load_store(uint8_t *field, uint32_t offset) {
+    uint32_t instruction;
+    ld_coff_read_u32((ld_coff_view_t) {field, 4U}, 0U, &instruction);
+    unsigned scale = instruction >> 30U;
+    // a vector register of 16 bytes
+    if ((instruction & 0x4800000U) == 0x4800000U) scale += 4U;
+    if ((offset & ((1U << scale) - 1U)) != 0U) return false;
+    ld_coff_arm64_immediate(field, offset >> scale, scale);
+    return true;
+}
+
+static bool ld_coff_arm64_branch(uint8_t *field, int64_t distance,
+                                 unsigned bits, unsigned shift) {
+    if (!ld_coff_fits_signed(distance, bits + 2U)) return false;
+    uint32_t instruction;
+    ld_coff_read_u32((ld_coff_view_t) {field, 4U}, 0U, &instruction);
+    instruction |= ((uint32_t) (distance >> 2) & ((1U << bits) - 1U)) << shift;
+    ld_coff_write_u32(field, 4U, 0U, instruction);
+    return true;
+}
+
+/*
+ * The relocations of arm64 instructions, applyRelARM64 of lld/COFF/Chunks.cpp.
+ * The result is what went wrong, NULL when nothing did.
+ */
+static const char *ld_coff_apply_arm64_instruction(
+        uint8_t *field, uint16_t type, uint64_t target, uint64_t place,
+        const ld_coff_output_section_t *target_output) {
+    int64_t distance = (int64_t) (target - place);
+    bool ok = true;
+    switch (type) {
+        case LD_COFF_REL_ARM64_BRANCH26:
+            ok = ld_coff_arm64_branch(field, distance, 26U, 0U);
+            break;
+        case LD_COFF_REL_ARM64_BRANCH19:
+            ok = ld_coff_arm64_branch(field, distance, 19U, 5U);
+            break;
+        case LD_COFF_REL_ARM64_BRANCH14:
+            ok = ld_coff_arm64_branch(field, distance, 14U, 5U);
+            break;
+        case LD_COFF_REL_ARM64_PAGEBASE_REL21:
+            ok = ld_coff_arm64_address(field, target, place, 12U);
+            break;
+        case LD_COFF_REL_ARM64_REL21:
+            ok = ld_coff_arm64_address(field, target, place, 0U);
+            break;
+        case LD_COFF_REL_ARM64_SECREL_LOW12A:
+        case LD_COFF_REL_ARM64_SECREL_HIGH12A:
+        case LD_COFF_REL_ARM64_SECREL_LOW12L:
+            if (!target_output) return "target has no output section";
+            target -= target_output->rva;
+            if (type == LD_COFF_REL_ARM64_SECREL_LOW12L) {
+                ok = ld_coff_arm64_load_store(field, (uint32_t) target & 0xfffU);
+                break;
+            }
+            if (type == LD_COFF_REL_ARM64_SECREL_HIGH12A) {
+                target >>= 12U;
+                ok = target <= 0xfffU;
+            }
+            ld_coff_arm64_immediate(field, (uint32_t) target & 0xfffU, 0U);
+            break;
+        case LD_COFF_REL_ARM64_PAGEOFFSET_12A:
+            ld_coff_arm64_immediate(field, (uint32_t) target & 0xfffU, 0U);
+            break;
+        case LD_COFF_REL_ARM64_PAGEOFFSET_12L:
+            ok = ld_coff_arm64_load_store(field, (uint32_t) target & 0xfffU);
+            break;
+        default:
+            return "unsupported ARM64 relocation";
+    }
+    return ok ? NULL : "target is out of range or misaligned";
+}
+
+/*
+ * The relocations of data are the same on both machines, only numbered
+ * differently: an ARM64 one under its AMD64 number, any other type unchanged.
+ */
+static bool ld_coff_arm64_data_relocation(uint16_t type, uint16_t *amd64) {
+    switch (type) {
+        case LD_COFF_REL_ARM64_ABSOLUTE:
+            *amd64 = LD_COFF_REL_AMD64_ABSOLUTE;
+            return true;
+        case LD_COFF_REL_ARM64_ADDR64:
+            *amd64 = LD_COFF_REL_AMD64_ADDR64;
+            return true;
+        case LD_COFF_REL_ARM64_ADDR32:
+            *amd64 = LD_COFF_REL_AMD64_ADDR32;
+            return true;
+        case LD_COFF_REL_ARM64_ADDR32NB:
+            *amd64 = LD_COFF_REL_AMD64_ADDR32NB;
+            return true;
+        case LD_COFF_REL_ARM64_REL32:
+            *amd64 = LD_COFF_REL_AMD64_REL32;
+            return true;
+        case LD_COFF_REL_ARM64_SECTION:
+            *amd64 = LD_COFF_REL_AMD64_SECTION;
+            return true;
+        case LD_COFF_REL_ARM64_SECREL:
+            *amd64 = LD_COFF_REL_AMD64_SECREL;
+            return true;
+        default:
+            return false;
+    }
+}
+
 static int ld_coff_apply_one_relocation(
         ld_coff_context_t *ctx, ld_coff_section_t *section,
         const ld_coff_relocation_t *relocation) {
@@ -832,8 +972,12 @@ static int ld_coff_apply_one_relocation(
                 ctx, LD_INVALID_INPUT, object, section, relocation,
                 symbol_name, "invalid relocation symbol index");
     }
+    uint16_t type = relocation->type;
+    const bool arm64_instruction =
+            ctx->machine == LD_COFF_MACHINE_ARM64 &&
+            !ld_coff_arm64_data_relocation(relocation->type, &type);
     size_t width;
-    switch (relocation->type) {
+    switch (arm64_instruction ? LD_COFF_REL_AMD64_REL32 : type) {
         case LD_COFF_REL_AMD64_ADDR64:
             width = 8U;
             break;
@@ -867,6 +1011,14 @@ static int ld_coff_apply_one_relocation(
     ld_coff_view_t field_view = {field, width};
     uint32_t place = section->output->rva + section->output_offset +
                      relocation->offset;
+    if (arm64_instruction) {
+        const char *failure = ld_coff_apply_arm64_instruction(
+                field, type, symbol_rva, place, symbol_output);
+        return failure ? ld_coff_relocation_fail(
+                                 ctx, LD_RELOCATION_ERROR, object, section,
+                                 relocation, symbol->name, "%s", failure)
+                       : LD_OK;
+    }
     uint32_t addend32 = 0U;
     uint64_t addend64 = 0U;
     uint16_t addend16 = 0U;
@@ -877,7 +1029,7 @@ static int ld_coff_apply_one_relocation(
     else
         ld_coff_read_u16(field_view, 0, &addend16);
 
-    switch (relocation->type) {
+    switch (type) {
         case LD_COFF_REL_AMD64_ADDR64: {
             uint64_t base = absolute ? 0U : ctx->image_base;
             int64_t signed_addend;
@@ -937,7 +1089,7 @@ static int ld_coff_apply_one_relocation(
         case LD_COFF_REL_AMD64_REL32_5: {
             int32_t signed_addend;
             memcpy(&signed_addend, &addend32, sizeof(signed_addend));
-            unsigned extra = relocation->type - LD_COFF_REL_AMD64_REL32;
+            unsigned extra = type - LD_COFF_REL_AMD64_REL32;
             int64_t value = (int64_t) symbol_rva + signed_addend - place - 4 -
                             (int64_t) extra;
             if (value < INT32_MIN || value > INT32_MAX)
@@ -1108,6 +1260,16 @@ static int ld_coff_fill_imports(ld_coff_context_t *ctx) {
             ld_coff_import_t *import = ctx->imports[i];
             if (import->type != LD_COFF_IMPORT_CODE) continue;
             uint32_t offset = import->thunk_offset;
+            if (ctx->machine == LD_COFF_MACHINE_ARM64) {
+                uint32_t target = address_rva + import->iat_offset;
+                uint8_t *thunk = code + offset;
+                ld_coff_write_u32(thunk, 12U, 0U, 0x90000010U);
+                ld_coff_write_u32(thunk, 12U, 4U, 0xf9400210U);
+                ld_coff_write_u32(thunk, 12U, 8U, 0xd61f0200U);
+                ld_coff_arm64_address(thunk, target, code_rva + offset, 12U);
+                ld_coff_arm64_load_store(thunk + 4U, target & 0xfffU);
+                continue;
+            }
             int64_t displacement =
                     (int64_t) address_rva + import->iat_offset -
                     ((int64_t) code_rva + offset + 6);
@@ -1225,11 +1387,16 @@ static int ld_coff_runtime_function_compare(const void *left,
 static int ld_coff_sort_pdata(ld_coff_context_t *ctx) {
     ld_coff_output_section_t *pdata = ld_coff_output_named(ctx, ".pdata");
     if (!pdata || pdata->virtual_size == 0U) return LD_OK;
-    if (pdata->virtual_size % 12U != 0U)
+    // a RUNTIME_FUNCTION of arm64 has no end address
+    const bool has_end = ctx->machine != LD_COFF_MACHINE_ARM64;
+    const uint32_t entry_size = has_end ? 12U : 8U;
+    if (pdata->virtual_size % entry_size != 0U)
         return ld_coff_fail(ctx, LD_INVALID_INPUT,
-                            ".pdata size is not a multiple of 12 bytes");
-    qsort(pdata->data, pdata->virtual_size / 12U, 12U,
+                            ".pdata size is not a multiple of %u bytes",
+                            entry_size);
+    qsort(pdata->data, pdata->virtual_size / entry_size, entry_size,
           ld_coff_runtime_function_compare);
+    if (!has_end) return LD_OK;
     for (uint32_t offset = 0; offset < pdata->virtual_size; offset += 12U) {
         ld_coff_view_t view = {pdata->data, pdata->raw_size};
         uint32_t begin, end;
@@ -1348,8 +1515,7 @@ static int ld_coff_write_pe(ld_coff_context_t *ctx, uint8_t **result,
     ld_coff_write_u32(image, (size_t) image_size, 0x3cU, LD_PE_OFFSET);
     memcpy(image + LD_PE_OFFSET, "PE\0\0", 4U);
     uint64_t coff = LD_PE_OFFSET + 4U;
-    ld_coff_write_u16(image, (size_t) image_size, coff,
-                      LD_COFF_MACHINE_AMD64);
+    ld_coff_write_u16(image, (size_t) image_size, coff, ctx->machine);
     ld_coff_write_u16(image, (size_t) image_size, coff + 2U,
                       (uint16_t) ctx->output_count);
     if (string_table_offset != 0U) {

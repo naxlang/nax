@@ -2,7 +2,7 @@
 #define NAX_COFF_FORMAT_H
 
 /*
- * PE/COFF wire constants used by Nax's Windows AMD64 object reader and
+ * PE/COFF wire constants used by Nax's Windows object reader and
  * linker.  This file is intentionally independent of the Windows SDK.
  *
  * Source: llvm-project/llvm/include/llvm/BinaryFormat/COFF.h
@@ -41,6 +41,7 @@ enum {
 enum {
     LD_COFF_MACHINE_UNKNOWN = 0x0000,
     LD_COFF_MACHINE_AMD64 = 0x8664,
+    LD_COFF_MACHINE_ARM64 = 0xaa64,
 
     LD_COFF_SYM_UNDEFINED = 0,
     LD_COFF_SYM_ABSOLUTE = -1,
@@ -98,6 +99,26 @@ enum {
     LD_COFF_REL_AMD64_REL32_5 = 0x0009,
     LD_COFF_REL_AMD64_SECTION = 0x000a,
     LD_COFF_REL_AMD64_SECREL = 0x000b,
+};
+
+enum {
+    LD_COFF_REL_ARM64_ABSOLUTE = 0x0000,
+    LD_COFF_REL_ARM64_ADDR32 = 0x0001,
+    LD_COFF_REL_ARM64_ADDR32NB = 0x0002,
+    LD_COFF_REL_ARM64_BRANCH26 = 0x0003,
+    LD_COFF_REL_ARM64_PAGEBASE_REL21 = 0x0004,
+    LD_COFF_REL_ARM64_REL21 = 0x0005,
+    LD_COFF_REL_ARM64_PAGEOFFSET_12A = 0x0006,
+    LD_COFF_REL_ARM64_PAGEOFFSET_12L = 0x0007,
+    LD_COFF_REL_ARM64_SECREL = 0x0008,
+    LD_COFF_REL_ARM64_SECREL_LOW12A = 0x0009,
+    LD_COFF_REL_ARM64_SECREL_HIGH12A = 0x000a,
+    LD_COFF_REL_ARM64_SECREL_LOW12L = 0x000b,
+    LD_COFF_REL_ARM64_SECTION = 0x000d,
+    LD_COFF_REL_ARM64_ADDR64 = 0x000e,
+    LD_COFF_REL_ARM64_BRANCH19 = 0x000f,
+    LD_COFF_REL_ARM64_BRANCH14 = 0x0010,
+    LD_COFF_REL_ARM64_REL32 = 0x0011,
 };
 
 enum {

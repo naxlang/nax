@@ -673,12 +673,7 @@ int ld_link(const ld_options_t *options) {
         return ld_link_elf(options);
     }
     if (options->os == LD_OS_WINDOWS) {
-        if (options->arch == LD_ARCH_AMD64) {
-            return ld_link_coff(options);
-        }
-        return ld_report_option_error(
-                options, LD_UNSUPPORTED,
-                "the COFF linker currently supports windows/amd64 only");
+        return ld_link_coff(options);
     }
     if (options->os != LD_OS_DARWIN || options->arch != LD_ARCH_ARM64) {
         if (options->diagnostic) {
