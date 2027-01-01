@@ -525,7 +525,7 @@ void co_error_trace(char *path, char *fn_name, n_int_t line, n_int_t column) {
         .line = line,
         .column = column,
     };
-    rt_vec_push(&co->traces, errort_trace_rtype.hash, &trace);
+    rti_vec_push(&co->traces, &errort_trace_rtype, &trace);
 }
 
 // a thrown error starts a new trace, any earlier one belongs to an error that was caught

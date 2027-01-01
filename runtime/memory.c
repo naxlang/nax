@@ -34,14 +34,10 @@ void fndefs_deserialize() {
  */
 void rtypes_deserialize() {
     RDEBUGF("[rtypes_deserialize] start");
-    sc_map_init_64v(&rt_rtype_map, rt_rtype_count * 2, 0);
     builtin_rtype_init();
 
-    rtype_t *rt_rtype_ptr = &rt_rtype_data;
-
-    // element_hashs
     for (int i = 0; i < rt_rtype_count; ++i) {
-        rtype_t *r = &rt_rtype_ptr[i];
+        rtype_t *r = &rt_rtype_data[i];
         if (r->kind == TYPE_NULL) {
             rt_null_rtype = r;
         }
@@ -55,10 +51,6 @@ void rtypes_deserialize() {
         } else if (r->kind == TYPE_VEC) {
             vec_rtype = *r;
         }
-
-        // rtype 已经组装完毕，现在加入到 rtype table 中
-        sc_map_put_64v(&rt_rtype_map, r->hash, r);
-        RDEBUGF("[rtypes_deserialize] hash=%ld to table success, kind=%s", r->hash, type_kind_str[r->kind]);
     }
 }
 

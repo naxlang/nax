@@ -127,6 +127,8 @@ static void elf_custom_links() {
     };
     elf_put_sym(ctx->symtab_section, ctx->symtab_hash, &sym, SYMBOL_RTYPE_DATA);
     elf_put_global_symbol(ctx, SYMBOL_RTYPE_COUNT, &ct_rtype_count, QWORD);
+    elf_put_global_symbol(ctx, SYMBOL_RTYPE_SLOTS_OFFSET, &ct_rtype_slots_offset, QWORD);
+    elf_put_global_symbol(ctx, SYMBOL_RTYPE_SLOTS_CAP, &ct_rtype_slots_cap, QWORD);
 
     // fndef --------------------------------------------------------------------------
     ct_fndef_size = collect_fndef_list(ctx);
@@ -242,6 +244,8 @@ static void mach_custom_links() {
                  SYMBOL_RTYPE_DATA);
 
     macho_put_global_symbol(ctx, SYMBOL_RTYPE_COUNT, &ct_rtype_count, QWORD);
+    macho_put_global_symbol(ctx, SYMBOL_RTYPE_SLOTS_OFFSET, &ct_rtype_slots_offset, QWORD);
+    macho_put_global_symbol(ctx, SYMBOL_RTYPE_SLOTS_CAP, &ct_rtype_slots_cap, QWORD);
 
     // fndef --------------------------------------------------------------------------
     ct_fndef_size = collect_fndef_list(ctx);
@@ -465,6 +469,10 @@ static void coff_custom_links() {
                       ct_rtype_size);
     coff_put_metadata(object, globals, SYMBOL_RTYPE_COUNT, &ct_rtype_count,
                       sizeof(ct_rtype_count));
+    coff_put_metadata(object, globals, SYMBOL_RTYPE_SLOTS_OFFSET, &ct_rtype_slots_offset,
+                      sizeof(ct_rtype_slots_offset));
+    coff_put_metadata(object, globals, SYMBOL_RTYPE_SLOTS_CAP, &ct_rtype_slots_cap,
+                      sizeof(ct_rtype_slots_cap));
 
     ct_fndef_size = collect_fndef_list(object);
     ct_fndef_data = fndefs_serialize();

@@ -58,6 +58,8 @@ void rt_vec_append(n_vec_t *dst, n_vec_t *src, int64_t element_hash);
  * @param vec
  * @param value
  */
+void rti_vec_push(n_vec_t *vec, rtype_t *element_rtype, void *ref);
+
 void rt_vec_push(n_vec_t *vec, int64_t element_hash, void *ref);
 
 void rt_vec_grow(n_vec_t *vec, int64_t element_hash, int64_t custom_capacity);

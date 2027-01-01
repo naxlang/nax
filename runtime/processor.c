@@ -568,9 +568,7 @@ void sched_init(bool use_t0) {
     uv_key_create(&tls_coroutine_key);
 
     // - 读取当前 cpu 线程数初始化相应数量的 p
-    uv_cpu_info_t *info;
-    uv_cpu_info(&info, &cpu_count);
-    uv_free_cpu_info(info, cpu_count);
+    cpu_count = (int) uv_available_parallelism();
 
     // - 初始化全局标识
     gc_barrier = false;

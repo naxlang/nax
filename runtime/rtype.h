@@ -6,20 +6,15 @@
 #include "utils/sc_map.h"
 #include "utils/type.h"
 
-extern struct sc_map_64v rt_rtype_map;
-
 extern rtype_t *rt_null_rtype;
 
 // GC_RTYPE(TYPE_STRUCT, 4, TYPE_GC_SCAN, TYPE_GC_SCAN, TYPE_GC_SCAN, TYPE_GC_NOSCAN);
 extern rtype_t linkco_rtype; // rtype 预生成
 
-// 添加 hash table gc_rtype(TYPE_UINT8, 0);
+// gc_rtype(TYPE_UINT8, 0);
 extern rtype_t string_element_rtype;
 
-// 添加 hash table gc_rtype(TYPE_UINT64, 0);
-extern rtype_t uint64_rtype;
-
-// 添加 hash table  (GC_RTYPE(TYPE_STRING, 7, TYPE_GC_SCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN);)
+// (GC_RTYPE(TYPE_STRING, 7, TYPE_GC_SCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN);)
 extern rtype_t string_rtype;
 
 // 默认会被 rtypes_deserialize 覆盖为 compile 中的值
@@ -99,22 +94,15 @@ static inline void builtin_rtype_init() {
 
     // 初始化字符串元素 rtype
     string_element_rtype = GC_RTYPE(TYPE_UINT8, 0);
-    sc_map_put_64v(&rt_rtype_map, string_element_rtype.hash, &string_element_rtype);
-
-    // 初始化 uint64 rtype
-    uint64_rtype = GC_RTYPE(TYPE_UINT64, 0);
-    sc_map_put_64v(&rt_rtype_map, uint64_rtype.hash, &uint64_rtype);
 
     // 初始化字符串 rtype
     // a word each, the 5 of n_string_t and n_vec_t: data, length, capacity and the allocator
     _Static_assert(sizeof(n_string_t) == 5 * POINTER_SIZE, "string and vec rtypes below");
     string_rtype = GC_RTYPE(TYPE_STRING, 5, TYPE_GC_SCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN,
                             TYPE_GC_NOSCAN);
-    sc_map_put_64v(&rt_rtype_map, string_rtype.hash, &string_rtype);
 
     string_ref_rtype = GC_RTYPE(TYPE_STRING, 5, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN,
                                 TYPE_GC_NOSCAN);
-    sc_map_put_64v(&rt_rtype_map, string_rtype.hash, &string_rtype);
 
     // 测试 gc_bits
     assert(bitmap_test((uint8_t *) &string_rtype.gc_bits, 0) == 1);
@@ -129,13 +117,13 @@ static inline void builtin_rtype_init() {
                                   TYPE_GC_SCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN,
                                   TYPE_GC_SCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN,
                                   TYPE_GC_NOSCAN, TYPE_GC_NOSCAN);
-    sc_map_put_64v(&rt_rtype_map, errort_trace_rtype.hash, &errort_trace_rtype);
 
     // 初始化向量 rtype
     vec_rtype = GC_RTYPE(TYPE_VEC, 5, TYPE_GC_SCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN, TYPE_GC_NOSCAN);
 }
 
 
+// the type the program carries with this hash, NULL when there is none
 rtype_t *rt_find_rtype(int64_t hash);
 
 void *rt_find_data(int64_t offset);

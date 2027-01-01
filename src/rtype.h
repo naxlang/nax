@@ -1019,6 +1019,14 @@ static inline int64_t *ct_rtypes_collect() {
     ct_rtype_list = list;
     ct_rtype_count = ct_rtype_list->length;
     ct_rtype_size = ct_rtype_count * sizeof(rtype_t);
+
+    // the program finds them in the same way, rt_find_rtype
+    for (ct_rtype_slots_cap = 1; ct_rtype_slots_cap < ct_rtype_count * 2; ct_rtype_slots_cap *= 2) {}
+    ct_rtype_slots = mallocz(ct_rtype_slots_cap * sizeof(uint32_t));
+    for (int64_t index = 0; index < ct_rtype_count; ++index) {
+        ct_rtype_slot_put(index);
+    }
+    ct_rtype_slots_offset = data_put((uint8_t *) ct_rtype_slots, ct_rtype_slots_cap * sizeof(uint32_t));
     return places;
 }
 
