@@ -74,6 +74,8 @@ typedef struct {
     bool strip;
     /* -dead_strip, --gc-sections: what nothing reaches from the entry is left out. */
     bool dead_strip;
+    /* -z norelro: what only relocations write is not read-only after the start, and no segment of its own. */
+    bool no_relro;
     /* -u, as in ld64: must be defined, and is reached as the entry is. For what only dlsym looks up. */
     ld_string_list_t required_symbols;
     /* -no_exported_symbols, as in ld64: nothing the program defines is found by dlsym. */

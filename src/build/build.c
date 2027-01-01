@@ -710,6 +710,7 @@ static void ld_elf_exe(slice_t *modules, char *ldflags) {
     options.pie = false;
     options.adhoc_codesign = false;
     options.dead_strip = true;
+    options.no_relro = true; // musl protects nothing in a static program
 
     if (BUILD_ARCH == ARCH_ARM64) {
         options.arch = LD_ARCH_ARM64;
