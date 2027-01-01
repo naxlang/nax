@@ -1,0 +1,1380 @@
+=== test_simd_integers[exclude_arch=riscv64]
+--- main.x
+import arch.amd64
+import arch.arm64
+import arch.simd
+
+macro plain(ident op, reg a, reg b, reg out) -> quote {
+    u8x16 x = VLD [$a]
+    u8x16 y = VLD [$b]
+    u8x16 d = simd.$op x, y
+    [$out] = VST d
+    d = VLD [$a]
+    d = simd.$op d, y
+    [$out + 16] = VST d
+    d = VLD [$b]
+    d = simd.$op x, d
+    [$out + 32] = VST d
+    $out = ADD $out, 48
+}
+
+// the same with an input in a register that the inst may use for itself
+macro scratch(ident op, reg r, reg a, reg b, reg out) -> quote {
+    u8x16 x = VLD [$a]
+    u8x16 y = VLD [$b]
+    u8x16 $r = VLD [$a]
+    u8x16 d = simd.$op $r, y
+    [$out] = VST d
+    $r = VLD [$a]
+    y = simd.$op $r, y
+    [$out + 16] = VST y
+    $r = VLD [$b]
+    d = simd.$op x, $r
+    [$out + 32] = VST d
+    $r = VLD [$b]
+    x = simd.$op x, $r
+    [$out + 48] = VST x
+    $out = ADD $out, 64
+}
+
+macro each(reg r, reg q, reg a, reg b, reg out, ...[ident] ops) -> {
+    [syntax_t] lines = []
+    for op in ops {
+        lines.push(quote {
+            @plain($op, $a, $b, $out)
+            @scratch($op, $r, $a, $b, $out)
+            @scratch($op, $q, $a, $b, $out)
+        })
+    }
+    return lines
+}
+
+// every way to place the registers has to give the same
+fn show(string name, ptr<[[u64;2];11]> ways) {
+    println(name, (*ways)[0][0], (*ways)[0][1])
+    for i in 1..11 {
+        if (*ways)[i][0] != (*ways)[0][0] || (*ways)[i][1] != (*ways)[0][1] { println(name, 'differs in way', i) }
+    }
+}
+
+#target arm64
+asm run0(anyptr a, anyptr b, anyptr out) {
+    @each(arm64.V31, arm64.V30, a, b, out, EQ8, GT8, EQ16, GT16, EQ32, GT32, ZIPLO8, ZIPHI8, ZIPLO16, ZIPHI16, ZIPLO32, ZIPHI32, ZIPLO64, ZIPHI64, UNZIPEVEN8, UNZIPODD8, UNZIPEVEN16, UNZIPODD16)
+    RET
+}
+
+#target amd64
+asm run0(anyptr a, anyptr b, anyptr out) {
+    @each(amd64.XMM15, amd64.XMM14, a, b, out, EQ8, GT8, EQ16, GT16, EQ32, GT32, ZIPLO8, ZIPHI8, ZIPLO16, ZIPHI16, ZIPLO32, ZIPHI32, ZIPLO64, ZIPHI64, UNZIPEVEN8, UNZIPODD8, UNZIPEVEN16, UNZIPODD16)
+    RET
+}
+
+#target arm64
+asm run1(anyptr a, anyptr b, anyptr out) {
+    @each(arm64.V31, arm64.V30, a, b, out, UNZIPEVEN32, UNZIPODD32, ANDN, MINU8, MAXU8, MIN16, MAX16, ADDSU8, SUBSU8, ADDS16, SUBS16, AVGU8, MULHU16, MADD16, EXTMULLOU32, EXTMULHIU32, NARROWU16, NARROW32)
+    RET
+}
+
+#target amd64
+asm run1(anyptr a, anyptr b, anyptr out) {
+    @each(amd64.XMM15, amd64.XMM14, a, b, out, UNZIPEVEN32, UNZIPODD32, ANDN, MINU8, MAXU8, MIN16, MAX16, ADDSU8, SUBSU8, ADDS16, SUBS16, AVGU8, MULHU16, MADD16, EXTMULLOU32, EXTMULHIU32, NARROWU16, NARROW32)
+    RET
+}
+
+#target arm64
+asm run2(anyptr a, anyptr b, anyptr out) {
+    @each(arm64.V31, arm64.V30, a, b, out, MADDU8)
+    RET
+}
+
+#target amd64
+asm run2(anyptr a, anyptr b, anyptr out) {
+    @each(amd64.XMM15, amd64.XMM14, a, b, out, MADDU8)
+    RET
+}
+
+#target arm64
+asm run3(anyptr a, anyptr b, anyptr out) {
+    @each(arm64.V31, arm64.V30, a, b, out, SHUFFLE8)
+    RET
+}
+
+#target amd64
+asm run3(anyptr a, anyptr b, anyptr out) {
+    @each(amd64.XMM15, amd64.XMM14, a, b, out, SHUFFLE8)
+    RET
+}
+
+fn main() {
+    [string;18] names0 = ['EQ8', 'GT8', 'EQ16', 'GT16', 'EQ32', 'GT32', 'ZIPLO8', 'ZIPHI8', 'ZIPLO16', 'ZIPHI16', 'ZIPLO32', 'ZIPHI32', 'ZIPLO64', 'ZIPHI64', 'UNZIPEVEN8', 'UNZIPODD8', 'UNZIPEVEN16', 'UNZIPODD16']
+    [[u64;2];3] a0 = [[0x7f00ffffff8101, 0x1ff80fe8080ff80], [0x88e401ddc70ef930, 0xc3040d0b0fa23475], [0x7fffffff80000000, 0x7fffffff8000]]
+    [[u64;2];3] b0 = [[0xff018100fe8001fe, 0x1fe017f01818080], [0x889161aac70e0beb, 0xfbd530b0f58ce75], [0xffffffff80000000, 0xffff800100008000]]
+    [[[u64;2];11];18] out0 = []
+    for t in 0..3 {
+        run0(&a0[t] as anyptr, &b0[t] as anyptr, &out0 as anyptr)
+        for i in 0..18 { show(names0[i], &out0[i]) }
+    }
+    [string;18] names1 = ['UNZIPEVEN32', 'UNZIPODD32', 'ANDN', 'MINU8', 'MAXU8', 'MIN16', 'MAX16', 'ADDSU8', 'SUBSU8', 'ADDS16', 'SUBS16', 'AVGU8', 'MULHU16', 'MADD16', 'EXTMULLOU32', 'EXTMULHIU32', 'NARROWU16', 'NARROW32']
+    [[u64;2];3] a1 = [[0x7f00ffffff8101, 0x1ff80fe8080ff80], [0x88e401ddc70ef930, 0xc3040d0b0fa23475], [0x7fffffff80000000, 0x7fffffff8000]]
+    [[u64;2];3] b1 = [[0xff018100fe8001fe, 0x1fe017f01818080], [0x889161aac70e0beb, 0xfbd530b0f58ce75], [0xffffffff80000000, 0xffff800100008000]]
+    [[[u64;2];11];18] out1 = []
+    for t in 0..3 {
+        run1(&a1[t] as anyptr, &b1[t] as anyptr, &out1 as anyptr)
+        for i in 0..18 { show(names1[i], &out1[i]) }
+    }
+    [string;1] names2 = ['MADDU8']
+    [[u64;2];2] a2 = [[0x6606745657c99d16, 0xc40289ebb4b0cf76], [0xffffffffffffffff, 0xffffffffffffffff]]
+    [[u64;2];2] b2 = [[0x34192e3d07361a10, 0x33a2a002c352d3e], [0x4040404040404040, 0x4040404040404040]]
+    [[[u64;2];11];1] out2 = []
+    for t in 0..2 {
+        run2(&a2[t] as anyptr, &b2[t] as anyptr, &out2 as anyptr)
+        for i in 0..1 { show(names2[i], &out2[i]) }
+    }
+    [string;1] names3 = ['SHUFFLE8']
+    [[u64;2];2] a3 = [[0x7f00ffffff8101, 0x1ff80fe8080ff80], [0x88e401ddc70ef930, 0xc3040d0b0fa23475]]
+    [[u64;2];2] b3 = [[0x8090a0b0c0d0e0f, 0x1020304050607], [0xffffff8080800507, 0xff0805088080ff03]]
+    [[[u64;2];11];1] out3 = []
+    for t in 0..2 {
+        run3(&a3[t] as anyptr, &b3[t] as anyptr, &out3 as anyptr)
+        for i in 0..1 { show(names3[i], &out3[i]) }
+    }
+}
+--- output.txt
+EQ8 0 18374686479671623935
+GT8 18446742978492825855 71776119061282560
+EQ16 0 0
+GT16 18446744073709486080 18446462598732906495
+EQ32 0 0
+GT32 18446744073709551615 18446744069414584320
+ZIPLO8 18374546837425225217 18374688126808359167
+ZIPHI8 108228779976917120 72619440209952766
+ZIPLO16 18338939153367859457 18374968502273442047
+ZIPHI16 108509155433709440 143554432875856126
+ZIPLO32 18338659877380915457 18375109791656640767
+ZIPHI32 108509155433709440 143553883128430846
+ZIPLO64 35748421553848577 18375109795918119422
+ZIPHI64 143975543665131392 143553883120173184
+UNZIPEVEN8 18446322413147782913 18338518594448556286
+UNZIPODD8 108228223761973121 72340722568789505
+UNZIPEVEN16 9295147606176923905 107946205488611838
+UNZIPODD16 143975000351703039 143553895963164288
+EQ8 18374686483966525440 1099494850815
+GT8 71777214277878015 71776119061282560
+EQ16 4294901760 0
+GT16 18446462598732840960 4294967295
+EQ32 0 0
+GT32 18446744073709551615 4294967295
+ZIPLO8 14395490187406338864 9838273796056918749
+ZIPHI8 1085183491487069557 1135959357298379531
+ZIPLO16 14343620726365092144 9840797175253696989
+ZIPHI16 1105650900442362997 1134277104507751691
+ZIPLO32 14343414970506475824 9840754045850223069
+ZIPHI32 1105860710688240757 1134153991148801291
+ZIPLO64 9864011135887276336 9840754046893165547
+ZIPHI64 14052371078460879989 1134153988134456949
+UNZIPEVEN8 291505228130094640 13622078759890456299
+UNZIPODD8 14054906730387720185 1104243713361692427
+UNZIPEVEN16 939902624384022832 5984103533436865515
+UNZIPODD16 14052373928058603278 1134079554090026766
+EQ8 72057594037927935 65535
+GT8 18374686479671623680 18446742974197923840
+EQ16 281474976710655 65535
+GT16 18446462598732840960 18446744069414584320
+EQ32 4294967295 0
+GT32 18446744069414584320 18446744069414584320
+ZIPLO8 9259400833873739776 18410715276690587647
+ZIPHI8 71777216433750016 18374966857292513791
+ZIPLO16 9223512774343131136 18446603336221196287
+ZIPHI16 281472829259776 18446462600880422911
+ZIPLO32 9223372039002259456 18446744071562067967
+ZIPHI32 140741783289856 18446603340516196351
+ZIPLO64 9223372034707292160 18446744071562067968
+ZIPHI64 140737488322560 18446603340516196352
+UNZIPEVEN8 72056498821201920 18374967958943236096
+UNZIPODD8 36028249410600960 18410715830741336064
+UNZIPEVEN16 9223231303661322240 9223794253614743552
+UNZIPODD16 281472829194240 18446462603027775488
+UNZIPEVEN32 9259681763389571329 108509157547573758
+UNZIPODD32 143975541517517055 143553887373197568
+ANDN 35466942307336193 422764368396032
+MINU8 281479246512385 143553883120107648
+MAXU8 18410576738225455614 143975543665196928
+MIN16 18375109795918151937 143694068688388224
+MAX16 35748421553816062 143835358096916352
+ADDSU8 18410858213202166527 216034241534754815
+SUBSU8 35466942307336192 421660545023744
+ADDS16 18410858213177000703 287529426785239040
+SUBS16 107664174321991680 422214612582144
+AVGU8 9241458457666666880 143906002792726656
+MULHU16 35466401091092736 845249576534079
+MADD16 18410997301406531966 18394378754391539840
+EXTMULLOU32 18338521057553743870 35609595351105280
+EXTMULHIU32 54468161063337984 1120427972099074
+NARROWU16 18374686481819041792 18446742974197924095
+NARROW32 9223231301513871617 9223231297218969600
+UNZIPEVEN32 1126520537251510576 1105860713765538795
+UNZIPODD32 14052371080495235549 1134153990168207786
+ANDN 28147862743347216 13835071249432326144
+MINU8 9840648493776898864 1082004151629001845
+MAXU8 9864116689003543019 14104520914966335093
+MIN16 9840648712820291888 14052371078456069749
+MAX16 9864116469960149995 1134153988139267189
+ADDSU8 18446571450369114111 15186525066595336170
+SUBSU8 23362642110377472 12970366926831878144
+ADDS16 9223481470710711579 15186525066595271402
+SUBS16 23538563970821445 12918498565303199232
+AVGU8 9852523331026059918 7593403270786023797
+MULHU16 5261893994614754201 863851354990258766
+MADD16 4055389098403795924 34716452427201833
+EXTMULLOU32 11153041101295963920 5262137700312086978
+EXTMULHIU32 67533587117776761 863976462934745209
+NARROWU16 72057589759672320 18446742974214635775
+NARROW32 9223512772195680256 9223231297218969600
+UNZIPEVEN32 18446603338368679936 140739635838976
+UNZIPODD32 140735340871679 18446603344811130879
+ANDN 0 140733193322496
+MINU8 9223372034707292160 139642271727616
+MAXU8 18446744071562067968 18446604435732791296
+MIN16 18446744071562067968 18446603344811098112
+MAX16 9223372034707292160 140733193420800
+ADDSU8 18446744073692774400 18446744073709551360
+SUBSU8 0 1095216594944
+ADDS16 9223090555435614208 18446462603027775488
+SUBS16 9223090561878065152 422212465000448
+AVGU8 13835058053134680064 9259542123273814016
+MULHU16 9223090554361872384 70364449226752
+MADD16 18446603345884872704 13835339527037648896
+EXTMULLOU32 4611686018427387904 9223372030412324865
+EXTMULHIU32 140736414613504 140732119711743
+NARROWU16 71776123339407360 0
+NARROW32 9223231301513871360 9223794249319809024
+MADDU8 1535209973075087698 198183097976504567
+MADDU8 9187483429707480960 9187483429707480960
+SHUFFLE8 9295289447430029057 108649340993568512
+SHUFFLE8 392 32934174297948359
+
+=== test_simd_floats[exclude_arch=riscv64]
+--- main.x
+import arch.amd64
+import arch.arm64
+import arch.simd
+
+macro plain(ident op, reg a, reg b, reg out) -> quote {
+    u8x16 x = VLD [$a]
+    u8x16 y = VLD [$b]
+    u8x16 d = simd.$op x, y
+    [$out] = VST d
+    d = VLD [$a]
+    d = simd.$op d, y
+    [$out + 16] = VST d
+    d = VLD [$b]
+    d = simd.$op x, d
+    [$out + 32] = VST d
+    $out = ADD $out, 48
+}
+
+// the same with an input in a register that the inst may use for itself
+macro scratch(ident op, reg r, reg a, reg b, reg out) -> quote {
+    u8x16 x = VLD [$a]
+    u8x16 y = VLD [$b]
+    u8x16 $r = VLD [$a]
+    u8x16 d = simd.$op $r, y
+    [$out] = VST d
+    $r = VLD [$a]
+    y = simd.$op $r, y
+    [$out + 16] = VST y
+    $r = VLD [$b]
+    d = simd.$op x, $r
+    [$out + 32] = VST d
+    $r = VLD [$b]
+    x = simd.$op x, $r
+    [$out + 48] = VST x
+    $out = ADD $out, 64
+}
+
+macro each(reg r, reg q, reg a, reg b, reg out, ...[ident] ops) -> {
+    [syntax_t] lines = []
+    for op in ops {
+        lines.push(quote {
+            @plain($op, $a, $b, $out)
+            @scratch($op, $r, $a, $b, $out)
+            @scratch($op, $q, $a, $b, $out)
+        })
+    }
+    return lines
+}
+
+// every way to place the registers has to give the same
+fn show(string name, ptr<[[u64;2];11]> ways) {
+    println(name, (*ways)[0][0], (*ways)[0][1])
+    for i in 1..11 {
+        if (*ways)[i][0] != (*ways)[0][0] || (*ways)[i][1] != (*ways)[0][1] { println(name, 'differs in way', i) }
+    }
+}
+
+#target arm64
+asm run0(anyptr a, anyptr b, anyptr out) {
+    @each(arm64.V31, arm64.V30, a, b, out, FEQ32, FGT32, FGE32, FMIN32, FMAX32)
+    RET
+}
+
+#target amd64
+asm run0(anyptr a, anyptr b, anyptr out) {
+    @each(amd64.XMM15, amd64.XMM14, a, b, out, FEQ32, FGT32, FGE32, FMIN32, FMAX32)
+    RET
+}
+
+#target arm64
+asm run1(anyptr a, anyptr b, anyptr out) {
+    @each(arm64.V31, arm64.V30, a, b, out, FGT64, FMIN64, FMAX64)
+    RET
+}
+
+#target amd64
+asm run1(anyptr a, anyptr b, anyptr out) {
+    @each(amd64.XMM15, amd64.XMM14, a, b, out, FGT64, FMIN64, FMAX64)
+    RET
+}
+
+fn main() {
+    [string;5] names0 = ['FEQ32', 'FGT32', 'FGE32', 'FMIN32', 'FMAX32']
+    [[u64;2];2] a0 = [[0xc00000003fc00000, 0x40500000], [0xba83126f501502f9, 0xc0e0000040e00000]]
+    [[u64;2];2] b0 = [[0x400000003fc00000, 0x3f800000c0500000], [0xba83126f4e6e6b28, 0xc100000041000000]]
+    [[[u64;2];11];5] out0 = []
+    for t in 0..2 {
+        run0(&a0[t] as anyptr, &b0[t] as anyptr, &out0 as anyptr)
+        for i in 0..5 { show(names0[i], &out0[i]) }
+    }
+    [string;3] names1 = ['FGT64', 'FMIN64', 'FMAX64']
+    [[u64;2];2] a1 = [[0x3ff8000000000000, 0xc002000000000000], [0x7e37e43c8800759c, 0x4008000000000000]]
+    [[u64;2];2] b1 = [[0x3ff8000000000000, 0xc004000000000000], [0x7e031cfd3999f7b0, 0x4010000000000000]]
+    [[[u64;2];11];3] out1 = []
+    for t in 0..2 {
+        run1(&a1[t] as anyptr, &b1[t] as anyptr, &out1 as anyptr)
+        for i in 0..3 { show(names1[i], &out1[i]) }
+    }
+}
+--- output.txt
+FEQ32 4294967295 0
+FGT32 0 4294967295
+FGE32 4294967295 4294967295
+FMIN32 13835058056351711232 3226468352
+FMAX32 4611686019496935424 4575657222487408640
+FEQ32 18446744069414584320 0
+FGT32 4294967295 18446744069414584320
+FGE32 18446744073709551615 18446744069414584320
+FMIN32 13439605982270221096 13907115650408513536
+FMAX32 13439605982297916153 13898108451155869696
+FGT64 0 18446744073709551615
+FMIN64 4609434218613702656 13836183955189006336
+FMAX64 4609434218613702656 13835621005235585024
+FGT64 18446744073709551615 0
+FMIN64 9080133147627747248 4613937818241073152
+FMAX64 9094988921128908188 4616189618054758400
+
+=== test_simd_one_operand[exclude_arch=riscv64]
+--- main.x
+import arch.amd64
+import arch.arm64
+import arch.simd
+
+macro one(ident op, reg r, reg a, reg out) -> quote {
+    u8x16 x = VLD [$a]
+    u8x16 d = simd.$op x
+    [$out] = VST d
+    x = simd.$op x
+    [$out + 16] = VST x
+    u8x16 $r = VLD [$a]
+    d = simd.$op $r
+    [$out + 32] = VST d
+    $out = ADD $out, 48
+}
+
+macro each(reg r, reg a, reg out, ...[ident] ops) -> {
+    [syntax_t] lines = []
+    for op in ops { lines.push(quote { @one($op, $r, $a, $out) }) }
+    return lines
+}
+
+// every way to place the registers has to give the same
+fn show(string name, ptr<[[u64;2];3]> ways) {
+    println(name, (*ways)[0][0], (*ways)[0][1])
+    for i in 1..3 {
+        if (*ways)[i][0] != (*ways)[0][0] || (*ways)[i][1] != (*ways)[0][1] { println(name, 'differs in way', i) }
+    }
+}
+
+#target arm64
+asm run0(anyptr a, anyptr out) {
+    @each(arm64.V31, a, out, NOT128, ITOF32)
+    RET
+}
+
+#target amd64
+asm run0(anyptr a, anyptr out) {
+    @each(amd64.XMM15, a, out, NOT128, ITOF32)
+    RET
+}
+
+#target arm64
+asm run1(anyptr a, anyptr out) {
+    @each(arm64.V31, a, out, FSQRT32)
+    RET
+}
+
+#target amd64
+asm run1(anyptr a, anyptr out) {
+    @each(amd64.XMM15, a, out, FSQRT32)
+    RET
+}
+
+#target arm64
+asm run2(anyptr a, anyptr out) {
+    @each(arm64.V31, a, out, FABS32, FTOI32, FTOI32N)
+    RET
+}
+
+#target amd64
+asm run2(anyptr a, anyptr out) {
+    @each(amd64.XMM15, a, out, FABS32, FTOI32, FTOI32N)
+    RET
+}
+
+#target arm64
+asm run3(anyptr a, anyptr out) {
+    @each(arm64.V31, a, out, FSQRT64)
+    RET
+}
+
+#target amd64
+asm run3(anyptr a, anyptr out) {
+    @each(amd64.XMM15, a, out, FSQRT64)
+    RET
+}
+
+fn main() {
+    [string;2] names0 = ['NOT128', 'ITOF32']
+    [[u64;2];3] a0 = [[0x7f00ffffff8101, 0x1ff80fe8080ff80], [0x88e401ddc70ef930, 0xc3040d0b0fa23475], [0x7fffffff80000000, 0x7fffffff8000]]
+    [[[u64;2];3];2] out0 = []
+    for t in 0..3 {
+        run0(&a0[t] as anyptr, &out0 as anyptr)
+        for i in 0..2 { show(names0[i], &out0[i]) }
+    }
+    [string;1] names1 = ['FSQRT32']
+    [[u64;2];2] a1 = [[0x4000000040800000, 0x2edbe6ff], [0x3f00000041100000, 0x60ad78ec40400000]]
+    [[[u64;2];3];1] out1 = []
+    for t in 0..2 {
+        run1(&a1[t] as anyptr, &out1 as anyptr)
+        for i in 0..1 { show(names1[i], &out1[i]) }
+    }
+    [string;3] names2 = ['FABS32', 'FTOI32', 'FTOI32N']
+    [[u64;2];2] a2 = [[0xbfc000003fc00000, 0xbecccccd40200000], [0xce6e6b284e6e6b28, 0xc07f5c293f000000]]
+    [[[u64;2];3];3] out2 = []
+    for t in 0..2 {
+        run2(&a2[t] as anyptr, &out2 as anyptr)
+        for i in 0..3 { show(names2[i], &out2[i]) }
+    }
+    [string;1] names3 = ['FSQRT64']
+    [[u64;2];2] a3 = [[0x4010000000000000, 0x4000000000000000], [0x1a56e1fc2f8f359, 0x4008000000000000]]
+    [[[u64;2];3];1] out3 = []
+    for t in 0..2 {
+        run3(&a3[t] as anyptr, &out3 as anyptr)
+        for i in 0..1 { show(names3[i], &out3[i]) }
+    }
+}
+--- output.txt
+NOT128 18410995652155703038 18302768530044420223
+ITOF32 5403758796663029248 5476307327072009729
+NOT128 8582732937822275279 4394372995248671626
+ITOF32 14910916975204221979 14876497654887097159
+NOT128 9223372039002259455 18446603336221229055
+ITOF32 5692549932469190656 5116086981008293888
+FSQRT32 4590580837971394560 925353388
+FSQRT32 4554552040956624896 5770521767086765015
+FABS32 4593671620987453440 4525216907516706816
+FTOI32 18446744069414584321 2
+FTOI32N 18446744065119617026 2
+FABS32 5651572403255274280 4647534672690020352
+FTOI32 14151776778709551616 18446744060824649728
+FTOI32N 14151776778709551616 18446744056529682432
+FSQRT64 4611686018427387904 4609047870845172685
+FSQRT64 2362753625475748981 4610479282544200874
+
+=== test_simd_shift[exclude_arch=riscv64]
+--- main.x
+import arch.amd64
+import arch.arm64
+import arch.simd
+
+macro shift(ident op, imm n, reg a, reg out) -> quote {
+    u8x16 x = VLD [$a]
+    u8x16 d = simd.$op x, $n
+    [$out] = VST d
+    x = simd.$op x, $n
+    [$out + 16] = VST x
+    $out = ADD $out, 32
+}
+
+// every way to place the registers has to give the same
+fn show(string name, ptr<[[u64;2];2]> ways) {
+    println(name, (*ways)[0][0], (*ways)[0][1])
+    for i in 1..2 {
+        if (*ways)[i][0] != (*ways)[0][0] || (*ways)[i][1] != (*ways)[0][1] { println(name, 'differs in way', i) }
+    }
+}
+
+asm run(anyptr a, anyptr out) {
+    @shift(USHR8, 1, a, out)
+    @shift(USHR8, 3, a, out)
+    @shift(USHR8, 7, a, out)
+    @shift(SHL16, 1, a, out)
+    @shift(SHL16, 7, a, out)
+    @shift(SHL16, 15, a, out)
+    @shift(USHR16, 1, a, out)
+    @shift(USHR16, 7, a, out)
+    @shift(USHR16, 15, a, out)
+    @shift(SSHR16, 1, a, out)
+    @shift(SSHR16, 7, a, out)
+    @shift(SSHR16, 15, a, out)
+    @shift(SHL32, 1, a, out)
+    @shift(SHL32, 15, a, out)
+    @shift(SHL32, 31, a, out)
+    @shift(USHR32, 1, a, out)
+    @shift(USHR32, 15, a, out)
+    @shift(USHR32, 31, a, out)
+    @shift(SSHR32, 1, a, out)
+    @shift(SSHR32, 15, a, out)
+    @shift(SSHR32, 31, a, out)
+    @shift(SHL64, 1, a, out)
+    @shift(SHL64, 31, a, out)
+    @shift(SHL64, 63, a, out)
+    @shift(USHR64, 1, a, out)
+    @shift(USHR64, 31, a, out)
+    @shift(USHR64, 63, a, out)
+    RET
+}
+
+fn main() {
+    [string;27] names = ['USHR8 by 1', 'USHR8 by 3', 'USHR8 by 7', 'SHL16 by 1', 'SHL16 by 7', 'SHL16 by 15', 'USHR16 by 1', 'USHR16 by 7', 'USHR16 by 15', 'SSHR16 by 1', 'SSHR16 by 7', 'SSHR16 by 15', 'SHL32 by 1', 'SHL32 by 15', 'SHL32 by 31', 'USHR32 by 1', 'USHR32 by 15', 'USHR32 by 31', 'SSHR32 by 1', 'SSHR32 by 15', 'SSHR32 by 31', 'SHL64 by 1', 'SHL64 by 31', 'SHL64 by 63', 'USHR64 by 1', 'USHR64 by 31', 'USHR64 by 63']
+    [[u64;2];2] a = [[0x7f00ffffff8101, 0x1ff80fe8080ff80], [0x88e401ddc70ef930, 0xc3040d0b0fa23475]]
+    [[[u64;2];2];27] out = []
+    for t in 0..2 {
+        run(&a[t] as anyptr, &out as anyptr)
+        for i in 0..27 { show(names[i], &out[i]) }
+    }
+}
+--- output.txt
+USHR8 by 1 17733471132663808 35818237325246272
+USHR8 by 3 4222258316775424 8743449877552912
+USHR8 by 7 4311810304 282578800148737
+SHL16 by 1 71496838812664322 287669608058519296
+SHL16 by 7 4575797413427576960 18410854915741106176
+SHL16 by 15 9223512776490647552 9223372036854775808
+USHR16 by 1 17733471141052544 71847034344210368
+USHR16 by 7 4328456450 845528753570303
+USHR16 by 15 65537 4295032833
+SSHR16 by 1 17733473288568960 71987773980082112
+SSHR16 by 7 8589934338 1124808968503295
+SSHR16 by 15 4294967295 281474976710655
+SHL32 by 1 71496838812729858 287951083035295488
+SHL32 by 15 9259260099615031296 13870805379467706368
+SHL32 by 31 9223372039002259456 0
+USHR32 by 1 17874208629440640 71987771832565696
+USHR32 by 15 1090921824255 4393751609601
+USHR32 by 31 1 1
+SSHR32 by 1 17874210776924288 71987773980049344
+SSHR32 by 15 1095216660479 4398046445825
+SSHR32 by 31 4294967295 4294967295
+SHL64 by 1 71496843107697154 287951087330262784
+SHL64 by 31 18446674256868671488 4629840879547318272
+SHL64 by 63 9223372036854775808 0
+USHR64 by 1 17874210776924288 71987771832565696
+USHR64 by 31 16646655 67043837
+USHR64 by 63 0 0
+USHR8 by 1 4932005016031951896 6990156190299789882
+USHR8 by 3 1232860514359516934 1729383360734955022
+USHR8 by 7 72339073326383360 72057594037993472
+SHL16 by 1 1281278193769968224 9657998083212208362
+SHL16 by 7 8214827956111972352 9367634013239392896
+SHL16 by 15 140737488355328 140737488388096
+USHR16 by 1 4932005565796154520 7026185537082956346
+USHR16 by 7 76842681552994802 109775352588337256
+USHR16 by 15 281474976776193 281474976710656
+SSHR16 by 1 14155377604798446744 16249557573937732154
+SSHR16 by 7 18379471571448168434 18412404238222033000
+SSHR16 by 15 18446462603027808255 18446462598732840960
+SHL32 by 1 1281278193770033760 9657998083212208362
+SHL32 by 15 67131784035827712 469922474058481664
+SHL32 by 31 9223372036854775808 9223372039002259456
+USHR32 by 1 4932005565796154520 7026185537082956346
+USHR32 by 15 301025667943965 428843894579012
+USHR32 by 31 4294967297 4294967296
+SSHR32 by 1 14155377604798413976 16249557573937732154
+SSHR32 by 15 18446482153718910493 18446609967650709316
+SSHR32 by 31 18446744073709551615 18446744069414584320
+SHL64 by 1 1281278198065001056 9657998083212208362
+SHL64 by 31 16395209960742453248 9786632303810707456
+SHL64 by 63 0 9223372036854775808
+USHR64 by 1 4932005567943638168 7026185539230439994
+USHR64 by 31 4593288123 6543645206
+USHR64 by 63 1 1
+
+=== test_simd_three_operands[exclude_arch=riscv64]
+--- main.x
+import arch.amd64
+import arch.arm64
+import arch.simd
+
+macro ways(ident op, reg r, reg a, reg b, reg c, reg out) -> quote {
+    u8x16 x = VLD [$a]
+    u8x16 y = VLD [$b]
+    u8x16 z = VLD [$c]
+    u8x16 d = simd.$op x, y, z
+    [$out] = VST d
+    d = VLD [$a]
+    d = simd.$op d, y, z
+    [$out + 16] = VST d
+    d = VLD [$b]
+    d = simd.$op x, d, z
+    [$out + 32] = VST d
+    d = VLD [$c]
+    d = simd.$op x, y, d
+    [$out + 48] = VST d
+    u8x16 $r = VLD [$a]
+    d = simd.$op $r, y, z
+    [$out + 64] = VST d
+    d = VLD [$c]
+    $r = VLD [$b]
+    d = simd.$op x, $r, d
+    [$out + 80] = VST d
+    d = VLD [$b]
+    $r = VLD [$a]
+    d = simd.$op $r, d, z
+    [$out + 96] = VST d
+    d = VLD [$a]
+    $r = VLD [$c]
+    d = simd.$op d, y, $r
+    [$out + 112] = VST d
+    $out = ADD $out, 128
+}
+
+// every way to place the registers has to give the same
+fn show(string name, ptr<[[u64;2];8]> ways) {
+    println(name, (*ways)[0][0], (*ways)[0][1])
+    for i in 1..8 {
+        if (*ways)[i][0] != (*ways)[0][0] || (*ways)[i][1] != (*ways)[0][1] { println(name, 'differs in way', i) }
+    }
+}
+
+#target arm64
+asm run_select(anyptr a, anyptr b, anyptr c, anyptr out) {
+    @ways(SELECT, arm64.V31, a, b, c, out)
+    RET
+}
+
+#target amd64
+asm run_select(anyptr a, anyptr b, anyptr c, anyptr out) {
+    @ways(SELECT, amd64.XMM15, a, b, c, out)
+    RET
+}
+
+#target arm64
+asm run_muladdf32(anyptr a, anyptr b, anyptr c, anyptr out) {
+    @ways(MULADDF32, arm64.V31, a, b, c, out)
+    RET
+}
+
+#target amd64
+asm run_muladdf32(anyptr a, anyptr b, anyptr c, anyptr out) {
+    @ways(MULADDF32, amd64.XMM15, a, b, c, out)
+    RET
+}
+
+#target arm64
+asm run_muladdf64(anyptr a, anyptr b, anyptr c, anyptr out) {
+    @ways(MULADDF64, arm64.V31, a, b, c, out)
+    RET
+}
+
+#target amd64
+asm run_muladdf64(anyptr a, anyptr b, anyptr c, anyptr out) {
+    @ways(MULADDF64, amd64.XMM15, a, b, c, out)
+    RET
+}
+
+fn main() {
+    [[u64;2];8] out = []
+    [u64;2] run_select_a = [0xffffffff, 0xffffffff]
+    [u64;2] run_select_b = [0x7f00ffffff8101, 0x1ff80fe8080ff80]
+    [u64;2] run_select_c = [0xff018100fe8001fe, 0x1fe017f01818080]
+    run_select(&run_select_a as anyptr, &run_select_b as anyptr, &run_select_c as anyptr, &out as anyptr)
+    show('SELECT', &out)
+    [u64;2] run_muladdf32_a = [0xc00000003fc00000, 0x3e80000040400000]
+    [u64;2] run_muladdf32_b = [0x3f00000040800000, 0x41800000bf800000]
+    [u64;2] run_muladdf32_c = [0x3f8000003f000000, 0x41000000c0000000]
+    run_muladdf32(&run_muladdf32_a as anyptr, &run_muladdf32_b as anyptr, &run_muladdf32_c as anyptr, &out as anyptr)
+    show('MULADDF32', &out)
+    [u64;2] run_muladdf64_a = [0x3ff8000000000000, 0x4008000000000000]
+    [u64;2] run_muladdf64_b = [0x4010000000000000, 0x3fd0000000000000]
+    [u64;2] run_muladdf64_c = [0x3fe0000000000000, 0xc020000000000000]
+    run_muladdf64(&run_muladdf64_a as anyptr, &run_muladdf64_b as anyptr, &run_muladdf64_c as anyptr, &out as anyptr)
+    show('MULADDF64', &out)
+}
+--- output.txt
+SELECT 18375109795943252225 143553885250846592
+MULADDF32 1087373312 4701758014206509056
+MULADDF64 4619004367821864960 13843220829606772736
+
+=== test_simd_to_register[exclude_arch=riscv64]
+--- main.x
+import arch.amd64
+import arch.arm64
+import arch.simd
+import libc
+
+macro get(ident op, reg n, reg r, reg a, reg out) -> quote {
+    u8x16 x = VLD [$a]
+    $n = simd.$op x
+    [$out] = ST $n
+    u8x16 $r = VLD [$a]
+    $n = simd.$op $r
+    [$out + 8] = ST $n
+    $out = ADD $out, 16
+}
+
+#target arm64
+asm wide(anyptr a, anyptr out) {
+    u64 n = 0
+    @get(GET64, n, arm64.V31, a, out)
+    @get(GETHI64, n, arm64.V31, a, out)
+    @get(HSUM64, n, arm64.V31, a, out)
+    @get(HSUM8, n, arm64.V31, a, out)
+    RET
+}
+
+#target amd64
+asm wide(anyptr a, anyptr out) {
+    u64 n = 0
+    @get(GET64, n, amd64.XMM15, a, out)
+    @get(GETHI64, n, amd64.XMM15, a, out)
+    @get(HSUM64, n, amd64.XMM15, a, out)
+    @get(HSUM8, n, amd64.XMM15, a, out)
+    RET
+}
+
+#target arm64
+asm mask(anyptr a, anyptr out) {
+    u64 n = 0
+    @get(ANY, n, arm64.V31, a, out)
+    @get(FIRST8, n, arm64.V31, a, out)
+    RET
+}
+
+#target amd64
+asm mask(anyptr a, anyptr out) {
+    u64 n = 0
+    @get(ANY, n, amd64.XMM15, a, out)
+    @get(FIRST8, n, amd64.XMM15, a, out)
+    RET
+}
+
+#target arm64
+asm small(anyptr a, anyptr out) {
+    u32 n = 0
+    @get(GET32, n, arm64.V31, a, out)
+    @get(HSUM32, n, arm64.V31, a, out)
+    RET
+}
+
+#target amd64
+asm small(anyptr a, anyptr out) {
+    u32 n = 0
+    @get(GET32, n, amd64.XMM15, a, out)
+    @get(HSUM32, n, amd64.XMM15, a, out)
+    RET
+}
+
+asm floats(anyptr a, ptr<f32> out, ptr<f64> out64) {
+    u8x16 v = VLD [a]
+    f32 x = simd.GETF32 v
+    [out] = ST x
+    x = simd.HSUMF32 v
+    [out + 4] = ST x
+    v = VLD [a + 16]
+    f64 y = simd.GETF64 v
+    [out64] = ST y
+    y = simd.HSUMF64 v
+    [out64 + 8] = ST y
+    RET
+}
+
+asm root(f32 a, f64 b, ptr<f32> out, ptr<f64> out64) {
+    a = simd.FSQRT a
+    [out] = ST a
+    f64 c = simd.FSQRT b
+    [out64] = ST c
+    RET
+}
+
+fn main() {
+    [string;4] names = ['GET64', 'GETHI64', 'HSUM64', 'HSUM8']
+    [[u64;2];6] a = [[0x7f00ffffff8101, 0x1ff80fe8080ff80], [0x88e401ddc70ef930, 0xc3040d0b0fa23475], [0x0, 0x0], [0xff0000000000, 0x0], [0x0, 0xffff000000000000], [0xffffffffffffffff, 0xffffffffffffffff]]
+    [[u64;2];4] out = []
+    for t in 0..6 {
+        wide(&a[t] as anyptr, &out as anyptr)
+        for i in 0..4 { println(names[i], out[i][0], out[i][1]) }
+        [[u32;4];2] low = []
+        small(&a[t] as anyptr, &low as anyptr)
+        println('GET32', low[0][0], low[0][2], 'HSUM32', low[1][0], low[1][2])
+    }
+
+    // these take what a compare gives; ANY is then some number that is not 0
+    for t in 2..6 {
+        [[u64;2];2] bits = []
+        mask(&a[t] as anyptr, &bits as anyptr)
+        println('ANY', bits[0][0] != 0, bits[0][1] != 0, 'FIRST8', bits[1][0], bits[1][1])
+    }
+    [f32;4] f = [1.5, 2.25, -4.0, 8.0]
+    [f64;2] d = [2.5, -0.25]
+    [u64;4] both = []
+    libc.memcpy(&both as anyptr, &f as anyptr, 16)
+    libc.memcpy(&both[2] as anyptr, &d as anyptr, 16)
+    [f32;2] x = []
+    [f64;2] y = []
+    floats(&both as anyptr, &x[0], &y[0])
+    println(x[0], x[1], y[0], y[1])
+    root(2.25, 6.25, &x[0], &y[0])
+    println(x[0], y[0])
+}
+--- output.txt
+GET64 35748421553848577 35748421553848577
+GETHI64 143975543665131392 143975543665131392
+HSUM64 179723965218979969 179723965218979969
+HSUM8 2299 2299
+GET32 4294934785 4294934785 HSUM32 2197750398 2197750398
+GET64 9864011135887276336 9864011135887276336
+GETHI64 14052371078460879989 14052371078460879989
+HSUM64 5469638140638604709 5469638140638604709
+HSUM8 1665 1665
+GET32 3339647280 3339647280 HSUM32 580467853 580467853
+GET64 0 0
+GETHI64 0 0
+HSUM64 0 0
+HSUM8 0 0
+GET32 0 0 HSUM32 0 0
+GET64 280375465082880 280375465082880
+GETHI64 0 0
+HSUM64 280375465082880 280375465082880
+HSUM8 255 255
+GET32 0 0 HSUM32 65280 65280
+GET64 0 0
+GETHI64 18446462598732840960 18446462598732840960
+HSUM64 18446462598732840960 18446462598732840960
+HSUM8 510 510
+GET32 0 0 HSUM32 4294901760 4294901760
+GET64 18446744073709551615 18446744073709551615
+GETHI64 18446744073709551615 18446744073709551615
+HSUM64 18446744073709551614 18446744073709551614
+HSUM8 4080 4080
+GET32 4294967295 4294967295 HSUM32 4294967292 4294967292
+ANY false false FIRST8 16 16
+ANY true true FIRST8 5 5
+ANY true true FIRST8 14 14
+ANY true true FIRST8 0 0
+1.500000 7.750000 2.500000 2.250000
+1.500000 2.500000
+
+=== test_simd_from_register_and_memory[exclude_arch=riscv64]
+--- main.x
+import arch.amd64
+import arch.arm64
+import arch.simd
+
+asm fill(u8 a, u16 b, u32 c, u64 d, f32 e, f64 f, anyptr out) {
+    u8x16 v = simd.SPLAT8 a
+    [out] = VST v
+    v = simd.SPLAT16 b
+    [out + 16] = VST v
+    v = simd.SPLAT32 c
+    [out + 32] = VST v
+    v = simd.SPLAT64 d
+    [out + 48] = VST v
+    v = simd.SPLATF32 e
+    [out + 64] = VST v
+    v = simd.SPLATF64 f
+    [out + 80] = VST v
+    RET
+}
+
+asm parts(anyptr a, anyptr out) {
+    u8x16 v = simd.LOAD32 a
+    [out] = VST v
+    v = simd.LOAD64 a
+    [out + 16] = VST v
+    v = VLD [a]
+    simd.STORE32 v, out
+    out = ADD out, 32
+    simd.STORE64 v, out
+    RET
+}
+
+fn main() {
+    [string;6] names = ['SPLAT8', 'SPLAT16', 'SPLAT32', 'SPLAT64', 'SPLATF32', 'SPLATF64']
+    [[u64;2];6] out = []
+    fill(48, 3833, 2296644061, 14052371078460879989, 1.5, -2.5, &out as anyptr)
+    for i in 0..6 { println(names[i], out[i][0], out[i][1]) }
+    [u64;2] a = [0x88e401ddc70ef930, 0xc3040d0b0fa23475]
+    [[u64;2];3] b = []
+    b[2][1] = 7
+    parts(&a as anyptr, &b as anyptr)
+    for i in 0..3 { println(b[i][0], b[i][1]) }
+}
+--- output.txt
+SPLAT8 3472328296227680304 3472328296227680304
+SPLAT16 1078910048592793337 1078910048592793337
+SPLAT32 9864011134844273117 9864011134844273117
+SPLAT64 14052371078460879989 14052371078460879989
+SPLATF32 4593671620987453440 4593671620987453440
+SPLATF64 13836183955189006336 13836183955189006336
+3339647280 0
+9864011135887276336 0
+9864011135887276336 7
+
+=== test_bits[exclude_arch=riscv64]
+--- main.x
+import arch.bits
+
+asm run(u64 a, u64 b, u32 c, ptr<u64> out) {
+    u64 d = bits.CTZ64 a
+    [out] = ST d
+    d = bits.CLZ64 a
+    [out + 8] = ST d
+    d = bits.POPCNT64 a
+    [out + 16] = ST d
+    d = bits.ROTL64 a, 13
+    [out + 24] = ST d
+    d = a
+    d = bits.ROTL64 d, 63
+    [out + 32] = ST d
+    d = bits.BSWAP64 a
+    [out + 40] = ST d
+    d = a
+    d = bits.BSWAP64 d
+    [out + 48] = ST d
+    d = bits.MULHI64 a, b
+    [out + 56] = ST d
+    u64 lo = 0
+    u64 hi = 0
+    lo, hi = bits.MUL128 a, b
+    [out + 64] = ST lo
+    [out + 72] = ST hi
+    u32 e = bits.ROTL32 c, 5
+    d = UEXT e
+    [out + 80] = ST d
+    e = c
+    e = bits.ROTL32 e, 31
+    d = UEXT e
+    [out + 88] = ST d
+    e = bits.BSWAP32 c
+    d = UEXT e
+    [out + 96] = ST d
+    // both results over both operands
+    a, b = bits.MUL128 a, b
+    [out + 104] = ST a
+    [out + 112] = ST b
+    RET
+}
+
+fn main() {
+    [u64;4] a = [0x1, 0x8000000000000000, 0xf00dcafe1200, 0xffffffffffffffff]
+    [u64;4] b = [0x3, 0xffffffffffffffff, 0x123456789abcdef1, 0xffffffffffffffff]
+    [string;15] names = ['CTZ64', 'CLZ64', 'POPCNT64', 'ROTL64 by 13', 'ROTL64 by 63', 'BSWAP64', 'BSWAP64 in place', 'MULHI64', 'MUL128 low', 'MUL128 high', 'ROTL32 by 5', 'ROTL32 by 31', 'BSWAP32', 'MUL128 low in place', 'MUL128 high in place']
+    [u64;15] out = []
+    for t in 0..4 {
+        run(a[t], b[t], a[t] as u32, &out[0])
+        for i in 0..15 { println(names[i], out[i]) }
+    }
+}
+--- output.txt
+CTZ64 0
+CLZ64 63
+POPCNT64 1
+ROTL64 by 13 8192
+ROTL64 by 63 9223372036854775808
+BSWAP64 72057594037927936
+BSWAP64 in place 72057594037927936
+MULHI64 0
+MUL128 low 3
+MUL128 high 0
+ROTL32 by 5 32
+ROTL32 by 31 2147483648
+BSWAP32 16777216
+MUL128 low in place 3
+MUL128 high in place 0
+CTZ64 63
+CLZ64 0
+POPCNT64 1
+ROTL64 by 13 4096
+ROTL64 by 63 4611686018427387904
+BSWAP64 128
+BSWAP64 in place 128
+MULHI64 9223372036854775807
+MUL128 low 9223372036854775808
+MUL128 high 9223372036854775807
+ROTL32 by 5 0
+ROTL32 by 31 0
+BSWAP32 0
+MUL128 low in place 9223372036854775808
+MUL128 high in place 9223372036854775807
+CTZ64 9
+CLZ64 16
+POPCNT64 20
+ROTL64 by 13 2162213117046554624
+ROTL64 by 63 131971015444736
+BSWAP64 5346693351473152
+BSWAP64 in place 5346693351473152
+MULHI64 18769211085473
+MUL128 low 10407902772653126144
+MUL128 high 18769211085473
+ROTL32 by 5 1606565913
+ROTL32 by 31 1702824192
+BSWAP32 1244874
+MUL128 low in place 10407902772653126144
+MUL128 high in place 18769211085473
+CTZ64 0
+CLZ64 0
+POPCNT64 64
+ROTL64 by 13 18446744073709551615
+ROTL64 by 63 18446744073709551615
+BSWAP64 18446744073709551615
+BSWAP64 in place 18446744073709551615
+MULHI64 18446744073709551614
+MUL128 low 1
+MUL128 high 18446744073709551614
+ROTL32 by 5 4294967295
+ROTL32 by 31 4294967295
+BSWAP32 4294967295
+MUL128 low in place 1
+MUL128 high in place 18446744073709551614
+
+=== test_atomic[exclude_arch=riscv64]
+--- main.x
+import arch.atomic
+import libc
+
+asm run32(ptr<i32> p, i32 a, i32 b, ptr<i32> out) {
+    i32 x = atomic.ADD32 p, a
+    [out] = ST x
+    x = atomic.LOADACQ32 p
+    [out + 4] = ST x
+    // nothing is stored, as p has x and not b
+    i32 y = b
+    y = atomic.CAS32 p, y, a
+    [out + 8] = ST y
+    y = atomic.CAS32 p, x, b
+    [out + 12] = ST y
+    y = atomic.SWAP32 p, a
+    [out + 16] = ST y
+    y = atomic.SWAP32 p, y
+    [out + 20] = ST y
+    atomic.PAUSE
+    y = atomic.LOADACQ32 p
+    atomic.STOREREL32 x, p
+    [out + 24] = ST y
+    RET
+}
+
+asm run64(ptr<i64> p, i64 a, i64 b, ptr<i64> out) {
+    i64 x = atomic.ADD64 p, a
+    [out] = ST x
+    x = atomic.LOADACQ64 p
+    [out + 8] = ST x
+    // nothing is stored, as p has x and not b
+    i64 y = b
+    y = atomic.CAS64 p, y, a
+    [out + 16] = ST y
+    y = atomic.CAS64 p, x, b
+    [out + 24] = ST y
+    y = atomic.SWAP64 p, a
+    [out + 32] = ST y
+    y = atomic.SWAP64 p, y
+    [out + 40] = ST y
+    atomic.PAUSE
+    y = atomic.LOADACQ64 p
+    atomic.STOREREL64 x, p
+    [out + 48] = ST y
+    RET
+}
+
+type shared_t = struct {
+    i64 sum = 0
+    i64 tries = 0
+    i32 lock = 0
+    i64 guarded = 0
+}
+
+#linkid pthread_create
+fn pthread_create(ptr<anyptr> id, anyptr attr, fn(anyptr):anyptr entry, anyptr arg):i32
+
+#linkid pthread_join
+fn pthread_join(anyptr id, anyptr result):i32
+
+// ROUNDS times: one more with ADD64, one more with a loop of CAS64, and one more under a lock
+asm count(ptr<i64> sum, ptr<i64> tries, ptr<i32> lock, ptr<i64> guarded, i64 rounds) {
+    i64 one = 1
+    i32 taken = 1
+    i32 free = 0
+again:
+    i64 old = atomic.ADD64 sum, one
+    old = LD [tries]
+retry:
+    i64 next = ADD old, 1
+    i64 seen = atomic.CAS64 tries, old, next
+    BEQ seen, old, acquire
+    old = seen
+    JMP retry
+acquire:
+    i32 was = atomic.SWAP32 lock, taken
+    BEQ was, 0, locked
+    atomic.PAUSE
+    JMP acquire
+locked:
+    i64 g = LD [guarded]
+    g = ADD g, 1
+    [guarded] = ST g
+    atomic.STOREREL32 free, lock
+    rounds = SUB rounds, 1
+    BNE rounds, 0, again
+    RET
+}
+
+fn work(anyptr arg):anyptr {
+    var s = arg as ptr<shared_t>
+    count(&s.sum, &s.tries, &s.lock, &s.guarded, 50000)
+    return null
+}
+
+fn main() {
+    i32 a = 2147483647
+    [i32;7] out32 = []
+    run32(&a, 5, -9, &out32[0])
+    for i in 0..7 { println(out32[i]) }
+    println(a)
+    i64 b = 4294967295
+    [i64;7] out64 = []
+    run64(&b, 5, -9, &out64[0])
+    for i in 0..7 { println(out64[i]) }
+    println(b)
+
+    var s = shared_t{}
+    [anyptr;4] ids = []
+    for i in 0..4 { pthread_create(&ids[i], null, work, &s as anyptr) }
+    for i in 0..4 { pthread_join(ids[i], null) }
+    println(s.sum, s.tries, s.guarded, s.lock)
+}
+--- output.txt
+2147483647
+-2147483644
+-2147483644
+-2147483644
+-9
+5
+-9
+-2147483644
+4294967295
+4294967300
+4294967300
+4294967300
+-9
+5
+-9
+4294967300
+200000 200000 200000 0
+
+=== test_arm64_sha256[arch=arm64]
+--- main.x
+import arch.arm64
+
+[u32;64] k = [
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+        0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+        0xe49b69c1, 0xefbe4786, 0xfc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+        0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x6ca6351, 0x14292967,
+        0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+        0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+        0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+]
+
+asm block(ptr<u32> state, ptr<u32> w, ptr<u32> k) {
+    u32x4 abcd = VLD [state]
+    u32x4 efgh = VLD [state + 16]
+    u32x4 w0 = VLD [w]
+    u32x4 w1 = VLD [w + 16]
+    u32x4 w2 = VLD [w + 32]
+    u32x4 w3 = VLD [w + 48]
+    u32x4 wk = abcd
+    u32x4 old = abcd
+    wk = VLD [k + 0]
+    wk = VADD wk, w0
+    w0 = arm64.SHA256SU0 w0, w1
+    old = abcd
+    abcd = arm64.SHA256H abcd, efgh, wk
+    efgh = arm64.SHA256H2 efgh, old, wk
+    w0 = arm64.SHA256SU1 w0, w2, w3
+    wk = VLD [k + 16]
+    wk = VADD wk, w1
+    w1 = arm64.SHA256SU0 w1, w2
+    old = abcd
+    abcd = arm64.SHA256H abcd, efgh, wk
+    efgh = arm64.SHA256H2 efgh, old, wk
+    w1 = arm64.SHA256SU1 w1, w3, w0
+    wk = VLD [k + 32]
+    wk = VADD wk, w2
+    w2 = arm64.SHA256SU0 w2, w3
+    old = abcd
+    abcd = arm64.SHA256H abcd, efgh, wk
+    efgh = arm64.SHA256H2 efgh, old, wk
+    w2 = arm64.SHA256SU1 w2, w0, w1
+    wk = VLD [k + 48]
+    wk = VADD wk, w3
+    w3 = arm64.SHA256SU0 w3, w0
+    old = abcd
+    abcd = arm64.SHA256H abcd, efgh, wk
+    efgh = arm64.SHA256H2 efgh, old, wk
+    w3 = arm64.SHA256SU1 w3, w1, w2
+    wk = VLD [k + 64]
+    wk = VADD wk, w0
+    w0 = arm64.SHA256SU0 w0, w1
+    old = abcd
+    abcd = arm64.SHA256H abcd, efgh, wk
+    efgh = arm64.SHA256H2 efgh, old, wk
+    w0 = arm64.SHA256SU1 w0, w2, w3
+    wk = VLD [k + 80]
+    wk = VADD wk, w1
+    w1 = arm64.SHA256SU0 w1, w2
+    old = abcd
+    abcd = arm64.SHA256H abcd, efgh, wk
+    efgh = arm64.SHA256H2 efgh, old, wk
+    w1 = arm64.SHA256SU1 w1, w3, w0
+    wk = VLD [k + 96]
+    wk = VADD wk, w2
+    w2 = arm64.SHA256SU0 w2, w3
+    old = abcd
+    abcd = arm64.SHA256H abcd, efgh, wk
+    efgh = arm64.SHA256H2 efgh, old, wk
+    w2 = arm64.SHA256SU1 w2, w0, w1
+    wk = VLD [k + 112]
+    wk = VADD wk, w3
+    w3 = arm64.SHA256SU0 w3, w0
+    old = abcd
+    abcd = arm64.SHA256H abcd, efgh, wk
+    efgh = arm64.SHA256H2 efgh, old, wk
+    w3 = arm64.SHA256SU1 w3, w1, w2
+    wk = VLD [k + 128]
+    wk = VADD wk, w0
+    w0 = arm64.SHA256SU0 w0, w1
+    old = abcd
+    abcd = arm64.SHA256H abcd, efgh, wk
+    efgh = arm64.SHA256H2 efgh, old, wk
+    w0 = arm64.SHA256SU1 w0, w2, w3
+    wk = VLD [k + 144]
+    wk = VADD wk, w1
+    w1 = arm64.SHA256SU0 w1, w2
+    old = abcd
+    abcd = arm64.SHA256H abcd, efgh, wk
+    efgh = arm64.SHA256H2 efgh, old, wk
+    w1 = arm64.SHA256SU1 w1, w3, w0
+    wk = VLD [k + 160]
+    wk = VADD wk, w2
+    w2 = arm64.SHA256SU0 w2, w3
+    old = abcd
+    abcd = arm64.SHA256H abcd, efgh, wk
+    efgh = arm64.SHA256H2 efgh, old, wk
+    w2 = arm64.SHA256SU1 w2, w0, w1
+    wk = VLD [k + 176]
+    wk = VADD wk, w3
+    w3 = arm64.SHA256SU0 w3, w0
+    old = abcd
+    abcd = arm64.SHA256H abcd, efgh, wk
+    efgh = arm64.SHA256H2 efgh, old, wk
+    w3 = arm64.SHA256SU1 w3, w1, w2
+    wk = VLD [k + 192]
+    wk = VADD wk, w0
+    old = abcd
+    abcd = arm64.SHA256H abcd, efgh, wk
+    efgh = arm64.SHA256H2 efgh, old, wk
+    wk = VLD [k + 208]
+    wk = VADD wk, w1
+    old = abcd
+    abcd = arm64.SHA256H abcd, efgh, wk
+    efgh = arm64.SHA256H2 efgh, old, wk
+    wk = VLD [k + 224]
+    wk = VADD wk, w2
+    old = abcd
+    abcd = arm64.SHA256H abcd, efgh, wk
+    efgh = arm64.SHA256H2 efgh, old, wk
+    wk = VLD [k + 240]
+    wk = VADD wk, w3
+    old = abcd
+    abcd = arm64.SHA256H abcd, efgh, wk
+    efgh = arm64.SHA256H2 efgh, old, wk
+    wk = VLD [state]
+    abcd = VADD abcd, wk
+    wk = VLD [state + 16]
+    efgh = VADD efgh, wk
+    [state] = VST abcd
+    [state + 16] = VST efgh
+    RET
+}
+
+// each result in a register of its own
+asm apart(ptr<u32> v, ptr<u32> out) {
+    u32x4 a = VLD [v]
+    u32x4 b = VLD [v + 16]
+    u32x4 c = VLD [v + 32]
+    u32x4 d = arm64.SHA256H a, b, c
+    [out] = VST d
+    d = arm64.SHA256H2 a, b, c
+    [out + 16] = VST d
+    d = arm64.SHA256SU0 a, b
+    [out + 32] = VST d
+    d = arm64.SHA256SU1 a, b, c
+    [out + 48] = VST d
+    d = c
+    d = arm64.SHA256H a, b, d
+    [out + 64] = VST d
+    d = c
+    d = arm64.SHA256H2 a, b, d
+    [out + 80] = VST d
+    d = b
+    d = arm64.SHA256SU0 a, d
+    [out + 96] = VST d
+    d = b
+    d = arm64.SHA256SU1 a, d, c
+    [out + 112] = VST d
+    RET
+}
+
+fn main() {
+    // the one block of 'abc' with its padding, as big endian words
+    [u32;16] w = [0x61626380, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 24]
+    [u32;8] state = [
+        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+    ]
+    block(&state[0], &w[0], &k[0])
+    for i in 0..8 { println(state[i]) }
+
+    [u32;32] out = []
+    apart(&k[0], &out[0])
+    for i in 0..16 { if out[i] != out[16 + i] { println('differs at', i) } }
+}
+--- output.txt
+3128432319
+2399260650
+1094795486
+1571693091
+2953011619
+2518121116
+3021012833
+4060091821
