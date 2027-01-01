@@ -5,6 +5,9 @@
 // comparison gives a mask: all bits of a lane are 1 where it holds. An inst does not look at the type of a vector, so
 // the declared type of the result is free: `u32x4 x = simd.ZIPLO8 a, b`.
 //
+// A vector here is 16 bytes: u8x16 u16x8 u32x4 u64x2 f32x4 f64x2 and the signed ones. One of 32 bytes does not compile
+// on arm64, and on amd64 only its low 16 bytes are worked on.
+//
 // amd64 is SSE2, which every x86-64 has, but for SHUFFLE8 and MADDU8: these are SSSE3.
 
 // --- encoders ------------------------------------------------------------------------------------------------------

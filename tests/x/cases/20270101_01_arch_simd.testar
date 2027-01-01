@@ -425,6 +425,217 @@ FEQ64 0 18446744073709551615
 FGT64 0 0
 FGE64 0 18446744073709551615
 
+=== test_simd_same_operand[exclude_arch=riscv64]
+--- main.x
+import arch.amd64
+import arch.arm64
+import arch.simd
+
+macro same(ident op, reg d, reg x, reg a, reg out) -> quote {
+    $x = VLD [$a]
+    $d = simd.$op $x, $x
+    [$out] = VST $d
+    $out = ADD $out, 16
+}
+
+macro each(reg r, reg q, reg d, reg x, reg a, reg out, ...[ident] ops) -> {
+    [syntax_t] lines = []
+    for op in ops {
+        lines.push(quote {
+            @same($op, $d, $x, $a, $out)
+            @same($op, $x, $x, $a, $out)
+            @same($op, $d, $r, $a, $out)
+            @same($op, $d, $q, $a, $out)
+        })
+    }
+    return lines
+}
+
+// every way to place the registers has to give the same
+fn show(string name, ptr<[[u64;2];4]> ways) {
+    println(name, (*ways)[0][0], (*ways)[0][1])
+    for i in 1..4 {
+        if (*ways)[i][0] != (*ways)[0][0] || (*ways)[i][1] != (*ways)[0][1] { println(name, 'differs in way', i) }
+    }
+}
+
+#target arm64
+asm run0(anyptr a, anyptr out) {
+    u8x16 x = VLD [a]
+    u8x16 d = x
+    u8x16 arm64.V31 = x
+    u8x16 arm64.V30 = x
+    @each(arm64.V31, arm64.V30, d, x, a, out, EQ8, GT8, EQ16, GT16, EQ32, GT32, ZIPLO8, ZIPHI8, ZIPLO16, ZIPHI16, ZIPLO32, ZIPHI32, ZIPLO64, ZIPHI64, UNZIPEVEN8, UNZIPODD8, UNZIPEVEN16, UNZIPODD16, UNZIPEVEN32, UNZIPODD32, ANDN, MINU8, MAXU8, MIN16, MAX16, ADDSU8, SUBSU8, ADDS16, SUBS16, AVGU8, MULHU16, MADD16, EXTMULLOU32, EXTMULHIU32, NARROWU16, NARROW32)
+    RET
+}
+
+#target amd64
+asm run0(anyptr a, anyptr out) {
+    u8x16 x = VLD [a]
+    u8x16 d = x
+    u8x16 amd64.XMM15 = x
+    u8x16 amd64.XMM14 = x
+    @each(amd64.XMM15, amd64.XMM14, d, x, a, out, EQ8, GT8, EQ16, GT16, EQ32, GT32, ZIPLO8, ZIPHI8, ZIPLO16, ZIPHI16, ZIPLO32, ZIPHI32, ZIPLO64, ZIPHI64, UNZIPEVEN8, UNZIPODD8, UNZIPEVEN16, UNZIPODD16, UNZIPEVEN32, UNZIPODD32, ANDN, MINU8, MAXU8, MIN16, MAX16, ADDSU8, SUBSU8, ADDS16, SUBS16, AVGU8, MULHU16, MADD16, EXTMULLOU32, EXTMULHIU32, NARROWU16, NARROW32)
+    RET
+}
+
+#target arm64
+asm run1(anyptr a, anyptr out) {
+    u8x16 x = VLD [a]
+    u8x16 d = x
+    u8x16 arm64.V31 = x
+    u8x16 arm64.V30 = x
+    @each(arm64.V31, arm64.V30, d, x, a, out, MADDU8)
+    RET
+}
+
+#target amd64
+asm run1(anyptr a, anyptr out) {
+    u8x16 x = VLD [a]
+    u8x16 d = x
+    u8x16 amd64.XMM15 = x
+    u8x16 amd64.XMM14 = x
+    @each(amd64.XMM15, amd64.XMM14, d, x, a, out, MADDU8)
+    RET
+}
+
+#target arm64
+asm run2(anyptr a, anyptr out) {
+    u8x16 x = VLD [a]
+    u8x16 d = x
+    u8x16 arm64.V31 = x
+    u8x16 arm64.V30 = x
+    @each(arm64.V31, arm64.V30, d, x, a, out, SHUFFLE8)
+    RET
+}
+
+#target amd64
+asm run2(anyptr a, anyptr out) {
+    u8x16 x = VLD [a]
+    u8x16 d = x
+    u8x16 amd64.XMM15 = x
+    u8x16 amd64.XMM14 = x
+    @each(amd64.XMM15, amd64.XMM14, d, x, a, out, SHUFFLE8)
+    RET
+}
+
+#target arm64
+asm run3(anyptr a, anyptr out) {
+    u8x16 x = VLD [a]
+    u8x16 d = x
+    u8x16 arm64.V31 = x
+    u8x16 arm64.V30 = x
+    @each(arm64.V31, arm64.V30, d, x, a, out, FEQ32, FGT32, FGE32, FMIN32, FMAX32)
+    RET
+}
+
+#target amd64
+asm run3(anyptr a, anyptr out) {
+    u8x16 x = VLD [a]
+    u8x16 d = x
+    u8x16 amd64.XMM15 = x
+    u8x16 amd64.XMM14 = x
+    @each(amd64.XMM15, amd64.XMM14, d, x, a, out, FEQ32, FGT32, FGE32, FMIN32, FMAX32)
+    RET
+}
+
+#target arm64
+asm run4(anyptr a, anyptr out) {
+    u8x16 x = VLD [a]
+    u8x16 d = x
+    u8x16 arm64.V31 = x
+    u8x16 arm64.V30 = x
+    @each(arm64.V31, arm64.V30, d, x, a, out, FEQ64, FGT64, FGE64, FMIN64, FMAX64)
+    RET
+}
+
+#target amd64
+asm run4(anyptr a, anyptr out) {
+    u8x16 x = VLD [a]
+    u8x16 d = x
+    u8x16 amd64.XMM15 = x
+    u8x16 amd64.XMM14 = x
+    @each(amd64.XMM15, amd64.XMM14, d, x, a, out, FEQ64, FGT64, FGE64, FMIN64, FMAX64)
+    RET
+}
+
+fn main() {
+    [string;36] names0 = ['EQ8', 'GT8', 'EQ16', 'GT16', 'EQ32', 'GT32', 'ZIPLO8', 'ZIPHI8', 'ZIPLO16', 'ZIPHI16', 'ZIPLO32', 'ZIPHI32', 'ZIPLO64', 'ZIPHI64', 'UNZIPEVEN8', 'UNZIPODD8', 'UNZIPEVEN16', 'UNZIPODD16', 'UNZIPEVEN32', 'UNZIPODD32', 'ANDN', 'MINU8', 'MAXU8', 'MIN16', 'MAX16', 'ADDSU8', 'SUBSU8', 'ADDS16', 'SUBS16', 'AVGU8', 'MULHU16', 'MADD16', 'EXTMULLOU32', 'EXTMULHIU32', 'NARROWU16', 'NARROW32']
+    [u64;2] a0 = [0x88e401ddc70ef930, 0xc3040d0b0fa23475]
+    [[[u64;2];4];36] out0 = []
+    run0(&a0 as anyptr, &out0 as anyptr)
+    for i in 0..36 { show(names0[i], &out0[i]) }
+    [string;1] names1 = ['MADDU8']
+    [u64;2] a1 = [0x34192e3d07361a10, 0x33a2a002c352d3e]
+    [[[u64;2];4];1] out1 = []
+    run1(&a1 as anyptr, &out1 as anyptr)
+    for i in 0..1 { show(names1[i], &out1[i]) }
+    [string;1] names2 = ['SHUFFLE8']
+    [u64;2] a2 = [0x8090a0b0c0d0e0f, 0x1020304050607]
+    [[[u64;2];4];1] out2 = []
+    run2(&a2 as anyptr, &out2 as anyptr)
+    for i in 0..1 { show(names2[i], &out2[i]) }
+    [string;5] names3 = ['FEQ32', 'FGT32', 'FGE32', 'FMIN32', 'FMAX32']
+    [u64;2] a3 = [0xc00000003fc00000, 0x40500000]
+    [[[u64;2];4];5] out3 = []
+    run3(&a3 as anyptr, &out3 as anyptr)
+    for i in 0..5 { show(names3[i], &out3[i]) }
+    [string;5] names4 = ['FEQ64', 'FGT64', 'FGE64', 'FMIN64', 'FMAX64']
+    [u64;2] a4 = [0x3ff8000000000000, 0xc002000000000000]
+    [[[u64;2];4];5] out4 = []
+    run4(&a4 as anyptr, &out4 as anyptr)
+    for i in 0..5 { show(names4[i], &out4[i]) }
+}
+--- output.txt
+EQ8 18446744073709551615 18446744073709551615
+GT8 0 0
+EQ16 18446744073709551615 18446744073709551615
+GT16 0 0
+EQ32 18446744073709551615 18446744073709551615
+GT32 0 0
+ZIPLO8 14395490191399268400 9838365053911424477
+ZIPHI8 1085264852763833717 14106122873299864331
+ZIPLO16 14343620730345814320 9864159596713411037
+ZIPHI16 1126480046135260277 14052571159468903691
+ZIPLO32 14343675851115002160 9864011134844273117
+ZIPHI32 1126520534174151797 14052371081470414091
+ZIPLO64 9864011135887276336 9864011135887276336
+ZIPHI64 14052371078460879989 14052371078460879989
+UNZIPEVEN8 291505228130094640 291505228130094640
+UNZIPODD8 14054906730387720185 14054906730387720185
+UNZIPEVEN16 939902624384022832 939902624384022832
+UNZIPODD16 14052373928058603278 14052373928058603278
+UNZIPEVEN32 1126520537251510576 1126520537251510576
+UNZIPODD32 14052371080495235549 14052371080495235549
+ANDN 0 0
+MINU8 9864011135887276336 14052371078460879989
+MAXU8 9864011135887276336 14052371078460879989
+MIN16 9864011135887276336 14052371078460879989
+MAX16 9864011135887276336 14052371078460879989
+ADDSU8 18446465897252847456 18376966961796966634
+SUBSU8 0 0
+ADDS16 9223376136637837920 9657998083212208362
+SUBS16 0 0
+AVGU8 9864011135887276336 14052371078460879989
+MULHU16 5274559604062614158 10704775569443392191
+MADD16 3994274887770910148 1094716146662514685
+EXTMULLOU32 11153243954811398400 5274573942926571721
+EXTMULHIU32 68795257756827001 10704823145501695609
+NARROWU16 72057589759672320 72057589759672320
+NARROW32 9223512772195680256 9223512772195680256
+MADDU8 937055267388195748 949422673078327021
+SHUFFLE8 506097522914230528 1084818905618843912
+FEQ32 18446744073709551615 18446744073709551615
+FGT32 0 0
+FGE32 18446744073709551615 18446744073709551615
+FMIN32 13835058056351711232 1078984704
+FMAX32 13835058056351711232 1078984704
+FEQ64 18446744073709551615 18446744073709551615
+FGT64 0 0
+FGE64 18446744073709551615 18446744073709551615
+FMIN64 4609434218613702656 13835621005235585024
+FMAX64 4609434218613702656 13835621005235585024
+
 === test_simd_one_operand[exclude_arch=riscv64]
 --- main.x
 import arch.amd64
@@ -804,6 +1015,165 @@ fn main() {
 SELECT 18375109795943252225 143553885250846592
 MULADDF32 1087373312 4701758014206509056
 MULADDF64 4619004367821864960 13843220829606772736
+
+=== test_simd_three_operands_same[exclude_arch=riscv64]
+--- main.x
+import arch.amd64
+import arch.arm64
+import arch.simd
+
+// i, j and k are x or y
+macro trio(ident op, reg d, reg x, reg y, reg i, reg j, reg k, reg a, reg b, reg out) -> quote {
+    $x = VLD [$a]
+    $y = VLD [$b]
+    $d = simd.$op $i, $j, $k
+    [$out] = VST $d
+    $out = ADD $out, 16
+}
+
+macro kinds(ident op, reg d, reg x, reg y, reg a, reg b, reg out) -> quote {
+    @trio($op, $d, $x, $y, $x, $x, $y, $a, $b, $out)
+    @trio($op, $d, $x, $y, $x, $y, $x, $a, $b, $out)
+    @trio($op, $d, $x, $y, $x, $y, $y, $a, $b, $out)
+    @trio($op, $d, $x, $y, $x, $x, $x, $a, $b, $out)
+}
+
+// every way to place the registers has to give the same
+fn show(string name, ptr<[[[u64;2];4];7]> ways) {
+    [string;4] kinds = ['x x y', 'x y x', 'x y y', 'x x x']
+    for kind in 0..4 {
+        var want = (*ways)[0][kind]
+        println(name, kinds[kind], want[0], want[1])
+        for i in 1..7 {
+            if (*ways)[i][kind][0] != want[0] || (*ways)[i][kind][1] != want[1] { println(name, kind, 'differs in way', i) }
+        }
+    }
+}
+
+#target arm64
+asm run_select(anyptr a, anyptr b, anyptr out) {
+    u8x16 x = VLD [a]
+    u8x16 y = x
+    u8x16 d = x
+    u8x16 arm64.V31 = x
+    @kinds(SELECT, d, x, y, a, b, out)
+    @kinds(SELECT, x, x, y, a, b, out)
+    @kinds(SELECT, y, x, y, a, b, out)
+    @kinds(SELECT, d, arm64.V31, y, a, b, out)
+    @kinds(SELECT, y, arm64.V31, y, a, b, out)
+    @kinds(SELECT, d, x, arm64.V31, a, b, out)
+    @kinds(SELECT, x, x, arm64.V31, a, b, out)
+    RET
+}
+
+#target amd64
+asm run_select(anyptr a, anyptr b, anyptr out) {
+    u8x16 x = VLD [a]
+    u8x16 y = x
+    u8x16 d = x
+    u8x16 amd64.XMM15 = x
+    @kinds(SELECT, d, x, y, a, b, out)
+    @kinds(SELECT, x, x, y, a, b, out)
+    @kinds(SELECT, y, x, y, a, b, out)
+    @kinds(SELECT, d, amd64.XMM15, y, a, b, out)
+    @kinds(SELECT, y, amd64.XMM15, y, a, b, out)
+    @kinds(SELECT, d, x, amd64.XMM15, a, b, out)
+    @kinds(SELECT, x, x, amd64.XMM15, a, b, out)
+    RET
+}
+
+#target arm64
+asm run_muladdf32(anyptr a, anyptr b, anyptr out) {
+    u8x16 x = VLD [a]
+    u8x16 y = x
+    u8x16 d = x
+    u8x16 arm64.V31 = x
+    @kinds(MULADDF32, d, x, y, a, b, out)
+    @kinds(MULADDF32, x, x, y, a, b, out)
+    @kinds(MULADDF32, y, x, y, a, b, out)
+    @kinds(MULADDF32, d, arm64.V31, y, a, b, out)
+    @kinds(MULADDF32, y, arm64.V31, y, a, b, out)
+    @kinds(MULADDF32, d, x, arm64.V31, a, b, out)
+    @kinds(MULADDF32, x, x, arm64.V31, a, b, out)
+    RET
+}
+
+#target amd64
+asm run_muladdf32(anyptr a, anyptr b, anyptr out) {
+    u8x16 x = VLD [a]
+    u8x16 y = x
+    u8x16 d = x
+    u8x16 amd64.XMM15 = x
+    @kinds(MULADDF32, d, x, y, a, b, out)
+    @kinds(MULADDF32, x, x, y, a, b, out)
+    @kinds(MULADDF32, y, x, y, a, b, out)
+    @kinds(MULADDF32, d, amd64.XMM15, y, a, b, out)
+    @kinds(MULADDF32, y, amd64.XMM15, y, a, b, out)
+    @kinds(MULADDF32, d, x, amd64.XMM15, a, b, out)
+    @kinds(MULADDF32, x, x, amd64.XMM15, a, b, out)
+    RET
+}
+
+#target arm64
+asm run_muladdf64(anyptr a, anyptr b, anyptr out) {
+    u8x16 x = VLD [a]
+    u8x16 y = x
+    u8x16 d = x
+    u8x16 arm64.V31 = x
+    @kinds(MULADDF64, d, x, y, a, b, out)
+    @kinds(MULADDF64, x, x, y, a, b, out)
+    @kinds(MULADDF64, y, x, y, a, b, out)
+    @kinds(MULADDF64, d, arm64.V31, y, a, b, out)
+    @kinds(MULADDF64, y, arm64.V31, y, a, b, out)
+    @kinds(MULADDF64, d, x, arm64.V31, a, b, out)
+    @kinds(MULADDF64, x, x, arm64.V31, a, b, out)
+    RET
+}
+
+#target amd64
+asm run_muladdf64(anyptr a, anyptr b, anyptr out) {
+    u8x16 x = VLD [a]
+    u8x16 y = x
+    u8x16 d = x
+    u8x16 amd64.XMM15 = x
+    @kinds(MULADDF64, d, x, y, a, b, out)
+    @kinds(MULADDF64, x, x, y, a, b, out)
+    @kinds(MULADDF64, y, x, y, a, b, out)
+    @kinds(MULADDF64, d, amd64.XMM15, y, a, b, out)
+    @kinds(MULADDF64, y, amd64.XMM15, y, a, b, out)
+    @kinds(MULADDF64, d, x, amd64.XMM15, a, b, out)
+    @kinds(MULADDF64, x, x, amd64.XMM15, a, b, out)
+    RET
+}
+
+fn main() {
+    [[[u64;2];4];7] out = []
+    [u64;2] run_select_a = [0xffffffff, 0xffffffff00000000]
+    [u64;2] run_select_b = [0x88e401ddc70ef930, 0xc3040d0b0fa23475]
+    run_select(&run_select_a as anyptr, &run_select_b as anyptr, &out as anyptr)
+    show('SELECT', &out)
+    [u64;2] run_muladdf32_a = [0xc00000003fc00000, 0x3e80000040400000]
+    [u64;2] run_muladdf32_b = [0x3f8000003f000000, 0x41000000c0000000]
+    run_muladdf32(&run_muladdf32_a as anyptr, &run_muladdf32_b as anyptr, &out as anyptr)
+    show('MULADDF32', &out)
+    [u64;2] run_muladdf64_a = [0x3ff8000000000000, 0x4008000000000000]
+    [u64;2] run_muladdf64_b = [0x3fe0000000000000, 0xc020000000000000]
+    run_muladdf64(&run_muladdf64_a as anyptr, &run_muladdf64_b as anyptr, &out as anyptr)
+    show('MULADDF64', &out)
+}
+--- output.txt
+SELECT x x y 9864011136842596351 18446744069676872821
+SELECT x y x 3339647280 14052371078198591488
+SELECT x y y 9864011135887276336 14052371078460879989
+SELECT x x x 4294967295 18446744069414584320
+MULADDF32 x x y 4656722015777980416 4684025088530448384
+MULADDF32 x y x 13871086853375918080 4616189621280178176
+MULADDF32 x y y 13799029259330650112 4692750814958059520
+MULADDF32 x x x 4611686019508469760 4512606827719950336
+MULADDF64 x x y 4613374868287651840 4607182418800017408
+MULADDF64 x y x 4612248968380809216 13849976229047828480
+MULADDF64 x y y 4608308318706860032 13853072453791645696
+MULADDF64 x x x 4615626668101337088 4622945017495814144
 
 === test_simd_to_register[exclude_arch=riscv64]
 --- main.x
