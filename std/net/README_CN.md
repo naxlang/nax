@@ -52,7 +52,7 @@ fn uv_tcp_accept(ref<server_t> server, ref<conn_t> conn):void!
 fn listen(string host):ref<server_t>!
 ```
 
-创建并启动在指定主机和端口上监听的TCP服务器
+创建并启动在指定主机和端口上监听的TCP服务器。端口写 0 时由系统分配一个空闲端口，可从 `port` 字段读到。
 
 ## fn connect
 
@@ -247,7 +247,7 @@ fn uv_udp_recvfrom(ref<socket_t> s, [u8] buf, ptr<addr_t> addr):int!
 fn bind(string host):ref<socket_t>!
 ```
 
-创建并绑定UDP套接字到指定主机和端口
+创建并绑定UDP套接字到指定主机和端口。端口写 0 时由系统分配一个空闲端口，可从 `addr.port` 字段读到。
 
 ## fn connect
 
