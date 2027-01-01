@@ -3,6 +3,36 @@ import libc
 
 int ALIGN = 8 // default alignment (8 bytes, suitable for most types)
 
+// The blocks are whole pages from the system and go back to it at once, as those of Zig's arena over its page_allocator
+#target linux, darwin
+fn pages_map(int size):anyptr {
+    var p = libc.mmap(null, size, libc.PROT_READ | libc.PROT_WRITE, libc.MAP_PRIVATE | libc.MAP_ANON, -1, 0)
+    return p as int == -1 ? null : p // MAP_FAILED
+}
+
+#target linux, darwin
+fn pages_unmap(anyptr p, int size) {
+    libc.munmap(p, size)
+}
+
+#target windows
+#linkid VirtualAlloc
+fn VirtualAlloc(anyptr addr, int size, u32 kind, u32 protect):anyptr
+
+#target windows
+#linkid VirtualFree
+fn VirtualFree(anyptr addr, int size, u32 kind):i32
+
+#target windows
+fn pages_map(int size):anyptr {
+    return VirtualAlloc(null, size, 0x3000, 0x04) // MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE
+}
+
+#target windows
+fn pages_unmap(anyptr p, int size) {
+    VirtualFree(p, 0, 0x8000) // MEM_RELEASE
+}
+
 // arena block, each block is a contiguous chunk of memory
 type block_t = struct{
     ptr<block_t> next  // next block in linked list
@@ -11,7 +41,7 @@ type block_t = struct{
 }
 
 pub type arena_t:allocatable = struct{
-    ptr<block_t> head    // first block in linked list
+    ptr<block_t> head    // first block in linked list, the arena itself is at its start
     ptr<block_t> current // current active block for allocation
     int block_size       // default capacity for new blocks
     anyptr last_alloc    // pointer to the last allocation (for tail-free optimization)
@@ -27,15 +57,19 @@ fn align_up(int offset):int {
 fn block_new(int capacity):ptr<block_t> {
     // allocate memory for block header + data area
     int total = @sizeof(block_t) + capacity
-    ptr<block_t> b = libc.malloc(total as u64) as ptr<block_t>
+    ptr<block_t> b = pages_map(total) as ptr<block_t>
     if b == null {
-        panic('arena: block_new malloc failed')
+        panic('arena: out of memory')
     }
 
     b.next = null
     b.capacity = capacity
     b.used = 0
     return b
+}
+
+fn block_free(ptr<block_t> b) {
+    pages_unmap(b as anyptr, @sizeof(block_t) + b.capacity)
 }
 
 // get the data area start address of a block
@@ -59,18 +93,14 @@ fn block_alloc(ptr<block_t> b, int size):anyptr {
 }
 
 pub fn init(int capacity):ptr<arena_t> {
-    ptr<arena_t> a = libc.malloc(@sizeof(arena_t)) as ptr<arena_t>
-    if a == null {
-        panic('arena: init malloc failed')
-    }
-
     // ensure minimum block size
     int block_size = capacity
     if block_size <= 0 {
         block_size = 4096
     }
 
-    var first_block = block_new(block_size)
+    var first_block = block_new(@sizeof(arena_t) + block_size)
+    ptr<arena_t> a = block_alloc(first_block, @sizeof(arena_t)) as ptr<arena_t>
     a.head = first_block
     a.current = first_block
     a.block_size = block_size
@@ -81,16 +111,13 @@ pub fn init(int capacity):ptr<arena_t> {
 }
 
 pub fn arena_t.deinit(*self) {
-    // walk the linked list and free all blocks
+    // walk the linked list and free all blocks, and with the first one the arena struct itself
     var b = self.head
     for b != null {
         var next = b.next
-        libc.free(b as anyptr)
+        block_free(b)
         b = next
     }
-
-    // free the arena struct itself
-    libc.free(self as anyptr)
 }
 
 // allocatable interface impl: allocate `size` bytes from the arena
@@ -170,13 +197,13 @@ pub fn arena_t.reset(*self) {
     var b = self.head.next
     for b != null {
         var next = b.next
-        libc.free(b as anyptr)
+        block_free(b)
         b = next
     }
 
     // keep only the first block and reset it
     self.head.next = null
-    self.head.used = 0
+    self.head.used = @sizeof(arena_t)
     self.current = self.head
 
     // clear tail-free state

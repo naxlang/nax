@@ -40,10 +40,11 @@ ld_elf_relro_result_t ld_elf_relro_add_section(
         uint64_t flags, uint64_t file_offset, uint64_t address,
         uint64_t size, uint64_t file_size);
 
+/* next_address_cursor is where the segment after the RELRO one starts, with its bytes at file_cursor. */
 ld_elf_relro_result_t ld_elf_relro_finalize(
         ld_elf_relro_plan_t *plan, uint64_t page_size,
         uint64_t file_cursor, uint64_t address_cursor,
-        uint64_t *next_file_cursor, uint64_t *next_address_cursor);
+        uint64_t *next_address_cursor);
 
 const char *ld_elf_relro_result_string(ld_elf_relro_result_t result);
 

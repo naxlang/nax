@@ -84,6 +84,7 @@ struct ld_elf_global {
     bool referenced;
     bool strong_reference;
     bool entry_reference;
+    ld_elf_global_t *next_open;
     UT_hash_handle hh;
 };
 
@@ -140,6 +141,7 @@ typedef struct {
 typedef struct {
     ld_elf_context_t *ctx;
     ld_elf_global_t *globals;
+    ld_elf_global_t *open; /* the globals that ld_elf_next_member has not seen a definition of yet */
     ld_elf_output_list_t outputs;
     ld_elf_input_placement_list_t placements;
     ld_elf_output_section_t *init;
@@ -379,6 +381,8 @@ static ld_elf_global_t *ld_elf_global_get(ld_elf_backend_t *backend,
     global->pltgot_index = LD_ELF_NO_GOT;
     global->synthetic = ld_elf_synthetic_kind(backend, name);
     HASH_ADD_KEYPTR(hh, backend->globals, global->name, strlen(global->name), global);
+    global->next_open = backend->open;
+    backend->open = global;
     return global;
 }
 
@@ -389,6 +393,7 @@ static void ld_elf_globals_clear(ld_elf_backend_t *backend) {
         free(global->name);
         free(global);
     }
+    backend->open = NULL;
 }
 
 static bool ld_elf_is_eh_frame_section(const ld_elf_section_t *section) {
@@ -879,12 +884,6 @@ static int ld_elf_record_definition(ld_elf_backend_t *backend,
 }
 
 static int ld_elf_record_object_undefined_references(ld_elf_backend_t *backend, ld_elf_object_t *object) {
-    for (size_t j = 1; j < object->section_count; j++) {
-        for (size_t k = 0;
-             k < object->sections[j].relocation_count; k++) {
-            object->sections[j].relocations[k].ifunc_irelative = false;
-        }
-    }
     uint8_t *references = ld_elf_object_references(object);
     if (!references) {
         return ld_elf_fail(backend->ctx, LD_IO_ERROR,
@@ -900,8 +899,8 @@ static int ld_elf_record_object_undefined_references(ld_elf_backend_t *backend, 
             references[symbol->index] == LD_ELF_REFERENCE_SEEN) {
             continue;
         }
-        ld_elf_global_t *global =
-                ld_elf_global_get(backend, symbol->name, true);
+        ld_elf_global_t *global = symbol->resolved;
+        if (!global) global = ld_elf_global_get(backend, symbol->name, true);
         if (!global) {
             status = ld_elf_fail(backend->ctx, LD_IO_ERROR,
                                  "out of memory resolving ELF symbol '%s'",
@@ -993,7 +992,7 @@ static int ld_elf_rebuild_globals(ld_elf_backend_t *backend) {
         if (!object->selected) continue;
         for (size_t j = 0; j < object->symbol_count; j++) {
             ld_elf_symbol_t *symbol = &object->symbols[j];
-            if (!ld_elf_symbol_is_global(symbol) || !symbol->name[0]) continue;
+            if (symbol->resolved || !ld_elf_symbol_is_global(symbol) || !symbol->name[0]) continue;
             symbol->resolved = ld_elf_global_get(backend, symbol->name, false);
         }
     }
@@ -1070,24 +1069,23 @@ static int ld_elf_index_lazy_definitions(ld_elf_backend_t *backend, ld_elf_lazy_
     size_t count = 0U;
     for (size_t i = 0; i < backend->ctx->objects.count; i++) {
         const ld_elf_object_t *object = backend->ctx->objects.items[i];
-        if (object->lazy && !object->selected && object->symbol_count > object->first_global_symbol)
-            count += object->symbol_count - object->first_global_symbol;
+        if (!object->selected) count += object->lazy_symbol_count;
     }
     if (count == 0U) return LD_OK;
     ld_elf_lazy_definition_t *item = *items = calloc(count, sizeof(**items));
     if (!item) return ld_elf_fail(backend->ctx, LD_IO_ERROR, "out of memory indexing ELF archive symbols");
     for (size_t i = 0; i < backend->ctx->objects.count; i++) {
         ld_elf_object_t *object = backend->ctx->objects.items[i];
-        if (!object->lazy || object->selected) continue;
-        for (size_t j = object->first_global_symbol; j < object->symbol_count; j++) {
-            const ld_elf_symbol_t *symbol = &object->symbols[j];
-            if (!ld_elf_symbol_is_definition(symbol) || !symbol->name[0]) continue;
-            item->name = symbol->name;
+        if (object->selected) continue;
+        for (size_t j = 0; j < object->lazy_symbol_count; j++) {
+            ld_elf64_sym_t symbol;
+            item->name = ld_elf_lazy_definition_at(object, j, &symbol);
+            if (!item->name) continue;
             item->object = object;
             item->object_index = i;
-            item->rank = symbol->entry.st_shndx == LD_ELF_SHN_COMMON
+            item->rank = symbol.st_shndx == LD_ELF_SHN_COMMON
                                  ? 2U
-                                 : (symbol->binding == LD_ELF_STB_WEAK ? 1U : 0U);
+                                 : (LD_ELF_SYM_BIND(symbol.st_info) == LD_ELF_STB_WEAK ? 1U : 0U);
             ld_elf_lazy_definition_t *first = NULL;
             size_t length = strlen(item->name);
             unsigned hash;
@@ -1108,13 +1106,16 @@ static int ld_elf_index_lazy_definitions(ld_elf_backend_t *backend, ld_elf_lazy_
 /* The member to select next: of the best rank, and of those the first one in the order of the inputs. */
 static ld_elf_object_t *ld_elf_next_member(ld_elf_backend_t *backend, ld_elf_lazy_definition_t *index) {
     const ld_elf_lazy_definition_t *best = NULL;
-    ld_elf_global_t *global, *temporary;
-    HASH_ITER(hh, backend->globals, global, temporary) {
-        bool common_reference = global->common && global->common_reference;
-        if ((!global->strong_reference && !common_reference) || global->synthetic != LD_ELF_SYNTHETIC_NONE ||
-            (global->definition && !global->common)) {
+    ld_elf_global_t **link = &backend->open;
+    while (*link) {
+        ld_elf_global_t *global = *link;
+        if (global->synthetic != LD_ELF_SYNTHETIC_NONE || (global->definition && !global->common)) {
+            *link = global->next_open;
             continue;
         }
+        link = &global->next_open;
+        bool common_reference = global->common && global->common_reference;
+        if (!global->strong_reference && !common_reference) continue;
         const ld_elf_lazy_definition_t *item = NULL;
         HASH_FIND(hh, index, global->name, global->hh.keylen, item);
         for (; item; item = item->next) {
@@ -1676,17 +1677,16 @@ static int ld_elf_placement_push(ld_elf_backend_t *backend,
         backend->placements.items = items;
         backend->placements.capacity = next;
     }
+    placement.section->placement_index = backend->placements.count;
     backend->placements.items[backend->placements.count++] = placement;
     return LD_OK;
 }
 
 static ld_elf_input_placement_t *ld_elf_placement_find(
         ld_elf_backend_t *backend, const ld_elf_section_t *section) {
-    for (size_t i = 0; i < backend->placements.count; i++) {
-        if (backend->placements.items[i].section == section)
-            return &backend->placements.items[i];
-    }
-    return NULL;
+    if (section->placement_index >= backend->placements.count) return NULL;
+    ld_elf_input_placement_t *placement = &backend->placements.items[section->placement_index];
+    return placement->section == section ? placement : NULL;
 }
 
 static bool ld_elf_is_aarch64_branch_relocation(uint32_t type) {
@@ -3032,22 +3032,20 @@ static int ld_elf_scan_got(ld_elf_backend_t *backend) {
     return ld_elf_prepare_got_outputs(backend);
 }
 
+/* The RELRO sections are a segment of their own. What follows them starts on the next page. */
 static int ld_elf_finalize_relro_layout(ld_elf_backend_t *backend,
-                                        uint64_t *file_cursor,
-                                        uint64_t *address_cursor,
-                                        bool advance_file_cursor) {
-    uint64_t next_file_cursor;
-    uint64_t next_address_cursor;
+                                        uint64_t file_cursor,
+                                        uint64_t *address_cursor) {
     ld_elf_relro_result_t result = ld_elf_relro_finalize(
-            &backend->relro_plan, backend->page_size, *file_cursor,
-            *address_cursor, &next_file_cursor, &next_address_cursor);
+            &backend->relro_plan, backend->page_size, file_cursor,
+            *address_cursor, address_cursor);
     if (result != LD_ELF_RELRO_OK) {
         return ld_elf_fail(backend->ctx, LD_OUTPUT_ERROR,
                            "cannot finalize ELF GNU RELRO layout: %s",
                            ld_elf_relro_result_string(result));
     }
-    if (advance_file_cursor) *file_cursor = next_file_cursor;
-    *address_cursor = next_address_cursor;
+    backend->rw_file_offset = file_cursor;
+    backend->rw_addr = *address_cursor;
     return LD_OK;
 }
 
@@ -3270,7 +3268,7 @@ static int ld_elf_layout_outputs(ld_elf_backend_t *backend) {
                         (backend->dynamic ? 1U : 0U) +
                         (backend->eh_frame_hdr ? 1U : 0U) +
                         (backend->gnu_property ? 2U : 0U) +
-                        (has_relro ? 1U : 0U));
+                        (has_relro ? 2U : 0U));
     backend->header_size = LD_ELF64_EHDR_SIZE +
                            (uint64_t) backend->phnum * LD_ELF64_PHDR_SIZE;
     uint64_t rx_cursor = backend->header_size;
@@ -3291,14 +3289,19 @@ static int ld_elf_layout_outputs(ld_elf_backend_t *backend) {
                                "ELF read-only image is too large");
     }
     backend->rx_file_size = rx_cursor;
-    if (!ld_elf_align(rx_cursor, backend->page_size,
-                      &backend->rw_file_offset)) {
+    /*
+     * As in LLD, a segment follows the one before it in the file without a gap, and its address is on the next page with
+     * the same offset in the page.
+     */
+    uint64_t file_cursor = rx_cursor;
+    uint64_t addr_cursor;
+    if (!ld_elf_align(rx_cursor, backend->page_size, &addr_cursor)) {
         return ld_elf_fail(backend->ctx, LD_OUTPUT_ERROR,
                            "ELF writable segment layout overflow");
     }
-    backend->rw_addr = backend->image_base + backend->rw_file_offset;
-    uint64_t file_cursor = backend->rw_file_offset;
-    uint64_t addr_cursor = backend->rw_addr;
+    addr_cursor += backend->image_base + rx_cursor % backend->page_size;
+    backend->rw_file_offset = file_cursor;
+    backend->rw_addr = addr_cursor;
     for (size_t i = 0; i < backend->outputs.count; i++) {
         ld_elf_output_section_t *output = backend->outputs.items[i];
         if ((output->flags & LD_ELF_SHF_ALLOC) == 0U) continue;
@@ -3311,7 +3314,7 @@ static int ld_elf_layout_outputs(ld_elf_backend_t *backend) {
             backend->relro_plan.present &&
             !backend->relro_plan.finalized) {
             int status = ld_elf_finalize_relro_layout(
-                    backend, &file_cursor, &addr_cursor, true);
+                    backend, file_cursor, &addr_cursor);
             if (status != LD_OK) return status;
         } else if (protected && backend->relro_plan.finalized) {
             return ld_elf_fail(
@@ -3322,7 +3325,7 @@ static int ld_elf_layout_outputs(ld_elf_backend_t *backend) {
         }
         uint64_t aligned_addr, aligned_file;
         if (!ld_elf_align(addr_cursor, output->align, &aligned_addr) ||
-            !ld_elf_align(file_cursor, output->align, &aligned_file)) {
+            ld_elf_add_overflow(file_cursor, aligned_addr - addr_cursor, &aligned_file)) {
             return ld_elf_fail(backend->ctx, LD_OUTPUT_ERROR,
                                "ELF writable section layout overflow");
         }
@@ -3389,7 +3392,7 @@ static int ld_elf_layout_outputs(ld_elf_backend_t *backend) {
     if (backend->relro_plan.present &&
         !backend->relro_plan.finalized) {
         int status = ld_elf_finalize_relro_layout(
-                backend, &file_cursor, &addr_cursor, false);
+                backend, file_cursor, &addr_cursor);
         if (status != LD_OK) return status;
     }
     backend->rw_file_size = file_cursor - backend->rw_file_offset;
@@ -4284,6 +4287,8 @@ static int ld_elf_plan_aarch64_thunks(ld_elf_backend_t *backend) {
                 }
             }
         }
+        /* nothing moved since, and every branch fits */
+        if (!added_any && iteration == 0U) return LD_OK;
         if (!added_any) return ld_elf_validate_aarch64_thunks(backend);
     }
     return ld_elf_fail(backend->ctx, LD_OUTPUT_ERROR,
@@ -7227,6 +7232,16 @@ static int ld_elf_emit_image(ld_elf_backend_t *backend, uint64_t entry) {
                       backend->image_base, backend->rx_file_size,
                       backend->rx_file_size, backend->page_size);
     phdr += LD_ELF64_PHDR_SIZE;
+    if (backend->relro_plan.present) {
+        ld_elf_write_phdr(phdr, LD_ELF_PT_LOAD,
+                          LD_ELF_PF_R | LD_ELF_PF_W,
+                          backend->relro_plan.file_offset,
+                          backend->relro_plan.address,
+                          backend->relro_plan.file_size,
+                          backend->relro_plan.memory_size,
+                          backend->page_size);
+        phdr += LD_ELF64_PHDR_SIZE;
+    }
     ld_elf_write_phdr(phdr, LD_ELF_PT_LOAD,
                       LD_ELF_PF_R | LD_ELF_PF_W,
                       backend->rw_file_offset, backend->rw_addr,

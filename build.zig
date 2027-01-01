@@ -79,8 +79,6 @@ pub fn build(b: *std.Build) !void {
     setCMacros(lib, target);
     lib.root_module.addIncludePath(.{ .cwd_relative = "./" });
     lib.root_module.addIncludePath(.{ .cwd_relative = "./include/" });
-    lib.root_module.addIncludePath(.{ .cwd_relative = "./runtime/mimalloc/include/" });
-    lib.root_module.addIncludePath(.{ .cwd_relative = "./runtime/mimalloc/src/" });
     lib.root_module.addAssemblyFile(.{ .cwd_relative = "./runtime/aco/acosw.S" });
 
     const runtime_file = try findCFiles(b.allocator, "runtime");
@@ -131,9 +129,6 @@ fn recursiveFindCFiles(
     while (try iter.next(io)) |entry| {
         const full_path = try std.fs.path.join(allocator, &.{ base_dir, entry.name });
         defer allocator.free(full_path);
-
-        // runtime/malloc.c includes what it needs of it
-        if (std.mem.eql(u8, entry.name, "mimalloc")) continue;
 
         switch (entry.kind) {
             .file => if (std.mem.endsWith(u8, entry.name, ".c")) {

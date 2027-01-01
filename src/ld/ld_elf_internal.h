@@ -93,6 +93,7 @@ struct ld_elf_section {
     ld_elf_output_section_t *output;
     void *merge_input;
     uint64_t output_offset;
+    size_t placement_index;
     uint32_t group_index;
     bool nobits;
     bool discarded;
@@ -169,6 +170,8 @@ struct ld_elf_object {
     size_t section_names_size;
     const char *symbol_names;
     size_t symbol_names_size;
+    const uint8_t *lazy_symbols; /* ld_elf_lazy_definition_at, until the object is selected */
+    size_t lazy_symbol_count;
     uint32_t archive_member_index;
     bool archive_member;
     bool lazy;
@@ -221,6 +224,8 @@ void ld_elf_context_deinit(ld_elf_context_t *ctx);
 int ld_elf_load_input(ld_elf_context_t *ctx, const char *path);
 int ld_elf_load_options_inputs(ld_elf_context_t *ctx);
 int ld_elf_select_object(ld_elf_context_t *ctx, ld_elf_object_t *object);
+/* The name of a symbol of an object that is not selected, NULL when it is not a definition. */
+const char *ld_elf_lazy_definition_at(const ld_elf_object_t *object, size_t index, ld_elf64_sym_t *entry);
 int ld_link_elf(const ld_options_t *options);
 
 int ld_elf_fail(ld_elf_context_t *ctx, int code, const char *format, ...);

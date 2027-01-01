@@ -881,7 +881,8 @@ static void test_pie_mode_and_backend_metadata(void) {
 
     load = test_pie_find_program_header(
             image, image_size, LD_ELF_PT_LOAD, &match_count);
-    assert(load != NULL && match_count == 2U);
+    /* the code, the RELRO sections and the data */
+    assert(load != NULL && match_count == 3U);
     assert(test_elf_read_u64(load + 8U) == 0U);
     assert(test_elf_read_u64(load + 16U) == 0U);
     assert(test_elf_read_u64(load + 24U) == 0U);

@@ -93,15 +93,14 @@ ld_elf_relro_result_t ld_elf_relro_add_section(
 ld_elf_relro_result_t ld_elf_relro_finalize(
         ld_elf_relro_plan_t *plan, uint64_t page_size,
         uint64_t file_cursor, uint64_t address_cursor,
-        uint64_t *next_file_cursor, uint64_t *next_address_cursor) {
-    if (!plan || !next_file_cursor || !next_address_cursor)
+        uint64_t *next_address_cursor) {
+    if (!plan || !next_address_cursor)
         return LD_ELF_RELRO_INVALID_ARGUMENT;
     if (plan->finalized) return LD_ELF_RELRO_FINALIZED;
     if (page_size == 0U || (page_size & (page_size - 1U)) != 0U)
         return LD_ELF_RELRO_INVALID_ALIGNMENT;
     if (!plan->present) {
         plan->finalized = true;
-        *next_file_cursor = file_cursor;
         *next_address_cursor = address_cursor;
         return LD_ELF_RELRO_OK;
     }
@@ -112,10 +111,10 @@ ld_elf_relro_result_t ld_elf_relro_finalize(
         return LD_ELF_RELRO_INCONGRUENT_LAYOUT;
     }
 
-    uint64_t aligned_file;
     uint64_t aligned_address;
-    if (!ld_elf_relro_align(file_cursor, page_size, &aligned_file) ||
-        !ld_elf_relro_align(address_cursor, page_size, &aligned_address)) {
+    uint64_t next_address;
+    if (!ld_elf_relro_align(address_cursor, page_size, &aligned_address) ||
+        ld_elf_relro_add_overflow(aligned_address, file_cursor & (page_size - 1U), &next_address)) {
         return LD_ELF_RELRO_LAYOUT_OVERFLOW;
     }
     if (plan->file_end < plan->file_offset ||
@@ -126,8 +125,7 @@ ld_elf_relro_result_t ld_elf_relro_finalize(
     plan->memory_size = aligned_address - plan->address;
     plan->protection_end = aligned_address;
     plan->finalized = true;
-    *next_file_cursor = aligned_file;
-    *next_address_cursor = aligned_address;
+    *next_address_cursor = next_address;
     return LD_ELF_RELRO_OK;
 }
 
