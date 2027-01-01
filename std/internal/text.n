@@ -1,0 +1,55 @@
+import libc
+import reflect
+import runtime
+
+// A text that is built up piece by piece. It starts in space that its owner gives it, mostly on the stack, and moves to
+// the heap when that is full: a short text needs one allocation, for the finished string
+pub type text_t = struct {
+    anyptr p
+    int len
+    int cap
+    string heap         // what p points to after the move, for the gc
+}
+
+// room for n more bytes
+pub fn text_t.reserve(*self, int n) {
+    if n > self.cap - self.len {
+        self.grow(n)
+    }
+}
+
+fn text_t.grow(*self, int n) {
+    int cap = self.cap * 2
+    if cap < self.len + n {
+        cap = self.len + n
+    }
+    var heap = runtime.string_alloc(cap)
+    libc.memcpy(heap.ref(), self.p, self.len as u64)
+    self.heap = heap
+    self.p = heap.ref()
+    self.cap = cap
+}
+
+pub fn text_t.push(*self, u8 c) {
+    self.reserve(1)
+    *((self.p + self.len as anyptr) as ptr<u8>) = c
+    self.len += 1
+}
+
+pub fn text_t.append(*self, anyptr p, int n) {
+    self.reserve(n)
+    libc.memcpy(self.p + self.len as anyptr, p, n as u64)
+    self.len += n
+}
+
+// The finished string, the text must not change afterwards
+pub fn text_t.to_string(*self):string {
+    if self.heap.len() == 0 {
+        return runtime.string_ref_new(self.p, self.len)
+    }
+
+    // the string ends where the text does, and every string has a zero byte behind it
+    *((self.p + self.len as anyptr) as ptr<u8>) = 0
+    (&self.heap as anyptr as ptr<reflect.string_t>).length = self.len
+    return self.heap
+}

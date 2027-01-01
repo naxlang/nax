@@ -15,6 +15,7 @@ Format specifiers:
 - `%s` - String
 - `%c` - Character (u8)
 - `%f` - Float (float, f32, f64) with precision support (e.g., %.2f)
+- `%x`, `%X` - Integer in hexadecimal, a negative one in two's complement
 - `%v` - Any value (automatic type detection)
 - `%%` - Literal percent sign
 
@@ -22,6 +23,10 @@ Width and padding:
 - `%5d` - Right-aligned with width 5
 - `%05d` - Zero-padded with width 5
 - `%.2f` - Float with 2 decimal places
+- `%.5d` - At least 5 digits
+- `%.5s` - At most 5 characters
+
+The width counts characters and works with every specifier. Width and precision go up to 1000000; a larger one, or a format that ends before the specifier, gives `%!(NOVERB)`.
 
 ## fn printf
 
@@ -49,4 +54,6 @@ Format specifiers:
 - `%c` - Parse single character or fixed-width string
 - `%f` - Parse floating-point number
 
-Returns the number of successfully parsed arguments.
+A number between `%` and the letter is the most characters to read, as in `%3d`. Blanks in front of a value are skipped.
+
+Returns the number of successfully parsed arguments. Parsing stops at the first value that is not of its format or does not fit the type of its argument, and that argument keeps what it had.
