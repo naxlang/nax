@@ -97,11 +97,32 @@ pub type uint_t = struct {
     bool overflow       // it does not fit a u64
 }
 
+// Whether 8 bytes are all decimal digits, and the number that they are. After Daniel Lemire, "Number Parsing at a Gigabyte
+// per Second", https://arxiv.org/abs/2101.11408, as in Rust's dec2flt
+fn is_8_digits(u64 bytes):bool {
+    return (((bytes + 0x4646464646464646) | (bytes - 0x3030303030303030)) & 0x8080808080808080) == 0
+}
+
+fn read_8_digits(u64 bytes):u64 {
+    u64 mask = 0x000000ff000000ff
+    u64 x = bytes - 0x3030303030303030
+    x = x * 10 + (x >> 8)
+    return (((x & mask) * 0x000f424000000064 + ((x >> 16) & mask) * 0x0000271000000001) >> 32) & 0xffffffff
+}
+
 // reads the digits of base 8, 10 or 16 at the start of the n bytes at p
 pub fn read_uint(ptr<uint_t> out, anyptr p, int n, u64 base) {
     u64 value = 0
     bool overflow = false
     int i = 0
+    for base == 10 && i <= 8 && i + 8 <= n {
+        u64 bytes = *((p + i as anyptr) as ptr<u64>)
+        if !is_8_digits(bytes) {
+            break
+        }
+        value = value * 100000000 + read_8_digits(bytes)
+        i += 8
+    }
     for i < n {
         u64 digit = *((p + i as anyptr) as ptr<u8>) as u64 - 48
         if digit > 9 {
