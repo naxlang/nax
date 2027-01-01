@@ -326,13 +326,37 @@ asm run0(anyptr a, anyptr b, anyptr out) {
 
 #target arm64
 asm run1(anyptr a, anyptr b, anyptr out) {
-    @each(arm64.V31, arm64.V30, a, b, out, FGT64, FMIN64, FMAX64)
+    @each(arm64.V31, arm64.V30, a, b, out, FEQ64, FGT64, FGE64, FMIN64, FMAX64)
     RET
 }
 
 #target amd64
 asm run1(anyptr a, anyptr b, anyptr out) {
-    @each(amd64.XMM15, amd64.XMM14, a, b, out, FGT64, FMIN64, FMAX64)
+    @each(amd64.XMM15, amd64.XMM14, a, b, out, FEQ64, FGT64, FGE64, FMIN64, FMAX64)
+    RET
+}
+
+#target arm64
+asm run2(anyptr a, anyptr b, anyptr out) {
+    @each(arm64.V31, arm64.V30, a, b, out, FEQ32, FGT32, FGE32)
+    RET
+}
+
+#target amd64
+asm run2(anyptr a, anyptr b, anyptr out) {
+    @each(amd64.XMM15, amd64.XMM14, a, b, out, FEQ32, FGT32, FGE32)
+    RET
+}
+
+#target arm64
+asm run3(anyptr a, anyptr b, anyptr out) {
+    @each(arm64.V31, arm64.V30, a, b, out, FEQ64, FGT64, FGE64)
+    RET
+}
+
+#target amd64
+asm run3(anyptr a, anyptr b, anyptr out) {
+    @each(amd64.XMM15, amd64.XMM14, a, b, out, FEQ64, FGT64, FGE64)
     RET
 }
 
@@ -345,13 +369,29 @@ fn main() {
         run0(&a0[t] as anyptr, &b0[t] as anyptr, &out0 as anyptr)
         for i in 0..5 { show(names0[i], &out0[i]) }
     }
-    [string;3] names1 = ['FGT64', 'FMIN64', 'FMAX64']
+    [string;5] names1 = ['FEQ64', 'FGT64', 'FGE64', 'FMIN64', 'FMAX64']
     [[u64;2];2] a1 = [[0x3ff8000000000000, 0xc002000000000000], [0x7e37e43c8800759c, 0x4008000000000000]]
     [[u64;2];2] b1 = [[0x3ff8000000000000, 0xc004000000000000], [0x7e031cfd3999f7b0, 0x4010000000000000]]
-    [[[u64;2];11];3] out1 = []
+    [[[u64;2];11];5] out1 = []
     for t in 0..2 {
         run1(&a1[t] as anyptr, &b1[t] as anyptr, &out1 as anyptr)
-        for i in 0..3 { show(names1[i], &out1[i]) }
+        for i in 0..5 { show(names1[i], &out1[i]) }
+    }
+    [string;3] names2 = ['FEQ32', 'FGT32', 'FGE32']
+    [[u64;2];1] a2 = [[0x7fc000007fc00000, 0x400000003f800000]]
+    [[u64;2];1] b2 = [[0x3f8000007fc00000, 0xc00000007fc00000]]
+    [[[u64;2];11];3] out2 = []
+    for t in 0..1 {
+        run2(&a2[t] as anyptr, &b2[t] as anyptr, &out2 as anyptr)
+        for i in 0..3 { show(names2[i], &out2[i]) }
+    }
+    [string;3] names3 = ['FEQ64', 'FGT64', 'FGE64']
+    [[u64;2];2] a3 = [[0x7ff8000000000000, 0x4000000000000000], [0x7ff8000000000000, 0x3ff0000000000000]]
+    [[u64;2];2] b3 = [[0x7ff8000000000000, 0x7ff8000000000000], [0x3ff0000000000000, 0x3ff0000000000000]]
+    [[[u64;2];11];3] out3 = []
+    for t in 0..2 {
+        run3(&a3[t] as anyptr, &b3[t] as anyptr, &out3 as anyptr)
+        for i in 0..3 { show(names3[i], &out3[i]) }
     }
 }
 --- output.txt
@@ -365,12 +405,25 @@ FGT32 4294967295 18446744069414584320
 FGE32 18446744073709551615 18446744069414584320
 FMIN32 13439605982270221096 13907115650408513536
 FMAX32 13439605982297916153 13898108451155869696
+FEQ64 18446744073709551615 0
 FGT64 0 18446744073709551615
+FGE64 18446744073709551615 18446744073709551615
 FMIN64 4609434218613702656 13836183955189006336
 FMAX64 4609434218613702656 13835621005235585024
+FEQ64 0 0
 FGT64 18446744073709551615 0
+FGE64 18446744073709551615 0
 FMIN64 9080133147627747248 4613937818241073152
 FMAX64 9094988921128908188 4616189618054758400
+FEQ32 0 0
+FGT32 0 18446744069414584320
+FGE32 0 18446744069414584320
+FEQ64 0 0
+FGT64 0 0
+FGE64 0 0
+FEQ64 0 18446744073709551615
+FGT64 0 0
+FGE64 0 18446744073709551615
 
 === test_simd_one_operand[exclude_arch=riscv64]
 --- main.x
@@ -406,13 +459,13 @@ fn show(string name, ptr<[[u64;2];3]> ways) {
 
 #target arm64
 asm run0(anyptr a, anyptr out) {
-    @each(arm64.V31, a, out, NOT128, ITOF32)
+    @each(arm64.V31, a, out, BSWAP32, BSWAP64, NOT128, ITOF32)
     RET
 }
 
 #target amd64
 asm run0(anyptr a, anyptr out) {
-    @each(amd64.XMM15, a, out, NOT128, ITOF32)
+    @each(amd64.XMM15, a, out, BSWAP32, BSWAP64, NOT128, ITOF32)
     RET
 }
 
@@ -452,13 +505,25 @@ asm run3(anyptr a, anyptr out) {
     RET
 }
 
+#target arm64
+asm run4(anyptr a, anyptr out) {
+    @each(arm64.V31, a, out, FABS64)
+    RET
+}
+
+#target amd64
+asm run4(anyptr a, anyptr out) {
+    @each(amd64.XMM15, a, out, FABS64)
+    RET
+}
+
 fn main() {
-    [string;2] names0 = ['NOT128', 'ITOF32']
+    [string;4] names0 = ['BSWAP32', 'BSWAP64', 'NOT128', 'ITOF32']
     [[u64;2];3] a0 = [[0x7f00ffffff8101, 0x1ff80fe8080ff80], [0x88e401ddc70ef930, 0xc3040d0b0fa23475], [0x7fffffff80000000, 0x7fffffff8000]]
-    [[[u64;2];3];2] out0 = []
+    [[[u64;2];3];4] out0 = []
     for t in 0..3 {
         run0(&a0[t] as anyptr, &out0 as anyptr)
-        for i in 0..2 { show(names0[i], &out0[i]) }
+        for i in 0..4 { show(names0[i], &out0[i]) }
     }
     [string;1] names1 = ['FSQRT32']
     [[u64;2];2] a1 = [[0x4000000040800000, 0x2edbe6ff], [0x3f00000041100000, 0x60ad78ec40400000]]
@@ -481,12 +546,25 @@ fn main() {
         run3(&a3[t] as anyptr, &out3 as anyptr)
         for i in 0..1 { show(names3[i], &out3[i]) }
     }
+    [string;1] names4 = ['FABS64']
+    [[u64;2];2] a4 = [[0xbff8000000000000, 0x4002000000000000], [0x8000000000000000, 0xfe37e43c8800759c]]
+    [[[u64;2];3];1] out4 = []
+    for t in 0..2 {
+        run4(&a4[t] as anyptr, &out4 as anyptr)
+        for i in 0..1 { show(names4[i], &out4[i]) }
+    }
 }
 --- output.txt
+BSWAP32 18374826117673648127 18338938064576938112
+BSWAP64 108649340993568512 9295289447430029057
 NOT128 18410995652155703038 18302768530044420223
 ITOF32 5403758796663029248 5476307327072009729
+BSWAP32 15925261030947098311 796297946645963279
+BSWAP64 3528868034590663816 8445553386720134339
 NOT128 8582732937822275279 4394372995248671626
 ITOF32 14910916975204221979 14876497654887097159
+BSWAP32 18446743519658770560 18410433801722331135
+BSWAP64 554050781055 36310271987220480
 NOT128 9223372039002259455 18446603336221229055
 ITOF32 5692549932469190656 5116086981008293888
 FSQRT32 4590580837971394560 925353388
@@ -499,6 +577,8 @@ FTOI32 14151776778709551616 18446744060824649728
 FTOI32N 14151776778709551616 18446744056529682432
 FSQRT64 4611686018427387904 4609047870845172685
 FSQRT64 2362753625475748981 4610479282544200874
+FABS64 4609434218613702656 4612248968380809216
+FABS64 0 9094988921128908188
 
 === test_simd_shift[exclude_arch=riscv64]
 --- main.x

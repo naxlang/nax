@@ -129,6 +129,13 @@ const fn sse_extmul(int order, u8 d, u8 a, u8 b):[u8] {
     return cat(cat(sse(0x66, 0x70, t, b, order), sse(0x66, 0x70, d, a, order)), sse(0x66, 0xf4, d, t, -1))
 }
 
+// the 16 bit lanes of each half of a in the given order, and the two bytes of each of these lanes the other way round
+const fn sse_bswap(u8 d, u8 a, int order):[u8] {
+    [u8] words = cat(sse(0xf2, 0x70, d, a, order), sse(0xf3, 0x70, d, d, order))
+    [u8] shifts = cat(cat(sse_mov(15, d), sse(0x66, 0x71, 2, d, 8)), sse(0x66, 0x71, 6, 15, 8))
+    return cat(cat(words, shifts), sse(0x66, 0xeb, d, 15, -1))
+}
+
 // --- one value in every lane -----------------------------------------------------------------------------------------
 
 #target arm64
@@ -363,7 +370,7 @@ pub inst GT32(vreg a, vreg b):(vreg d, amd64.XMM15 _) -> {
     return sse_bin(0x66, 0x66, d.id as u8, a.id as u8, b.id as u8, -1)
 }
 
-// a == b; false for NaN, as the next two
+// a == b; false for NaN, as the next five
 #target arm64
 pub inst FEQ32(vreg a, vreg b):(vreg d) -> {
     return 0x4e20e400 | (b.id << 16) | (a.id << 5) | d.id
@@ -396,6 +403,17 @@ pub inst FGE32(vreg a, vreg b):(vreg d, amd64.XMM15 _) -> {
     return sse_bin(0x00, 0xc2, d.id as u8, b.id as u8, a.id as u8, 2)
 }
 
+// a == b
+#target arm64
+pub inst FEQ64(vreg a, vreg b):(vreg d) -> {
+    return 0x4e60e400 | (b.id << 16) | (a.id << 5) | d.id
+}
+
+#target amd64
+pub inst FEQ64(vreg a, vreg b):(vreg d, amd64.XMM15 _) -> {
+    return sse_bin(0x66, 0xc2, d.id as u8, a.id as u8, b.id as u8, 0)
+}
+
 // a > b
 #target arm64
 pub inst FGT64(vreg a, vreg b):(vreg d) -> {
@@ -405,6 +423,17 @@ pub inst FGT64(vreg a, vreg b):(vreg d) -> {
 #target amd64
 pub inst FGT64(vreg a, vreg b):(vreg d, amd64.XMM15 _) -> {
     return sse_bin(0x66, 0xc2, d.id as u8, b.id as u8, a.id as u8, 1)
+}
+
+// a >= b
+#target arm64
+pub inst FGE64(vreg a, vreg b):(vreg d) -> {
+    return 0x6e60e400 | (b.id << 16) | (a.id << 5) | d.id
+}
+
+#target amd64
+pub inst FGE64(vreg a, vreg b):(vreg d, amd64.XMM15 _) -> {
+    return sse_bin(0x66, 0xc2, d.id as u8, b.id as u8, a.id as u8, 2)
 }
 
 // mask ? a : b in every bit
@@ -963,6 +992,27 @@ pub inst NARROW32(vreg a, vreg b):(vreg d, amd64.XMM15 _) -> {
     return sse_bin(0x66, 0x6b, d.id as u8, a.id as u8, b.id as u8, -1)
 }
 
+// the bytes of each lane in the other order
+#target arm64
+pub inst BSWAP32(vreg a):(vreg d) -> {
+    return 0x6e200800 | (a.id << 5) | d.id
+}
+
+#target amd64
+pub inst BSWAP32(vreg a):(vreg d, amd64.XMM15 _) -> {
+    return sse_bswap(d.id as u8, a.id as u8, 0xb1)
+}
+
+#target arm64
+pub inst BSWAP64(vreg a):(vreg d) -> {
+    return 0x4e200800 | (a.id << 5) | d.id
+}
+
+#target amd64
+pub inst BSWAP64(vreg a):(vreg d, amd64.XMM15 _) -> {
+    return sse_bswap(d.id as u8, a.id as u8, 0x1b)
+}
+
 // byte i of d is table[idx[i]]. idx must be in 0..15, or have its top bit set, which gives 0. amd64: SSSE3
 #target arm64
 pub inst SHUFFLE8(vreg table, vreg idx):(vreg d) -> {
@@ -1071,6 +1121,18 @@ pub inst FABS32(vreg a):(vreg d) -> {
 pub inst FABS32(vreg a):(vreg d, amd64.XMM15 _) -> {
     u8 t = d.id == a.id ? 15 as u8 : d.id as u8
     return cat(cat(sse(0x66, 0x76, t, t, -1), sse(0x66, 0x72, 2, t, 1)), sse_swap(0xdb, d.id as u8, a.id as u8, t))
+}
+
+// |a|
+#target arm64
+pub inst FABS64(vreg a):(vreg d) -> {
+    return 0x4ee0f800 | (a.id << 5) | d.id
+}
+
+#target amd64
+pub inst FABS64(vreg a):(vreg d, amd64.XMM15 _) -> {
+    u8 t = d.id == a.id ? 15 as u8 : d.id as u8
+    return cat(cat(sse(0x66, 0x76, t, t, -1), sse(0x66, 0x73, 2, t, 1)), sse_swap(0xdb, d.id as u8, a.id as u8, t))
 }
 
 // a * b + c. arm64 rounds once, amd64 twice (it does this in one step only with FMA): the last bit can differ
