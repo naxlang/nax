@@ -1,13 +1,22 @@
+import internal.strconv
 import libc
+import strings
 import syscall
 
+// host like 127.0.0.1:8080, or :8080 for all addresses
 pub fn split_host(string host):(string, int)! {
-    var list = host.split(':')
-    if list[0] == '' {
-        list[0] = '0.0.0.0'
+    int colon = host.rfind(':')
+    var port = host.slice(colon + 1, host.len())
+    var number = strconv.uint_t{}
+    strconv.read_uint(&number, port.ref(), port.len(), 10)
+    if colon == -1 || number.len == 0 || number.len != port.len() {
+        throw strings.INVALID_NUMBER
+    }
+    if number.overflow || number.value > 65535 {
+        throw strings.OUT_OF_RANGE
     }
 
-    return (list[0], list[1].to_int())
+    return (colon == 0 ? '0.0.0.0' : host.slice(0, colon), number.value as int)
 }
 
 pub fn is_ipv4(string ip):bool {

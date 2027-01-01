@@ -1,0 +1,151 @@
+=== test_url
+--- main.n
+import net.url
+
+fn main() {
+    for s in ['http://a.com', 'http://a.com:80/x', 'http://a.com:/x', 'http://a.com:65535?x=1', 'http://[::1]/x',
+              'http://[::1]:80/x', 'http://user:123@a.com/x', 'http://user:p@ss@a.com:81/x', 'http://a.com:65536/x',
+              'http://a.com:-1/x', 'http://a.com:+80/x', 'http://a.com: 80/x', 'http://a.com:8x/x',
+              'http://a.com:18446744073709551696/x'] {
+        var u = url.parse(s) catch e {
+            println(s, e.msg())
+            continue
+        }
+        println(s, u.hostname, u.port, u.path, u.authority)
+    }
+}
+
+--- output.txt
+http://a.com a.com 0 / a.com
+http://a.com:80/x a.com 80 /x a.com:80
+http://a.com:/x a.com 0 /x a.com:
+http://a.com:65535?x=1 a.com 65535 / a.com:65535
+http://[::1]/x [::1] 0 /x [::1]
+http://[::1]:80/x [::1] 80 /x [::1]:80
+http://user:123@a.com/x a.com 0 /x user:123@a.com
+http://user:p@ss@a.com:81/x a.com 81 /x user:p@ss@a.com:81
+http://a.com:65536/x invalid url format
+http://a.com:-1/x invalid url format
+http://a.com:+80/x invalid url format
+http://a.com: 80/x invalid url format
+http://a.com:8x/x invalid url format
+http://a.com:18446744073709551696/x invalid url format
+
+=== test_split_host
+--- main.n
+import net.utils
+
+fn main() {
+    for s in ['127.0.0.1:80', ':80', 'a:0', 'a:65535', 'a:65536', 'a:18446744073709551696', 'a:-1', 'a:+80', 'a: 80',
+              'a:x', 'a:', 'a', '', ':'] {
+        var (host, port) = utils.split_host(s) catch e {
+            println('[' + s + ']', e.msg())
+            continue
+        }
+        println('[' + s + ']', host, port)
+    }
+}
+
+--- output.txt
+[127.0.0.1:80] 127.0.0.1 80
+[:80] 0.0.0.0 80
+[a:0] a 0
+[a:65535] a 65535
+[a:65536] number too large
+[a:18446744073709551696] number too large
+[a:-1] invalid number format
+[a:+80] invalid number format
+[a: 80] invalid number format
+[a:x] invalid number format
+[a:] invalid number format
+[a] invalid number format
+[] invalid number format
+[:] invalid number format
+
+=== test_response
+--- main.n
+import co
+import http.client as client
+import io
+import net.tcp
+
+// what the client makes of an answer after which the server closes the connection
+fn show(ref<tcp.server_t> server, string answer) {
+    go fn():void! {
+        var conn = server.accept()
+        conn.read(vec<u8>.new(0, 4096))
+        conn.write(answer as [u8])
+        conn.close()
+    }()
+
+    var resp = client.get('http://127.0.0.1:18480/', client.config_t{timeout: 2000}) catch e {
+        println('head:', e.msg())
+        return
+    }
+    var text = resp.text() catch e {
+        println(resp.status, 'body:', e.msg())
+        resp.close()
+        return
+    }
+    println(resp.status, resp.message, text)
+    resp.close()
+}
+
+fn main() {
+    var server = tcp.listen('127.0.0.1:18480')
+    string ok = 'HTTP/1.1 200 OK\r\n'
+
+    show(server, ok + 'Content-Length: 2\r\n\r\nhi')
+    show(server, ok + 'content-length: 2\r\n\r\nhi')
+    show(server, ok + 'Content-Length: 0\r\n\r\n')
+    show(server, 'HTTP/1.1 404\r\nContent-Length: 2\r\n\r\nhi')
+    for length in ['-1', '+2', '2x', '', '18446744073709551618', '9223372036854775808'] {
+        show(server, ok + 'Content-Length: ' + length + '\r\n\r\nhi')
+    }
+    show(server, ok + 'Content-Length: 9000000000000000000\r\n\r\nhi')
+    for status in ['2x0', '20', '-20', '2000', ''] {
+        show(server, 'HTTP/1.1 ' + status + ' OK\r\nContent-Length: 2\r\n\r\nhi')
+    }
+
+    string chunked = ok + 'transfer-encoding: Chunked\r\n\r\n'
+    show(server, chunked + '2\r\nhi\r\n00a;x=1\r\n, my world\r\n0\r\n\r\n')
+    show(server, chunked + '2\r\nhi\r\n0\r\nTrailer: 1\r\n\r\n')
+    for size in ['x', '', '-2', '0x2', '10000000000000002', 'ffffffffffffffff'] {
+        show(server, chunked + size + '\r\nhi\r\n0\r\n\r\n')
+    }
+    show(server, chunked + '1\r\nhi\r\n0\r\n\r\n')      // longer than it says
+    show(server, chunked + '5\r\nhi')                   // the connection ends too early
+    show(server, chunked + '2\r\nhi\r\n')
+    show(server, chunked + '2\r\nhi\r\n0\r\n')
+    server.close()
+}
+
+--- output.txt
+200 OK hi
+200 OK hi
+200 OK 
+404  hi
+head: invalid HTTP response
+head: invalid HTTP response
+head: invalid HTTP response
+head: invalid HTTP response
+head: invalid HTTP response
+head: invalid HTTP response
+200 body: end of file
+head: invalid HTTP response
+head: invalid HTTP response
+head: invalid HTTP response
+head: invalid HTTP response
+head: invalid HTTP response
+200 OK hi, my world
+200 OK hi
+200 body: invalid HTTP response
+200 body: invalid HTTP response
+200 body: invalid HTTP response
+200 body: invalid HTTP response
+200 body: invalid HTTP response
+200 body: invalid HTTP response
+200 body: invalid HTTP response
+200 body: file or connection closed
+200 body: file or connection closed
+200 body: file or connection closed

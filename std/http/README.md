@@ -378,4 +378,4 @@ HTTP client response.
 fn response_t.text():string!
 ```
 
-Get response body as text.
+Get response body as text. It fails with `client.INVALID_RESPONSE` if the sizes in a chunked body are wrong, and with `io.EOF` or `io.CLOSED` if the connection ends before the body does. `send` fails with `client.INVALID_RESPONSE` too, if the status or the `Content-Length` is not a number.

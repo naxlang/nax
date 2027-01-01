@@ -407,12 +407,12 @@ URL解析状态常量，用于fragment组件
 fn parse(string url):url_t!
 ```
 
-将URL字符串解析为结构化URL组件
+将URL字符串解析为结构化URL组件。`hostname` 是去掉用户名、密码和端口后的主机。格式无效时以 `url.INVALID_URL` 出错，端口不是 65535 以内的数字时也一样
 
 ## fn parse_authority
 
 ```
-fn parse_authority(ptr<url_t> result, string authority)
+fn parse_authority(ptr<url_t> result, string authority):void!
 ```
 
 将URL的authority组件解析为主机名和端口
@@ -508,7 +508,7 @@ fn query_t.get(string key):string
 fn split_host(string host):(string, int)!
 ```
 
-将主机字符串分割为IP地址和端口号
+将 `127.0.0.1:8080` 或 `:8080` 这样的主机字符串分割为IP地址和端口号。没有端口或端口不是数字时以 `strings.INVALID_NUMBER` 出错，大于 65535 时以 `strings.OUT_OF_RANGE` 出错
 
 # import [net.types](https://github.com/naxlang/nax/blob/master/std/net/types.n)
 

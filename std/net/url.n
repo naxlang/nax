@@ -1,3 +1,5 @@
+import internal.strconv
+
 errdef INVALID_URL 'invalid url format'
 
 pub type url_t = struct{
@@ -117,19 +119,25 @@ pub fn parse(string url):url_t! {
     return result
 }
 
-fn parse_authority(ptr<url_t> result, string authority) {
+// userinfo@hostname:port, where only the hostname has to be there
+fn parse_authority(ptr<url_t> result, string authority):void! {
     result.authority = authority
-    
-    var colon_pos = authority.rfind(':')
-    if colon_pos != -1 {
-        var port_str = authority.slice(colon_pos+1,authority.len())
-        result.port = port_str.to_int() catch e {
-            0
-        }
-        result.hostname = authority.slice(0,colon_pos)
-    } else {
-        result.hostname = authority
+    var host = authority.slice(authority.rfind('@') + 1, authority.len())
+
+    int colon = host.rfind(':')
+    if colon <= host.rfind(']') {       // the colons of an address like [::1] are before its bracket
+        result.hostname = host
+        return
     }
+    result.hostname = host.slice(0, colon)
+
+    var port = host.slice(colon + 1, host.len())
+    var number = strconv.uint_t{}
+    strconv.read_uint(&number, port.ref(), port.len(), 10)
+    if number.len != port.len() || number.overflow || number.value > 65535 {
+        throw INVALID_URL
+    }
+    result.port = number.value as int
 }
 
 pub fn query_t.get(self, string key):string {
