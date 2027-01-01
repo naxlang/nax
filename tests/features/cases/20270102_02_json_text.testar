@@ -174,6 +174,7 @@ fn main() {
     read<in_t>('{"x": [1,], "a": 1}')
     read<in_t>('{"b": 2, "a": 1}')
     read<in_t>('{"\\u0061": 3, "aa": 4, "": 5}')
+    read<in_t>('{"a\\u0000b": 3, "a\\u0000": 4}')
 
     // the last one of a repeated field counts, a struct is read into what it has
     read<all_t>('{"n": 1, "n": null}')
@@ -188,6 +189,7 @@ fn main() {
 {"x": [1,], "a": 1} invalid JSON
 {"a":1,"b":2}
 {"a":3,"b":0}
+{"a":0,"b":0}
 {"n":null,"sub":{"a":0,"b":0},"list":[]}
 {"n":2,"sub":{"a":1,"b":2},"list":[3]}
 {"n":null,"sub":{"a":0,"b":0},"list":[]}

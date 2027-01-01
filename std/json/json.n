@@ -631,8 +631,7 @@ fn deserialize_t.find_field(*self, ptr<reflect.rtype_t> r, int next):int {
     for n in 0..count {
         int i = next + n < count ? next + n : next + n - count
         var name = find_name(field_of(r, i).name_offset)
-        if libc.strncmp(name, self.content as libc.cstr, self.len as u64) == 0 &&
-           *((name as anyptr + self.len as anyptr) as ptr<u8>) == 0 {
+        if libc.strlen(name) as int == self.len && libc.memcmp(name as anyptr, self.content, self.len as u64) == 0 {
             return i
         }
     }
