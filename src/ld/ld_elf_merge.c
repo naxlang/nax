@@ -6,6 +6,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "utils/arena_malloc.h"
+
 /*
  * This is a C translation of the batch-linking parts of Elf/Merge.zig and
  * Object.initInputMergeSections/resolveMergeSubsections from Zig commit

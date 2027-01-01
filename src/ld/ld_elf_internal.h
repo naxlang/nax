@@ -27,7 +27,7 @@ typedef struct ld_elf_global ld_elf_global_t;
 #define LD_ELF_SCRIPT_LOAD_DEPTH 32U
 
 struct ld_elf_file {
-    uint8_t *bytes;
+    const uint8_t *bytes;
     size_t size;
     char *path;
 };

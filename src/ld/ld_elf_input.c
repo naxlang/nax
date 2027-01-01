@@ -5,19 +5,16 @@
 #include "ld_elf_script.h"
 #include "ld_elf_thunk.h"
 #include "ld_elf_zlib.h"
+#include "ld_file.h"
 
 #include <errno.h>
-#include <fcntl.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
-#include <unistd.h>
 
-#ifndef O_BINARY
-#define O_BINARY 0
-#endif
+#include "utils/arena_malloc.h"
 
 /*
  * The checked-reader and lazy archive flow follow the structure of Zig's
@@ -214,7 +211,6 @@ void ld_elf_context_deinit(ld_elf_context_t *ctx) {
         free(ctx->archives.items[i]);
     }
     for (size_t i = 0; i < ctx->files.count; i++) {
-        free(ctx->files.items[i]->bytes);
         free(ctx->files.items[i]->path);
         free(ctx->files.items[i]);
     }
@@ -228,53 +224,15 @@ static int ld_elf_read_file(ld_elf_context_t *ctx, const char *path,
                             const char *diagnostic_name,
                             ld_elf_file_t **result) {
     *result = NULL;
-    int fd = open(path, O_RDONLY | O_BINARY);
-    if (fd < 0) {
-        return ld_elf_fail(ctx, LD_IO_ERROR, "cannot open ELF input '%s': %s",
+    const uint8_t *bytes;
+    size_t size;
+    if (!ld_read_input(path, &bytes, &size)) {
+        return ld_elf_fail(ctx, LD_IO_ERROR, "cannot read ELF input '%s': %s",
                            diagnostic_name, strerror(errno));
     }
 
-    struct stat status;
-    if (fstat(fd, &status) != 0 || status.st_size < 0) {
-        int saved = errno;
-        close(fd);
-        return ld_elf_fail(ctx, LD_IO_ERROR, "cannot stat ELF input '%s': %s",
-                           diagnostic_name, strerror(saved));
-    }
-    if ((uintmax_t) status.st_size > SIZE_MAX) {
-        close(fd);
-        return ld_elf_fail(ctx, LD_IO_ERROR, "ELF input '%s' is too large",
-                           diagnostic_name);
-    }
-
-    size_t size = (size_t) status.st_size;
-    uint8_t *bytes = size ? malloc(size) : NULL;
-    if (size && !bytes) {
-        close(fd);
-        return ld_elf_fail(ctx, LD_IO_ERROR,
-                           "out of memory reading ELF input '%s'",
-                           diagnostic_name);
-    }
-    size_t offset = 0;
-    while (offset < size) {
-        ssize_t count = read(fd, bytes + offset, size - offset);
-        if (count < 0 && errno == EINTR) continue;
-        if (count <= 0) {
-            int saved = errno;
-            free(bytes);
-            close(fd);
-            return ld_elf_fail(ctx, LD_IO_ERROR, "cannot read ELF input '%s': %s",
-                               diagnostic_name,
-                               count == 0 ? "unexpected end of file"
-                                          : strerror(saved));
-        }
-        offset += (size_t) count;
-    }
-    close(fd);
-
     ld_elf_file_t *file = calloc(1, sizeof(*file));
     if (!file) {
-        free(bytes);
         return ld_elf_fail(ctx, LD_IO_ERROR,
                            "out of memory recording ELF input '%s'",
                            diagnostic_name);
@@ -284,7 +242,6 @@ static int ld_elf_read_file(ld_elf_context_t *ctx, const char *path,
     file->path = ld_elf_strndup(path, strlen(path));
     if (!file->path || ld_elf_file_push(ctx, file) != LD_OK) {
         free(file->path);
-        free(file->bytes);
         free(file);
         return ld_elf_fail(ctx, LD_IO_ERROR,
                            "out of memory recording ELF input '%s'",

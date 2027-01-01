@@ -4,6 +4,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "utils/arena_malloc.h"
+
 #define LD_ELF_SCRIPT_PARSE_DEPTH 32U
 
 typedef enum {

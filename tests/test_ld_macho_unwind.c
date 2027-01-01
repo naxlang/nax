@@ -7,6 +7,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "utils/arena_malloc.h"
+
 static void test_unwind_relocation(uint8_t output[8], uint32_t address,
                                    uint32_t symbol, bool pcrel,
                                    unsigned length, bool external,

@@ -6,6 +6,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "utils/arena_malloc.h"
+
 /*
  * Ordinary archive traversal and GNU name-table lookup follow Zig's
  * src/link/Elf/Archive.zig at commit

@@ -3,6 +3,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "utils/arena_malloc.h"
+
 /*
  * Zig commit 738d2be9d6b6ef3ff3559130c05159ef53336224 supplies the
  * surrounding ELF relocation and layout model, but its RISC-V backend did

@@ -15,6 +15,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "utils/arena_malloc.h"
+
 static void test_archive_write_header(uint8_t *header, const char *name,
                                       size_t member_size) {
     assert(header && name && strlen(name) <= LD_ELF_AR_NAME_SIZE);

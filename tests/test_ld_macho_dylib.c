@@ -9,6 +9,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "utils/arena_malloc.h"
+
 static void test_tbd_objc_exports(void) {
     static const char tbd_v4[] =
             "--- !tapi-tbd\n"

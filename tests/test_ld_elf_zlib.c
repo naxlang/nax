@@ -5,6 +5,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "utils/arena_malloc.h"
+
 typedef struct {
     uint8_t bytes[1024];
     size_t bit_position;

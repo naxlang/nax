@@ -22,6 +22,8 @@
 #include <string.h>
 #include <sys/stat.h>
 
+#include "utils/arena_malloc.h"
+
 /*
  * The phase ordering follows Elf.flushInner, Object.resolveSymbols, and
  * LinkerDefined.allocateSymbols from Zig commit

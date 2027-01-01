@@ -4,6 +4,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "utils/arena_malloc.h"
+
 #define LD_DW_EH_PE_OMIT 0xffU
 #define LD_DW_EH_PE_ABSPTR 0x00U
 #define LD_DW_EH_PE_ULEB128 0x01U

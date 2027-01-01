@@ -9,6 +9,8 @@
 #include <string.h>
 #include <strings.h>
 
+#include "utils/arena_malloc.h"
+
 /*
  * Chunk grouping, AMD64 relocation, import synthesis, base relocations, and
  * PE32+ emission are semantic C ports of lld/COFF/Chunks.cpp and Writer.cpp.

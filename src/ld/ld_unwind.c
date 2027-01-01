@@ -6,6 +6,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "utils/arena_malloc.h"
+
 /* The record normalization and two-level page layout follow Zig's Mach-O
    UnwindInfo implementation at commit 738d2be9.  Nax currently emits the
    official regular second-level representation; compressed pages are an

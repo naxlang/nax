@@ -8,6 +8,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "utils/arena_malloc.h"
+
 /*
  * Pipeline and symbol resolution are semantic C ports of the ordinary-link
  * portions of lld/COFF/COFFLinkerContext.cpp, SymbolTable.cpp, Symbols.cpp,

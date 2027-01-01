@@ -4,6 +4,8 @@
 #include <stdbool.h>
 #include <stdlib.h>
 
+#include "utils/arena_malloc.h"
+
 /*
  * The encoding and search-table construction are translated from Zig commit
  * 738d2be9d6b6ef3ff3559130c05159ef53336224,

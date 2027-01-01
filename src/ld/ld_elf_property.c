@@ -6,6 +6,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "utils/arena_malloc.h"
+
 typedef enum {
     LD_ELF_PROPERTY_MERGE_AND = 0,
     LD_ELF_PROPERTY_MERGE_OR,

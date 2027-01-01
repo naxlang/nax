@@ -3,6 +3,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "utils/arena_malloc.h"
+
 /* Darwin keeps definitions from loaded object files ahead of dylib exports,
    even when the object definition is weak or tentative.  An unselected
    archive member is still lazy: it competes with a strong dylib by input

@@ -1,18 +1,15 @@
 #include "ld_coff_internal.h"
+#include "ld_file.h"
 
 #include <ctype.h>
 #include <errno.h>
-#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
-#include <unistd.h>
 
-#ifndef O_BINARY
-#define O_BINARY 0
-#endif
+#include "utils/arena_malloc.h"
 
 /*
  * COFF object, archive, short-import, and directive decoding follows the
@@ -76,58 +73,19 @@ static int ld_coff_push_object(ld_coff_context_t *ctx,
 static int ld_coff_read_file(ld_coff_context_t *ctx, const char *path,
                              ld_coff_file_t **result) {
     *result = NULL;
-    int descriptor = open(path, O_RDONLY | O_BINARY);
-    if (descriptor < 0)
+    const uint8_t *bytes;
+    size_t size;
+    if (!ld_read_input(path, &bytes, &size))
         return ld_coff_fail(ctx, LD_IO_ERROR,
-                            "cannot open COFF input '%s': %s", path,
+                            "cannot read COFF input '%s': %s", path,
                             strerror(errno));
-    struct stat info;
-    if (fstat(descriptor, &info) != 0 || info.st_size < 0) {
-        int saved = errno;
-        close(descriptor);
-        return ld_coff_fail(ctx, LD_IO_ERROR,
-                            "cannot stat COFF input '%s': %s", path,
-                            strerror(saved));
-    }
-    if ((uintmax_t) info.st_size > SIZE_MAX) {
-        close(descriptor);
-        return ld_coff_fail(ctx, LD_IO_ERROR,
-                            "COFF input '%s' is too large", path);
-    }
-    size_t size = (size_t) info.st_size;
-    uint8_t *bytes = size ? malloc(size) : NULL;
-    if (size && !bytes) {
-        close(descriptor);
-        return ld_coff_fail(ctx, LD_IO_ERROR, "out of memory reading '%s'",
-                            path);
-    }
-    size_t offset = 0U;
-    while (offset < size) {
-        ssize_t count = read(descriptor, bytes + offset, size - offset);
-        if (count < 0 && errno == EINTR) continue;
-        if (count <= 0) {
-            int saved = errno;
-            free(bytes);
-            close(descriptor);
-            return ld_coff_fail(ctx, LD_IO_ERROR,
-                                "cannot read COFF input '%s': %s", path,
-                                count == 0 ? "unexpected end of file"
-                                           : strerror(saved));
-        }
-        offset += (size_t) count;
-    }
-    close(descriptor);
     ld_coff_file_t *file = calloc(1, sizeof(*file));
-    if (!file) {
-        free(bytes);
-        return ld_coff_fail(ctx, LD_IO_ERROR, "out of memory");
-    }
+    if (!file) return ld_coff_fail(ctx, LD_IO_ERROR, "out of memory");
     file->bytes = bytes;
     file->size = size;
     file->path = ld_coff_strndup(path, strlen(path));
     if (!file->path || ld_coff_push_file(ctx, file) != LD_OK) {
         free(file->path);
-        free(file->bytes);
         free(file);
         return ld_coff_fail(ctx, LD_IO_ERROR, "out of memory");
     }

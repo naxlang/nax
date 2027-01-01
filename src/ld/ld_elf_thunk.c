@@ -4,6 +4,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "utils/arena_malloc.h"
+
 /*
  * The grouping scale and ADRP/ADD/BR sequence follow Zig commit
  * 738d2be9d6b6ef3ff3559130c05159ef53336224, Elf.createThunks and
