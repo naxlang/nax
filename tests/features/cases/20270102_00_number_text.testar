@@ -155,12 +155,12 @@ fn main() {
               '123456789012345678', '9007199254740993', '9007199254740993.00000000000000000000001', '1e3', '1E-7',
               '1.7976931348623157e308', '5e-324', '2e-324', '2.2250738585072011e-308', '1e400',
               '1.7976931348623159e308', '', '.', '-.', '-', '- 1.5', '1e', '1e+', 'e5', '1..2', '1.5 ', '0x1p3',
-              'inf', 'nan'] {
+              'inf', '+Inf', '-INF', 'Infinity', '  -infinity', 'nan', 'NaN', '-nan', 'inf ', 'infinit'] {
         f64 v = s.to_float() catch e {
             println('[' + s + ']', e.msg())
             continue
         }
-        println('[' + s + ']', fmt.sprintf('%x', bits(v)))
+        println('[' + s + ']', v != v ? 'nan' : fmt.sprintf('%x', bits(v)))
     }
 }
 
@@ -198,5 +198,13 @@ fn main() {
 [1..2] invalid number format
 [1.5 ] invalid number format
 [0x1p3] invalid number format
-[inf] invalid number format
-[nan] invalid number format
+[inf] 7ff0000000000000
+[+Inf] 7ff0000000000000
+[-INF] fff0000000000000
+[Infinity] 7ff0000000000000
+[  -infinity] fff0000000000000
+[nan] nan
+[NaN] nan
+[-nan] invalid number format
+[inf ] invalid number format
+[infinit] invalid number format

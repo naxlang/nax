@@ -350,7 +350,14 @@ pub fn string.to_float(self):float! {
     var number = strconv.decimal_t{}
     strconv.read_decimal(&number, p, self.len() - i)
     if number.len == 0 || i + number.len != self.len() {
-        throw INVALID_NUMBER
+        return match self.slice(i, self.len()).to_lower() {
+            'inf' | '+inf' | 'infinity' | '+infinity' -> 1.0 / 0.0
+            '-inf' | '-infinity' -> -1.0 / 0.0
+            'nan' -> 0.0 / 0.0
+            _ -> {
+                throw INVALID_NUMBER
+            }
+        }
     }
 
     f64 result = strconv.to_float(&number, p, false)
