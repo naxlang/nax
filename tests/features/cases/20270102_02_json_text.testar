@@ -257,7 +257,30 @@ fn stream([string] chunks):void! {
     println(json.serialize(v))
 }
 
+type order_t = struct{
+    json.number id
+    json.number? price
+    [json.number] sizes
+    {string:json.number} more
+}
+
+fn order(string s) {
+    var v = json.deserialize<order_t>(s) catch e {
+        println(s, e.msg())
+        return
+    }
+    println(json.serialize(v) catch e { e.msg() })
+}
+
 fn main() {
+    order('{"id": 12345678901234567890, "price": 1.50, "sizes": [1, -0, 2e5], "more": {"a": 1E400}}')
+    order('{"id": "7", "price": null}')
+    order('{"id": "abc"}')
+    order('{"id": "1 "}')
+    order('{"id": ""}')
+    order('{"id": 01}')
+    order('{"id": true}')
+
     println(json.serialize(json.parse('[1.50, 1E400, -0, 12345678901234567890123]')))
     for s in ['abc', '', '01', '1.', ' 1', '1 '] {
         any v = s as json.number
@@ -275,6 +298,13 @@ fn main() {
 }
 
 --- output.txt
+{"id":12345678901234567890,"price":1.50,"sizes":[1,-0,2e5],"more":{"a":1E400}}
+{"id":7,"price":null,"sizes":[],"more":{}}
+{"id": "abc"} invalid JSON
+{"id": "1 "} invalid JSON
+{"id": ""} invalid JSON
+{"id": 01} invalid JSON
+{"id": true} invalid JSON
 [1.50,1E400,-0,12345678901234567890123]
 invalid JSON
 0

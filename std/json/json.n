@@ -87,7 +87,13 @@ fn serialize_t.write(*self, anyptr p, ptr<reflect.rtype_t> r):void! {
     }
 
     match kind {
-        reflect.STRING -> self.write_string(*(p as ptr<string>))
+        reflect.STRING -> {
+            if r.hash == number_hash {
+                self.write_number(*(p as ptr<string>))
+            } else {
+                self.write_string(*(p as ptr<string>))
+            }
+        }
         reflect.STRUCT -> self.write_struct(p, r)
         reflect.VEC -> self.write_vec(p as ptr<reflect.vec_t>, part_of(r, 0))
         reflect.MAP -> self.write_map(p as ptr<reflect.map_t>)
@@ -104,11 +110,7 @@ fn serialize_t.write(*self, anyptr p, ptr<reflect.rtype_t> r):void! {
         }
         reflect.ANY -> {
             var v = p as ptr<reflect.any_t>
-            if v.rtype.hash == number_hash {
-                self.write_number(*(held_by(v) as ptr<string>))
-            } else {
-                self.write(held_by(v), v.rtype)
-            }
+            self.write(held_by(v), v.rtype)
         }
         _ -> {
             throw UNSUPPORTED_TYPE
@@ -116,14 +118,19 @@ fn serialize_t.write(*self, anyptr p, ptr<reflect.rtype_t> r):void! {
     }
 }
 
+// s is a number as the JSON grammar has it
+fn is_number(string s):bool {
+    var number = strconv.decimal_t{}
+    strconv.read_decimal(&number, s.ref(), s.len())
+    return number.strict && number.len > 0 && number.len == s.len()
+}
+
 // A json.number is written as it is, one that was never set is 0 as in Go
 fn serialize_t.write_number(*self, string token):void! {
     if token.len() == 0 {
         token = '0'
     }
-    var number = strconv.decimal_t{}
-    strconv.read_decimal(&number, token.ref(), token.len())
-    if !number.strict || number.len != token.len() {
+    if !is_number(token) {
         throw SYNTAX
     }
     self.out.append(token.ref(), token.len())
@@ -410,8 +417,16 @@ fn deserialize_t.read(*self, anyptr p, ptr<reflect.rtype_t> r):void! {
 
     match kind {
         reflect.STRING -> {
+            if r.hash == number_hash && c != ascii.QUOTE {
+                *(p as ptr<string>) = self.read_token()
+                return
+            }
             self.read_string()
-            *(p as ptr<string>) = self.take()
+            var s = self.take()
+            if r.hash == number_hash && !is_number(s) {
+                throw SYNTAX
+            }
+            *(p as ptr<string>) = s
         }
         reflect.STRUCT -> self.read_struct(p, r)
         reflect.VEC -> self.read_vec(p, r)
@@ -472,6 +487,13 @@ fn deserialize_t.read_number(*self):strconv.decimal_t! {
     }
     self.i += number.len
     return number
+}
+
+// a number as its text
+fn deserialize_t.read_token(*self):string! {
+    int start = self.i
+    self.read_number()
+    return runtime.string_ref_new(self.p + start as anyptr, self.i - start)
 }
 
 fn deserialize_t.read_float(*self, bool single):f64! {
@@ -673,9 +695,10 @@ fn deserialize_t.read_map(*self, anyptr p, ptr<reflect.rtype_t> r):void! {
             self.read_key(&number as anyptr, key.kind as int)
             to = runtime.map_assign(p, &number as anyptr)
         }
-        if m.length != length {         // a repeated key is read into the value it has
-            fill_default(to, value)
+        if m.length == length {         // a repeated key starts anew, as in Go
+            libc.memset(to, 0, value.storage_size)
         }
+        fill_default(to, value)
         self.must(ascii.COLON)
         self.read(to, value)
         more = self.more(ascii.CLOSE_BRACE)
@@ -770,9 +793,7 @@ fn deserialize_t.read_any(*self, ptr<any> p, u8 c):void! {
         }
         _ -> {
             if self.numbers {
-                int start = self.i
-                self.read_number()
-                *p = runtime.string_ref_new(self.p + start as anyptr, self.i - start) as number
+                *p = self.read_token() as number
             } else {
                 *p = self.read_float(false)
             }

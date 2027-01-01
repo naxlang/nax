@@ -23,6 +23,7 @@ fn deserialize<T>(string s):T!
 Convert json string to object.
 
 - A whole number has to fit its type exactly: a fraction, an exponent or a value out of range is an error, as in Go and Rust. A float is the value nearest to the text.
-- A map can have whole numbers or floats as keys, they are read out of the strings: `{"1":"a"}`.
+- A map can have whole numbers or floats as keys, they are read out of the strings: `{"1":"a"}`. Of a repeated key the last value holds.
+- A `json.number` keeps the text of the number, so that none of its digits are lost.
 - Fields that the type does not have are skipped. Fields that the text does not have keep their default.
 - The text has at most 16 MB and 256 levels, otherwise it is `json.TOO_LARGE` or `json.TOO_DEEP`.
