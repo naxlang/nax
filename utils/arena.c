@@ -1,10 +1,28 @@
 #include "arena.h"
 
+#ifdef __linux__
+#include <sys/mman.h>
+#endif
+
 #define ARENA_CHUNK_SIZE ((size_t) 4 << 20)
 // a block this large gets a chunk of its own, the rest of the current one stays in use
 #define ARENA_LARGE (ARENA_CHUNK_SIZE / 8)
 
 _Thread_local arena_t arena_thread;
+
+// ARENA_CHUNK_SIZE zeroed bytes, in huge pages where the system has them: the kernel hands out the small ones one by one
+static void *chunk_new(void) {
+#ifdef __linux__
+    void *chunk = mmap(NULL, ARENA_CHUNK_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (chunk == MAP_FAILED) {
+        return NULL;
+    }
+    madvise(chunk, ARENA_CHUNK_SIZE, MADV_HUGEPAGE);
+    return chunk;
+#else
+    return calloc(1, ARENA_CHUNK_SIZE);
+#endif
+}
 
 typedef struct scratch_chunk {
     struct scratch_chunk *next;
@@ -20,14 +38,6 @@ static _Thread_local struct {
     int keeps; // how many keeps are open
 } scratch;
 
-static scratch_chunk_t *scratch_chunk_new(size_t size) {
-    scratch_chunk_t *chunk = calloc(1, sizeof(scratch_chunk_t) + size);
-    if (chunk) {
-        chunk->end = (uint8_t *) (chunk + 1) + size;
-    }
-    return chunk;
-}
-
 static void scratch_use(scratch_chunk_t *chunk) {
     scratch.at = chunk;
     arena_thread.cur = (uint8_t *) (chunk + 1);
@@ -37,10 +47,11 @@ static void scratch_use(scratch_chunk_t *chunk) {
 // arena_alloc_chunk in the scratch
 static void *scratch_alloc_chunk(size_t size, size_t need) {
     if (need >= ARENA_LARGE) {
-        scratch_chunk_t *own = scratch_chunk_new(need);
+        scratch_chunk_t *own = calloc(1, sizeof(scratch_chunk_t) + need);
         if (!own) {
             return NULL;
         }
+        own->end = (uint8_t *) (own + 1) + need;
         own->next = scratch.large;
         scratch.large = own;
         uint64_t *header = (uint64_t *) (own + 1);
@@ -51,10 +62,11 @@ static void *scratch_alloc_chunk(size_t size, size_t need) {
     // the rest of the chunk stays unused, it is zero as it is
     scratch_chunk_t *next = scratch.at ? scratch.at->next : scratch.chunks;
     if (!next) {
-        next = scratch_chunk_new(ARENA_CHUNK_SIZE);
+        next = chunk_new();
         if (!next) {
             return NULL;
         }
+        next->end = (uint8_t *) next + ARENA_CHUNK_SIZE;
         if (scratch.at) {
             scratch.at->next = next;
         } else {
@@ -153,7 +165,7 @@ void *arena_alloc_chunk(size_t size) {
         return own + ARENA_HEADER;
     }
 
-    uint8_t *chunk = calloc(1, ARENA_CHUNK_SIZE);
+    uint8_t *chunk = chunk_new();
     if (!chunk) {
         return NULL;
     }
