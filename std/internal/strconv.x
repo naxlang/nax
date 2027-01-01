@@ -3,6 +3,7 @@
 // Floats after Russ Cox, "Floating-Point Printing and Parsing Can Be Simple And Fast", https://research.swtch.com/fp,
 // with its names where there are some. Go's strconv works the same way.
 import arch.bits
+import internal.ascii
 import internal.pow10
 import libc
 
@@ -200,11 +201,11 @@ pub fn write_float(anyptr p, f64 v, bool single):int {
     unpack(&b, v, mantissa_bits)
     int n = 0
     if b.negative {
-        put(p, 0, '-'[0])
+        put(p, 0, ascii.MINUS)
         n = 1
     }
     if b.mantissa == 0 {
-        put(p, n, '0'[0])
+        put(p, n, ascii.ZERO)
         return n + 1
     }
 
@@ -264,17 +265,17 @@ pub fn write_float(anyptr p, f64 v, bool single):int {
         put(out, 0, *((out + 1) as ptr<u8>))
         n += count
         if count > 1 {
-            put(out, 1, '.'[0])
+            put(out, 1, ascii.POINT)
             n += 1
         }
-        put(p, n, 'e'[0])
-        put(p, n + 1, whole > 0 ? '+'[0] : '-'[0])
+        put(p, n, ascii.E)
+        put(p, n + 1, whole > 0 ? ascii.PLUS : ascii.MINUS)
         return n + 2 + write_uint(p + (n + 2) as anyptr, (whole > 0 ? whole - 1 : 1 - whole) as u64, 1)
     }
     if exp >= 0 {
         write_digits(out, digits, count)
         for i in count..whole {
-            put(out, i, '0'[0])
+            put(out, i, ascii.ZERO)
         }
         return n + whole
     }
@@ -292,7 +293,7 @@ fn write_point(anyptr p, u64 digits, int count, int whole) {
     for i in 0..whole {
         put(p, i, *((p + (i + 1) as anyptr) as ptr<u8>))
     }
-    put(p, whole, '.'[0])
+    put(p, whole, ascii.POINT)
 }
 
 // Writes v with precision digits after the point, rounded half to even on its exact value as printf does, and returns
@@ -316,7 +317,7 @@ pub fn write_fixed(anyptr p, f64 v, int precision):int {
 
     int n = 0
     if b.negative {
-        put(p, 0, '-'[0])
+        put(p, 0, ascii.MINUS)
         n = 1
     }
     anyptr out = p + n as anyptr
@@ -350,8 +351,8 @@ pub fn read_decimal(ptr<decimal_t> out, anyptr p, int n) {
     out.len = 0
     if n > 0 {
         u8 sign = *(p as ptr<u8>)
-        if sign == '-'[0] || sign == '+'[0] {
-            out.negative = sign == '-'[0]
+        if sign == ascii.MINUS || sign == ascii.PLUS {
+            out.negative = sign == ascii.MINUS
             out.strict = out.negative
             i = 1
         }
@@ -379,11 +380,11 @@ pub fn read_decimal(ptr<decimal_t> out, anyptr p, int n) {
         i += 1
     }
     int count = i - start
-    if count == 0 || (count > 1 && *((p + start as anyptr) as ptr<u8>) == '0'[0]) {
+    if count == 0 || (count > 1 && *((p + start as anyptr) as ptr<u8>) == ascii.ZERO) {
         out.strict = false
     }
 
-    if i < n && *((p + i as anyptr) as ptr<u8>) == '.'[0] {
+    if i < n && *((p + i as anyptr) as ptr<u8>) == ascii.POINT {
         i += 1
         start = i
         for i < n {
@@ -411,13 +412,13 @@ pub fn read_decimal(ptr<decimal_t> out, anyptr p, int n) {
         return
     }
 
-    if i < n && (*((p + i as anyptr) as ptr<u8>) | 32) == 'e'[0] {
+    if i < n && (*((p + i as anyptr) as ptr<u8>) | 32) == ascii.E {
         int at = i + 1
         bool negative = false
         if at < n {
             u8 sign = *((p + at as anyptr) as ptr<u8>)
-            if sign == '-'[0] || sign == '+'[0] {
-                negative = sign == '-'[0]
+            if sign == ascii.MINUS || sign == ascii.PLUS {
+                negative = sign == ascii.MINUS
                 at += 1
             }
         }

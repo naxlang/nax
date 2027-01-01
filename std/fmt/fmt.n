@@ -1,5 +1,6 @@
 mod fmt
 
+import internal.ascii
 import internal.ints
 import internal.strconv
 import internal.text
@@ -17,7 +18,7 @@ fn float_to_string(f64 value, i64 precision):string
 fn write_int(ptr<text.text_t> out, anyptr p, int kind, int precision) {
     u64 v = ints.load(p, kind)
     if ints.is_signed(kind) && v >> 63 == 1 {
-        out.push('-'[0])
+        out.push(ascii.MINUS)
         v = 0 - v                       // in u64 the smallest number has its positive counterpart too
     }
     out.reserve(precision + 24)
@@ -38,7 +39,7 @@ fn write_hex(ptr<text.text_t> out, anyptr p, int kind, int precision, string dig
         n += 1
     }
     for i in n..precision {
-        out.push('0'[0])
+        out.push(ascii.ZERO)
     }
     for n > 0 {
         n -= 1
@@ -82,7 +83,7 @@ fn write_arg(ptr<text.text_t> out, u8 verb, int precision, any arg):bool {
     int kind = v.rtype.kind as int
     anyptr p = &v.value as anyptr
 
-    if verb == 'v'[0] {
+    if verb == ascii.V {
         if arg is errset_t e {          // a u32 at run time, it prints its name
             string name = runtime.errset_name(e)
             out.append(name.ref(), name.len())
@@ -98,37 +99,37 @@ fn write_arg(ptr<text.text_t> out, u8 verb, int precision, any arg):bool {
             return true
         }
         if kind == reflect.STRING {
-            verb = 's'[0]
+            verb = ascii.S
         } else if kind == reflect.F32 || kind == reflect.F64 {
-            verb = 'f'[0]
+            verb = ascii.F
         } else {
-            verb = 'd'[0]
+            verb = ascii.D
         }
     }
 
-    if verb == 's'[0] && kind == reflect.STRING {
+    if verb == ascii.S && kind == reflect.STRING {
         string s = *(v.value as ptr<string>)
         out.append(s.ref(), precision < 0 ? s.len() : characters(s, precision))
         return true
     }
-    if verb == 'f'[0] && (kind == reflect.F32 || kind == reflect.F64) {
+    if verb == ascii.F && (kind == reflect.F32 || kind == reflect.F64) {
         f64 f = kind == reflect.F32 ? *(p as ptr<f32>) as f64 : *(p as ptr<f64>)
         write_float(out, f, precision < 0 ? 6 : precision)
         return true
     }
-    if verb == 'c'[0] && arg is u8 c {
+    if verb == ascii.C && arg is u8 c {
         out.push(c)
         return true
     }
     if !ints.is_int(kind) {
         return false
     }
-    if verb == 'd'[0] {
+    if verb == ascii.D {
         write_int(out, p, kind, precision)
         return true
     }
-    if verb == 'x'[0] || verb == 'X'[0] {
-        write_hex(out, p, kind, precision, verb == 'x'[0] ? '0123456789abcdef' : '0123456789ABCDEF')
+    if verb == ascii.X || verb == ascii.UPPER_X {
+        write_hex(out, p, kind, precision, verb == ascii.X ? '0123456789abcdef' : '0123456789ABCDEF')
         return true
     }
     return false
@@ -148,9 +149,9 @@ fn pad(ptr<text.text_t> out, int start, int width, bool zeros, int kind) {
 
     if kind == reflect.F32 || kind == reflect.F64 {
         u8 last = *((out.p + (out.len - 1) as anyptr) as ptr<u8>)
-        zeros = zeros && last <= '9'[0]             // no zeros before inf and nan
+        zeros = zeros && last <= ascii.NINE             // no zeros before inf and nan
     }
-    if zeros && kind != reflect.STRING && *((out.p + start as anyptr) as ptr<u8>) == '-'[0] {
+    if zeros && kind != reflect.STRING && *((out.p + start as anyptr) as ptr<u8>) == ascii.MINUS {
         start += 1                                  // the sign stays in front of the zeros
     }
     out.reserve(missing)
@@ -163,9 +164,9 @@ fn pad(ptr<text.text_t> out, int start, int width, bool zeros, int kind) {
 // The number in format from *i on, 0 when there is none, and puts *i behind it
 fn read_width(string format, ptr<int> i):int {
     int width = 0
-    for *i < format.len() && format[*i] >= '0'[0] && format[*i] <= '9'[0] {
+    for *i < format.len() && format[*i] >= ascii.ZERO && format[*i] <= ascii.NINE {
         if width <= MAX_WIDTH {
-            width = width * 10 + (format[*i] - '0'[0]) as int
+            width = width * 10 + (format[*i] - ascii.ZERO) as int
         }
         *i += 1
     }
@@ -181,7 +182,7 @@ pub fn sprintf(string format, ...[any] args):string {
 
     for i < end {
         int start = i
-        for i < end && format[i] != '%'[0] {
+        for i < end && format[i] != ascii.PERCENT {
             i += 1
         }
         if i > start {
@@ -192,10 +193,10 @@ pub fn sprintf(string format, ...[any] args):string {
         }
         i += 1
 
-        bool zeros = i < end && format[i] == '0'[0]
+        bool zeros = i < end && format[i] == ascii.ZERO
         int width = read_width(format, &i)
         int precision = -1
-        if i < end && format[i] == '.'[0] {
+        if i < end && format[i] == ascii.POINT {
             i += 1
             precision = read_width(format, &i)
         }
@@ -206,14 +207,14 @@ pub fn sprintf(string format, ...[any] args):string {
 
         u8 verb = format[i]
         i += 1
-        if verb == '%'[0] {
+        if verb == ascii.PERCENT {
             out.push(verb)
             continue
         }
 
-        u8 wrong = '!'[0]
+        u8 wrong = ascii.EXCLAMATION
         if arg_index < args.len() {
-            if verb == 'd'[0] || verb == 's'[0] || verb == 'v'[0] || verb == 'f'[0] || verb == 'x'[0] || verb == 'X'[0] || verb == 'c'[0] {
+            if verb == ascii.D || verb == ascii.S || verb == ascii.V || verb == ascii.F || verb == ascii.X || verb == ascii.UPPER_X || verb == ascii.C {
                 any arg = args[arg_index]
                 arg_index += 1
                 start = out.len
@@ -226,10 +227,10 @@ pub fn sprintf(string format, ...[any] args):string {
                     continue
                 }
             } else {
-                wrong = '?'[0]
+                wrong = ascii.QUESTION
             }
         }
-        out.push('%'[0])
+        out.push(ascii.PERCENT)
         out.push(wrong)
         out.push(verb)
     }
@@ -242,7 +243,7 @@ pub fn printf(string format, ...[any] args) {
     print(str)
 }
 
-fn is_space(u8 c):bool { return c == ' '[0] || (c >= 9 && c <= 13) }
+fn is_space(u8 c):bool { return c == ascii.SPACE || (c >= 9 && c <= 13) }
 
 // the kind of what arg points to, 0 when sscanf has no use for it
 fn pointee(any arg):int {
@@ -268,20 +269,20 @@ fn scan_arg(anyptr p, int n, u8 verb, any arg):int {
     int kind = pointee(arg)
     anyptr to = (&arg as anyptr as ptr<reflect.any_t>).value
 
-    if verb == 'd'[0] || verb == 'x'[0] || verb == 'X'[0] || verb == 'o'[0] {
+    if verb == ascii.D || verb == ascii.X || verb == ascii.UPPER_X || verb == ascii.O {
         u8 first = *(p as ptr<u8>)
-        int sign = first == '-'[0] || first == '+'[0] ? 1 : 0
-        u64 base = verb == 'd'[0] ? 10 : (verb == 'o'[0] ? 8 : 16)
+        int sign = first == ascii.MINUS || first == ascii.PLUS ? 1 : 0
+        u64 base = verb == ascii.D ? 10 : (verb == ascii.O ? 8 : 16)
         var number = strconv.uint_t{}
         strconv.read_uint(&number, p + sign as anyptr, n - sign, base)
         if number.len == 0 || number.overflow || !ints.is_int(kind) ||
-           !ints.store(to, kind, number.value, first == '-'[0]) {
+           !ints.store(to, kind, number.value, first == ascii.MINUS) {
             return 0
         }
         return sign + number.len
     }
 
-    if verb == 'f'[0] {
+    if verb == ascii.F {
         var number = strconv.decimal_t{}
         strconv.read_decimal(&number, p, n)
         if number.len == 0 || (kind != reflect.F64 && kind != reflect.F32) {
@@ -299,13 +300,13 @@ fn scan_arg(anyptr p, int n, u8 verb, any arg):int {
         return number.len
     }
 
-    if verb == 'c'[0] && kind == reflect.U8 && n == 1 {
+    if verb == ascii.C && kind == reflect.U8 && n == 1 {
         *(to as ptr<u8>) = *(p as ptr<u8>)
         return n
     }
-    if (verb == 's'[0] || verb == 'c'[0]) && kind == reflect.STRING {
+    if (verb == ascii.S || verb == ascii.C) && kind == reflect.STRING {
         int len = n
-        if verb == 's'[0] {
+        if verb == ascii.S {
             len = 0
             for len < n && !is_space(*((p + len as anyptr) as ptr<u8>)) {
                 len += 1
@@ -332,12 +333,12 @@ pub fn sscanf(string str, string format, ...[any] args):int {
             continue
         }
 
-        if c != '%'[0] || (i < format.len() && format[i] == '%'[0]) {
+        if c != ascii.PERCENT || (i < format.len() && format[i] == ascii.PERCENT) {
             if str[str_i] != c {
                 break
             }
             str_i += 1
-            if c == '%'[0] {
+            if c == ascii.PERCENT {
                 i += 1
             }
             continue
@@ -354,7 +355,7 @@ pub fn sscanf(string str, string format, ...[any] args):int {
         u8 verb = format[i]
         i += 1
         int n = str.len() - str_i
-        if verb == 'c'[0] {
+        if verb == ascii.C {
             width = width == 0 ? 1 : width
             if width > n {
                 break

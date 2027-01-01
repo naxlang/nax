@@ -1,5 +1,6 @@
 mod strings
 
+import internal.ascii
 import internal.strconv
 import libc
 import runtime
@@ -307,25 +308,28 @@ pub fn string.replace(self, string sub_old, string sub_new):string {
     return result
 }
 
-// how many blanks s starts with, a number may stand behind some
-fn blanks(string s):int {
+// how many blanks the n bytes at p start with, a number may stand behind some
+fn blanks(anyptr p, int n):int {
     int i = 0
-    for i < s.len() && s[i] == ' '[0] {
+    for i < n && *((p + i as anyptr) as ptr<u8>) == ascii.SPACE {
         i += 1
     }
     return i
 }
 
 pub fn string.to_int(self):int! {
-    int i = blanks(self)
-    bool negative = i < self.len() && self[i] == '-'[0]
-    if negative || (i < self.len() && self[i] == '+'[0]) {
+    anyptr p = self.ref()
+    int len = self.len()
+    int i = blanks(p, len)
+    u8 sign = i < len ? *((p + i as anyptr) as ptr<u8>) : 0
+    bool negative = sign == ascii.MINUS
+    if negative || sign == ascii.PLUS {
         i += 1
     }
 
     var number = strconv.uint_t{}
-    strconv.read_uint(&number, self.ref() + i as anyptr, self.len() - i, 10)
-    if number.len == 0 || i + number.len != self.len() {
+    strconv.read_uint(&number, p + i as anyptr, len - i, 10)
+    if number.len == 0 || i + number.len != len {
         throw INVALID_NUMBER
     }
 
@@ -341,7 +345,7 @@ pub fn string.to_int(self):int! {
 }
 
 pub fn string.to_float(self):float! {
-    int i = blanks(self)
+    int i = blanks(self.ref(), self.len())
     anyptr p = self.ref() + i as anyptr
     var number = strconv.decimal_t{}
     strconv.read_decimal(&number, p, self.len() - i)
