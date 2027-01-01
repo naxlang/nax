@@ -57,7 +57,7 @@ fn c_check_xmm_nonvolatile(anyptr callback):i64
 
 // A frame of several pages, which has to be touched a page at a time.
 fn big_frame(i64 n):i64 {
-    [i64;3000] values
+    [i64;3000] values = [0;3000]
     for int i = 0; i < 3000; i += 1 {
         values[i] = n
     }

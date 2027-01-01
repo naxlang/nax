@@ -19,7 +19,10 @@ static void diagnostic(void *context, ld_diag_level_t level,
     snprintf(capture->message, sizeof(capture->message), "%s", message);
 }
 
-static bool relocation_supported(uint16_t type) {
+static bool relocation_supported(ld_arch_t arch, uint16_t type) {
+    /* 0x000c is a token of the CLR. */
+    if (arch == LD_ARCH_ARM64)
+        return type <= LD_COFF_REL_ARM64_REL32 && type != 0x000cU;
     switch (type) {
         case LD_COFF_REL_AMD64_ABSOLUTE:
         case LD_COFF_REL_AMD64_ADDR64:
@@ -69,10 +72,10 @@ static void check_object_capabilities(ld_coff_context_t *context,
                 }
             }
             for (size_t k = 0; k < section->relocation_count; k++) {
-                if (!relocation_supported(section->relocations[k].type)) {
+                if (!relocation_supported(context->options->arch,
+                                          section->relocations[k].type)) {
                     fprintf(stderr,
-                            "%s: %s(%s) uses unsupported AMD64 relocation "
-                            "0x%04x\n",
+                            "%s: %s(%s) uses unsupported relocation 0x%04x\n",
                             input_name, object->display_name, section->name,
                             section->relocations[k].type);
                     assert(false);
@@ -110,16 +113,17 @@ static void check_runtime_aco_unwind(const ld_coff_context_t *context) {
     assert(found);
 }
 
-static void check_input(const char *name) {
+static void check_input(const char *target, ld_arch_t arch,
+                        const char *name) {
     char path[4096];
-    int length = snprintf(path, sizeof(path), "%s/lib/windows_amd64/%s",
-                          NAX_SOURCE_DIR, name);
+    int length = snprintf(path, sizeof(path), "%s/lib/%s/%s",
+                          NAX_SOURCE_DIR, target, name);
     assert(length > 0 && (size_t) length < sizeof(path));
 
     diagnostic_capture_t capture = {{0}};
     ld_options_t options = {0};
     options.os = LD_OS_WINDOWS;
-    options.arch = LD_ARCH_AMD64;
+    options.arch = arch;
     options.diagnostic = diagnostic;
     options.diagnostic_context = &capture;
 
@@ -127,7 +131,7 @@ static void check_input(const char *name) {
     ld_coff_context_init(&context, &options);
     int status = ld_coff_load_input(&context, path);
     if (status != LD_OK)
-        fprintf(stderr, "sysroot input %s failed: %s\n", name,
+        fprintf(stderr, "%s input %s failed: %s\n", target, name,
                 capture.message);
     assert(status == LD_OK);
     assert(context.object_count != 0U);
@@ -137,7 +141,11 @@ static void check_input(const char *name) {
     ld_coff_context_deinit(&context);
 }
 
-int main(void) {
+/* argv[1]: the target, as lib/ names it. */
+int main(int argc, char **argv) {
+    assert(argc == 2);
+    bool arm64 = strcmp(argv[1], "windows_arm64") == 0;
+    assert(arm64 || strcmp(argv[1], "windows_amd64") == 0);
     static const char *inputs[] = {
             "crt2.obj",
             "libruntime.a",
@@ -178,6 +186,6 @@ int main(void) {
             "ws2_32.lib",
     };
     for (size_t i = 0; i < sizeof(inputs) / sizeof(*inputs); i++)
-        check_input(inputs[i]);
+        check_input(argv[1], arm64 ? LD_ARCH_ARM64 : LD_ARCH_AMD64, inputs[i]);
     return 0;
 }
