@@ -16,4 +16,4 @@ fn serialize<T>(T object):string!
 fn deserialize<T>(string s):T!
 ```
 
-将 JSON 字符串转换为对象。
+将 JSON 字符串转换为对象。整数必须正好放得进目标类型：带小数、带指数或超出范围都会出错，和 Go、Rust 一致。

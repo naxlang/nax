@@ -344,53 +344,47 @@ fn deserialize_t.parser(&self, anyptr p, ref<reflect.type_t> t):void! {
             unsafe.ptr_copy<bool>(p, &bool_val)
         }
         reflect.U8 -> {
-            var float_val = self.parser_number()
-            var u8_val = float_val as u8
+            var u8_val = self.parser_integer(0, 0xFF) as u8
             unsafe.ptr_copy<u8>(p, &u8_val)
         }
         reflect.U16 -> {
-            var float_val = self.parser_number()
-            var u16_val = float_val as u16
+            var u16_val = self.parser_integer(0, 0xFFFF) as u16
             unsafe.ptr_copy<u16>(p, &u16_val)
         }
         reflect.U32 -> {
-            var float_val = self.parser_number()
-            var u32_val = float_val as u32
+            var u32_val = self.parser_integer(0, 0xFFFFFFFF) as u32
             unsafe.ptr_copy<u32>(p, &u32_val)
         }
         reflect.U64 -> {
-            var float_val = self.parser_number()
-            var u64_val = float_val as u64
+            var u64_val = self.parser_integer(0, 0xFFFFFFFFFFFFFFFF) as u64
             unsafe.ptr_copy<u64>(p, &u64_val)
         }
         reflect.I8 -> {
-            var float_val = self.parser_number()
-            var i8_val = float_val as i8
+            var i8_val = self.parser_integer(0x80, 0x7F) as i8
             unsafe.ptr_copy<i8>(p, &i8_val)
         }
         reflect.I16 -> {
-            var float_val = self.parser_number()
-            var i16_val = float_val as i16
+            var i16_val = self.parser_integer(0x8000, 0x7FFF) as i16
             unsafe.ptr_copy<i16>(p, &i16_val)
         }
         reflect.I32 -> {
-            var float_val = self.parser_number()
-            var i32_val = float_val as i32
+            var i32_val = self.parser_integer(0x80000000, 0x7FFFFFFF) as i32
             unsafe.ptr_copy<i32>(p, &i32_val)
         }
         reflect.I64 -> {
-            var float_val = self.parser_number()
-            var i64_val = float_val as i64
+            var i64_val = self.parser_integer(0x8000000000000000, 0x7FFFFFFFFFFFFFFF) as i64
             unsafe.ptr_copy<i64>(p, &i64_val)
         }
         reflect.F32 -> {
-            var float_val = self.parser_number()
-            var f32_val = float_val as f32
+            var f32_val = self.parser_float() as f32
+            if libc.fabsf(f32_val) == (1.0 / 0.0) as f32 {
+                throw OUT_OF_RANGE
+            }
             unsafe.ptr_copy<f32>(p, &f32_val)
         }
         reflect.F64 -> {
-            var float_val = self.parser_number()
-            unsafe.ptr_copy<f64>(p, &float_val)
+            var f64_val = self.parser_float()
+            unsafe.ptr_copy<f64>(p, &f64_val)
         }
         reflect.STRING -> {
             var string_val = self.parser_string()
@@ -540,100 +534,89 @@ fn deserialize_t.parser_bool(&self):bool! {
     throw SYNTAX
 }
 
-fn deserialize_t.parser_number(&self):f64! {
+// A whole number from -min to max, with its sign in two's complement. A fraction or an exponent is no whole number,
+// also 1.0 is not, as in Go and Rust
+fn deserialize_t.parser_integer(&self, u64 min, u64 max):u64! {
     self.skip_whitespace()
-    var negative = false
-    var len = self.data.len()
-    
-    // handle negative
-    if self.consume('-') {
-        negative = true
-    }
-    
-    if self.cursor >= len || !self.is_digit(self.data[self.cursor]) {
-        throw SYNTAX
-    }
-    
-    var integer_part = 0.0
-    
-    // JSON forbids leading zeroes except for the value zero itself.
-    if self.data[self.cursor] == '0'.char() {
-        integer_part = integer_part * 10.0 + (self.data[self.cursor] - '0'.char()) as f64
-        self.cursor += 1
-        if self.cursor < len && self.is_digit(self.data[self.cursor]) {
-            throw SYNTAX
-        }
-    } else {
-        for self.cursor < len && self.is_digit(self.data[self.cursor]) {
-            integer_part = integer_part * 10.0 + (self.data[self.cursor] - '0'.char()) as f64
-            self.cursor += 1
-        }
-    }
-    
-    var result = integer_part
-    
-    // parsing optional fractional parts
-    if self.cursor < len && self.data[self.cursor] == '.'.char() {
-        self.cursor += 1
-        if self.cursor >= len || !self.is_digit(self.data[self.cursor]) {
-            throw SYNTAX
-        }
-        var decimal_part = 0.0
-        var decimal_places = 1.0
-        
-        for self.cursor < len && self.is_digit(self.data[self.cursor]) {
-            decimal_places *= 10.0
-            decimal_part = decimal_part * 10.0 + (self.data[self.cursor] - '0'.char()) as f64
-            self.cursor += 1
-        }
-        
-        result += decimal_part / decimal_places
-    }
-    
-    // parsing the optional index component
-    if self.cursor < len && (self.data[self.cursor] == 'e'.char() || self.data[self.cursor] == 'E'.char()) {
-        self.cursor += 1
-        var exp_negative = false
-        
-        if self.cursor < len && self.data[self.cursor] == '-'.char() {
-            exp_negative = true
-            self.cursor += 1
-        } else if self.cursor < len && self.data[self.cursor] == '+'.char() {
-            self.cursor += 1
-        }
+    var i = self.cursor
+    self.skip_number()
 
-        if self.cursor >= len || !self.is_digit(self.data[self.cursor]) {
+    var negative = self.data[i] == '-'.char()
+    var limit = max
+    if negative {
+        if min == 0 {
+            throw OUT_OF_RANGE
+        }
+        limit = min
+        i += 1
+    }
+
+    u64 value = 0
+    for i < self.cursor {
+        if !self.is_digit(self.data[i]) {
             throw SYNTAX
         }
-        
-        var exponent = 0
-        for self.cursor < len && self.is_digit(self.data[self.cursor]) {
-            exponent = exponent * 10 + (self.data[self.cursor] - '0'.char()) as int
-            self.cursor += 1
-            if exponent > 400 {
-                throw OUT_OF_RANGE
-            }
+        u64 digit = (self.data[i] - '0'.char()) as u64
+        if value > (limit - digit) / 10 {
+            throw OUT_OF_RANGE
         }
-        
-        var exp_multiplier = 1.0
-        for int i = 0; i < exponent; i += 1 {
-            exp_multiplier *= 10.0
-        }
-        
-        if exp_negative {
-            result /= exp_multiplier
-        } else {
-            result *= exp_multiplier
-        }
+        value = value * 10 + digit
+        i += 1
     }
-    
+
     if negative {
-        result = -result
+        return 0 - value
     }
-    
-    return result
+    return value
 }
 
+// The f64 nearest to the number
+fn deserialize_t.parser_float(&self):f64! {
+    self.skip_whitespace()
+    var start = self.cursor
+    self.skip_number()
+
+    // as in Go's atof64exact: digits below 2^53 and a power of ten up to 10^22 are exact in an f64, and so one division
+    // rounds right. Longer numbers are mostly above that
+    if self.cursor - start <= 18 {
+        var negative = self.data[start] == '-'.char()
+        var digits = 0.0
+        var scale = 1.0
+        var fraction = false
+        var i = start
+        if negative {
+            i += 1
+        }
+        for i < self.cursor {
+            var c = self.data[i]
+            if self.is_digit(c) {
+                digits = digits * 10.0 + (c - '0'.char()) as f64
+                if fraction {
+                    scale *= 10.0
+                }
+            } else if c == '.'.char() {
+                fraction = true
+            } else {
+                break
+            }
+            i += 1
+        }
+
+        if i == self.cursor && digits < 9007199254740992.0 {
+            if negative {
+                digits = -digits
+            }
+            return digits / scale
+        }
+    }
+
+    // strtod stops where the number ends, `s as [u8]` has a zero byte behind it
+    var value = libc.strtod((self.data.ref() + start as anyptr) as libc.cstr, null)
+    if libc.fabs(value) == 1.0 / 0.0 {
+        throw OUT_OF_RANGE
+    }
+    return value
+}
 
 fn deserialize_t.parser_string(&self):string! {
     self.must(`"`)
@@ -807,7 +790,7 @@ fn deserialize_t.parser_any(&self):any! {
         }
         _ -> {
             // number type default float
-            return self.parser_number()
+            return self.parser_float()
         }
     }
 }
@@ -1072,6 +1055,12 @@ fn deserialize_t.parser_value_object(&self):{string:any}! {
 fn deserialize_t.parser_number_token(&self):string! {
     self.skip_whitespace()
     var start = self.cursor
+    self.skip_number()
+    return self.data.slice(start, self.cursor) as string
+}
+
+// over one number, as the JSON grammar has it
+fn deserialize_t.skip_number(&self):void! {
     var len = self.data.len()
 
     if self.cursor < len && self.data[self.cursor] == '-'.char() {
@@ -1118,8 +1107,6 @@ fn deserialize_t.parser_number_token(&self):string! {
             self.cursor += 1
         }
     }
-
-    return self.data.slice(start, self.cursor) as string
 }
 
 // reader_t incrementally frames one JSON value across arbitrary input
