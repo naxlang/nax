@@ -1493,23 +1493,6 @@ static slice_t *build_assembler(slice_t *modules) {
     ct_has_fn = false;
     for (int i = 0; i < modules->count; ++i) {
         module_t *m = modules->take[i];
-
-        // symbol to var_decl(架构无关), assembler 会使用 var_decl
-        // 由全局符号产生
-        for (int j = 0; j < m->global_vardef->count; ++j) {
-            ast_vardef_stmt_t *vardef = m->global_vardef->take[j];
-            assert(vardef->var_decl.type.status == REDUCTION_STATUS_DONE);
-            assert(vardef->var_decl.type.kind != TYPE_UNKNOWN);
-
-            ast_var_decl_t *var_decl = &vardef->var_decl;
-            asm_global_symbol_t *symbol = NEW(asm_global_symbol_t);
-            symbol->name = var_decl->ident;
-            symbol->size = var_decl->type.storage_size;
-            symbol->alignment = var_decl->type.align > 0 ? var_decl->type.align : 1;
-            symbol->value = vardef->global_data;
-            slice_push(m->asm_global_symbols, symbol);
-        }
-
         log_debug("[build_assembler] module=%s", m->source_path);
         // native closure，如果遇到 c_string, 需要在 symtab + data 中注册一条记录，然后在 .text 引用，
         // 所以有了这里的临时 closure var decls, 原则上， var_decl = global var，其和 module 挂钩
@@ -1893,6 +1876,23 @@ static void backend(slice_t *modules) {
     }
 }
 
+// symbol to var_decl(架构无关), assembler 会使用 var_decl
+static void global_var_symbols(module_t *m) {
+    SLICE_FOR(m->global_vardef) {
+        ast_vardef_stmt_t *vardef = SLICE_VALUE(m->global_vardef);
+        assert(vardef->var_decl.type.status == REDUCTION_STATUS_DONE);
+        assert(vardef->var_decl.type.kind != TYPE_UNKNOWN);
+
+        ast_var_decl_t *var_decl = &vardef->var_decl;
+        asm_global_symbol_t *symbol = NEW(asm_global_symbol_t);
+        symbol->name = var_decl->ident;
+        symbol->size = var_decl->type.storage_size;
+        symbol->alignment = var_decl->type.align > 0 ? var_decl->type.align : 1;
+        symbol->value = vardef->global_data;
+        slice_push(m->asm_global_symbols, symbol);
+    }
+}
+
 static void build_compiler(slice_t *modules, bool is_archive) {
     // generics pass
     // module 基于广度 import 进入，倒叙遍历解决依赖问题
@@ -1915,6 +1915,10 @@ static void build_compiler(slice_t *modules, bool is_archive) {
 
     // inline: calls of small callees are replaced by their operations
     inline_modules(modules);
+
+    SLICE_FOR(modules) {
+        global_var_symbols(SLICE_VALUE(modules));
+    }
 
     // a callee inlined at every call site is dead now
     dce_modules(modules, is_archive);
