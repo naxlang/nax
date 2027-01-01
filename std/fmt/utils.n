@@ -176,17 +176,16 @@ pub fn itos<T>(anyptr v):string {
 pub fn itos_with<T>(anyptr v, string fill, u8 width):string {
     var i = unsafe.ptr_to<T>(&v as anyptr)
 
-    var base = 10
-    var is_neg = false
-
-    if i < 0 {
-        is_neg = true
-        i = -i // 转换为正数
+    // in u64 the smallest value of T has its positive counterpart too
+    bool is_neg = i < 0
+    u64 u = i as u64
+    if is_neg {
+        u = 0 - u
     }
 
     var result = vec<u8>.new(0, 0)
 
-    if i == 0 {
+    if u == 0 {
         if width == 0 {
             return '0'
         }
@@ -200,12 +199,9 @@ pub fn itos_with<T>(anyptr v, string fill, u8 width):string {
     }
 
 
-    // 按 base 进行转换
-    for i != 0 {
-        int rem = i as int % base
-        result.push(rem as u8 + ascii('0') as u8)
-
-        i = i / 10
+    for u != 0 {
+        result.push((u % 10) as u8 + ascii('0'))
+        u = u / 10
     }
 
     u8 result_width = result.len() as u8
