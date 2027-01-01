@@ -2,7 +2,7 @@
 
 static void test_basic() {
     char *raw = exec_output();
-    char *expect = "17 1 2 1.500000 true nax 42\n"
+    char *expect = "17 1 2 1.5 true nax 42\n"
                    "22 12 34 3 2\n"
                    "true true true\n"
                    "1 21 20 68 4 -17 -18\n"
@@ -16,7 +16,7 @@ static void test_basic() {
                    "3 10 13\n"
                    "1 30 42\n"
                    "11\n"
-                   "5 3 101 44 7.000000\n"
+                   "5 3 101 44 7\n"
                    "1 true\n"
                    "-1 0 1\n"
                    "42\n"

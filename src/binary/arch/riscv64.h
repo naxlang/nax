@@ -608,15 +608,8 @@ static inline void elf_riscv64_operation_encodings(elf_context_t *ctx, module_t 
             section_offset += temp->data_count;
             fn_offset += temp->data_count;
 
-            if (operation->raw_opcode == RV_CALL || operation->raw_opcode == RV_JALR) {
-                do {
-                    // 跳过 linear 阶段大量生成的 rt_call
-                    if (call_target && is_rtcall(call_target)) {
-                        break;
-                    }
-
-                    closure_call_site(c, fn_offset, operation->line, operation->column);
-                } while (0);
+            if ((operation->raw_opcode == RV_CALL || operation->raw_opcode == RV_JALR) && is_panic_site(call_target)) {
+                closure_call_site(c, fn_offset, operation->line, operation->column);
             }
         }
 

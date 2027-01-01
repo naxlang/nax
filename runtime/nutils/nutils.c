@@ -805,10 +805,10 @@ n_string_t rt_string_new(n_anyptr_t raw_string) {
 
 // value with precision digits after the point, the exact value of the double rounded as printf does
 n_string_t rt_float_to_string(double value, int64_t precision) {
-    // DBL_MAX has 309 digits before the point, fmt takes a precision of at most 255
-    char buf[600];
-    int n = snprintf(buf, sizeof(buf), "%.*f", (int) precision, value);
-    return string_new(buf, n);
+    int n = snprintf(NULL, 0, "%.*f", (int) precision, value);
+    n_string_t result = rti_string_alloc(n);
+    snprintf((char *) result.data, n + 1, "%.*f", (int) precision, value);
+    return result;
 }
 
 void rt_string_concat_out(n_string_t *out, n_string_t *a, n_string_t *b) {

@@ -7,7 +7,7 @@ static void test_basic() {
     char *raw = exec_output();
     printf("%s", raw);
 
-    assert_string_equal(raw, "hello world 2022 724 11.550000 ! ! !\n");
+    assert_string_equal(raw, "hello world 2022 724 11.55 ! ! !\n");
 }
 
 int main(void) {

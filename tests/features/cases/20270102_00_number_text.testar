@@ -1,0 +1,210 @@
+=== test_sprintf
+--- main.n
+import fmt
+
+fn main() {
+    println(fmt.sprintf('[%d] [%5d] [%05d] [%x] [%4x]', 0, 0, 0, 0, 0))
+    println(fmt.sprintf('[%5s] [%.2s] [%4.1s] [%6v] [%3c]', 'ab', 'héllo', '中文', true, 'x'[0]))
+    println(fmt.sprintf('[%.3d] [%6.3d] [%06.3d] [%.2x]', -5, -5, 5, 10))
+    println(fmt.sprintf('[%8.2f] [%08.2f] [%.0f] [%.0f] [%.0f]', -1.5, -1.5, 0.5, 1.5, 2.5))
+    println(fmt.sprintf('[%.20f] [%.1f] [%f]', 0.1, 0.25, 1e22))
+    println(fmt.sprintf('[%x] [%X]', -1 as i8, -1))
+    println(fmt.sprintf('%300d', 7).len(), fmt.sprintf('%.300f', 1.5).len(), fmt.sprintf('%5000s', '').len())
+
+    // a directive that is not finished, and one that is too wide
+    println(fmt.sprintf('%5', 1), fmt.sprintf('%.3', 1), fmt.sprintf('ab%'), fmt.sprintf('%0'))
+    println(fmt.sprintf('%1000001d', 1), fmt.sprintf('%99999999999999999999d', 1))
+
+    f64 zero = 0.0
+    println(fmt.sprintf('[%f] [%08f] [%5.1f] [%08f]', 1.0 / zero, 1.0 / zero, -1.0 / zero, zero / zero))
+}
+
+--- output.txt
+[0] [    0] [00000] [0] [   0]
+[   ab] [hé] [   中] [  true] [  x]
+[-005] [  -005] [   005] [0a]
+[   -1.50] [-0001.50] [0] [2] [2]
+[0.10000000000000000555] [0.2] [10000000000000000000000.000000]
+[ff] [FFFFFFFFFFFFFFFF]
+300 302 5000
+%!(NOVERB) %!(NOVERB) ab%!(NOVERB) %!(NOVERB)
+%!(NOVERB) %!(NOVERB)
+[inf] [     inf] [ -inf] [     nan]
+
+=== test_sscanf
+--- main.n
+import fmt
+
+fn whole<T>(string text, string format) {
+    T v = 77
+    int n = fmt.sscanf(text, format, &v)
+    println(text, format, n, v)
+}
+
+fn main() {
+    // a number that the type does not have is not read
+    whole<u8>('255', '%d')
+    whole<u8>('300', '%d')
+    whole<u8>('-1', '%d')
+    whole<i8>('-128', '%d')
+    whole<i8>('-129', '%d')
+    whole<i8>('ff', '%x')
+    whole<i64>('-9223372036854775808', '%d')
+    whole<i64>('9223372036854775808', '%d')
+    whole<u64>('18446744073709551615', '%d')
+    whole<u64>('18446744073709551616', '%d')
+    whole<u64>('FFffFFffFFffFFff', '%x')
+    whole<u64>('10000000000000000', '%x')
+    whole<u32>('777', '%o')
+    whole<int>('12345', '%3d')
+    whole<int>('- 5', '%d')
+    whole<int>('\t\n5', '%d')
+
+    for text in ['1e5', '-1.5e-3', '0.3', '.5', '.', '1e400'] {
+        f64 v = 77.0
+        int n = fmt.sscanf(text, '%f', &v)
+        println(text, n, fmt.sprintf('%.20f', v))
+    }
+
+    // it stops at the first value that is none
+    int a = 0
+    int b = 0
+    string s = ''
+    println(fmt.sscanf('x 2', '%d %d', &a, &b), a, b)
+    println(fmt.sscanf('1 x', '%d %d', &a, &b), a, b)
+    println(fmt.sscanf('ab\tcd', '%s', &s), s)
+}
+
+--- output.txt
+255 %d 1 255
+300 %d 0 77
+-1 %d 0 77
+-128 %d 1 -128
+-129 %d 0 77
+ff %x 0 77
+-9223372036854775808 %d 1 -9223372036854775808
+9223372036854775808 %d 0 77
+18446744073709551615 %d 1 18446744073709551615
+18446744073709551616 %d 0 77
+FFffFFffFFffFFff %x 1 18446744073709551615
+10000000000000000 %x 0 77
+777 %o 1 511
+12345 %3d 1 123
+- 5 %d 0 77
+	
+5 %d 1 5
+1e5 1 100000.00000000000000000000
+-1.5e-3 1 -0.00150000000000000003
+0.3 1 0.29999999999999998890
+.5 1 0.50000000000000000000
+. 0 77.00000000000000000000
+1e400 0 77.00000000000000000000
+0 0 0
+1 1 0
+1 ab
+
+=== test_to_int
+--- main.n
+import strings
+
+fn main() {
+    for s in ['12', '+12', '-12', '  12', '  -12', '007', '9223372036854775807', '-9223372036854775808',
+              '9223372036854775808', '-9223372036854775809', '18446744073709551616', '', ' ', '-', '+', '- 5',
+              '--5', '5 ', '1.0', '1e3', '0x10', '1_000'] {
+        int v = s.to_int() catch e {
+            println('[' + s + ']', e.msg())
+            continue
+        }
+        println('[' + s + ']', v)
+    }
+}
+
+--- output.txt
+[12] 12
+[+12] 12
+[-12] -12
+[  12] 12
+[  -12] -12
+[007] 7
+[9223372036854775807] 9223372036854775807
+[-9223372036854775808] -9223372036854775808
+[9223372036854775808] number too large
+[-9223372036854775809] number too large
+[18446744073709551616] number too large
+[] invalid number format
+[ ] invalid number format
+[-] invalid number format
+[+] invalid number format
+[- 5] invalid number format
+[--5] invalid number format
+[5 ] invalid number format
+[1.0] invalid number format
+[1e3] invalid number format
+[0x10] invalid number format
+[1_000] invalid number format
+
+=== test_to_float
+--- main.n
+import fmt
+import strings
+
+fn bits(f64 v):u64 { return *(&v as anyptr as ptr<u64>) }
+
+fn main() {
+    for s in ['1.5', '+1.5', '-1.5', '  1.5', '.5', '5.', '-0', '0.1', '0.3', '3.141592653589793', '179.19',
+              '123456789012345678', '9007199254740993', '9007199254740993.00000000000000000000001', '1e3', '1E-7',
+              '1.7976931348623157e308', '5e-324', '2e-324', '2.2250738585072011e-308', '1e400',
+              '1.7976931348623159e308', '', '.', '-.', '-', '- 1.5', '1e', '1e+', 'e5', '1..2', '1.5 ', '0x1p3',
+              'inf', '+Inf', '-INF', 'Infinity', '  -infinity', 'nan', 'NaN', '-nan', 'inf ', 'infinit'] {
+        f64 v = s.to_float() catch e {
+            println('[' + s + ']', e.msg())
+            continue
+        }
+        println('[' + s + ']', v != v ? 'nan' : fmt.sprintf('%x', bits(v)))
+    }
+}
+
+--- output.txt
+[1.5] 3ff8000000000000
+[+1.5] 3ff8000000000000
+[-1.5] bff8000000000000
+[  1.5] 3ff8000000000000
+[.5] 3fe0000000000000
+[5.] 4014000000000000
+[-0] 8000000000000000
+[0.1] 3fb999999999999a
+[0.3] 3fd3333333333333
+[3.141592653589793] 400921fb54442d18
+[179.19] 406666147ae147ae
+[123456789012345678] 437b69b4ba630f35
+[9007199254740993] 4340000000000000
+[9007199254740993.00000000000000000000001] 4340000000000001
+[1e3] 408f400000000000
+[1E-7] 3e7ad7f29abcaf48
+[1.7976931348623157e308] 7fefffffffffffff
+[5e-324] 1
+[2e-324] 0
+[2.2250738585072011e-308] fffffffffffff
+[1e400] number too large
+[1.7976931348623159e308] number too large
+[] invalid number format
+[.] invalid number format
+[-.] invalid number format
+[-] invalid number format
+[- 1.5] invalid number format
+[1e] invalid number format
+[1e+] invalid number format
+[e5] invalid number format
+[1..2] invalid number format
+[1.5 ] invalid number format
+[0x1p3] invalid number format
+[inf] 7ff0000000000000
+[+Inf] 7ff0000000000000
+[-INF] fff0000000000000
+[Infinity] 7ff0000000000000
+[  -infinity] fff0000000000000
+[nan] nan
+[NaN] nan
+[-nan] invalid number format
+[inf ] invalid number format
+[infinit] invalid number format

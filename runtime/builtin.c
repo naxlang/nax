@@ -1,14 +1,70 @@
 #include "builtin.h"
 
 #include <assert.h>
+#include <float.h>
 #include <inttypes.h>
+#include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 
 #include "runtime.h"
 #include "runtime/memory.h"
 
 static char *space = " ";
+
+// The shortest text that reads back as v, as fmt.sprintf writes %v and json a number: an exponent below 1e-6 and from
+// 1e21 on. single: v is an f32
+static int print_float(char *buf, double v, bool single) {
+    if (isnan(v)) {
+        return sprintf(buf, "nan"); // some C libraries print its sign
+    }
+    if (isinf(v)) {
+        return sprintf(buf, "%f", v);
+    }
+
+    // a text with this many digits comes back out of every normal float
+    int precision = single ? FLT_DIG : DBL_DIG;
+    if (fabs(v) < (single ? FLT_MIN : DBL_MIN)) {
+        precision = 1;
+    }
+    char text[32];
+    do {
+        sprintf(text, "%.*e", precision - 1, fabs(v));
+        precision++;
+    } while ((single ? strtof(text, NULL) : strtod(text, NULL)) != fabs(v));
+
+    char digits[20];
+    int count = 0;
+    char *p = text;
+    for (; *p != 'e'; p++) {
+        if (*p != '.') {
+            digits[count++] = *p;
+        }
+    }
+    int exp = (int) strtod(p + 1, NULL); // with the headers of glibc, atoi is a symbol that musl does not have
+    while (count > 1 && digits[count - 1] == '0') {
+        count--;
+    }
+
+    bool scientific = exp < -6 || exp >= 21;
+    int whole = scientific ? 1 : exp + 1; // digits before the point
+    char *out = buf;
+    if (signbit(v)) {
+        *out++ = '-';
+    }
+    for (int i = whole > 0 ? 0 : whole - 1; i < count || i < whole; i++) {
+        if (i == whole) {
+            *out++ = '.';
+        }
+        *out++ = i >= 0 && i < count ? digits[i] : '0';
+    }
+    if (scientific) {
+        out += sprintf(out, "e%+d", exp);
+    }
+    return out - buf;
+}
 
 // type_any_t 是 nax 中的类型，在 c 中是认不出来的
 // 这里按理来说应该填写 void*, 写 type_any_t 就是为了语义明确
@@ -41,13 +97,13 @@ static void print_arg(n_any_t *arg) {
     }
 
     if (arg->rtype->kind == TYPE_FLOAT64 || arg->rtype->kind == TYPE_FLOAT) {
-        int n = sprintf(sprint_buf, "%f", arg->value.f64_value);
+        int n = print_float(sprint_buf, arg->value.f64_value, false);
         VOID write(STDOUT_FILENO, sprint_buf, n);
         return;
     }
 
     if (arg->rtype->kind == TYPE_FLOAT32) {
-        int n = sprintf(sprint_buf, "%f", arg->value.f32_value);
+        int n = print_float(sprint_buf, arg->value.f32_value, true);
         VOID write(STDOUT_FILENO, sprint_buf, n);
         return;
     }

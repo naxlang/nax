@@ -426,7 +426,7 @@ fn main() {
 --- util.x
 pub macro seven() -> quote { 7 }
 --- output.txt
-1095 2.250000 16
+1095 2.25 16
 
 === test_macro_with_a_result_needs_at
 --- main.x
@@ -1183,7 +1183,7 @@ false 0 0 0
 false 0 0 0
 4 56 4 15 60 false true
 44 144 4294967295 4294967288
-3.250000 3.000000
+3.25 3
 142 4 42
 18446744073709551613 2 1048 878080018
 15 2 3
@@ -1259,7 +1259,7 @@ fn main() {
     println(fused(1.5, 2.0, 0.25), v[0], v[1], v[2], v[3])
 }
 --- output.txt
-3.250000 256 128 878082066 4294967295
+3.25 256 128 878082066 4294967295
 
 === test_std_arch_amd64[arch=amd64]
 --- main.x
@@ -1378,7 +1378,7 @@ fn main() {
     println(add(1.5, 2.0))
 }
 --- output.txt
-7.000000
+7
 
 === test_inst_needs_target
 --- main.x
@@ -2067,7 +2067,7 @@ fn main() {
     println(fused(1.5, 2.0, 0.25), fused2(1.5, 2.0, 0.25))
 }
 --- output.txt
-3.250000 3.250000
+3.25 3.25
 
 === test_inst_input_in_scratch[arch=riscv64]
 --- main.x
@@ -2222,7 +2222,7 @@ fn main() {
     println(single(2.5, 1.0), double(4.25, 1.0), b[0], b[7], b[8], b[15])
 }
 --- output.txt
-1.500000 3.250000 2 16 18 32
+1.5 3.25 2 16 18 32
 
 === test_inst_fixed_float_register[arch=amd64]
 --- main.x
@@ -2264,7 +2264,7 @@ fn main() {
     println(single(2.5, 1.0), double(4.25, 1.0), b[0], b[7], b[8], b[15])
 }
 --- output.txt
-1.500000 3.250000 2 16 18 32
+1.5 3.25 2 16 18 32
 
 === test_inst_float_widths_and_bool
 --- main.x
@@ -2334,7 +2334,7 @@ fn main() {
     println(root32(6.25), root64(1.44), flip(true), flip(false), flip_int(6))
 }
 --- output.txt
-2.500000 1.200000 false true 7
+2.5 1.2 false true 7
 
 === test_inst_float_of_another_width[arch=arm64]
 --- main.x

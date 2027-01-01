@@ -146,11 +146,15 @@ static void dce_index_data(dce_t *d, slice_t *symbols) {
     }
 }
 
+static bool dce_data_live(dce_t *d, char *name) {
+    return d->data_live[table_count(d->data_index, name) - 1];
+}
+
 // the symbols something live needs, into out
 static void dce_live_data(dce_t *d, slice_t *symbols, slice_t *out) {
     for (int i = 0; i < symbols->count; ++i) {
         asm_global_symbol_t *symbol = symbols->take[i];
-        if (d->data_live[table_count(d->data_index, symbol->name) - 1]) {
+        if (dce_data_live(d, symbol->name)) {
             slice_push(out, symbol);
         }
     }
@@ -208,6 +212,7 @@ void dce_modules(slice_t *modules, bool is_archive) {
             dce_index_data(&d, c->asm_symbols);
             k++;
         }
+        dce_index_data(&d, m->asm_global_symbols);
     }
     d.data_live = calloc(d.data_count + 1, sizeof(bool));
 
@@ -247,6 +252,10 @@ void dce_modules(slice_t *modules, bool is_archive) {
     k = 0;
     for (int i = 0; i < modules->count; ++i) {
         module_t *m = modules->take[i];
+        slice_t *global_vars = m->asm_global_symbols;
+        m->asm_global_symbols = slice_new();
+        dce_live_data(&d, global_vars, m->asm_global_symbols);
+
         slice_t *closures = slice_new();
         for (int j = 0; j < m->closures->count; ++j, ++k) {
             closure_t *c = m->closures->take[j];
@@ -262,5 +271,14 @@ void dce_modules(slice_t *modules, bool is_archive) {
             dce_live_data(&d, c->asm_symbols, m->asm_global_symbols);
         }
         m->closures = closures;
+    }
+
+    slice_t *vars = symbol_var_list;
+    symbol_var_list = slice_new();
+    SLICE_FOR(vars) {
+        symbol_t *s = SLICE_VALUE(vars);
+        if (dce_data_live(&d, s->ident)) {
+            slice_push(symbol_var_list, s);
+        }
     }
 }

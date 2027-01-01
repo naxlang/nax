@@ -407,12 +407,12 @@ URL parsing state constant for fragment component
 fn parse(string url):url_t!
 ```
 
-Parse URL string into structured URL components
+Parse URL string into structured URL components. `hostname` is the host without user, password and port. It fails with `url.INVALID_URL`, also for a port that is not a number up to 65535
 
 ## fn parse_authority
 
 ```
-fn parse_authority(ptr<url_t> result, string authority)
+fn parse_authority(ptr<url_t> result, string authority):void!
 ```
 
 Parse authority component of URL into hostname and port
@@ -508,7 +508,7 @@ Network utility functions for common operations
 fn split_host(string host):(string, int)!
 ```
 
-Split host string into IP address and port number
+Split a host like `127.0.0.1:8080` or `:8080` into IP address and port number. It fails with `strings.INVALID_NUMBER` if there is no port or it is not a number, and with `strings.OUT_OF_RANGE` if it is above 65535
 
 # import [net.types](https://github.com/naxlang/nax/blob/master/std/net/types.n)
 

@@ -8,7 +8,7 @@ static void test_basic() {
     char *raw = exec_output();
     //    printf("%s", raw);
     //    return;
-    assert_string_equal(raw, "hello world, nice: 12, %, float: 3.141500\n"
+    assert_string_equal(raw, "hello world, nice: 12, %, float: 3.1415\n"
                              "err msg=this is failed, count=253 len= 33\n"
                              "-12\n"
                              "12\n"

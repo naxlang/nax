@@ -89,4 +89,4 @@ fn main() {
 }
 
 --- output.txt
-2.500000 true 7 seven 1
+2.5 true 7 seven 1

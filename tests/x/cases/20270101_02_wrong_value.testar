@@ -38,7 +38,7 @@ fn main() {
     println(param(7), local(7), loop(7), others(3, false), others(3, true))
 }
 --- output.txt
-23 0 20 2.500000 1.500000
+23 0 20 2.5 1.5
 
 === test_index_of_different_integers
 --- main.x

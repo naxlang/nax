@@ -152,7 +152,7 @@ Replace all occurrences of old substring with new substring
 fn string.to_int(self):int!
 ```
 
-Convert string to integer. It fails with `strings.INVALID_NUMBER` if the format is invalid and with `strings.OUT_OF_RANGE` if the number is too large
+Convert string to integer. Blanks and a sign (`-` or `+`) may stand in front of the digits. It fails with `strings.INVALID_NUMBER` if the format is invalid and with `strings.OUT_OF_RANGE` if the number is too large
 
 ## fn string.to_float
 
@@ -160,7 +160,7 @@ Convert string to integer. It fails with `strings.INVALID_NUMBER` if the format 
 fn string.to_float(self):float!
 ```
 
-Convert string to float. It fails with `strings.INVALID_NUMBER` if the format is invalid
+Convert string to float, to the value nearest to the number in the text. Forms such as `1.5`, `.5`, `5.` and `1.5e-7` are accepted, with blanks and a sign in front as in `to_int`, and so are `inf`, `infinity` and `nan` in any case. It fails with `strings.INVALID_NUMBER` if the format is invalid and with `strings.OUT_OF_RANGE` if the number is too large
 
 ## fn string.to_lower
 

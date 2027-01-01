@@ -32,7 +32,7 @@ fn main() {
 }
 
 --- output.txt
-null hello 1.000000 3.000000
+null hello 1 3
 
 === test_nullable_vec
 --- main.n
@@ -81,10 +81,11 @@ fn main() {
     l[0].counts['b'] = 4
     println(l[0].counts['b'])
 
+    // the last one of a repeated key holds, nothing is left of the ones before
     var m = json.deserialize<{string:item_t}>(`{"a": {"id": 7}, "a": {"note": "y"}}`)
     println(m['a'].id, m['a'].note as string, m['a'].extra is null)
     var o = json.deserialize<{string:item_t?}>(`{"a": {"note": "z"}, "a": {"id": 8}}`)
-    println((o['a'] as item_t).id, (o['a'] as item_t).note as string, (o['a'] as item_t).other is null)
+    println((o['a'] as item_t).id, (o['a'] as item_t).note is null, (o['a'] as item_t).other is null)
 
     var n = json.deserialize<[int?]>('[1, null]')
     println(n[0] as int, n[1] is null)
@@ -97,7 +98,7 @@ true true
 true true
 x 3
 4
-7 y true
-8 z true
+0 y true
+8 true true
 1 true
 1

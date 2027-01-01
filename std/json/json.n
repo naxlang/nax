@@ -1,10 +1,13 @@
 mod json
 
-import reflect
-import fmt
-import unsafe
-import runtime
+import internal.ascii
+import internal.ints
+import internal.jsontext
+import internal.strconv
+import internal.text
 import libc
+import reflect
+import runtime
 
 errdef SYNTAX 'invalid JSON'
 errdef TOO_LARGE 'JSON input is too large'
@@ -12,7 +15,7 @@ errdef TOO_DEEP 'JSON nesting too deep'
 errdef OUT_OF_RANGE 'number out of range'
 errdef UNSUPPORTED_TYPE 'unsupported type'
 
-var null_hash = @reflect_hash(null) 
+var null_hash = @reflect_hash(null)
 
 // number is the lossless JSON number type (like Go's json.Number): numbers
 // keep their original token instead of being coerced through f64, so large
@@ -23,256 +26,269 @@ var number_hash = @reflect_hash(number)
 
 const DEFAULT_MAX_DEPTH = 256
 const DEFAULT_MAX_BYTES = 16777216
+const MAX_WRITE_DEPTH = 1000        // a map that holds itself has no end, and the stack of a coroutine does. As in Jackson
+
+// The types as they are in the program, reflect.typeof_hash would allocate each of them
+#linkid rt_find_rtype
+fn find_rtype(int hash):ptr<reflect.rtype_t>
+
+#linkid rt_find_data
+fn find_data(int offset):anyptr
+
+#linkid rt_find_strtable
+fn find_name(int offset):libc.cstr
+
+// the types that a vec, a map or a union is made of
+fn part_of(ptr<reflect.rtype_t> r, int i):ptr<reflect.rtype_t> {
+    return find_rtype(*((find_data(r.hashes_offset) + (i * 8) as anyptr) as ptr<i64>))
+}
+
+fn field_of(ptr<reflect.rtype_t> r, int i):ptr<reflect.rtype_struct_t> {
+    return (find_data(r.hashes_offset) + (i * @sizeof(reflect.rtype_struct_t)) as anyptr) as ptr<reflect.rtype_struct_t>
+}
+
+// what an any holds
+fn held_by(ptr<reflect.any_t> v):anyptr {
+    return v.rtype.storage_kind == reflect.storage_kind_t.IND ? v.value : &v.value as anyptr
+}
+
+// ---------------------------------------------- writing --------------------------------------------------------------
 
 // Convert object to json string
 pub fn serialize<T>(T object):string! {
-    var t = reflect.typeof(object)
-    var s = new serialize_t(data = [], types = [])
-    s.write_value(&object as anyptr, t)
-    return s.data as string
+    return write_text(&object as anyptr, @reflect_hash(T))
 }
 
-// every value is written to the end of the one output buffer, so that a nested value is not copied at each level
+fn write_text(anyptr p, int hash):string! {
+    [u8;512] space = []
+    var s = serialize_t{out: text.text_t{p: &space as anyptr, cap: 512}}
+    s.write(p, find_rtype(hash))
+    return s.out.to_string()
+}
+
+// every value is written to the end of the one text
 type serialize_t = struct{
-    [u8] data
-    [ref<reflect.type_t>] types
+    text.text_t out
+    int depth
 }
 
-// reflect builds a new type_t at each call, the elements of a vec all share one here. A value has few types,
-// so a scan is faster than a map
-fn serialize_t.typeof_hash(&self, i64 hash):ref<reflect.type_t>! {
-    for t in self.types {
-        if t.hash == hash {
-            return t
+fn serialize_t.write(*self, anyptr p, ptr<reflect.rtype_t> r):void! {
+    int kind = r.kind as int
+    if ints.is_int(kind) {
+        u64 v = ints.load(p, kind)
+        bool negative = ints.is_signed(kind) && v >> 63 == 1
+        self.out.reserve(24)
+        if negative {
+            self.out.push(ascii.MINUS)
+            v = 0 - v
         }
+        self.out.len += strconv.write_uint(self.out.p + self.out.len as anyptr, v, 1)
+        return
     }
 
-    var t = reflect.typeof_hash(hash)
-    self.types.push(t)
-    return t
-}
-
-fn serialize_t.write_value(&self, anyptr p, ref<reflect.type_t> t):void! {
-    match t.kind {
-        reflect.NULL -> self.data.append('null' as [u8])
-        reflect.BOOL -> {
-            var bool_val = unsafe.ptr_to<bool>(p)
-
-            if bool_val {
-                self.data.append('true' as [u8])
+    match kind {
+        reflect.STRING -> {
+            if r.hash == number_hash {
+                self.write_number(*(p as ptr<string>))
             } else {
-                self.data.append('false' as [u8])
+                self.write_string(*(p as ptr<string>))
             }
         }
-        reflect.I8 -> {
-            var i8_val = unsafe.ptr_to<i8>(p)
-            self.data.append(fmt.sprintf('%d', i8_val) as [u8])
+        reflect.STRUCT -> self.write_struct(p, r)
+        reflect.VEC -> self.write_vec(p as ptr<reflect.vec_t>, part_of(r, 0))
+        reflect.MAP -> self.write_map(p as ptr<reflect.map_t>)
+        reflect.F64 -> self.write_float(*(p as ptr<f64>), false)
+        reflect.F32 -> self.write_float(*(p as ptr<f32>) as f64, true)
+        reflect.BOOL -> {
+            string word = *(p as ptr<bool>) ? 'true' : 'false'
+            self.out.append(word.ref(), word.len())
         }
-        reflect.I16 -> {
-            var i16_val = unsafe.ptr_to<i16>(p)
-            self.data.append(fmt.sprintf('%d', i16_val) as [u8])
-        }
-        reflect.I32 -> {
-            var i32_val = unsafe.ptr_to<i32>(p)
-            self.data.append(fmt.sprintf('%d', i32_val) as [u8])
-        }
-        reflect.I64 -> {
-            var i64_val = unsafe.ptr_to<i64>(p)
-            self.data.append(fmt.sprintf('%d', i64_val) as [u8])
-        }
-        reflect.U8 -> {
-            var u8_val = unsafe.ptr_to<u8>(p)
-            self.data.append(fmt.sprintf('%d', u8_val) as [u8])
-        }
-        reflect.U16 -> {
-            var u16_val = unsafe.ptr_to<u16>(p)
-            self.data.append(fmt.sprintf('%d', u16_val) as [u8])
-        }
-        reflect.U32 -> {
-            var u32_val = unsafe.ptr_to<u32>(p)
-            self.data.append(fmt.sprintf('%d', u32_val) as [u8])
-        }
-        reflect.U64 -> {
-            var u64_val = unsafe.ptr_to<u64>(p)
-            self.data.append(fmt.sprintf('%d', u64_val) as [u8])
-        }
-        reflect.F32 -> {
-            var f32_val = unsafe.ptr_to<f32>(p)
-            self.data.append(fmt.sprintf('%f', f32_val) as [u8])
-        }
-        reflect.F64 -> {
-            var f64_val = unsafe.ptr_to<f64>(p)
-            self.data.append(fmt.sprintf('%f', f64_val) as [u8])
-        }
+        reflect.NULL -> self.out.append('null'.ref(), 4)
         reflect.UNION -> {
-            var rv = p as ptr<reflect.union_t>
-            var union_t = self.typeof_hash(rv.rtype.hash)
-            var union_p = &rv.value as anyptr
-            self.write_value(union_p, union_t)
+            var v = p as ptr<reflect.union_t>
+            self.write(&v.value as anyptr, v.rtype)
         }
         reflect.ANY -> {
-            var rv = p as ptr<reflect.any_t>
-
-            var any_type = self.typeof_hash(rv.rtype.hash)
-
-            // json.number is emitted verbatim (no quotes)
-            var any_p = &rv.value as anyptr
-            if any_type.storage_kind == reflect.storage_kind_t.IND {
-                any_p = rv.value
-            }
-            if rv.rtype.hash == number_hash {
-                self.data.append(unsafe.ptr_to<string>(any_p) as [u8])
-            } else {
-                self.write_value(any_p, any_type)
-            }
+            var v = p as ptr<reflect.any_t>
+            self.write(held_by(v), v.rtype)
         }
-        reflect.STRING -> self.write_string(unsafe.ptr_to<string>(p))
-        reflect.STRUCT -> self.write_struct(p, t)
-        reflect.VEC -> self.write_vec(p, t)
-        reflect.MAP -> self.write_map(p, t)
         _ -> {
             throw UNSUPPORTED_TYPE
         }
     }
 }
 
-fn serialize_t.write_string(&self, string s) {
-    self.data.push('\"'.char())
-    
-    var bytes = s as [u8]
+// s is a number as the JSON grammar has it
+fn is_number(string s):bool {
+    var number = strconv.decimal_t{}
+    strconv.read_decimal(&number, s.ref(), s.len())
+    return number.strict && number.len > 0 && number.len == s.len()
+}
+
+// A json.number is written as it is, one that was never set is 0 as in Go
+fn serialize_t.write_number(*self, string token):void! {
+    if token.len() == 0 {
+        token = '0'
+    }
+    if !is_number(token) {
+        throw SYNTAX
+    }
+    self.out.append(token.ref(), token.len())
+}
+
+fn serialize_t.write_float(*self, f64 v, bool single):void! {
+    if v != v || libc.fabs(v) == 1.0 / 0.0 {
+        throw OUT_OF_RANGE              // JSON has no inf and no nan
+    }
+    self.out.reserve(25)
+    self.out.len += strconv.write_float(self.out.p + self.out.len as anyptr, v, single)
+}
+
+fn serialize_t.write_string(*self, string s) {
+    anyptr p = s.ref()
+    int len = s.len()
+    int start = 0                       // what is before it is written
     int i = 0
-    for i < bytes.len() {
-        var c = bytes[i]
-        match c {
-            '\"'.char() -> {
-                self.data.push('\\'.char())
-                self.data.push('\"'.char())
-            }
-            '\\'.char() -> {
-                self.data.push('\\'.char())
-                self.data.push('\\'.char())
-            }
-            '\b'.char() -> {
-                self.data.push('\\'.char())
-                self.data.push('b'.char())
-            }
-            '\f'.char() -> {
-                self.data.push('\\'.char())
-                self.data.push('f'.char())
-            }
-            '\n'.char() -> {
-                self.data.push('\\'.char())
-                self.data.push('n'.char())
-            }
-            '\r'.char() -> {
-                self.data.push('\\'.char())
-                self.data.push('r'.char())
-            }
-            '\t'.char() -> {
-                self.data.push('\\'.char())
-                self.data.push('t'.char())
-            }
-            _ -> {
-                // escape control characters (0-31) as unicode escapes
-                if c < 32 {
-                    self.data.push('\\'.char())
-                    self.data.push('u'.char())
-                    var hex = fmt.sprintf('%04x', c as int)
-                    self.data.append(hex as [u8])
-                } else if c < 0x80 {
-                    self.data.push(c)
-                } else {
-                    // invalid UTF-8 is replaced with \ufffd (like Go's json.Marshal)
-                    var rune_len = utf8_len(bytes, i)
-                    if rune_len == 0 {
-                        self.data.append(`\ufffd` as [u8])
-                        i += 1
-                        continue
-                    }
-                    self.data.append(bytes.slice(i, i + rune_len))
-                    i += rune_len
-                    continue
-                }
+    self.out.push(ascii.QUOTE)
+    for true {
+        i += jsontext.plain(p + i as anyptr, len - i)
+        if i == len {
+            break
+        }
+
+        u8 c = s[i]
+        if c >= 0x80 {
+            int n = jsontext.utf8_len(p + i as anyptr, len - i)
+            if n > 0 {
+                i += n
+                continue
             }
         }
+        self.out.append(p + start as anyptr, i - start)
         i += 1
+        start = i
+        self.write_escape(c)
     }
-    
-    self.data.push('\"'.char())
+    self.out.append(p + start as anyptr, len - start)
+    self.out.push(ascii.QUOTE)
 }
 
-// v is a pointer pointing to a struct value (maybe greater than 8byte), and the source may be stack or heap
-fn serialize_t.write_struct(&self, anyptr p, ref<reflect.type_t> t):void! {
-    self.data.push('{'.char())
+fn serialize_t.write_escape(*self, u8 c) {
+    u8 short = match c {
+        ascii.QUOTE -> ascii.QUOTE
+        ascii.BACKSLASH -> ascii.BACKSLASH
+        ascii.BACKSPACE -> ascii.B
+        ascii.FORM_FEED -> ascii.F
+        ascii.NEWLINE -> ascii.N
+        ascii.RETURN -> ascii.R
+        ascii.TAB -> ascii.T
+        _ -> 0
+    }
+    self.out.push(ascii.BACKSLASH)
+    if short != 0 {
+        self.out.push(short)
+        return
+    }
+    if c >= 0x80 {                      // a byte that is no UTF-8, as Go writes it
+        self.out.append('ufffd'.ref(), 5)
+        return
+    }
+    self.out.append('u00'.ref(), 3)
+    self.out.push('0123456789abcdef'[(c >> 4) as int])
+    self.out.push('0123456789abcdef'[(c & 15) as int])
+}
 
-    var len = t.fields.len()
+fn serialize_t.enter(*self, u8 open):void! {
+    self.depth += 1
+    if self.depth > MAX_WRITE_DEPTH {
+        throw TOO_DEEP
+    }
+    self.out.push(open)
+}
 
-    for i,field in t.fields {
-        var field_ptr = p + field.offset as anyptr
-        var field_type = self.typeof_hash(field.hash)
-        var field_name = field.name
-        self.data.push('"'.char())
-        self.data.append(field_name as [u8])
-        self.data.push('"'.char())
-        self.data.push(':'.char())
-        self.write_value(field_ptr, field_type)
-        if i < len - 1 {
-            self.data.push(','.char())
+fn serialize_t.leave(*self, u8 close) {
+    self.depth -= 1
+    self.out.push(close)
+}
+
+fn serialize_t.write_struct(*self, anyptr p, ptr<reflect.rtype_t> r):void! {
+    self.enter(ascii.OPEN_BRACE)
+    for i in 0..(r.length as int) {
+        if i > 0 {
+            self.out.push(ascii.COMMA)
         }
+        var field = field_of(r, i)
+        var name = find_name(field.name_offset)
+        self.out.push(ascii.QUOTE)
+        self.out.append(name as anyptr, libc.strlen(name) as int)
+        self.out.append('":'.ref(), 2)
+        self.write(p + field.offset as anyptr, find_rtype(field.hash))
     }
-    self.data.push('}'.char())
+    self.leave(ascii.CLOSE_BRACE)
 }
 
-fn serialize_t.write_vec(&self, anyptr p, ref<reflect.type_t> t):void! {
-    var rv = p as ptr<reflect.vec_t>
-
-    var element_type = self.typeof_hash(t.hashes[0])
-    var len = rv.length
-
-    self.data.push('['.char())
-
-    for int i = 0; i < len; i += 1 {
-        var element_ptr = rv.data + (i * element_type.size) as anyptr
-        self.write_value(element_ptr, element_type)
-
-        if i < len - 1 {
-            self.data.push(','.char())
+fn serialize_t.write_vec(*self, ptr<reflect.vec_t> v, ptr<reflect.rtype_t> element):void! {
+    self.enter(ascii.OPEN_BRACKET)
+    for i in 0..v.length {
+        if i > 0 {
+            self.out.push(ascii.COMMA)
         }
+        self.write(v.data + (i * element.storage_size as int) as anyptr, element)
     }
-
-    self.data.push(']'.char())
+    self.leave(ascii.CLOSE_BRACKET)
 }
 
-fn serialize_t.write_map(&self, anyptr p, ref<reflect.type_t> t):void! {
-    var rv = p as ptr<reflect.map_t>
-
-    var key_type = self.typeof_hash(rv.key_hash as int)
-    var val_type = self.typeof_hash(rv.value_hash as int)
-    var len = rv.length as int
-
-    self.data.push('{'.char())
-    for int i = 0; i < len; i += 1 {
-        var key_ptr = rv.key_data + (i * key_type.size) as anyptr
-        self.write_value(key_ptr, key_type)
-
-        self.data.push(':'.char())
-
-        var val_ptr = rv.value_data + (i * val_type.size) as anyptr
-        self.write_value(val_ptr, val_type)
-
-        if i < len - 1 {
-            self.data.push(','.char())
+fn serialize_t.write_map(*self, ptr<reflect.map_t> m):void! {
+    var key = find_rtype(m.key_hash)
+    var value = find_rtype(m.value_hash)
+    self.enter(ascii.OPEN_BRACE)
+    for i in 0..m.length {
+        if i > 0 {
+            self.out.push(ascii.COMMA)
         }
+        self.write_key(m.key_data + (i * key.storage_size as int) as anyptr, key)
+        self.out.push(ascii.COLON)
+        self.write(m.value_data + (i * value.storage_size as int) as anyptr, value)
     }
-
-    self.data.push('}'.char())
+    self.leave(ascii.CLOSE_BRACE)
 }
+
+// Every key of an object is a string, a number stands in quotes
+fn serialize_t.write_key(*self, anyptr p, ptr<reflect.rtype_t> r):void! {
+    int kind = r.kind as int
+    if kind == reflect.STRING {
+        self.write_string(*(p as ptr<string>))
+    } else if kind == reflect.ANY {
+        var v = p as ptr<reflect.any_t>
+        self.write_key(held_by(v), v.rtype)
+    } else if kind == reflect.UNION {
+        var v = p as ptr<reflect.union_t>
+        self.write_key(&v.value as anyptr, v.rtype)
+    } else if ints.is_int(kind) || kind == reflect.F32 || kind == reflect.F64 {
+        self.out.push(ascii.QUOTE)
+        self.write(p, r)
+        self.out.push(ascii.QUOTE)
+    } else {
+        throw UNSUPPORTED_TYPE
+    }
+}
+
+// ---------------------------------------------- reading --------------------------------------------------------------
 
 type deserialize_t = struct{
-    int cursor
-    [u8] data
+    string source
+    anyptr p                // the bytes of the source
+    int i                   // the next one
+    int end
     int depth
     int max_depth
+    bool numbers            // an any takes a number as json.number
+
+    // the last string that was read: a part of the source, or unescaped when that does not have it as it is
+    anyptr content
+    int len
+    bool escaped
+    string unescaped
 }
 
 // Convert json string to object
@@ -280,679 +296,8 @@ pub fn deserialize<T>(string s):T! {
     if s.len() > DEFAULT_MAX_BYTES {
         throw TOO_LARGE
     }
-    var val = @default(T)
-    var t = reflect.typeof(val)
-
-    var d = new deserialize_t(data = s as [u8], max_depth = DEFAULT_MAX_DEPTH)
-    d.parser(&val as anyptr, t)
-    d.skip_whitespace()
-    if d.cursor != d.data.len() {
-        throw SYNTAX
-    }
-
-    return val
-}
-
-// Turns zeroed memory into the default of t, as @default(T) gives it: a union and an any hold null, a map and a set
-// know their types
-fn fill_default(anyptr p, ref<reflect.type_t> t):void! {
-    match t.kind {
-        reflect.UNION | reflect.ANY -> {
-            var rv = p as ptr<reflect.union_t>
-            rv.rtype = reflect.typeof_hash(null_hash).r
-        }
-        reflect.MAP -> {
-            var rv = p as ptr<reflect.map_t>
-            rv.key_hash = t.hashes[0]
-            rv.value_hash = t.hashes[1]
-        }
-        reflect.SET -> {
-            var rv = p as ptr<reflect.set_t>
-            rv.key_hash = t.hashes[0]
-        }
-        reflect.STRUCT -> {
-            for field in t.fields {
-                fill_default(p + field.offset as anyptr, reflect.typeof_hash(field.hash))
-            }
-        }
-        reflect.ARR -> {
-            for i,hash in t.hashes {
-                var element_type = reflect.typeof_hash(hash)
-                fill_default(p + (i * element_type.size) as anyptr, element_type)
-            }
-        }
-        _ -> {}
-    }
-}
-
-fn default_bytes(ref<reflect.type_t> t):[u8]! {
-    var bytes = vec<u8>.new(0, t.size)
-    fill_default(bytes.ref(), t)
-    return bytes
-}
-
-fn deserialize_t.parser(&self, anyptr p, ref<reflect.type_t> t):void! {
-    if p == 0 {
-        throw UNSUPPORTED_TYPE
-    }
-
-    self.skip_whitespace()
-
-    match t.kind {
-        reflect.BOOL -> {
-            var bool_val = self.parser_bool()
-            unsafe.ptr_copy<bool>(p, &bool_val)
-        }
-        reflect.U8 -> {
-            var u8_val = self.parser_integer(0, 0xFF) as u8
-            unsafe.ptr_copy<u8>(p, &u8_val)
-        }
-        reflect.U16 -> {
-            var u16_val = self.parser_integer(0, 0xFFFF) as u16
-            unsafe.ptr_copy<u16>(p, &u16_val)
-        }
-        reflect.U32 -> {
-            var u32_val = self.parser_integer(0, 0xFFFFFFFF) as u32
-            unsafe.ptr_copy<u32>(p, &u32_val)
-        }
-        reflect.U64 -> {
-            var u64_val = self.parser_integer(0, 0xFFFFFFFFFFFFFFFF) as u64
-            unsafe.ptr_copy<u64>(p, &u64_val)
-        }
-        reflect.I8 -> {
-            var i8_val = self.parser_integer(0x80, 0x7F) as i8
-            unsafe.ptr_copy<i8>(p, &i8_val)
-        }
-        reflect.I16 -> {
-            var i16_val = self.parser_integer(0x8000, 0x7FFF) as i16
-            unsafe.ptr_copy<i16>(p, &i16_val)
-        }
-        reflect.I32 -> {
-            var i32_val = self.parser_integer(0x80000000, 0x7FFFFFFF) as i32
-            unsafe.ptr_copy<i32>(p, &i32_val)
-        }
-        reflect.I64 -> {
-            var i64_val = self.parser_integer(0x8000000000000000, 0x7FFFFFFFFFFFFFFF) as i64
-            unsafe.ptr_copy<i64>(p, &i64_val)
-        }
-        reflect.F32 -> {
-            var f32_val = self.parser_float() as f32
-            if libc.fabsf(f32_val) == (1.0 / 0.0) as f32 {
-                throw OUT_OF_RANGE
-            }
-            unsafe.ptr_copy<f32>(p, &f32_val)
-        }
-        reflect.F64 -> {
-            var f64_val = self.parser_float()
-            unsafe.ptr_copy<f64>(p, &f64_val)
-        }
-        reflect.STRING -> {
-            var string_val = self.parser_string()
-            unsafe.ptr_copy<string>(p, &string_val)
-        }
-        reflect.VEC -> self.parser_vec(p, t)
-        reflect.MAP -> self.parser_map(p, t)
-        reflect.STRUCT -> self.parser_struct(p, t)
-        reflect.UNION -> {
-            if t.hashes.len() == 2 && t.hashes[1] == null_hash {
-                self.parser_nullable(p, t)
-                return
-            }
-
-            throw UNSUPPORTED_TYPE
-        }
-        reflect.ANY -> {
-            var any_val = self.parser_any()
-            unsafe.ptr_copy<any>(p, &any_val)
-        }
-        _ -> {
-            throw UNSUPPORTED_TYPE
-        }
-    }
-}
-
-// p points to the stack address of struct
-fn deserialize_t.parser_struct(&self, anyptr p, ref<reflect.type_t> t):void! {
-    self.enter_container()
-    self.must('{')
-    if self.consume('}') {
-        self.leave_container()
-        return
-    }
-
-    var len = t.fields.len()
-    {string:reflect.field_t} m = {}
-    for i,field in t.fields {
-        m[field.name] = field
-    }
-
-    for true {
-        string key = self.parser_string()
-        self.must(':')
-
-        if !m.contains(key) {
-            // skip value
-            self.parser_any()
-        } else {
-            var field = m[key]
-            var field_ptr = p + field.offset as anyptr
-            var field_type = reflect.typeof_hash(field.hash)
-            self.parser(field_ptr, field_type)
-        }
-
-        if self.consume('}') {
-            break
-        } else {
-            self.must(',')
-        }
-    }
-    self.leave_container()
-}
-
-fn deserialize_t.parser_vec(&self, anyptr p, ref<reflect.type_t> t):void! {
-    self.enter_container()
-    var rv = p as ptr<reflect.vec_t>
-    rv.length = 0 // Assignment from zero
-    self.must('[')
-    if self.consume(']') {
-        self.leave_container()
-        return
-    }
-
-    var element_type = reflect.typeof_hash(t.hashes[0])
-    var element_default = default_bytes(element_type)
-    for true {
-        if  rv.length == rv.capacity {
-            runtime.vec_grow(p, t.hashes[0], 0)
-        }
-
-        assert(rv.length < rv.capacity)
-        var element_p = rv.data + (rv.length * element_type.size) as anyptr
-        libc.memmove(element_p, element_default.ref(), element_type.size as u64)
-        self.parser(element_p, element_type)
-        rv.length += 1
-
-        if self.consume(']') {
-            break
-        } else {
-            self.must(',')
-        }
-    }
-    self.leave_container()
-}
-
-fn deserialize_t.parser_map(&self, anyptr p, ref<reflect.type_t> t):void! {
-    self.enter_container()
-    var rv = p as ptr<reflect.map_t>
-    self.must('{')
-    if self.consume('}') {
-        self.leave_container()
-        return
-    }
-    
-    var val_type = reflect.typeof_hash(t.hashes[1])
-    var val_default = default_bytes(val_type)
-
-    for true {
-        // parser key(type is string) 
-        string key = self.parser_string()
-        var length = rv.length
-        var val_p = runtime.map_assign(p, &key as anyptr)
-        if rv.length != length { // a new key, a repeated one is read into the value it has
-            libc.memmove(val_p, val_default.ref(), val_type.size as u64)
-        }
-        self.must(':')
-        self.parser(val_p, val_type)
-
-        self.skip_whitespace()
-        if self.consume('}') {
-            break
-        } else {
-            self.must(',')
-        }
-    }
-    self.leave_container()
-}
-
-fn deserialize_t.parser_bool(&self):bool! {
-    self.skip_whitespace()
-    
-    if self.cursor >= self.data.len() {
-        throw SYNTAX
-    }
-    
-    // check "true"
-    if self.consume('true') {
-        return true
-    }
-    
-    // check "false"
-    if self.consume('false') {
-        return false
-    }
-    
-    throw SYNTAX
-}
-
-// A whole number from -min to max, with its sign in two's complement. A fraction or an exponent is no whole number,
-// also 1.0 is not, as in Go and Rust
-fn deserialize_t.parser_integer(&self, u64 min, u64 max):u64! {
-    self.skip_whitespace()
-    var i = self.cursor
-    self.skip_number()
-
-    var negative = self.data[i] == '-'.char()
-    var limit = max
-    if negative {
-        if min == 0 {
-            throw OUT_OF_RANGE
-        }
-        limit = min
-        i += 1
-    }
-
-    u64 value = 0
-    for i < self.cursor {
-        if !self.is_digit(self.data[i]) {
-            throw SYNTAX
-        }
-        u64 digit = (self.data[i] - '0'.char()) as u64
-        if value > (limit - digit) / 10 {
-            throw OUT_OF_RANGE
-        }
-        value = value * 10 + digit
-        i += 1
-    }
-
-    if negative {
-        return 0 - value
-    }
-    return value
-}
-
-// The f64 nearest to the number
-fn deserialize_t.parser_float(&self):f64! {
-    self.skip_whitespace()
-    var start = self.cursor
-    self.skip_number()
-
-    // as in Go's atof64exact: digits below 2^53 and a power of ten up to 10^22 are exact in an f64, and so one division
-    // rounds right. Longer numbers are mostly above that
-    if self.cursor - start <= 18 {
-        var negative = self.data[start] == '-'.char()
-        var digits = 0.0
-        var scale = 1.0
-        var fraction = false
-        var i = start
-        if negative {
-            i += 1
-        }
-        for i < self.cursor {
-            var c = self.data[i]
-            if self.is_digit(c) {
-                digits = digits * 10.0 + (c - '0'.char()) as f64
-                if fraction {
-                    scale *= 10.0
-                }
-            } else if c == '.'.char() {
-                fraction = true
-            } else {
-                break
-            }
-            i += 1
-        }
-
-        if i == self.cursor && digits < 9007199254740992.0 {
-            if negative {
-                digits = -digits
-            }
-            return digits / scale
-        }
-    }
-
-    // strtod stops where the number ends, `s as [u8]` has a zero byte behind it
-    var value = libc.strtod((self.data.ref() + start as anyptr) as libc.cstr, null)
-    if libc.fabs(value) == 1.0 / 0.0 {
-        throw OUT_OF_RANGE
-    }
-    return value
-}
-
-fn deserialize_t.parser_string(&self):string! {
-    self.must(`"`)
-
-    var start = self.cursor
-    [u8] result = []
-    
-    for self.cursor < self.data.len() {
-        var c = self.data[self.cursor]
-        
-        if c == '"'.char() {
-            self.cursor += 1 // skip end quote
-            return result as string
-        }
-        
-        if c == '\\'.char() {
-            self.cursor += 1
-            if self.cursor >= self.data.len() {
-                throw SYNTAX
-            }
-            
-            var escaped = self.data[self.cursor]
-            match escaped {
-                '"'.char() -> result.push('\"'.char())
-                '\\'.char() -> result.push('\\'.char())
-                '/'.char() -> result.push('/'.char())
-                'b'.char() -> result.push('\b'.char())
-                'f'.char() -> result.push('\f'.char())
-                'n'.char() -> result.push('\n'.char())
-                'r'.char() -> result.push('\r'.char())
-                't'.char() -> result.push('\t'.char())
-                'u'.char() -> {
-                    self.cursor += 1
-                    var codepoint = self.parser_hex4()
-
-                    if codepoint >= 0xD800 && codepoint <= 0xDBFF {
-                        // high surrogate: try to pair a following \uXXXX low surrogate
-                        int low = -1
-                        if self.cursor + 6 <= self.data.len() &&
-                           self.data[self.cursor] == '\\'.char() &&
-                           self.data[self.cursor + 1] == 'u'.char() {
-                            low = hex4_peek(self.data, self.cursor + 2)
-                        }
-                        if low >= 0xDC00 && low <= 0xDFFF {
-                            self.cursor += 2
-                            self.parser_hex4()
-                            codepoint = 0x10000 + ((codepoint - 0xD800) << 10) + (low - 0xDC00)
-                        } else {
-                            // unpaired surrogate is replaced with U+FFFD (like Go)
-                            codepoint = 0xFFFD
-                        }
-                    } else if codepoint >= 0xDC00 && codepoint <= 0xDFFF {
-                        // lone low surrogate is replaced with U+FFFD (like Go)
-                        codepoint = 0xFFFD
-                    }
-
-                    result = append_utf8(result, codepoint)
-                    continue
-                }
-                _ -> {
-                    throw SYNTAX
-                }
-            }
-        } else {
-            if c < 0x20 {
-                throw SYNTAX
-            }
-
-            if c < 0x80 {
-                result.push(c)
-            } else {
-                // invalid raw UTF-8 bytes are replaced with U+FFFD (like Go's decoder)
-                var rune_len = utf8_len(self.data, self.cursor)
-                if rune_len == 0 {
-                    result.push(0xEF as u8)
-                    result.push(0xBF as u8)
-                    result.push(0xBD as u8)
-                    self.cursor += 1
-                    continue
-                }
-                result.append(self.data.slice(self.cursor, self.cursor + rune_len))
-                self.cursor += rune_len
-                continue
-            }
-        }
-        
-        self.cursor += 1
-    }
-    
-    throw SYNTAX
-}
-
-fn deserialize_t.parser_nullable(&self, anyptr p, ref<reflect.type_t> t):void! {
-    self.skip_whitespace()
-    if self.cursor >= self.data.len() {
-        throw SYNTAX
-    }
-
-    var rv = p as ptr<reflect.union_t>
-
-    // default is null
-    if self.data[self.cursor] == 'n'[0] {
-        self.must('null')
-        return
-    }
-
-    if t.hashes.len() != 2 {
-        throw UNSUPPORTED_TYPE
-    }
-
-    var hash = t.hashes[0]
-    var target_type = reflect.typeof_hash(hash)
-
-    // init rv value
-    match target_type.kind {
-        reflect.VEC -> {
-            var element_type = reflect.typeof_hash(target_type.hashes[0])
-            runtime.vec_new_out(&rv.value as anyptr, element_type.hash, 0)
-        }
-        reflect.MAP -> {
-            var key_type = reflect.typeof_hash(target_type.hashes[0])
-            var value_type = reflect.typeof_hash(target_type.hashes[1])
-            runtime.map_new_out(&rv.value as anyptr, hash, key_type.hash, value_type.hash)
-        }
-        reflect.STRING -> {
-            runtime.vec_new_out(&rv.value as anyptr, @reflect_hash(u8), 0)
-        }
-        _ -> {
-            // a repeated key is read into the value it has
-            if rv.rtype != target_type.r {
-                fill_default(&rv.value as anyptr, target_type)
-            }
-        }
-    }
-
-    var target_p = &rv.value as anyptr
-    self.parser(target_p, target_type)
-    rv.rtype = target_type.r
-}
-
-fn deserialize_t.parser_any(&self):any! {
-    self.skip_whitespace()
-    if self.cursor >= self.data.len() {
-        throw SYNTAX
-    }
-    var c = self.data[self.cursor]
-
-     match c {
-        'n'.char() -> {
-            self.must('null')
-            return null
-        }
-        't'.char()|'f'.char() -> {
-            return self.parser_bool()
-        }
-        '"'.char() -> {
-            return self.parser_string()
-        }
-        '{'.char() -> {
-            {string:any} val = {}
-            var t = reflect.typeof(val)
-            self.parser_map(&val as anyptr, t)
-            return val
-        }
-        '['.char() -> {
-            // [any]
-            [any] val = []
-            var t = reflect.typeof(val)
-            self.parser_vec(&val as anyptr, t)
-            return val
-        }
-        _ -> {
-            // number type default float
-            return self.parser_float()
-        }
-    }
-}
-
-
-fn deserialize_t.skip_whitespace(&self) {
-    for self.cursor < self.data.len() {
-        var c = self.data[self.cursor]
-        if c == ' '.char() || c == '\t'.char() || c == '\n'.char() || c == '\r'.char() {
-            self.cursor += 1
-        } else {
-            break
-        }
-    }
-}
-
-fn deserialize_t.is_digit(&self, u8 ch):bool {
-    return ch >= '0'.char() && ch <= '9'.char()
-}
-
-fn deserialize_t.consume(&self, string s):bool {
-    self.skip_whitespace()
-    
-    var bytes = s as [u8]
-    var len = bytes.len()
-    
-    if self.cursor + len > self.data.len() {
-        return false
-    }
-    
-    for int i=0; i < len; i+=1 {
-        if self.data[self.cursor + i] != bytes[i] {
-            return false
-        }
-    }
-    
-    self.cursor += len
-    return true
-}
-
-fn deserialize_t.must(&self, string s):void! {
-    if !self.consume(s) {
-        throw SYNTAX
-    }
-}
-
-fn deserialize_t.enter_container(&self):void! {
-    self.depth += 1
-    if self.depth > self.max_depth {
-        throw TOO_DEEP
-    }
-}
-
-fn deserialize_t.leave_container(&self) {
-    self.depth -= 1
-}
-
-fn deserialize_t.parser_hex4(&self):int! {
-    if self.cursor + 4 > self.data.len() {
-        throw SYNTAX
-    }
-
-    int value = 0
-    for int i = 0; i < 4; i += 1 {
-        var c = self.data[self.cursor + i]
-        int digit = -1
-        if c >= '0'.char() && c <= '9'.char() {
-            digit = (c - '0'.char()) as int
-        } else if c >= 'a'.char() && c <= 'f'.char() {
-            digit = (c - 'a'.char()) as int + 10
-        } else if c >= 'A'.char() && c <= 'F'.char() {
-            digit = (c - 'A'.char()) as int + 10
-        } else {
-            throw SYNTAX
-        }
-        value = value * 16 + digit
-    }
-    self.cursor += 4
-    return value
-}
-
-fn append_utf8([u8] result, int codepoint):[u8] {
-    if codepoint < 0 || codepoint > 0x10FFFF ||
-       (codepoint >= 0xD800 && codepoint <= 0xDFFF) {
-        codepoint = 0xFFFD
-    }
-
-    if codepoint <= 0x7F {
-        result.push(codepoint as u8)
-    } else if codepoint <= 0x7FF {
-        result.push((0xC0 | (codepoint >> 6)) as u8)
-        result.push((0x80 | (codepoint & 0x3F)) as u8)
-    } else if codepoint <= 0xFFFF {
-        result.push((0xE0 | (codepoint >> 12)) as u8)
-        result.push((0x80 | ((codepoint >> 6) & 0x3F)) as u8)
-        result.push((0x80 | (codepoint & 0x3F)) as u8)
-    } else {
-        result.push((0xF0 | (codepoint >> 18)) as u8)
-        result.push((0x80 | ((codepoint >> 12) & 0x3F)) as u8)
-        result.push((0x80 | ((codepoint >> 6) & 0x3F)) as u8)
-        result.push((0x80 | (codepoint & 0x3F)) as u8)
-    }
-    return result
-}
-
-// Returns the length of the UTF-8 sequence starting at cursor, or 0 if invalid
-fn utf8_len([u8] data, int cursor):int {
-    if cursor >= data.len() {
-        return 0
-    }
-    var first = data[cursor]
-    int length = 0
-    if first >= 0xC2 && first <= 0xDF {
-        length = 2
-    } else if first >= 0xE0 && first <= 0xEF {
-        length = 3
-    } else if first >= 0xF0 && first <= 0xF4 {
-        length = 4
-    } else {
-        return 0
-    }
-
-    if cursor + length > data.len() {
-        return 0
-    }
-    for int i = 1; i < length; i += 1 {
-        if data[cursor + i] < 0x80 || data[cursor + i] > 0xBF {
-            return 0
-        }
-    }
-
-    var second = data[cursor + 1]
-    if (first == 0xE0 && second < 0xA0) ||
-       (first == 0xED && second > 0x9F) ||
-       (first == 0xF0 && second < 0x90) ||
-       (first == 0xF4 && second > 0x8F) {
-        return 0
-    }
-    return length
-}
-
-// Non-advancing 4-hex-digit read; returns -1 on invalid input
-fn hex4_peek([u8] data, int cursor):int {
-    if cursor + 4 > data.len() {
-        return -1
-    }
-
-    int value = 0
-    for int i = 0; i < 4; i += 1 {
-        var c = data[cursor + i]
-        int digit = -1
-        if c >= '0'.char() && c <= '9'.char() {
-            digit = (c - '0'.char()) as int
-        } else if c >= 'a'.char() && c <= 'f'.char() {
-            digit = (c - 'a'.char()) as int + 10
-        } else if c >= 'A'.char() && c <= 'F'.char() {
-            digit = (c - 'A'.char()) as int + 10
-        } else {
-            return -1
-        }
-        value = value * 16 + digit
-    }
+    var value = @default(T)
+    read_text(s, &value as anyptr, @reflect_hash(T), DEFAULT_MAX_DEPTH, false)
     return value
 }
 
@@ -960,152 +305,529 @@ fn hex4_peek([u8] data, int cursor):int {
 // objects -> {string:any}, arrays -> [any], strings -> string,
 // bools -> bool, null -> null, numbers -> number (lossless original token)
 pub fn parse(string source):any! {
-    return parse_with_depth(source, DEFAULT_MAX_DEPTH)
-}
-
-fn parse_with_depth(string source, int max_depth):any! {
-    if max_depth <= 0 {
-        throw TOO_DEEP
-    }
-
-    var parser = new deserialize_t(
-        data = source as [u8],
-        max_depth = max_depth,
-    )
-    var value = parser.parser_value()
-    parser.skip_whitespace()
-    if parser.cursor != parser.data.len() {
-        throw SYNTAX
-    }
+    any value = null
+    read_text(source, &value as anyptr, @reflect_hash(any), DEFAULT_MAX_DEPTH, true)
     return value
 }
 
-fn deserialize_t.parser_value(&self):any! {
-    self.skip_whitespace()
-    if self.cursor >= self.data.len() {
+// Reads the whole of s into p, which holds the default of its type
+fn read_text(string s, anyptr p, int hash, int max_depth, bool numbers):void! {
+    var d = deserialize_t{source: s, p: s.ref(), end: s.len(), max_depth: max_depth, numbers: numbers}
+    d.read(p, find_rtype(hash))
+    d.next()
+    if d.i != d.end {
+        throw SYNTAX
+    }
+}
+
+// Turns zeroed memory into the default of its type, as @default(T) gives it: a union and an any hold null, a map and a
+// set know their types
+fn fill_default(anyptr p, ptr<reflect.rtype_t> r) {
+    match r.kind as int {
+        reflect.UNION | reflect.ANY -> {
+            (p as ptr<reflect.union_t>).rtype = find_rtype(null_hash)
+        }
+        reflect.MAP -> {
+            var m = p as ptr<reflect.map_t>
+            m.key_hash = part_of(r, 0).hash
+            m.value_hash = part_of(r, 1).hash
+        }
+        reflect.SET -> {
+            (p as ptr<reflect.set_t>).key_hash = part_of(r, 0).hash
+        }
+        reflect.STRUCT -> {
+            for i in 0..(r.length as int) {
+                var field = field_of(r, i)
+                fill_default(p + field.offset as anyptr, find_rtype(field.hash))
+            }
+        }
+        reflect.ARR -> {
+            var element = part_of(r, 0)
+            for i in 0..(r.length as int) {
+                fill_default(p + (i * element.storage_size as int) as anyptr, element)
+            }
+        }
+        _ -> {}
+    }
+}
+
+// the next byte that is no blank, 0 at the end
+fn deserialize_t.next(*self):u8 {
+    self.i = jsontext.skip_blanks(self.p, self.i, self.end)
+    return self.peek()
+}
+
+fn deserialize_t.peek(*self):u8 {
+    return self.i < self.end ? *((self.p + self.i as anyptr) as ptr<u8>) : 0
+}
+
+// over the byte c
+fn deserialize_t.must(*self, u8 c):void! {
+    if self.next() != c {
+        throw SYNTAX
+    }
+    self.i += 1
+}
+
+// over the word, which is null, true or false
+fn deserialize_t.word(*self, string word):void! {
+    if self.end - self.i < word.len() || libc.memcmp(self.p + self.i as anyptr, word.ref(), word.len() as u64) != 0 {
+        throw SYNTAX
+    }
+    self.i += word.len()
+}
+
+// into an array or an object, and whether there is anything in it
+fn deserialize_t.enter(*self, u8 open, u8 close):bool! {
+    self.must(open)
+    self.depth += 1
+    if self.depth > self.max_depth {
+        throw TOO_DEEP
+    }
+    if self.next() == close {
+        self.i += 1
+        self.depth -= 1
+        return false
+    }
+    return true
+}
+
+// behind an element, and whether there is one more
+fn deserialize_t.more(*self, u8 close):bool! {
+    u8 c = self.next()
+    self.i += 1
+    if c == ascii.COMMA {
+        return true
+    }
+    if c != close {
+        throw SYNTAX
+    }
+    self.depth -= 1
+    return false
+}
+
+// Reads a value into p, which holds the default of its type or what a repeated key has left there
+fn deserialize_t.read(*self, anyptr p, ptr<reflect.rtype_t> r):void! {
+    u8 c = self.next()
+    int kind = r.kind as int
+    if ints.is_int(kind) {
+        self.read_integer(p, kind)
+        return
+    }
+
+    match kind {
+        reflect.STRING -> {
+            if r.hash == number_hash && c != ascii.QUOTE {
+                *(p as ptr<string>) = self.read_token()
+                return
+            }
+            self.read_string()
+            var s = self.take()
+            if r.hash == number_hash && !is_number(s) {
+                throw SYNTAX
+            }
+            *(p as ptr<string>) = s
+        }
+        reflect.STRUCT -> self.read_struct(p, r)
+        reflect.VEC -> self.read_vec(p, r)
+        reflect.MAP -> self.read_map(p, r)
+        reflect.F64 -> {
+            *(p as ptr<f64>) = self.read_float(false)
+        }
+        reflect.F32 -> {
+            *(p as ptr<f32>) = self.read_float(true) as f32
+        }
+        reflect.BOOL -> {
+            self.word(c == ascii.T ? 'true' : 'false')
+            *(p as ptr<bool>) = c == ascii.T
+        }
+        reflect.UNION -> self.read_nullable(p, r)
+        reflect.ANY -> self.read_any(p as ptr<any>, c)
+        _ -> {
+            throw UNSUPPORTED_TYPE
+        }
+    }
+}
+
+// A whole number. A fraction or an exponent is none, 1.0 is not either, as in Go and Rust
+fn deserialize_t.read_integer(*self, anyptr p, int kind):void! {
+    int start = self.i
+    bool negative = self.peek() == ascii.MINUS
+    if negative {
+        self.i += 1
+    }
+    u8 first = self.peek()
+    var number = strconv.uint_t{}
+    strconv.read_uint(&number, self.p + self.i as anyptr, self.end - self.i, 10)
+    self.i += number.len
+    if number.len == 0 || (first == ascii.ZERO && number.len > 1) {
         throw SYNTAX
     }
 
-    var c = self.data[self.cursor]
+    u8 behind = self.peek()
+    bool whole = behind != ascii.POINT && behind != ascii.E && behind != ascii.UPPER_E
+    if !whole {
+        self.i = start
+        self.read_number()              // it can be no number at all
+    }
+    if number.overflow || !ints.store(p, kind, number.value, negative) {
+        throw OUT_OF_RANGE
+    }
+    if !whole {
+        throw SYNTAX
+    }
+}
+
+// a number as the JSON grammar has it
+fn deserialize_t.read_number(*self):strconv.decimal_t! {
+    var number = strconv.decimal_t{}
+    strconv.read_decimal(&number, self.p + self.i as anyptr, self.end - self.i)
+    if !number.strict || number.len == 0 {
+        throw SYNTAX
+    }
+    self.i += number.len
+    return number
+}
+
+// a number as its text
+fn deserialize_t.read_token(*self):string! {
+    int start = self.i
+    self.read_number()
+    return runtime.string_ref_new(self.p + start as anyptr, self.i - start)
+}
+
+fn deserialize_t.read_float(*self, bool single):f64! {
+    anyptr p = self.p + self.i as anyptr
+    var number = self.read_number()
+    f64 v = strconv.to_float(&number, p, single)
+    if libc.fabs(v) == 1.0 / 0.0 {
+        throw OUT_OF_RANGE
+    }
+    return v
+}
+
+fn deserialize_t.read_string(*self):void! {
+    self.must(ascii.QUOTE)
+    int start = self.i
+    for true {
+        self.i += jsontext.plain(self.p + self.i as anyptr, self.end - self.i)
+        u8 c = self.peek()
+        if c == ascii.QUOTE {
+            break
+        }
+        int n = c < 0x80 ? 0 : jsontext.utf8_len(self.p + self.i as anyptr, self.end - self.i)
+        if n == 0 {
+            self.unescape(start)
+            return
+        }
+        self.i += n
+    }
+    self.content = self.p + start as anyptr
+    self.len = self.i - start
+    self.escaped = false
+    self.i += 1
+}
+
+// The string that read_string has read, as a string of its own
+fn deserialize_t.take(*self):string {
+    return self.escaped ? self.unescaped : runtime.string_ref_new(self.content, self.len)
+}
+
+// The rest of read_string for a string that starts at start and has something else than UTF-8 at self.i
+fn deserialize_t.unescape(*self, int start):void! {
+    [u8;256] space = []
+    var out = text.text_t{p: &space as anyptr, cap: 256}
+    out.append(self.p + start as anyptr, self.i - start)
+    for true {
+        int n = jsontext.plain(self.p + self.i as anyptr, self.end - self.i)
+        out.append(self.p + self.i as anyptr, n)
+        self.i += n
+        u8 c = self.peek()
+        if c == ascii.QUOTE {
+            break
+        }
+        if c < 0x20 {                   // the end as well
+            throw SYNTAX
+        }
+
+        if c == ascii.BACKSLASH {
+            self.i += 1
+            self.read_escape(&out)
+            continue
+        }
+        n = jsontext.utf8_len(self.p + self.i as anyptr, self.end - self.i)
+        if n > 0 {
+            out.append(self.p + self.i as anyptr, n)
+            self.i += n
+        } else {                        // a byte that is no UTF-8 becomes U+FFFD, as in Go
+            out.append('\xef\xbf\xbd'.ref(), 3)
+            self.i += 1
+        }
+    }
+    self.i += 1
+    self.unescaped = out.to_string()
+    self.escaped = true
+    self.content = self.unescaped.ref()
+    self.len = self.unescaped.len()
+}
+
+// what stands behind a backslash
+fn deserialize_t.read_escape(*self, ptr<text.text_t> out):void! {
+    u8 c = self.peek()
+    self.i += 1
+    if c != ascii.U {
+        u8 meant = match c {
+            ascii.QUOTE -> ascii.QUOTE
+            ascii.BACKSLASH -> ascii.BACKSLASH
+            ascii.SLASH -> ascii.SLASH
+            ascii.B -> ascii.BACKSPACE
+            ascii.F -> ascii.FORM_FEED
+            ascii.N -> ascii.NEWLINE
+            ascii.R -> ascii.RETURN
+            ascii.T -> ascii.TAB
+            _ -> 0
+        }
+        if meant == 0 {
+            throw SYNTAX
+        }
+        out.push(meant)
+        return
+    }
+
+    int code = self.read_hex4()
+    if code >= 0xd800 && code < 0xe000 {
+        // two surrogates are one character, a lone one becomes U+FFFD, as in Go
+        int low = 0
+        int behind = self.i
+        if code < 0xdc00 && self.peek() == ascii.BACKSLASH {
+            self.i += 1
+            if self.peek() == ascii.U {
+                self.i += 1
+                low = self.read_hex4()
+            }
+        }
+        if low >= 0xdc00 && low < 0xe000 {
+            code = 0x10000 + ((code - 0xd800) << 10) + (low - 0xdc00)
+        } else {
+            code = 0xfffd
+            self.i = behind
+        }
+    }
+    out.reserve(4)
+    out.len += jsontext.write_utf8(out.p + out.len as anyptr, code)
+}
+
+fn deserialize_t.read_hex4(*self):int! {
+    int digits = self.end - self.i < 4 ? self.end - self.i : 4
+    var number = strconv.uint_t{}
+    strconv.read_uint(&number, self.p + self.i as anyptr, digits, 16)
+    if number.len != 4 {
+        throw SYNTAX
+    }
+    self.i += 4
+    return number.value as int
+}
+
+fn deserialize_t.read_struct(*self, anyptr p, ptr<reflect.rtype_t> r):void! {
+    int next = 0
+    bool more = self.enter(ascii.OPEN_BRACE, ascii.CLOSE_BRACE)
+    for more {
+        self.read_string()
+        int i = self.find_field(r, next)
+        self.must(ascii.COLON)
+        if i == -1 {
+            self.skip()
+        } else {
+            var field = field_of(r, i)
+            self.read(p + field.offset as anyptr, find_rtype(field.hash))
+            next = i + 1
+        }
+        more = self.more(ascii.CLOSE_BRACE)
+    }
+}
+
+// The field with the name that was read, -1 when there is none. Most objects have the order of their struct, the search
+// begins at the field behind the last one
+fn deserialize_t.find_field(*self, ptr<reflect.rtype_t> r, int next):int {
+    int count = r.length as int
+    for n in 0..count {
+        int i = next + n < count ? next + n : next + n - count
+        var name = find_name(field_of(r, i).name_offset)
+        if libc.strlen(name) as int == self.len && libc.memcmp(name as anyptr, self.content, self.len as u64) == 0 {
+            return i
+        }
+    }
+    return -1
+}
+
+fn deserialize_t.read_vec(*self, anyptr p, ptr<reflect.rtype_t> r):void! {
+    var v = p as ptr<reflect.vec_t>
+    v.length = 0
+    v.capacity = 0                      // what is there can belong to someone else, as the default of a field
+    var element = part_of(r, 0)
+    bool more = self.enter(ascii.OPEN_BRACKET, ascii.CLOSE_BRACKET)
+    for more {
+        if v.length == v.capacity {
+            runtime.vec_grow(p, element.hash, 0)
+        }
+        anyptr to = v.data + (v.length * element.storage_size as int) as anyptr
+        fill_default(to, element)
+        self.read(to, element)
+        v.length += 1
+        more = self.more(ascii.CLOSE_BRACKET)
+    }
+}
+
+fn deserialize_t.read_map(*self, anyptr p, ptr<reflect.rtype_t> r):void! {
+    var m = p as ptr<reflect.map_t>
+    var key = part_of(r, 0)
+    var value = part_of(r, 1)
+    bool more = self.enter(ascii.OPEN_BRACE, ascii.CLOSE_BRACE)
+    for more {
+        self.read_string()
+        int length = m.length
+        anyptr to = null as anyptr
+        if key.kind as int == reflect.STRING {
+            string name = self.take()
+            to = runtime.map_assign(p, &name as anyptr)
+        } else {
+            u64 number = 0
+            self.read_key(&number as anyptr, key.kind as int)
+            to = runtime.map_assign(p, &number as anyptr)
+        }
+        if m.length == length {         // a repeated key starts anew, as in Go
+            libc.memset(to, 0, value.storage_size)
+        }
+        fill_default(to, value)
+        self.must(ascii.COLON)
+        self.read(to, value)
+        more = self.more(ascii.CLOSE_BRACE)
+    }
+}
+
+// A key that is a number, out of the string that was read. Its form is free as in Go, `+5` and `05` are fine
+fn deserialize_t.read_key(*self, anyptr p, int kind):void! {
+    if kind == reflect.F32 || kind == reflect.F64 {
+        var number = strconv.decimal_t{}
+        strconv.read_decimal(&number, self.content, self.len)
+        if number.len == 0 || number.len != self.len {
+            throw SYNTAX
+        }
+        f64 v = strconv.to_float(&number, self.content, kind == reflect.F32)
+        if libc.fabs(v) == 1.0 / 0.0 {
+            throw OUT_OF_RANGE
+        }
+        if kind == reflect.F32 {
+            *(p as ptr<f32>) = v as f32
+        } else {
+            *(p as ptr<f64>) = v
+        }
+        return
+    }
+    if !ints.is_int(kind) {
+        throw UNSUPPORTED_TYPE
+    }
+
+    u8 first = self.len > 0 ? *(self.content as ptr<u8>) : 0
+    int sign = first == ascii.MINUS || (first == ascii.PLUS && ints.is_signed(kind)) ? 1 : 0
+    var number = strconv.uint_t{}
+    strconv.read_uint(&number, self.content + sign as anyptr, self.len - sign, 10)
+    if number.len == 0 || sign + number.len != self.len {
+        throw SYNTAX
+    }
+    if number.overflow || !ints.store(p, kind, number.value, first == ascii.MINUS) {
+        throw OUT_OF_RANGE
+    }
+}
+
+fn deserialize_t.read_nullable(*self, anyptr p, ptr<reflect.rtype_t> r):void! {
+    var v = p as ptr<reflect.union_t>
+    if r.length != 2 || part_of(r, 1).hash != null_hash {
+        throw UNSUPPORTED_TYPE
+    }
+
+    anyptr to = &v.value as anyptr
+    if self.peek() == ascii.N {
+        self.word('null')
+        v.rtype = find_rtype(null_hash)
+        return
+    }
+
+    var held = part_of(r, 0)
+    if v.rtype != held {
+        libc.memset(to, 0, held.storage_size)
+        fill_default(to, held)
+        v.rtype = held
+    }
+    self.read(to, held)
+}
+
+// c is the byte it starts with
+fn deserialize_t.read_any(*self, ptr<any> p, u8 c):void! {
     match c {
-        'n'.char() -> {
-            self.must('null')
-            return null
+        ascii.QUOTE -> {
+            self.read_string()
+            *p = self.take()
         }
-        't'.char()|'f'.char() -> {
-            return self.parser_bool()
+        ascii.OPEN_BRACE -> {
+            {string:any} values = {}
+            self.read_map(&values as anyptr, find_rtype(@reflect_hash({string:any})))
+            *p = values
         }
-        '"'.char() -> {
-            return self.parser_string()
+        ascii.OPEN_BRACKET -> {
+            [any] values = []
+            self.read_vec(&values as anyptr, find_rtype(@reflect_hash([any])))
+            *p = values
         }
-        '['.char() -> {
-            return self.parser_value_array()
+        ascii.N -> {
+            self.word('null')
+            *p = null
         }
-        '{'.char() -> {
-            return self.parser_value_object()
+        ascii.T -> {
+            self.word('true')
+            *p = true
+        }
+        ascii.F -> {
+            self.word('false')
+            *p = false
         }
         _ -> {
-            return self.parser_number_token() as number
+            if self.numbers {
+                *p = self.read_token() as number
+            } else {
+                *p = self.read_float(false)
+            }
         }
     }
 }
 
-fn deserialize_t.parser_value_array(&self):[any]! {
-    self.enter_container()
-    self.must('[')
-    [any] values = []
-    if self.consume(']') {
-        self.leave_container()
-        return values
-    }
-
-    for true {
-        values.push(self.parser_value())
-        if self.consume(']') {
-            break
+// over a value that no field takes, of which only the grammar counts
+fn deserialize_t.skip(*self):void! {
+    u8 c = self.next()
+    if c == ascii.QUOTE {
+        self.read_string()
+    } else if c == ascii.OPEN_BRACKET {
+        bool more = self.enter(ascii.OPEN_BRACKET, ascii.CLOSE_BRACKET)
+        for more {
+            self.skip()
+            more = self.more(ascii.CLOSE_BRACKET)
         }
-        self.must(',')
-    }
-    self.leave_container()
-    return values
-}
-
-fn deserialize_t.parser_value_object(&self):{string:any}! {
-    self.enter_container()
-    self.must('{')
-    {string:any} values = {}
-    if self.consume('}') {
-        self.leave_container()
-        return values
-    }
-
-    for true {
-        var key = self.parser_string()
-        self.must(':')
-        values[key] = self.parser_value()
-        if self.consume('}') {
-            break
+    } else if c == ascii.OPEN_BRACE {
+        bool more = self.enter(ascii.OPEN_BRACE, ascii.CLOSE_BRACE)
+        for more {
+            self.read_string()
+            self.must(ascii.COLON)
+            self.skip()
+            more = self.more(ascii.CLOSE_BRACE)
         }
-        self.must(',')
-    }
-    self.leave_container()
-    return values
-}
-
-fn deserialize_t.parser_number_token(&self):string! {
-    self.skip_whitespace()
-    var start = self.cursor
-    self.skip_number()
-    return self.data.slice(start, self.cursor) as string
-}
-
-// over one number, as the JSON grammar has it
-fn deserialize_t.skip_number(&self):void! {
-    var len = self.data.len()
-
-    if self.cursor < len && self.data[self.cursor] == '-'.char() {
-        self.cursor += 1
-    }
-    if self.cursor >= len {
-        throw SYNTAX
-    }
-
-    if self.data[self.cursor] == '0'.char() {
-        self.cursor += 1
-        if self.cursor < len && self.is_digit(self.data[self.cursor]) {
-            throw SYNTAX
-        }
-    } else if self.data[self.cursor] >= '1'.char() && self.data[self.cursor] <= '9'.char() {
-        for self.cursor < len && self.is_digit(self.data[self.cursor]) {
-            self.cursor += 1
-        }
+    } else if c == ascii.N {
+        self.word('null')
+    } else if c == ascii.T {
+        self.word('true')
+    } else if c == ascii.F {
+        self.word('false')
     } else {
-        throw SYNTAX
-    }
-
-    if self.cursor < len && self.data[self.cursor] == '.'.char() {
-        self.cursor += 1
-        if self.cursor >= len || !self.is_digit(self.data[self.cursor]) {
-            throw SYNTAX
-        }
-        for self.cursor < len && self.is_digit(self.data[self.cursor]) {
-            self.cursor += 1
-        }
-    }
-
-    if self.cursor < len &&
-       (self.data[self.cursor] == 'e'.char() || self.data[self.cursor] == 'E'.char()) {
-        self.cursor += 1
-        if self.cursor < len &&
-           (self.data[self.cursor] == '+'.char() || self.data[self.cursor] == '-'.char()) {
-            self.cursor += 1
-        }
-        if self.cursor >= len || !self.is_digit(self.data[self.cursor]) {
-            throw SYNTAX
-        }
-        for self.cursor < len && self.is_digit(self.data[self.cursor]) {
-            self.cursor += 1
-        }
+        self.read_number()
     }
 }
 
@@ -1218,11 +940,11 @@ pub fn reader_t.write(&self, [u8] chunk):bool! {
     return self.complete
 }
 
+// The value of all that was written. For a number, which has no end of its own, this is what ends it
 pub fn reader_t.value(&self):any! {
-    if !self.complete {
-        throw SYNTAX
-    }
-    return parse_with_depth(self.data as string, self.max_depth)
+    any value = null
+    read_text(self.data as string, &value as anyptr, @reflect_hash(any), self.max_depth, true)
+    return value
 }
 
 fn json_space(u8 c):bool {

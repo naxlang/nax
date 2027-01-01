@@ -84,4 +84,4 @@ fn main() {
     println(floats(&p, 0), floats(&p, 10), ints(&p, 0), ints(&p, -4))
 }
 --- output.txt
-4462.000000 4482.000000 26770 26762
+4462 4482 26770 26762

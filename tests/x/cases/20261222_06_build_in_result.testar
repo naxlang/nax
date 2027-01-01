@@ -92,6 +92,6 @@ fn main() {
     println(escaped(1), overlap(3))
 }
 --- output.txt
-1 1 5 14.000000 7 true 1 0 7 false
+1 1 5 14 7 true 1 0 7 false
 2 9 2
 100 308

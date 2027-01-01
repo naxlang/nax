@@ -177,7 +177,7 @@ static inline uint64_t collect_fndef_list(void *ctx) {
     ct_fndef_list = mallocz(symbol_fn_list->count * sizeof(fndef_t));
 
     uint64_t count = 0;
-    if (ct_has_fn) ct_fnframe_offset = data_put(NULL, symbol_fn_list->count * sizeof(fnframe_t));
+    fnframe_t *frames = mallocz(symbol_fn_list->count * sizeof(fnframe_t));
 
     int64_t mach_start = 0;
     if (BUILD_OS == OS_DARWIN) {
@@ -225,13 +225,12 @@ static inline uint64_t collect_fndef_list(void *ctx) {
             uint64_t gc_bits_size = calc_gc_bits_size(c->stack_offset, POINTER_SIZE);
             bitmap_grow_to(c->stack_gc_bits, gc_bits_size);
             assert(gc_bits_size <= c->stack_gc_bits->size);
-            fnframe_t frame = {
+            frames[count] = (fnframe_t) {
                     .stack_size = c->stack_offset,
                     .gc_bits_offset = data_put(c->stack_gc_bits->bits, gc_bits_size),
                     .line = c->fndef->line,
                     .column = c->fndef->column,
             };
-            ((fnframe_t *) CTDATA(ct_fnframe_offset))[count] = frame;
         }
 
         if (BUILD_OS == OS_LINUX) {
@@ -246,6 +245,7 @@ static inline uint64_t collect_fndef_list(void *ctx) {
     }
 
     ct_fndef_count = count;
+    if (ct_has_fn) ct_fnframe_offset = data_put((uint8_t *) frames, count * sizeof(fnframe_t));
     log_debug("[collect_fndef_list] count=%lu", ct_fndef_count);
 
     return count * sizeof(fndef_t);

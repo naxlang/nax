@@ -1,8 +1,10 @@
 mod strings
 
-import syscall
+import internal.ascii
+import internal.strconv
 import libc
 import runtime
+import syscall
 
 errdef INVALID_NUMBER 'invalid number format'
 errdef OUT_OF_RANGE 'number too large'
@@ -306,41 +308,29 @@ pub fn string.replace(self, string sub_old, string sub_new):string {
     return result
 }
 
+// how many blanks the n bytes at p start with, a number may stand behind some
+fn blanks(anyptr p, int n):int {
+    int i = 0
+    for i < n && *((p + i as anyptr) as ptr<u8>) == ascii.SPACE {
+        i += 1
+    }
+    return i
+}
+
 pub fn string.to_int(self):int! {
-    if self.len() == 0 {
+    anyptr p = self.ref()
+    int len = self.len()
+    int i = blanks(p, len)
+    u8 sign = i < len ? *((p + i as anyptr) as ptr<u8>) : 0
+    bool negative = sign == ascii.MINUS
+    if negative || sign == ascii.PLUS {
+        i += 1
+    }
+
+    var number = strconv.uint_t{}
+    strconv.read_uint(&number, p + i as anyptr, len - i, 10)
+    if number.len == 0 || i + number.len != len {
         throw INVALID_NUMBER
-    }
-
-    u64 result = 0
-    var start = 0
-    var negative = false
-
-    if self[0] == '-'.char() {
-        negative = true
-        start = 1
-        if self.len() == 1 {
-            throw INVALID_NUMBER
-        }
-    }
-
-    for int i = start; i < self.len(); i += 1 {
-        if self[i] != ' '.char() {
-            start = i
-            break
-        }
-    }
-
-    for int i = start; i < self.len(); i += 1 {
-        var c = self[i]
-        if c < '0'.char() || c > '9'.char() {
-            throw INVALID_NUMBER
-        }
-
-        if result > 0x7FFFFFFFFFFFFFFF / 10 {
-            throw OUT_OF_RANGE
-        }
-
-        result = result * 10 + (c - '0'.char()) as u64
     }
 
     // the smallest int is one further from 0 than the largest
@@ -348,76 +338,34 @@ pub fn string.to_int(self):int! {
     if negative {
         limit += 1
     }
-    if result > limit {
+    if number.overflow || number.value > limit {
         throw OUT_OF_RANGE
     }
-
-    if negative {
-        return -(result as int)
-    }
-
-    return result as int
+    return (negative ? 0 - number.value : number.value) as int
 }
 
 pub fn string.to_float(self):float! {
-    if self.len() == 0 {
-        throw INVALID_NUMBER
-    }
-
-    var result = 0.0
-    var start = 0
-    var negative = false
-
-    if self[0] == '-'.char() {
-        negative = true
-        start = 1
-        if self.len() == 1 {
-            throw INVALID_NUMBER
-        }
-    }
-
-    // 跳过前导空格
-    for int i = start; i < self.len(); i += 1 {
-        if self[i] != ' '.char() {
-            start = i
-            break
-        }
-    }
-
-    var decimal_point = -1
-    var multiplier = 0.1
-    for int i = start; i < self.len(); i += 1 {
-        var c = self[i]
-        if c == '.'.char() {
-            if decimal_point != -1 {
+    int i = blanks(self.ref(), self.len())
+    anyptr p = self.ref() + i as anyptr
+    var number = strconv.decimal_t{}
+    strconv.read_decimal(&number, p, self.len() - i)
+    if number.len == 0 || i + number.len != self.len() {
+        return match self.slice(i, self.len()).to_lower() {
+            'inf' | '+inf' | 'infinity' | '+infinity' -> 1.0 / 0.0
+            '-inf' | '-infinity' -> -1.0 / 0.0
+            'nan' -> 0.0 / 0.0
+            _ -> {
                 throw INVALID_NUMBER
             }
-            decimal_point = i
-            continue
-        }
-        
-        if c < '0'.char() || c > '9'.char() {
-            throw INVALID_NUMBER
-        }
-
-        if decimal_point == -1 {
-            // 处理整数部分
-            result = result * 10.0 + (c - '0'.char()) as float
-        } else {
-            // 处理小数部分
-            var decimal_value = (c - '0'.char()) as float
-            result = result + decimal_value * multiplier
-            multiplier *= 0.1
         }
     }
 
-    if negative {
-        result = -result
+    f64 result = strconv.to_float(&number, p, false)
+    if libc.fabs(result) == 1.0 / 0.0 {
+        throw OUT_OF_RANGE
     }
-
     return result
 }
-
 
 pub fn string.to_lower(self):string {
     var first = -1

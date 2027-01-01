@@ -1,0 +1,367 @@
+=== test_write_floats
+--- main.n
+import json
+
+fn show<T>(T v) {
+    var s = json.serialize(v) catch e {
+        println(e.msg())
+        return
+    }
+    println(s)
+}
+
+fn main() {
+    // the shortest text that reads back as the same value, in the form of Go's encoding/json
+    show([0.0, -0.0, 1.0, 1.5, 0.1, 0.1 + 0.2, 100.0, 3.141592653589793, 1.0 / 3.0])
+    show([0.000001, 0.0000001, 100000000000000000000.0, 1000000000000000000000.0, 1.7976931348623157e308, 5e-324])
+    show([0.1 as f32, 16777216.0 as f32, 3.4028235e38 as f32, 1e-45 as f32, 1.0 as f32 / 3.0 as f32])
+
+    f64 zero = 0.0
+    show(1.0 / zero)
+    show([-1.0 / zero])
+    show(zero / zero)
+}
+
+--- output.txt
+[0,-0,1,1.5,0.1,0.30000000000000004,100,3.141592653589793,0.3333333333333333]
+[0.000001,1e-7,100000000000000000000,1e+21,1.7976931348623157e+308,5e-324]
+[0.1,16777216,3.4028235e+38,1e-45,0.33333334]
+number out of range
+number out of range
+number out of range
+
+=== test_read_floats
+--- main.n
+import fmt
+import json
+
+fn bits(f64 v):u64 { return *(&v as anyptr as ptr<u64>) }
+fn bits32(f32 v):u32 { return *(&v as anyptr as ptr<u32>) }
+
+fn main() {
+    for s in ['0.1', '-0', '9007199254740993', '9007199254740993.0000000000000000001', '1.7976931348623157e308',
+              '2.2250738585072011e-308', '5e-324', '1e-400', '1e400', '1.', '.5', '+1', '01.5', '1e', 'inf'] {
+        f64 v = json.deserialize<f64>(s) catch e {
+            println(s, e.msg())
+            continue
+        }
+        println(s, fmt.sprintf('%x', bits(v)))
+    }
+
+    // once rounded, not by way of an f64
+    for s in ['1.00000005960464477539062500001', '3.4028235677973366e38', '3.4028235677973367e38', '1e-45'] {
+        f32 v = json.deserialize<f32>(s) catch e {
+            println(s, e.msg())
+            continue
+        }
+        println(s, fmt.sprintf('%x', bits32(v)))
+    }
+}
+
+--- output.txt
+0.1 3fb999999999999a
+-0 8000000000000000
+9007199254740993 4340000000000000
+9007199254740993.0000000000000000001 4340000000000001
+1.7976931348623157e308 7fefffffffffffff
+2.2250738585072011e-308 fffffffffffff
+5e-324 1
+1e-400 0
+1e400 number out of range
+1. invalid JSON
+.5 invalid JSON
++1 invalid JSON
+01.5 invalid JSON
+1e invalid JSON
+inf invalid JSON
+1.00000005960464477539062500001 3f800001
+3.4028235677973366e38 7f7fffff
+3.4028235677973367e38 number out of range
+1e-45 1
+
+=== test_keys
+--- main.n
+import json
+
+fn show<T>(T v) {
+    var s = json.serialize(v) catch e {
+        println(e.msg())
+        return
+    }
+    println(s)
+}
+
+fn read<T>(string s) {
+    var v = json.deserialize<T>(s) catch e {
+        println(s, e.msg())
+        return
+    }
+    show(v)
+}
+
+fn main() {
+    // a key is a string in JSON, whatever it is in the map
+    show({-1: 'a', 2: 'b'})
+    show({1.5: 1, 0.1: 2})
+    {any:int} mixed = {'a': 1, 2: 3}
+    show(mixed)
+    show({true: 1})
+    {bool:int} none = {}
+    show(none)
+
+    read<{int:int}>('{"1": 2, "-3": 4, "+5": 6, "07": 8}')
+    read<{u8:string}>('{"255": "a"}')
+    read<{u8:string}>('{"256": "a"}')
+    read<{u8:string}>('{"-1": "a"}')
+    read<{f64:int}>('{"1.5": 1, "1e3": 2}')
+    for key in ['', 'x', ' 1', '1 ', '1.0', '1e1', '-', '99999999999999999999'] {
+        read<{int:int}>('{"' + key + '": 1}')
+    }
+    read<{int:int}>('{1: 1}')
+    read<{bool:int}>('{"true": 1}')
+}
+
+--- output.txt
+{"-1":"a","2":"b"}
+{"1.5":1,"0.1":2}
+{"a":1,"2":3}
+unsupported type
+{}
+{"1":2,"-3":4,"5":6,"7":8}
+{"255":"a"}
+{"256": "a"} number out of range
+{"-1": "a"} number out of range
+{"1.5":1,"1000":2}
+{"": 1} invalid JSON
+{"x": 1} invalid JSON
+{" 1": 1} invalid JSON
+{"1 ": 1} invalid JSON
+{"1.0": 1} invalid JSON
+{"1e1": 1} invalid JSON
+{"-": 1} invalid JSON
+{"99999999999999999999": 1} number out of range
+{1: 1} invalid JSON
+{"true": 1} unsupported type
+
+=== test_fields
+--- main.n
+import json
+
+type in_t = struct {
+    int a
+    int b
+}
+
+type all_t = struct {
+    int? n
+    in_t sub
+    [int] list
+}
+
+fn read<T>(string s):void! {
+    var v = json.deserialize<T>(s) catch e {
+        println(s, e.msg())
+        return
+    }
+    println(json.serialize(v))
+}
+
+fn main() {
+    // of a field that the struct does not have only the grammar counts
+    read<in_t>('{"x": 1e400, "a": 1, "y": {"z": [null, "\\ud800", -0.5e-999]}, "b": 2}')
+    read<in_t>('{"x": 01, "a": 1}')
+    read<in_t>('{"x": "\\q", "a": 1}')
+    read<in_t>('{"x": [1,], "a": 1}')
+    read<in_t>('{"b": 2, "a": 1}')
+    read<in_t>('{"\\u0061": 3, "aa": 4, "": 5}')
+    read<in_t>('{"a\\u0000b": 3, "a\\u0000": 4}')
+
+    // the last one of a repeated field counts, a struct is read into what it has
+    read<all_t>('{"n": 1, "n": null}')
+    read<all_t>('{"n": null, "n": 2, "sub": {"a": 1}, "sub": {"b": 2}, "list": [1, 2], "list": [3]}')
+    read<all_t>('{"list": []}')
+}
+
+--- output.txt
+{"a":1,"b":2}
+{"x": 01, "a": 1} invalid JSON
+{"x": "\\q", "a": 1} invalid JSON
+{"x": [1,], "a": 1} invalid JSON
+{"a":1,"b":2}
+{"a":3,"b":0}
+{"a":0,"b":0}
+{"n":null,"sub":{"a":0,"b":0},"list":[]}
+{"n":2,"sub":{"a":1,"b":2},"list":[3]}
+{"n":null,"sub":{"a":0,"b":0},"list":[]}
+
+=== test_strings
+--- main.n
+import json
+
+fn read(string s):void! {
+    var v = json.deserialize<string>(s) catch e {
+        println(s, e.msg())
+        return
+    }
+    println(json.serialize(v), v.len())
+}
+
+fn main() {
+    read('"plain text that is longer than eight bytes"')
+    read('"\\"\\\\\\/\\b\\f\\n\\r\\t\\u0041\\u00e9\\u4e2d\\ud83d\\ude00"')
+    read('"éé中中😀 and then an escape \\n 中"')
+    read('"\\ud83d \\ud83d\\u0041 \\ude00"')
+    read('"a\xff\xc0\x80\xed\xa0\x80b"')
+    read('"\\u001f\\u0000"')
+    for s in ['"', '"abc', '"abc\\', '"abc\\"', '"\\x"', '"\\u12"', '"\\u12g4"', '"\\ud83d\\u12"', '"a\nb"', "'a'", '"a"b'] {
+        read(s)
+    }
+}
+
+--- output.txt
+"plain text that is longer than eight bytes" 42
+"\\"\\\\/\\b\\f\\n\\r\\tAé中😀" 18
+"éé中中😀 and then an escape \\n 中" 39
+"� �A �" 12
+"a������b" 20
+"\\u001f\\u0000" 2
+" invalid JSON
+"abc invalid JSON
+"abc\\ invalid JSON
+"abc\\" invalid JSON
+"\\x" invalid JSON
+"\\u12" invalid JSON
+"\\u12g4" invalid JSON
+"\\ud83d\\u12" invalid JSON
+"a
+b" invalid JSON
+'a' invalid JSON
+"a"b invalid JSON
+
+=== test_numbers_as_text
+--- main.n
+import json
+
+fn stream([string] chunks):void! {
+    var r = json.reader()
+    for chunk in chunks {
+        r.write(chunk as [u8]) catch e {
+            println(e.msg())
+            return
+        }
+    }
+    var v = r.value() catch e {
+        println(e.msg())
+        return
+    }
+    println(json.serialize(v))
+}
+
+type order_t = struct{
+    json.number id
+    json.number? price
+    [json.number] sizes
+    {string:json.number} more
+}
+
+fn order(string s) {
+    var v = json.deserialize<order_t>(s) catch e {
+        println(s, e.msg())
+        return
+    }
+    println(json.serialize(v) catch e { e.msg() })
+}
+
+fn main() {
+    order('{"id": 12345678901234567890, "price": 1.50, "sizes": [1, -0, 2e5], "more": {"a": 1E400}}')
+    order('{"id": "7", "price": null}')
+    order('{"id": "abc"}')
+    order('{"id": "1 "}')
+    order('{"id": ""}')
+    order('{"id": 01}')
+    order('{"id": true}')
+
+    println(json.serialize(json.parse('[1.50, 1E400, -0, 12345678901234567890123]')))
+    for s in ['abc', '', '01', '1.', ' 1', '1 '] {
+        any v = s as json.number
+        println(json.serialize(v) catch e { e.msg() })
+    }
+
+    // value() ends a number
+    stream(['1', '2.', '5'])
+    stream(['12 '])
+    stream(['12', '.'])
+    stream(['[1, ', '2', ']'])
+    stream(['tr', 'ue'])
+    stream(['{"a": '])
+    stream([''])
+}
+
+--- output.txt
+{"id":12345678901234567890,"price":1.50,"sizes":[1,-0,2e5],"more":{"a":1E400}}
+{"id":7,"price":null,"sizes":[],"more":{}}
+{"id": "abc"} invalid JSON
+{"id": "1 "} invalid JSON
+{"id": ""} invalid JSON
+{"id": 01} invalid JSON
+{"id": true} invalid JSON
+[1.50,1E400,-0,12345678901234567890123]
+invalid JSON
+0
+invalid JSON
+invalid JSON
+invalid JSON
+invalid JSON
+12.5
+12
+invalid JSON
+[1,2]
+true
+invalid JSON
+invalid JSON
+
+=== test_depth
+--- main.n
+import json
+
+fn try(any v) {
+    var s = json.serialize(v) catch e {
+        println(e.msg())
+        return
+    }
+    println(s.len())
+}
+
+fn size(any v):int {
+    var s = json.serialize(v) catch e { '' }
+    return s.len()
+}
+
+fn nest(int depth):any {
+    any v = 1
+    for i in 1..depth {
+        [any] l = [v]
+        v = l
+    }
+    return [v]
+}
+
+fn main() {
+    try(nest(1000))
+    try(nest(1001))
+
+    // a coroutine has less stack than main
+    var deepest = go size(nest(1000))
+    println(deepest.await())
+
+    {string:any} m = {'x': 1}
+    m['x'] = m
+    m['x'] = m
+    try(m)
+}
+
+--- output.txt
+2001
+JSON nesting too deep
+2001
+JSON nesting too deep

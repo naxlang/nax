@@ -13,8 +13,8 @@ static void test_basic() {
                 "foo.list[2] = 3\n"
                 "foo.list[3] = 4\n"
                 "foo.list[4] = 5\n"
-                "3.550000\n"
-                "3.625000\n";
+                "3.55\n"
+                "3.625\n";
 
     assert_string_equal(raw, str);
 }

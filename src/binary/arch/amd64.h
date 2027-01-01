@@ -741,15 +741,8 @@ static inline void elf_amd64_operation_encodings(elf_context_t *ctx, module_t *m
             fn_offset += temp->data_count;
 
             // 记录 caller 信息
-            if (amd64_is_call_op(operation->name)) {
-                do {
-                    // 跳过 linear 阶段大量生成的 rt_call
-                    if (call_target && is_rtcall(call_target)) {
-                        break;
-                    }
-
-                    closure_call_site(c, fn_offset, operation->line, operation->column);
-                } while (0);
+            if (amd64_is_call_op(operation->name) && is_panic_site(call_target)) {
+                closure_call_site(c, fn_offset, operation->line, operation->column);
             }
         }
     }
@@ -984,15 +977,8 @@ static void mach_amd64_operation_encodings(mach_context_t *ctx, slice_t *closure
             fn_offset += temp->data_count;
 
             // 记录 caller 信息
-            if (amd64_is_call_op(operation->name)) {
-                do {
-                    // 跳过 linear 阶段大量生成的 rt_call
-                    if (call_target && is_rtcall(call_target)) {
-                        break;
-                    }
-
-                    closure_call_site(c, fn_offset, operation->line, operation->column);
-                } while (0);
+            if (amd64_is_call_op(operation->name) && is_panic_site(call_target)) {
+                closure_call_site(c, fn_offset, operation->line, operation->column);
             }
         }
     }

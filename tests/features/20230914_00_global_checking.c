@@ -9,7 +9,7 @@ static void test_basic() {
 
     char *str = "12 12\n"
                 "hello world\n"
-                "3.141500\n"
+                "3.1415\n"
                 "1\n"
                 "5\n"
                 "7\n"

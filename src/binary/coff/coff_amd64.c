@@ -332,11 +332,8 @@ static bool coff_amd64_is_call(const char *name) {
 static void coff_amd64_record_caller(
         closure_t *closure, const amd64_asm_inst_t *operation,
         const asm_symbol_t *target, uint64_t closure_size) {
-    if (!coff_amd64_is_call(operation->name) ||
-        (target && is_rtcall((char *) target->name)))
-        return;
-
-    closure_call_site(closure, closure_size, operation->line, operation->column);
+    if (coff_amd64_is_call(operation->name) && is_panic_site(target ? (char *) target->name : NULL))
+        closure_call_site(closure, closure_size, operation->line, operation->column);
 }
 
 static bool coff_amd64_is_jump(const char *name) {

@@ -13,8 +13,8 @@ static void test_basic() {
                 "11 1111 3333\n"
                 "1 2 3 11 12 13\n"
                 "true\n"
-                "0 0 0.000000 0 0 false\n"
-                "789 987 3.141500 456 1 true\n";
+                "0 0 0 0 0 false\n"
+                "789 987 3.1415 456 1 true\n";
     assert_string_equal(raw, str);
 }
 

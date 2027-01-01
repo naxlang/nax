@@ -498,15 +498,8 @@ static inline void elf_arm64_operation_encodings(elf_context_t *ctx, module_t *m
             section_offset += temp->data_count;
             fn_offset += temp->data_count;
 
-            if (operation->raw_opcode == R_BL || operation->raw_opcode == R_BLR) {
-                do {
-                    // 跳过 linear 阶段大量生成的 rt_call
-                    if (call_target && is_rtcall(call_target)) {
-                        break;
-                    }
-
-                    closure_call_site(c, fn_offset, operation->line, operation->column);
-                } while (0);
+            if ((operation->raw_opcode == R_BL || operation->raw_opcode == R_BLR) && is_panic_site(call_target)) {
+                closure_call_site(c, fn_offset, operation->line, operation->column);
             }
         }
 
@@ -723,15 +716,8 @@ static void mach_arm64_operation_encodings(mach_context_t *ctx, slice_t *closure
             section_offset += temp->data_count;
             fn_offset += temp->data_count;
 
-            if (operation->raw_opcode == R_BL || operation->raw_opcode == R_BLR) {
-                do {
-                    // 跳过 linear 阶段大量生成的 rt_call
-                    if (call_target && is_rtcall(call_target)) {
-                        break;
-                    }
-
-                    closure_call_site(c, fn_offset, operation->line, operation->column);
-                } while (0);
+            if ((operation->raw_opcode == R_BL || operation->raw_opcode == R_BLR) && is_panic_site(call_target)) {
+                closure_call_site(c, fn_offset, operation->line, operation->column);
             }
         }
 

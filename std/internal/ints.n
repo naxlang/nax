@@ -1,0 +1,44 @@
+// Whole numbers in memory, by the kind that reflect has for their type: I8 U8 I16 U16 I32 U32 I64 U64, one after the other
+import reflect
+
+pub fn is_int(int kind):bool { return kind >= reflect.I8 && kind <= reflect.U64 }
+
+pub fn is_signed(int kind):bool { return ((kind - reflect.I8) & 1) == 0 }
+
+fn size_of(int kind):int { return 1 << (((kind - reflect.I8) >> 1) as int) }
+
+// the number at p, a signed one with its sign in two's complement
+pub fn load(anyptr p, int kind):u64 {
+    return match kind {
+        reflect.I8 -> *(p as ptr<i8>) as i64 as u64
+        reflect.U8 -> *(p as ptr<u8>) as u64
+        reflect.I16 -> *(p as ptr<i16>) as i64 as u64
+        reflect.U16 -> *(p as ptr<u16>) as u64
+        reflect.I32 -> *(p as ptr<i32>) as i64 as u64
+        reflect.U32 -> *(p as ptr<u32>) as u64
+        _ -> *(p as ptr<u64>)
+    }
+}
+
+// writes the number to p, or returns false when its type does not have it. `-0` is no unsigned number, as in Go
+pub fn store(anyptr p, int kind, u64 value, bool negative):bool {
+    int size = size_of(kind)
+    u64 max = 0xffffffffffffffff >> ((64 - size * 8) as u64)
+    if is_signed(kind) {
+        max = (max >> 1) + (negative ? 1 : 0)
+    } else if negative {
+        return false
+    }
+    if value > max {
+        return false
+    }
+
+    u64 bits = negative ? 0 - value : value
+    match size {
+        1 -> { *(p as ptr<u8>) = bits as u8 }
+        2 -> { *(p as ptr<u16>) = bits as u16 }
+        4 -> { *(p as ptr<u32>) = bits as u32 }
+        _ -> { *(p as ptr<u64>) = bits }
+    }
+    return true
+}

@@ -1,234 +1,248 @@
 mod fmt
 
-import fmt.utils as *
-import strings
+import internal.ascii
+import internal.ints
+import internal.strconv
+import internal.text
+import libc
 import reflect
 import runtime
 
-pub fn sprintf(string format, ...[any] args):string {
-    var end = format.len()
-    var result = vec<u8>.new(0, 0)
+const MAX_WIDTH = 1000000       // of a precision as well, as in Go
 
-    var sources = format as [u8]
+// value with precision digits after the point, the exact value of the double rounded as printf does
+#linkid rt_float_to_string
+fn float_to_string(f64 value, i64 precision):string
 
+// precision: how many digits there are at least
+fn write_int(ptr<text.text_t> out, anyptr p, int kind, int precision) {
+    u64 v = ints.load(p, kind)
+    if ints.is_signed(kind) && v >> 63 == 1 {
+        out.push(ascii.MINUS)
+        v = 0 - v                       // in u64 the smallest number has its positive counterpart too
+    }
+    out.reserve(precision + 24)
+    out.len += strconv.write_uint(out.p + out.len as anyptr, v, precision)
+}
+
+// a negative number is written in two's complement, with the bits of its type
+fn write_hex(ptr<text.text_t> out, anyptr p, int kind, int precision, string digits) {
+    u64 v = match kind {
+        reflect.I8 -> ints.load(p, reflect.U8)
+        reflect.I16 -> ints.load(p, reflect.U16)
+        reflect.I32 -> ints.load(p, reflect.U32)
+        _ -> ints.load(p, kind)
+    }
+
+    int n = 1
+    for n < 16 && v >> ((n * 4) as u64) != 0 {
+        n += 1
+    }
+    for i in n..precision {
+        out.push(ascii.ZERO)
+    }
+    for n > 0 {
+        n -= 1
+        out.push(digits[((v >> ((n * 4) as u64)) & 15) as int])
+    }
+}
+
+fn load_float(anyptr p, int kind):f64 { return kind == reflect.F32 ? *(p as ptr<f32>) as f64 : *(p as ptr<f64>) }
+
+fn write_float(ptr<text.text_t> out, f64 v, int precision) {
+    if v != v {
+        out.append('nan'.ref(), 3)      // some C libraries print its sign
+        return
+    }
+
+    out.reserve(precision + 24)
+    int n = strconv.write_fixed(out.p + out.len as anyptr, v, precision)
+    out.len += n
+    if n == 0 {
+        string s = float_to_string(v, precision)
+        out.append(s.ref(), s.len())
+    }
+}
+
+// the first max characters of s, in bytes
+fn characters(string s, int max):int {
     int i = 0
-    int arg_index = 0
-
-    for i < end {
-        u8 c = sources[i]
-        i += 1
-        if c != ascii('%') {
-            result.push(c)
-            continue
-        }
-
-        if i == end {
-            continue
-        }
-
-        // 宽度字符解析, 如 %018， %18 这两种模式的宽度和填充字符解析
-        var fill = ' '
-        var width = 0 as u8
-
-        if sources[i] == ascii('0') {
-            fill = '0'
-            i+=1
-        } 
-
-        for true {
-            if sources[i] < ascii('0') || sources[i] > ascii('9') {
+    for i < s.len() {
+        if (s[i] & 0xc0) != 0x80 {
+            if max == 0 {
                 break
             }
-
-            width = width * 10 + (sources[i] - ascii('0'))
-            i += 1
+            max -= 1
         }
+        i += 1
+    }
+    return i
+}
 
-        // 解析精度（对于浮点数）
-        var precision = 6 as u8  // 默认精度为6
-        if i < end && sources[i] == ascii('.') {
-            i += 1
-            precision = 0
-            
-            // 解析精度数字
-            for i < end && sources[i] >= ascii('0') && sources[i] <= ascii('9') {
-                precision = precision * 10 + (sources[i] - ascii('0'))
-                i += 1
-            }
+// Writes an argument, or returns false when it is nothing for the verb. precision is -1 when the format has none
+fn write_arg(ptr<text.text_t> out, u8 verb, int precision, any arg):bool {
+    var v = &arg as anyptr as ptr<reflect.any_t>
+    int kind = v.rtype.kind as int
+    anyptr p = &v.value as anyptr
+
+    if verb == ascii.V {
+        if arg is errset_t e {          // a u32 at run time, it prints its name
+            string name = runtime.errset_name(e)
+            out.append(name.ref(), name.len())
+            return true
         }
-
-        c = sources[i]
-        i+=1
-
-        if c == ascii('%') {
-            result.push(ascii('%'))
-            continue
+        if kind == reflect.BOOL {
+            string s = *(p as ptr<bool>) ? 'true' : 'false'
+            out.append(s.ref(), s.len())
+            return true
         }
-
-        if arg_index == args.len() {
-             result.push(ascii('%'))
-             result.push(ascii('!'))
-             result.push(c)
-             continue
+        if kind == reflect.NULL {
+            out.append('null'.ref(), 4)
+            return true
         }
-
-        // c 不再 format 字符中，提示异常
-        if !{ascii('v'), ascii('c'), ascii('d'), ascii('s'), ascii('f'), ascii('x'), ascii('X')}.contains(c) {
-            result.push(ascii('%'))
-            result.push(ascii('?'))
-            result.push(c)
-            continue
-        }
-
-        any arg = args[arg_index]
-
-        ptr<reflect.any_t> arg_v = &arg as anyptr as ptr<reflect.any_t>
-        var arg_kind = arg_v.rtype.kind
-
-        arg_index += 1
-        if c == ascii('d') {
-            string s = match arg_kind {
-                reflect.I8 -> itos_with<i8>(arg_v.value, fill, width)
-                reflect.I16 -> itos_with<i16>(arg_v.value, fill, width)
-                reflect.I32 -> itos_with<i32>(arg_v.value, fill, width)
-                reflect.I64 -> itos_with<i64>(arg_v.value, fill, width)
-                reflect.U8 -> utos_with<u8>(arg_v.value, fill, width)
-                reflect.U16 -> utos_with<u16>(arg_v.value, fill, width)
-                reflect.U32 -> utos_with<u32>(arg_v.value, fill, width)
-                reflect.U64 -> utos_with<u64>(arg_v.value, fill, width)
-                _ -> '%!d'
+        if kind == reflect.STRING {
+            verb = ascii.S
+        } else if kind == reflect.F32 || kind == reflect.F64 {
+            verb = ascii.F
+            f64 f = load_float(p, kind)
+            if precision < 0 && libc.fabs(f) < 1.0 / 0.0 {
+                out.reserve(25)
+                out.len += strconv.write_float(out.p + out.len as anyptr, f, kind == reflect.F32)
+                return true
             }
-
-            for c in s {
-                result.push(c)
-            }
-
-            continue
-        }
-
-        if c == ascii('s') {
-            string s = match arg_kind {
-                reflect.STRING -> arg_v.value as string
-                _ -> '%!s'
-            }
-            
-            for c in s {
-                result.push(c)
-            }
-
-            continue
-        }
-
-        if c == ascii('c') {
-            if !(arg is u8) {
-                result.push(ascii('%'))
-                result.push(ascii('!'))
-                result.push(ascii('c'))
-                continue
-            }
-
-            result.push(arg as u8)
-            continue
-        }
-
-        // 添加对 %f 格式的支持
-        if c == ascii('f') {
-            string s = match arg_kind {
-                reflect.F32 -> ftos_with<f32>(arg_v.value, fill, width, precision)
-                reflect.F64 -> ftos_with<f64>(arg_v.value, fill, width, precision)
-                _ -> '%!f'
-            }
-
-            for c in s {
-                result.push(c)
-            }
-
-            continue
-        }
-
-        // 添加对 %x 格式的支持（小写十六进制）
-        if c == ascii('x') {
-            string s = match arg_kind {
-                reflect.U8 -> utos_hex_with<u8>(arg_v.value, fill, width)
-                reflect.U16 -> utos_hex_with<u16>(arg_v.value, fill, width)
-                reflect.U32 -> utos_hex_with<u32>(arg_v.value, fill, width)
-                reflect.U64 -> utos_hex_with<u64>(arg_v.value, fill, width)
-                reflect.I8 -> utos_hex_with<u8>(arg_v.value, fill, width)
-                reflect.I16 -> utos_hex_with<u16>(arg_v.value, fill, width)
-                reflect.I32 -> utos_hex_with<u32>(arg_v.value, fill, width)
-                reflect.I64 -> utos_hex_with<u64>(arg_v.value, fill, width)
-                _ -> '%!x'
-            }
-
-            for c in s {
-                result.push(c)
-            }
-
-            continue
-        }
-
-        // 添加对 %X 格式的支持（大写十六进制）
-        if c == ascii('X') {
-            string s = match arg_kind {
-                reflect.U8 -> utos_hex_upper_with<u8>(arg_v.value, fill, width)
-                reflect.U16 -> utos_hex_upper_with<u16>(arg_v.value, fill, width)
-                reflect.U32 -> utos_hex_upper_with<u32>(arg_v.value, fill, width)
-                reflect.U64 -> utos_hex_upper_with<u64>(arg_v.value, fill, width)
-                reflect.I8 -> utos_hex_upper_with<u8>(arg_v.value, fill, width)
-                reflect.I16 -> utos_hex_upper_with<u16>(arg_v.value, fill, width)
-                reflect.I32 -> utos_hex_upper_with<u32>(arg_v.value, fill, width)
-                reflect.I64 -> utos_hex_upper_with<u64>(arg_v.value, fill, width)
-                _ -> '%!X'
-            }
-
-            for c in s {
-                result.push(c)
-            }
-
-            continue
-        }
-
-        // 各种类型的值进行 string 处理
-        if c == ascii('v') {
-            string s = match arg_kind {
-                reflect.I8 -> itos<i8>(arg_v.value)
-                reflect.I16 -> itos<i16>(arg_v.value)
-                reflect.I32 -> itos<i32>(arg_v.value)
-                reflect.I64 -> itos<i64>(arg_v.value)
-                reflect.U8 -> utos<u8>(arg_v.value)
-                reflect.U16 -> utos<u16>(arg_v.value)
-                reflect.U32 -> utos<u32>(arg_v.value)
-                reflect.U64 -> utos<u64>(arg_v.value)
-                reflect.F32 -> ftos<f32>(arg_v.value)
-                reflect.F64 -> ftos<f64>(arg_v.value)
-                reflect.BOOL -> {
-                    bool v = arg_v.value as bool
-                    string result = 'false'
-                    if v {
-                        result = 'true'   
-                    }
-
-                    result
-                }
-                reflect.STRING -> arg_v.value as string
-                reflect.NULL -> 'null'
-                _ -> '%!v'
-            }
-
-            // an errset_t is a u32 at run time, it prints its name
-            if arg is errset_t {
-                s = runtime.errset_name(arg as errset_t)
-            }
-
-            for c in s {
-                result.push(c)
-            }
-
-            continue
+        } else {
+            verb = ascii.D
         }
     }
 
-    return result as string
+    if verb == ascii.S && kind == reflect.STRING {
+        string s = *(v.value as ptr<string>)
+        out.append(s.ref(), precision < 0 ? s.len() : characters(s, precision))
+        return true
+    }
+    if verb == ascii.F && (kind == reflect.F32 || kind == reflect.F64) {
+        write_float(out, load_float(p, kind), precision < 0 ? 6 : precision)
+        return true
+    }
+    if verb == ascii.C && arg is u8 c {
+        out.push(c)
+        return true
+    }
+    if !ints.is_int(kind) {
+        return false
+    }
+    if verb == ascii.D {
+        write_int(out, p, kind, precision)
+        return true
+    }
+    if verb == ascii.X || verb == ascii.UPPER_X {
+        write_hex(out, p, kind, precision, verb == ascii.X ? '0123456789abcdef' : '0123456789ABCDEF')
+        return true
+    }
+    return false
+}
+
+// Fills what out has from start on up to width characters. kind is the one of the argument it came from
+fn pad(ptr<text.text_t> out, int start, int width, bool zeros, int kind) {
+    int missing = width
+    for i in start..out.len {
+        if (*((out.p + i as anyptr) as ptr<u8>) & 0xc0) != 0x80 {
+            missing -= 1
+        }
+    }
+    if missing <= 0 {
+        return
+    }
+
+    if kind == reflect.F32 || kind == reflect.F64 {
+        u8 last = *((out.p + (out.len - 1) as anyptr) as ptr<u8>)
+        zeros = zeros && last <= ascii.NINE             // no zeros before inf and nan
+    }
+    if zeros && kind != reflect.STRING && *((out.p + start as anyptr) as ptr<u8>) == ascii.MINUS {
+        start += 1                                  // the sign stays in front of the zeros
+    }
+    out.reserve(missing)
+    anyptr from = out.p + start as anyptr
+    libc.memmove(from + missing as anyptr, from, (out.len - start) as u64)
+    libc.memset(from, zeros ? 48 : 32, missing as u64)
+    out.len += missing
+}
+
+// The number in format from *i on, 0 when there is none, and puts *i behind it
+fn read_width(string format, ptr<int> i):int {
+    int width = 0
+    for *i < format.len() && format[*i] >= ascii.ZERO && format[*i] <= ascii.NINE {
+        if width <= MAX_WIDTH {
+            width = width * 10 + (format[*i] - ascii.ZERO) as int
+        }
+        *i += 1
+    }
+    return width
+}
+
+pub fn sprintf(string format, ...[any] args):string {
+    [u8;256] space = []                             // most texts are shorter
+    var out = text.text_t{p: &space as anyptr, cap: 256}
+    int end = format.len()
+    int arg_index = 0
+    int i = 0
+
+    for i < end {
+        int start = i
+        for i < end && format[i] != ascii.PERCENT {
+            i += 1
+        }
+        if i > start {
+            out.append(format.ref() + start as anyptr, i - start)
+        }
+        if i == end {
+            break
+        }
+        i += 1
+
+        bool zeros = i < end && format[i] == ascii.ZERO
+        int width = read_width(format, &i)
+        int precision = -1
+        if i < end && format[i] == ascii.POINT {
+            i += 1
+            precision = read_width(format, &i)
+        }
+        if i == end || width > MAX_WIDTH || precision > MAX_WIDTH {
+            out.append('%!(NOVERB)'.ref(), 10)
+            break
+        }
+
+        u8 verb = format[i]
+        i += 1
+        if verb == ascii.PERCENT {
+            out.push(verb)
+            continue
+        }
+
+        u8 wrong = ascii.EXCLAMATION
+        if arg_index < args.len() {
+            if verb == ascii.D || verb == ascii.S || verb == ascii.V || verb == ascii.F || verb == ascii.X || verb == ascii.UPPER_X || verb == ascii.C {
+                any arg = args[arg_index]
+                arg_index += 1
+                start = out.len
+                if write_arg(&out, verb, precision, arg) {
+                    if width > 0 {
+                        int kind = (&arg as anyptr as ptr<reflect.any_t>).rtype.kind as int
+                        // the precision of a whole number brings zeros of its own
+                        pad(&out, start, width, zeros && (precision < 0 || !ints.is_int(kind)), kind)
+                    }
+                    continue
+                }
+            } else {
+                wrong = ascii.QUESTION
+            }
+        }
+        out.push(ascii.PERCENT)
+        out.push(wrong)
+        out.push(verb)
+    }
+
+    return out.to_string()
 }
 
 pub fn printf(string format, ...[any] args) {
@@ -236,410 +250,134 @@ pub fn printf(string format, ...[any] args) {
     print(str)
 }
 
+fn is_space(u8 c):bool { return c == ascii.SPACE || (c >= 9 && c <= 13) }
+
+// the kind of what arg points to, 0 when sscanf has no use for it
+fn pointee(any arg):int {
+    return match arg {
+        is ptr<i64> -> reflect.I64
+        is ptr<u64> -> reflect.U64
+        is ptr<i32> -> reflect.I32
+        is ptr<u32> -> reflect.U32
+        is ptr<i16> -> reflect.I16
+        is ptr<u16> -> reflect.U16
+        is ptr<i8> -> reflect.I8
+        is ptr<u8> -> reflect.U8
+        is ptr<f64> -> reflect.F64
+        is ptr<f32> -> reflect.F32
+        is ptr<string> -> reflect.STRING
+        _ -> 0
+    }
+}
+
+// Reads a value from the n bytes at p into arg. It returns how many bytes that took, 0 when they are no such value or
+// one that its type does not have
+fn scan_arg(anyptr p, int n, u8 verb, any arg):int {
+    int kind = pointee(arg)
+    anyptr to = (&arg as anyptr as ptr<reflect.any_t>).value
+
+    if verb == ascii.D || verb == ascii.X || verb == ascii.UPPER_X || verb == ascii.O {
+        u8 first = *(p as ptr<u8>)
+        int sign = first == ascii.MINUS || first == ascii.PLUS ? 1 : 0
+        u64 base = verb == ascii.D ? 10 : (verb == ascii.O ? 8 : 16)
+        var number = strconv.uint_t{}
+        strconv.read_uint(&number, p + sign as anyptr, n - sign, base)
+        if number.len == 0 || number.overflow || !ints.is_int(kind) ||
+           !ints.store(to, kind, number.value, first == ascii.MINUS) {
+            return 0
+        }
+        return sign + number.len
+    }
+
+    if verb == ascii.F {
+        var number = strconv.decimal_t{}
+        strconv.read_decimal(&number, p, n)
+        if number.len == 0 || (kind != reflect.F64 && kind != reflect.F32) {
+            return 0
+        }
+        f64 v = strconv.to_float(&number, p, kind == reflect.F32)
+        if libc.fabs(v) == 1.0 / 0.0 {
+            return 0
+        }
+        if kind == reflect.F32 {
+            *(to as ptr<f32>) = v as f32
+        } else {
+            *(to as ptr<f64>) = v
+        }
+        return number.len
+    }
+
+    if verb == ascii.C && kind == reflect.U8 && n == 1 {
+        *(to as ptr<u8>) = *(p as ptr<u8>)
+        return n
+    }
+    if (verb == ascii.S || verb == ascii.C) && kind == reflect.STRING {
+        int len = n
+        if verb == ascii.S {
+            len = 0
+            for len < n && !is_space(*((p + len as anyptr) as ptr<u8>)) {
+                len += 1
+            }
+        }
+        *(to as ptr<string>) = runtime.string_ref_new(p, len)
+        return len
+    }
+    return 0
+}
+
 pub fn sscanf(string str, string format, ...[any] args):int {
-    var str_len = str.len()
-    var format_len = format.len()
-    
-    var str_sources = str as [u8]
-    var format_sources = format as [u8]
-    
     int str_i = 0
-    int format_i = 0
-    int arg_index = 0
+    int i = 0
     int matched = 0
-    
-    for format_i < format_len && str_i < str_len {
-        u8 fc = format_sources[format_i]
-        format_i += 1
-        
-        // 如果不是格式说明符，则直接匹配字符
-        if fc != ascii('%') {
-            // 跳过空白字符
-            if fc == ascii(' ') {
-                for str_i < str_len && str_sources[str_i] == ascii(' ') {
-                    str_i += 1
-                }
-                continue
-            }
-            
-            // 匹配普通字符
-            if str_i < str_len && str_sources[str_i] == fc {
+
+    for i < format.len() && str_i < str.len() {
+        u8 c = format[i]
+        i += 1
+        if is_space(c) {
+            for str_i < str.len() && is_space(str[str_i]) {
                 str_i += 1
-                continue
-            } else {
-                // 字符不匹配，解析失败
+            }
+            continue
+        }
+
+        if c != ascii.PERCENT || (i < format.len() && format[i] == ascii.PERCENT) {
+            if str[str_i] != c {
                 break
             }
-        }
-        
-        // 处理 %% 的情况
-        if format_i < format_len && format_sources[format_i] == ascii('%') {
-            if str_i < str_len && str_sources[str_i] == ascii('%') {
-                str_i += 1
-                format_i += 1
-                continue
-            } else {
-                break
+            str_i += 1
+            if c == ascii.PERCENT {
+                i += 1
             }
+            continue
         }
-        
-        // 确保还有参数可用
-        if arg_index >= args.len() {
-            break
-        }
-        
-        // 解析宽度
-        int width = 0
-        for format_i < format_len && format_sources[format_i] >= ascii('0') && format_sources[format_i] <= ascii('9') {
-            width = width * 10 + (format_sources[format_i] - ascii('0')) as int
-            format_i += 1
-        }
-        
-        // 获取格式说明符
-        if format_i >= format_len {
-            break
-        }
-        
-        u8 specifier = format_sources[format_i]
-        format_i += 1
-        
-        // 跳过输入字符串中的空白字符
-        for str_i < str_len && str_sources[str_i] == ascii(' ') {
+
+        int width = read_width(format, &i)
+        for str_i < str.len() && is_space(str[str_i]) {
             str_i += 1
         }
-        
-        if str_i >= str_len {
+        if i == format.len() || matched == args.len() || str_i == str.len() {
             break
         }
-        
-        any arg = args[arg_index]
-        arg_index += 1
-        
-        // 根据格式说明符解析数据
-        if specifier == ascii('d') {
-            // 解析整数
-            bool negative = false
-            int value = 0
-            int start_pos = str_i
-            int char_count = 0
-            
-            // 处理负号
-            if str_sources[str_i] == ascii('-') {
-                negative = true
-                str_i += 1
-                char_count += 1
-            } else if str_sources[str_i] == ascii('+') {
-                str_i += 1
-                char_count += 1
-            }
-            
-            bool has_digit = false
-            
-            // 解析数字，考虑宽度限制
-            for str_i < str_len && (width <= 0 || char_count < width) && 
-                str_sources[str_i] >= '0'.char() && str_sources[str_i] <= '9'.char() {
-                value = value * 10 + (str_sources[str_i] - '0'.char()) as int
-                str_i += 1
-                char_count += 1
-                has_digit = true
-            }
-            
-            if !has_digit {
+
+        u8 verb = format[i]
+        i += 1
+        int n = str.len() - str_i
+        if verb == ascii.C {
+            width = width == 0 ? 1 : width
+            if width > n {
                 break
-            }
-            
-            if negative {
-                value = -value
-            }
-            
-            // 根据参数类型设置值
-            if arg is ptr<int> v {
-                *v = value
-                matched += 1
-            } else if arg is ptr<i8> v {
-                *v = value as i8
-                matched += 1
-            } else if arg is ptr<i16> v {
-                *v = value as i16
-                matched += 1
-            } else if arg is ptr<i32> v {
-                *v = value as i32
-                matched += 1
-            } else if arg is ptr<i64> v {
-                *v = value as i64
-                matched += 1
-            } else if arg is ptr<uint> v {
-                if !negative {
-                    *v = value as uint
-                    matched += 1
-                }
-            } else if arg is ptr<u8> v {
-                if !negative {
-                    *v = value as u8
-                    matched += 1
-                }
-            } else if arg is ptr<u16> v {
-                if !negative {
-                    *v = value as u16
-                    matched += 1
-                }
-            } else if arg is ptr<u32> v {
-                if !negative {
-                    *v = value as u32
-                    matched += 1
-                }
-            } else if arg is ptr<u64> v {
-                if !negative {
-                    *v = value as u64
-                    matched += 1
-                }
-            }
-        } else if specifier == ascii('x') || specifier == ascii('X') {
-            // 解析十六进制数
-            uint value = 0
-            bool has_digit = false
-            int char_count = 0
-            
-            // 处理必须的 0x 或 0X 前缀
-            // if str_i + 1 < str_len && str_sources[str_i] == ascii('0') && 
-            //   (str_sources[str_i + 1] == ascii('x') || str_sources[str_i + 1] == ascii('X')) {
-            //    str_i += 2
-            //    char_count += 2
-            // } 
-            
-            // 解析十六进制数字，考虑宽度限制
-            for str_i < str_len && (width <= 0 || char_count < width) {
-                u8 c = str_sources[str_i]
-                int digit = 0
-                
-                if c >= ascii('0') && c <= ascii('9') {
-                    digit = (c - ascii('0')) as int
-                } else if c >= ascii('a') && c <= ascii('f') {
-                    digit = (c - ascii('a') + 10) as int
-                } else if c >= ascii('A') && c <= ascii('F') {
-                    digit = (c - ascii('A') + 10) as int
-                } else {
-                    break
-                }
-                
-                value = value * 16 + digit as uint
-                str_i += 1
-                char_count += 1
-                has_digit = true
-            }
-            
-            if !has_digit {
-                break
-            }
-            
-            // 根据参数类型设置值
-            if arg is ptr<int> v {
-                *v = value as int
-                matched += 1
-            } else if arg is ptr<i8> v {
-                *v = value as i8
-                matched += 1
-            } else if arg is ptr<i16> v {
-                *v = value as i16
-                matched += 1
-            } else if arg is ptr<i32> v {
-                *v = value as i32
-                matched += 1
-            } else if arg is ptr<i64> v {
-                *v = value as i64
-                matched += 1
-            } else if arg is ptr<uint> v {
-                *v = value
-                matched += 1
-            } else if arg is ptr<u8> v {
-                *v = value as u8
-                matched += 1
-            } else if arg is ptr<u16> v {
-                *v = value as u16
-                matched += 1
-            } else if arg is ptr<u32> v {
-                *v = value as u32
-                matched += 1
-            } else if arg is ptr<u64> v {
-                *v = value as u64
-                matched += 1
-            }
-        } else if specifier == ascii('o') {
-            // 解析八进制数
-            uint value = 0
-            bool has_digit = false
-            int char_count = 0
-            
-            // 处理必须的 0o 或 0O 前缀
-            // if str_i + 1 < str_len && str_sources[str_i] == ascii('0') &&
-            //    (str_sources[str_i + 1] == ascii('o') || str_sources[str_i + 1] == ascii('O')) {
-            //     str_i += 2
-            //     char_count += 2
-            // } 
-            
-            // 解析八进制数字，考虑宽度限制
-            for str_i < str_len && (width <= 0 || char_count < width) && 
-                str_sources[str_i] >= ascii('0') && str_sources[str_i] <= ascii('7') {
-                value = value * 8 + (str_sources[str_i] - ascii('0')) as uint
-                str_i += 1
-                char_count += 1
-                has_digit = true
-            }
-            
-            if !has_digit {
-                break
-            }
-            
-            // 根据参数类型设置值
-            if arg is ptr<int> v {
-                *v = value as int
-                matched += 1
-            } else if arg is ptr<i8> v {
-                *v = value as i8
-                matched += 1
-            } else if arg is ptr<i16> v {
-                *v = value as i16
-                matched += 1
-            } else if arg is ptr<i32> v {
-                *v = value as i32
-                matched += 1
-            } else if arg is ptr<i64> v {
-                *v = value as i64
-                matched += 1
-            } else if arg is ptr<uint> v {
-                *v = value
-                matched += 1
-            } else if arg is ptr<u8> v {
-                *v = value as u8
-                matched += 1
-            } else if arg is ptr<u16> v {
-                *v = value as u16
-                matched += 1
-            } else if arg is ptr<u32> v {
-                *v = value as u32
-                matched += 1
-            } else if arg is ptr<u64> v {
-                *v = value as u64
-                matched += 1
-            }
-        } else if specifier == ascii('s') {
-            // 解析字符串
-            int start = str_i
-            int char_count = 0
-            
-            // 读取非空白字符，考虑宽度限制
-            if width > 0 {
-                // 有宽度限制
-                for str_i < str_len && char_count < width && str_sources[str_i] != ascii(' ') {
-                    str_i += 1
-                    char_count += 1
-                }
-            } else {
-                // 无宽度限制，读取所有非空白字符
-                for str_i < str_len && str_sources[str_i] != ascii(' ') {
-                    str_i += 1
-                }
-            }
-            
-            if start < str_i {
-                string value = str.slice(start, str_i)
-                
-                if arg is ptr<string> v {
-                    *v = value
-                    matched += 1
-                }
-            }
-        } else if specifier == ascii('c') {
-            // 解析单个字符或指定数量的字符
-            if width <= 0 {
-                width = 1  // 默认读取一个字符
-            }
-            
-            if str_i + width <= str_len {
-                if width == 1 {
-                    // 单个字符
-                    u8 value = str_sources[str_i]
-                    str_i += 1
-                    
-                    if arg is ptr<u8> v {
-                        *v = value
-                        matched += 1
-                    }
-                } else {
-                    // 多个字符作为字符串
-                    string value = str.slice(str_i, str_i + width)
-                    str_i += width
-                    
-                    if arg is ptr<string> v {
-                        *v = value
-                        matched += 1
-                    }
-                }
-            }
-        } else if specifier == ascii('f') {
-            // 解析浮点数
-            bool negative = false
-            float value = 0.0
-            int char_count = 0
-            
-            // 处理负号
-            if str_sources[str_i] == ascii('-') {
-                negative = true
-                str_i += 1
-                char_count += 1
-            } else if str_sources[str_i] == ascii('+') {
-                str_i += 1
-                char_count += 1
-            }
-            
-            bool has_digit = false
-            
-            // 解析整数部分，考虑宽度限制
-            for str_i < str_len && (width <= 0 || char_count < width) && 
-                str_sources[str_i] >= ascii('0') && str_sources[str_i] <= ascii('9') {
-                value = value * 10 + (str_sources[str_i] - ascii('0')) as float
-                str_i += 1
-                char_count += 1
-                has_digit = true
-            }
-            
-            // 解析小数部分，考虑宽度限制
-            if str_i < str_len && (width <= 0 || char_count < width) && str_sources[str_i] == ascii('.') {
-                str_i += 1
-                char_count += 1
-                float decimal = 0.1
-                
-                for str_i < str_len && (width <= 0 || char_count < width) && 
-                    str_sources[str_i] >= ascii('0') && str_sources[str_i] <= ascii('9') {
-                    value += (str_sources[str_i] - ascii('0')) as float * decimal
-                    decimal *= 0.1
-                    str_i += 1
-                    char_count += 1
-                    has_digit = true
-                }
-            }
-            
-            if !has_digit {
-                break
-            }
-            
-            if negative {
-                value = -value
-            }
-            
-            // 根据参数类型设置值
-            if arg is ptr<float> v {
-                *v = value
-                matched += 1
-            } else if arg is ptr<f32> v {
-                *v = value as f32
-                matched += 1
-            } else if arg is ptr<f64> v {
-                *v = value as f64
-                matched += 1
             }
         }
+        if width > 0 && width < n {
+            n = width
+        }
+        n = scan_arg(str.ref() + str_i as anyptr, n, verb, args[matched])
+        if n == 0 {
+            break
+        }
+        str_i += n
+        matched += 1
     }
-    
+
     return matched
 }

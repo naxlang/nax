@@ -234,4 +234,4 @@ fn main() {
     println(total)
 }
 --- output.txt
-193.750000
+193.75

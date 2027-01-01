@@ -20,10 +20,10 @@ fn main():void {
 }
 
 --- output.txt
-sqrt(4.0): 2.000000
-pow(2.0, 3.0): 8.000000
-fabs(-5.5): 5.500000
-round(3.7): 4.000000
+sqrt(4.0): 2
+pow(2.0, 3.0): 8
+fabs(-5.5): 5.5
+round(3.7): 4
 
 
 === test_trigonometric
@@ -49,7 +49,7 @@ fn main():void {
 
 --- output.txt
 sin(π/2) ≈ 1: true
-cos(0): 1.000000
+cos(0): 1
 tan(π/4) ≈ 1: true
 asin(1) ≈ π/2: true
 
@@ -76,8 +76,8 @@ fn main():void {
 --- output.txt
 exp(1) ≈ e: true
 log(e) ≈ 1: true
-log10(100): 2.000000
-log2(8): 3.000000
+log10(100): 2
+log2(8): 3
 
 
 === test_rounding_functions
@@ -106,11 +106,11 @@ fn main():void {
 }
 
 --- output.txt
-ceil(3.7): 4.000000
-floor(3.7): 3.000000
-ceil(-2.3): -2.000000
-floor(-2.3): -3.000000
-trunc(-3.8): -3.000000
+ceil(3.7): 4
+floor(3.7): 3
+ceil(-2.3): -2
+floor(-2.3): -3
+trunc(-3.8): -3
 
 
 === test_float_functions
@@ -136,10 +136,10 @@ fn main():void {
 }
 
 --- output.txt
-fmod(5.5, 2.5): 0.500000
-fmax(5.5, 2.5): 5.500000
-fmin(5.5, 2.5): 2.500000
-copysign(3.0, -1.0): -3.000000
+fmod(5.5, 2.5): 0.5
+fmax(5.5, 2.5): 5.5
+fmin(5.5, 2.5): 2.5
+copysign(3.0, -1.0): -3
 
 
 === test_hyperbolic_functions
@@ -165,9 +165,9 @@ fn main():void {
 
 --- output.txt
 sinh(1) > 1: true
-cosh(0): 1.000000
-tanh(0): 0.000000
-asinh(0): 0.000000
+cosh(0): 1
+tanh(0): 0
+asinh(0): 0
 
 
 === test_special_functions
@@ -190,10 +190,10 @@ fn main():void {
 }
 
 --- output.txt
-cbrt(8): 2.000000
-hypot(3, 4): 5.000000
-remainder(7, 3): 1.000000
-nearbyint(2.7): 3.000000
+cbrt(8): 2
+hypot(3, 4): 5
+remainder(7, 3): 1
+nearbyint(2.7): 3
 
 
 === test_float32_functions
@@ -222,11 +222,11 @@ fn main():void {
 }
 
 --- output.txt
-sqrtf(4.0): 2.000000
-powf(2.0, 3.0): 8.000000
-sinf(0): 0.000000
-cosf(0): 1.000000
-fabsf(-3.5): 3.500000
+sqrtf(4.0): 2
+powf(2.0, 3.0): 8
+sinf(0): 0
+cosf(0): 1
+fabsf(-3.5): 3.5
 
 
 === test_math_constants
@@ -273,8 +273,8 @@ fn main():void {
 }
 
 --- output.txt
-exp2(3) = 2^3: 8.000000
-expm1(0) = exp(0)-1: 0.000000
-log1p(0) = log(1+0): 0.000000
-logb(8): 3.000000
-rint(2.3): 2.000000
+exp2(3) = 2^3: 8
+expm1(0) = exp(0)-1: 0
+log1p(0) = log(1+0): 0
+logb(8): 3
+rint(2.3): 2

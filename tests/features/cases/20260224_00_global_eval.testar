@@ -108,7 +108,7 @@ fn main() {
 }
 
 --- output.txt
-43 4.000000 true 0 255 18 false
+43 4 true 0 255 18 false
 
 === test_global_auto_infer_float_as_int
 --- main.n

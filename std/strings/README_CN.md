@@ -152,7 +152,7 @@ fn string.replace(self, string sub_old, string sub_new):string
 fn string.to_int(self):int!
 ```
 
-将字符串转换为整数。格式无效时以 `strings.INVALID_NUMBER` 出错，数字过大时以 `strings.OUT_OF_RANGE` 出错
+将字符串转换为整数。数字前面可以有空格和正负号（`-` 或 `+`）。格式无效时以 `strings.INVALID_NUMBER` 出错，数字过大时以 `strings.OUT_OF_RANGE` 出错
 
 ## fn string.to_float
 
@@ -160,7 +160,7 @@ fn string.to_int(self):int!
 fn string.to_float(self):float!
 ```
 
-将字符串转换为浮点数。格式无效时以 `strings.INVALID_NUMBER` 出错
+将字符串转换为浮点数，得到与文本中的数最接近的值。支持 `1.5`、`.5`、`5.`、`1.5e-7` 等形式，前面可以有空格和正负号，与 `to_int` 相同；也支持 `inf`、`infinity` 和 `nan`，不分大小写。格式无效时以 `strings.INVALID_NUMBER` 出错，数字过大时以 `strings.OUT_OF_RANGE` 出错
 
 ## fn string.to_lower
 

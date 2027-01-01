@@ -8,8 +8,11 @@ import net.types
 import net.utils
 import io
 import io.buf
+import internal.strconv
 import json
 import co
+
+errdef INVALID_RESPONSE 'invalid HTTP response'
 
 pub type multipart_item_t = struct{
     string name
@@ -237,7 +240,7 @@ fn request_t.fill_port(&self) {
 }
 
 fn request_t.fill_headers(&self) {
-    self.headers['Host'] = self.u.authority
+    self.headers['Host'] = self.u.authority.slice(self.u.authority.rfind('@') + 1, self.u.authority.len())
     self.headers['User-Agent'] = 'Nax-HTTP-Client/1.0'
     self.headers['Content-Length'] = fmt.sprintf('%d', self.body.len())
 }
@@ -266,29 +269,38 @@ fn request_t.tcp_buf(&self):[u8]! {
     return buf
 }
 
-fn read_until_space(ref<buf.reader<types.connable>> br):string! {
-    // vec<u8>.new(0, 32) pre-fills 32 zero bytes that are included in the
-    // `as string` result, corrupting every status line parse. Build the token
-    // from an empty vec instead.
-    var bytes = vec<u8>.new(0, 0)
-    for true {
-        var b = br.read_byte()
-        if b == ' '.char() {
-            break
-        }
-        bytes.push(b)
+// the number that text consists of
+fn read_number(string text, u64 base):int! {
+    var number = strconv.uint_t{}
+    strconv.read_uint(&number, text.ref(), text.len(), base)
+    if number.len == 0 || number.len != text.len() || number.overflow || number.value >> 63 == 1 {
+        throw INVALID_RESPONSE
     }
-    return bytes as string
+    return number.value as int
 }
 
 // Read the status line and the headers of a response into resp.
 fn read_head(ref<buf.reader<types.connable>> br, ref<response_t> resp):void! {
-    resp.version = read_until_space(br).rtrim([' '])
-    var status = read_until_space(br).rtrim([' '])
-    resp.status = status.to_int() catch e {0}
-    resp.message = br.read_line()
+    // HTTP/1.1 200 OK, the message may be missing
+    var line = br.read_line()
+    int space = line.find(' ')
+    if space == -1 {
+        throw INVALID_RESPONSE
+    }
+    resp.version = line.slice(0, space)
+    var status = line.slice(space + 1, line.len()).ltrim([' '])
+    space = status.find(' ')
+    if space != -1 {
+        resp.message = status.slice(space + 1, status.len())
+        status = status.slice(0, space)
+    }
+    if status.len() != 3 {
+        throw INVALID_RESPONSE
+    }
+    resp.status = read_number(status, 10)
+
     for true {
-        var line = br.read_line()
+        line = br.read_line()
 
         // if empty line, break
         if line == '' {
@@ -299,14 +311,15 @@ fn read_head(ref<buf.reader<types.connable>> br, ref<response_t> resp):void! {
         var colon = line.find(':')
         if colon > 0 {
             var key = line.slice(0, colon).trim([' '])
-            var value = line.slice(colon + 1, line.len()).trim([' '])
+            var value = line.slice(colon + 1, line.len()).trim([' ', '\t'])
             resp.headers[key] = value
 
-            if key == 'Content-Length' {
-                resp.length = value.to_int()
+            key = key.to_lower()
+            if key == 'content-length' {
+                resp.length = read_number(value, 10)
             }
 
-            if key == 'Transfer-Encoding' && value.contains('chunked') {
+            if key == 'transfer-encoding' && value.to_lower().contains('chunked') {
                 resp.chunked = true
             }
         }
@@ -417,31 +430,29 @@ pub fn response_t.text(&self):string! {
     if self.body_read {
         return self.body
     }
-    self.body_read = true
-    if self.length == 0 && !self.chunked {
-        return self.body
-    }
 
-    if self.chunked {
-        // no Content-Length, read until EOF
-        var buf = vec<u8>.new(0, 4096)
-        bool eof = false
-        for !eof {
-            var n = self.buf_conn.read(buf) catch e {
-                eof = true
-                0
-            }
-            if eof {
-                break
-            }
-            self.body += buf.slice(0, n) as string
+    // the body grows with what arrives, the length that a server claims is no reason to allocate
+    [u8] body = self.body as [u8]
+    var space = vec<u8>.new(0, 16384)
+    bool end = false
+    for !end && (self.chunked || body.len() < self.length) {
+        int want = space.len()
+        if !self.chunked && self.length - body.len() < want {
+            want = self.length - body.len()
         }
-        return self.body
+        int n = self.buf_conn.read(space.slice(0, want)) catch e {
+            if !self.chunked || e != io.EOF {
+                self.body = body as string      // the next call goes on from here
+                throw e
+            }
+            end = true
+            0
+        }
+        body.append(space.slice(0, n))
     }
 
-    var buf = vec<u8>.new(0, self.length)
-    self.buf_conn.read_exact(buf)
-    self.body = buf as string
+    self.body = body as string
+    self.body_read = true
     return self.body
 }
 
@@ -461,32 +472,16 @@ fn chunked_reader_t.new(ref<buf.reader<types.connable>> br):ref<chunked_reader_t
     return new chunked_reader_t(br = br)
 }
 
-fn chunked_reader_t.hex_to_int(&self, string s):int {
-    var result = 0
-    for int i = 0; i < s.len(); i += 1 {
-        var c = s[i]
-        result *= 16
-        if c >= '0'.char() && c <= '9'.char() {
-            result += (c - '0'.char()) as int
-        } else if c >= 'a'.char() && c <= 'f'.char() {
-            result += (c - 'a'.char()) as int + 10
-        } else if c >= 'A'.char() && c <= 'F'.char() {
-            result += (c - 'A'.char()) as int + 10
-        }
-    }
-    return result
-}
-
 fn chunked_reader_t.fill_staging(&self):void! {
     for true {
         if self.state == 0 {
             var line = self.br.read_line()
             // may carry a chunk-ext: 1a;name=value
             var semi = line.find(';')
-            if semi > 0 {
+            if semi != -1 {
                 line = line.slice(0, semi)
             }
-            self.remaining = self.hex_to_int(line.trim([' ', '\t']))
+            self.remaining = read_number(line.trim([' ', '\t']), 16)
             if self.remaining == 0 {
                 self.state = 3
             } else {
@@ -512,7 +507,9 @@ fn chunked_reader_t.fill_staging(&self):void! {
 
         if self.state == 2 {
             // consume the trailing CRLF
-            self.br.read_line()
+            if self.br.read_line() != '' {
+                throw INVALID_RESPONSE
+            }
             self.state = 0
             continue
         }
@@ -544,7 +541,10 @@ fn chunked_reader_t.read(&self, [u8] dst):int! {
     if self.s_r == self.s_w {
         self.s_r = 0
         self.s_w = 0
-        self.fill_staging()
+        self.fill_staging() catch e {
+            // the connection ended before the body did
+            throw e == io.EOF && self.state != 4 ? io.CLOSED : e
+        }
     }
 
     var n = dst.copy(self.staging.slice(self.s_r, self.s_w))

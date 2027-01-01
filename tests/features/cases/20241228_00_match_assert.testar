@@ -201,5 +201,5 @@ fn main() {
 --- output.txt
 b.a is int:  13
 if: b.a is int:  24
-b.a is float:  4.140000
+b.a is float:  4.140000000000001
 b.a is string:  hello

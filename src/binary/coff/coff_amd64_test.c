@@ -12,6 +12,7 @@
 
 #include "src/binary/encoding/amd64/opcode.h"
 #include "src/register/arch/amd64.h"
+#include "src/symbol/symbol.h"
 #include "utils/custom_links.h"
 
 #include <stdbool.h>
@@ -1024,6 +1025,7 @@ int coff_amd64_run_tests(void) {
 }
 
 int main(void) {
+    symbol_init();
     const int result = coff_amd64_run_tests();
     if (result == 0)
         fprintf(stderr, "COFF AMD64 unwind tests passed\n");

@@ -204,5 +204,5 @@ fn main():void! {
 }
 
 --- output.txt
-1.000000
+1
 test read float le success

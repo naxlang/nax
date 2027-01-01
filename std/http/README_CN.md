@@ -378,4 +378,4 @@ HTTP 客户端响应。
 fn response_t.text():string!
 ```
 
-获取响应体文本。
+获取响应体文本。分块响应体中的长度有误时以 `client.INVALID_RESPONSE` 出错，连接在响应体结束前断开时以 `io.EOF` 或 `io.CLOSED` 出错。状态码或 `Content-Length` 不是数字时，`send` 也以 `client.INVALID_RESPONSE` 出错。

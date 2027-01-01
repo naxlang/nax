@@ -50,7 +50,7 @@ fn main() {
     println(dot_f32(&a, &b, 4), keep(2), mul_add(6, 7, 8))
 }
 --- output.txt
-11.500000 394 50
+11.5 394 50
 
 === test_register_pressure
 --- main.x
@@ -613,6 +613,47 @@ fn main() {
 --- output.txt
 42
 
+=== test_naked_jump_to_c
+--- main.x
+import arch.amd64
+import arch.arm64
+import arch.riscv64
+
+#linkid rt_assert
+fn c_assert(bool ok)
+
+// it does not return here, so the panic tells the place check is called from
+#target arm64
+#naked
+asm check(i64 arm64.X0) {
+    JMP c_assert
+}
+
+#target linux_amd64, darwin_amd64
+#naked
+asm check(i64 amd64.RDI) {
+    JMP c_assert
+}
+
+#target windows_amd64
+#naked
+asm check(i64 amd64.RCX) {
+    JMP c_assert
+}
+
+#target riscv64
+#naked
+asm check(i64 riscv64.A0) {
+    JMP c_assert
+}
+
+fn main() {
+    check(1)
+    check(0)
+}
+--- output.txt
+panic: 'assertion failed' at nax-test/main.x:35:11
+
 === test_naked_call[exclude_arch=riscv64,exclude_os=windows]
 --- main.x
 import arch.amd64
@@ -773,7 +814,7 @@ fn main() {
     println(sum(40, 2), fma(2.0, 3.0, 0.5), quot_rem(47, 10))
 }
 --- output.txt
-42 6.500000 407
+42 6.5 407
 
 === test_naked_temporary[arch=riscv64]
 --- main.x
@@ -927,7 +968,7 @@ fn main() {
     println(q, r, mix(1.5, 9, 2.0, 3))
 }
 --- output.txt
-4 7 6.500000
+4 7 6.5
 
 === test_naked_vector_signature[exclude_arch=riscv64]
 --- main.x
@@ -997,7 +1038,7 @@ fn main() {
     println(run(2.5))
 }
 --- output.txt
--1.500000
+-1.5
 
 === test_naked_end
 --- main.x
@@ -1845,4 +1886,4 @@ fn main() {
     println(keep(&bytes[0], 1.5, 0.25), bytes[0], bytes[9], bytes[15])
 }
 --- output.txt
-25.500000 28 91 16
+25.5 28 91 16
