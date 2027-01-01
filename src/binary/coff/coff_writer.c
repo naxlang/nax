@@ -871,17 +871,11 @@ static size_t coff_relocation_width(uint16_t machine, uint16_t type) {
                 return 0U;
             case LD_COFF_REL_ARM64_ADDR64:
                 return 8U;
-            case LD_COFF_REL_ARM64_ADDR32:
-            case LD_COFF_REL_ARM64_ADDR32NB:
-            case LD_COFF_REL_ARM64_REL32:
-            case LD_COFF_REL_ARM64_BRANCH26:
-            case LD_COFF_REL_ARM64_BRANCH19:
-            case LD_COFF_REL_ARM64_PAGEBASE_REL21:
-            case LD_COFF_REL_ARM64_PAGEOFFSET_12A:
-            case LD_COFF_REL_ARM64_PAGEOFFSET_12L:
-                return 4U;
+            case LD_COFF_REL_ARM64_SECTION:
+                return 2U;
             default:
-                return SIZE_MAX;
+                // the instructions and the data of 32 bits
+                return type <= LD_COFF_REL_ARM64_REL32 ? 4U : SIZE_MAX;
         }
     }
     switch (type) {

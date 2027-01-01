@@ -119,9 +119,9 @@ static coff_writer_status_t coff_arm64_emit_instruction(
     uint16_t relocation = 0U;
     coff_writer_status_t status;
     if (symbol) {
-        bool is_local = operand->type == ARM64_ASM_OPERAND_SYMBOL && operand->symbol.is_local;
+        // a local symbol becomes one where it is defined
         status = coff_object_get_or_add_symbol_reference(
-                context->object, symbol, !is_local,
+                context->object, symbol, true,
                 branch ? COFF_SYMBOL_TYPE_FUNCTION : 0U, &symbol_index);
         if (status != COFF_WRITER_OK) return coff_adapter_status(context, status);
         relocation = coff_arm64_relocation_type(operation, operand);
