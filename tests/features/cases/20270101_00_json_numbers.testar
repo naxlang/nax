@@ -1,0 +1,97 @@
+=== test_integers
+--- main.n
+import json
+
+fn show<T>(string s) {
+    var v = json.deserialize<T>(s) catch e {
+        println(s, e.msg())
+        return
+    }
+    println(v)
+}
+
+type item_t = struct {
+    i64 id
+    u8? level
+    [int] list
+}
+
+fn main() {
+    for s in ['9007199254740993', '9223372036854775807', '-9223372036854775808', '-0',
+              '9223372036854775808', '-9223372036854775809', '1.0', '1e3', '01', '-', '0x10'] {
+        show<i64>(s)
+    }
+    for s in ['18446744073709551615', '18446744073709551616', '-1'] {
+        show<u64>(s)
+    }
+    for s in ['127', '-128', '128', '-129'] {
+        show<i8>(s)
+    }
+    for s in ['255', '256', '300.5'] {
+        show<u8>(s)
+    }
+
+    var it = json.deserialize<item_t>('{"id": 1152921504606846977, "level": 7, "list": [ -1 , 2,9007199254740993]}')
+    println(json.serialize(it))
+}
+
+--- output.txt
+9007199254740993
+9223372036854775807
+-9223372036854775808
+0
+9223372036854775808 number out of range
+-9223372036854775809 number out of range
+1.0 invalid JSON
+1e3 invalid JSON
+01 invalid JSON
+- invalid JSON
+0x10 invalid JSON
+18446744073709551615
+18446744073709551616 number out of range
+-1 number out of range
+127
+-128
+128 number out of range
+-129 number out of range
+255
+256 number out of range
+300.5 number out of range
+{"id":1152921504606846977,"level":7,"list":[-1,2,9007199254740993]}
+
+=== test_floats
+--- main.n
+import json
+
+fn rejects(string s):bool {
+    json.deserialize<f64>(s) catch e {
+        return true
+    }
+    return false
+}
+
+fn main() {
+    // each is the nearest f64, as the compiler reads it
+    assert(json.deserialize<f64>('0.1') == 0.1)
+    assert(json.deserialize<f64>('-3.14') == -3.14)
+    assert(json.deserialize<f64>('179.19') == 179.19)
+    assert(json.deserialize<f64>('0.30000000000000004') == 0.1 + 0.2)
+    assert(json.deserialize<f64>('3.141592653589793') == 3.141592653589793)
+    assert(json.deserialize<f64>('1e-500') == 0.0)
+    assert(json.deserialize<f64>('1e22') == 10000000000000000000000.0)
+    assert(1.0 / json.deserialize<f64>('-0') < 0.0)
+    assert(json.deserialize<f32>('0.1') == 0.1 as f32)
+    assert(json.deserialize<any>('7') as f64 == 7.0)
+
+    for s in ['1e400', '-1e400', '1.', '.5', '1e', '0x10', '1 2', 'nan', 'inf'] {
+        assert(rejects(s))
+    }
+    json.deserialize<f32>('1e39') catch e {
+        assert(e == json.OUT_OF_RANGE)
+        0.0
+    }
+    println('ok')
+}
+
+--- output.txt
+ok
