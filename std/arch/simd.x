@@ -375,67 +375,67 @@ pub inst GT32(vreg a, vreg b):(vreg d, amd64.XMM15 _) -> {
 
 // a == b; false for NaN, as the next five
 #target arm64
-pub inst FEQ32(vreg a, vreg b):(vreg d) -> {
+pub inst EQF32(vreg a, vreg b):(vreg d) -> {
     return 0x4e20e400 | (b.id << 16) | (a.id << 5) | d.id
 }
 
 #target amd64
-pub inst FEQ32(vreg a, vreg b):(vreg d, amd64.XMM15 _) -> {
+pub inst EQF32(vreg a, vreg b):(vreg d, amd64.XMM15 _) -> {
     return sse_bin(0x00, 0xc2, d.id as u8, a.id as u8, b.id as u8, 0)
 }
 
 // a > b
 #target arm64
-pub inst FGT32(vreg a, vreg b):(vreg d) -> {
+pub inst GTF32(vreg a, vreg b):(vreg d) -> {
     return 0x6ea0e400 | (b.id << 16) | (a.id << 5) | d.id
 }
 
 #target amd64
-pub inst FGT32(vreg a, vreg b):(vreg d, amd64.XMM15 _) -> {
+pub inst GTF32(vreg a, vreg b):(vreg d, amd64.XMM15 _) -> {
     return sse_bin(0x00, 0xc2, d.id as u8, b.id as u8, a.id as u8, 1)
 }
 
 // a >= b
 #target arm64
-pub inst FGE32(vreg a, vreg b):(vreg d) -> {
+pub inst GEF32(vreg a, vreg b):(vreg d) -> {
     return 0x6e20e400 | (b.id << 16) | (a.id << 5) | d.id
 }
 
 #target amd64
-pub inst FGE32(vreg a, vreg b):(vreg d, amd64.XMM15 _) -> {
+pub inst GEF32(vreg a, vreg b):(vreg d, amd64.XMM15 _) -> {
     return sse_bin(0x00, 0xc2, d.id as u8, b.id as u8, a.id as u8, 2)
 }
 
 // a == b
 #target arm64
-pub inst FEQ64(vreg a, vreg b):(vreg d) -> {
+pub inst EQF64(vreg a, vreg b):(vreg d) -> {
     return 0x4e60e400 | (b.id << 16) | (a.id << 5) | d.id
 }
 
 #target amd64
-pub inst FEQ64(vreg a, vreg b):(vreg d, amd64.XMM15 _) -> {
+pub inst EQF64(vreg a, vreg b):(vreg d, amd64.XMM15 _) -> {
     return sse_bin(0x66, 0xc2, d.id as u8, a.id as u8, b.id as u8, 0)
 }
 
 // a > b
 #target arm64
-pub inst FGT64(vreg a, vreg b):(vreg d) -> {
+pub inst GTF64(vreg a, vreg b):(vreg d) -> {
     return 0x6ee0e400 | (b.id << 16) | (a.id << 5) | d.id
 }
 
 #target amd64
-pub inst FGT64(vreg a, vreg b):(vreg d, amd64.XMM15 _) -> {
+pub inst GTF64(vreg a, vreg b):(vreg d, amd64.XMM15 _) -> {
     return sse_bin(0x66, 0xc2, d.id as u8, b.id as u8, a.id as u8, 1)
 }
 
 // a >= b
 #target arm64
-pub inst FGE64(vreg a, vreg b):(vreg d) -> {
+pub inst GEF64(vreg a, vreg b):(vreg d) -> {
     return 0x6e60e400 | (b.id << 16) | (a.id << 5) | d.id
 }
 
 #target amd64
-pub inst FGE64(vreg a, vreg b):(vreg d, amd64.XMM15 _) -> {
+pub inst GEF64(vreg a, vreg b):(vreg d, amd64.XMM15 _) -> {
     return sse_bin(0x66, 0xc2, d.id as u8, b.id as u8, a.id as u8, 2)
 }
 
@@ -1037,67 +1037,67 @@ pub inst SHUFFLE8(vreg table, vreg idx):(vreg d, amd64.XMM15 _) -> {
 
 // the smaller
 #target arm64
-pub inst FMIN32(vreg a, vreg b):(vreg d) -> {
+pub inst MINF32(vreg a, vreg b):(vreg d) -> {
     return 0x4ea0f400 | (b.id << 16) | (a.id << 5) | d.id
 }
 
 #target amd64
-pub inst FMIN32(vreg a, vreg b):(vreg d, amd64.XMM15 _) -> {
+pub inst MINF32(vreg a, vreg b):(vreg d, amd64.XMM15 _) -> {
     return sse_bin(0x00, 0x5d, d.id as u8, a.id as u8, b.id as u8, -1)
 }
 
 // the larger
 #target arm64
-pub inst FMAX32(vreg a, vreg b):(vreg d) -> {
+pub inst MAXF32(vreg a, vreg b):(vreg d) -> {
     return 0x4e20f400 | (b.id << 16) | (a.id << 5) | d.id
 }
 
 #target amd64
-pub inst FMAX32(vreg a, vreg b):(vreg d, amd64.XMM15 _) -> {
+pub inst MAXF32(vreg a, vreg b):(vreg d, amd64.XMM15 _) -> {
     return sse_bin(0x00, 0x5f, d.id as u8, a.id as u8, b.id as u8, -1)
 }
 
 // the smaller
 #target arm64
-pub inst FMIN64(vreg a, vreg b):(vreg d) -> {
+pub inst MINF64(vreg a, vreg b):(vreg d) -> {
     return 0x4ee0f400 | (b.id << 16) | (a.id << 5) | d.id
 }
 
 #target amd64
-pub inst FMIN64(vreg a, vreg b):(vreg d, amd64.XMM15 _) -> {
+pub inst MINF64(vreg a, vreg b):(vreg d, amd64.XMM15 _) -> {
     return sse_bin(0x66, 0x5d, d.id as u8, a.id as u8, b.id as u8, -1)
 }
 
 // the larger
 #target arm64
-pub inst FMAX64(vreg a, vreg b):(vreg d) -> {
+pub inst MAXF64(vreg a, vreg b):(vreg d) -> {
     return 0x4e60f400 | (b.id << 16) | (a.id << 5) | d.id
 }
 
 #target amd64
-pub inst FMAX64(vreg a, vreg b):(vreg d, amd64.XMM15 _) -> {
+pub inst MAXF64(vreg a, vreg b):(vreg d, amd64.XMM15 _) -> {
     return sse_bin(0x66, 0x5f, d.id as u8, a.id as u8, b.id as u8, -1)
 }
 
 // square root
 #target arm64
-pub inst FSQRT32(vreg a):(vreg d) -> {
+pub inst SQRTF32(vreg a):(vreg d) -> {
     return 0x6ea1f800 | (a.id << 5) | d.id
 }
 
 #target amd64
-pub inst FSQRT32(vreg a):(vreg d) -> {
+pub inst SQRTF32(vreg a):(vreg d) -> {
     return sse(0x00, 0x51, d.id as u8, a.id as u8, -1)
 }
 
 // square root
 #target arm64
-pub inst FSQRT64(vreg a):(vreg d) -> {
+pub inst SQRTF64(vreg a):(vreg d) -> {
     return 0x6ee1f800 | (a.id << 5) | d.id
 }
 
 #target amd64
-pub inst FSQRT64(vreg a):(vreg d) -> {
+pub inst SQRTF64(vreg a):(vreg d) -> {
     return sse(0x66, 0x51, d.id as u8, a.id as u8, -1)
 }
 
@@ -1116,24 +1116,24 @@ pub inst FSQRT(freg a):(freg d) -> {
 
 // |a|
 #target arm64
-pub inst FABS32(vreg a):(vreg d) -> {
+pub inst ABSF32(vreg a):(vreg d) -> {
     return 0x4ea0f800 | (a.id << 5) | d.id
 }
 
 #target amd64
-pub inst FABS32(vreg a):(vreg d, amd64.XMM15 _) -> {
+pub inst ABSF32(vreg a):(vreg d, amd64.XMM15 _) -> {
     u8 t = d.id == a.id ? 15 as u8 : d.id as u8
     return cat(cat(sse(0x66, 0x76, t, t, -1), sse(0x66, 0x72, 2, t, 1)), sse_swap(0xdb, d.id as u8, a.id as u8, t))
 }
 
 // |a|
 #target arm64
-pub inst FABS64(vreg a):(vreg d) -> {
+pub inst ABSF64(vreg a):(vreg d) -> {
     return 0x4ee0f800 | (a.id << 5) | d.id
 }
 
 #target amd64
-pub inst FABS64(vreg a):(vreg d, amd64.XMM15 _) -> {
+pub inst ABSF64(vreg a):(vreg d, amd64.XMM15 _) -> {
     u8 t = d.id == a.id ? 15 as u8 : d.id as u8
     return cat(cat(sse(0x66, 0x76, t, t, -1), sse(0x66, 0x73, 2, t, 1)), sse_swap(0xdb, d.id as u8, a.id as u8, t))
 }
@@ -1251,14 +1251,14 @@ pub inst HSUM64(vreg a):(reg64 d, amd64.XMM15 _, amd64.XMM14 _) -> {
     return cat(code, x86(0x66, 0x48, 0x7e, t, d.id as u8))
 }
 
-// the sum of the 16 unsigned bytes. The number of set lanes of a mask m: HSUM8 of (0 - m), lanes of 8 bits
+// the sum of the 16 unsigned bytes. The number of set lanes of a mask m: HSUMU8 of (0 - m), lanes of 8 bits
 #target arm64
-pub inst HSUM8(vreg a):(reg64 d, arm64.V31 _) -> {
+pub inst HSUMU8(vreg a):(reg64 d, arm64.V31 _) -> {
     return [0x6e303800 | (a.id << 5) | 31, 0x1e260000 | (31 << 5) | d.id]
 }
 
 #target amd64
-pub inst HSUM8(vreg a):(reg64 d, amd64.XMM15 _, amd64.XMM14 _) -> {
+pub inst HSUMU8(vreg a):(reg64 d, amd64.XMM15 _, amd64.XMM14 _) -> {
     // psadbw against zero leaves a sum in each half
     u8 t = a.id == 15 ? 14 as u8 : 15 as u8
     u8 u = 29 - t
