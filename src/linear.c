@@ -688,62 +688,6 @@ linear_stack_vec_new(module_t *m, type_t t, uint64_t len, lir_operand_t *target)
     return target;
 }
 
-// target 中保存了栈地址，开始向上清理
-static void linear_default_empty_stack(module_t *m, lir_operand_t *target, uint64_t offset, uint64_t size) {
-    uint64_t remind = size;
-    while (remind > 0) {
-        uint64_t count = 0;
-        uint64_t item_size = 0; // unit byte
-        type_kind kind;
-        if (remind >= QWORD) {
-            kind = TYPE_UINT64;
-            item_size = QWORD;
-        } else if (remind >= DWORD) {
-            kind = TYPE_UINT32;
-            item_size = DWORD;
-        } else if (remind >= WORD) {
-            kind = TYPE_UINT16;
-            item_size = WORD;
-        } else {
-            kind = TYPE_UINT8;
-            item_size = BYTE;
-        }
-
-        count = remind / item_size;
-        for (int i = 0; i < count; ++i) {
-            lir_operand_t *dst = indirect_addr_operand(m, type_kind_new(kind), target, offset);
-            OP_PUSH(lir_op_move(dst, integer_operand(0, kind)));
-            offset += item_size;
-        }
-
-        remind -= count * item_size;
-    }
-}
-
-static lir_operand_t *linear_default_arr(module_t *m, type_t array_type, lir_operand_t *target) {
-    if (!target) {
-        target = temp_var_operand_with_alloc(m, array_type);
-    }
-    uint64_t element_size = array_type.array->element_type.storage_size;
-
-    if (array_type.array->element_type.storage_kind != STORAGE_KIND_DIR) {
-        for (int i = 0; i < array_type.array->length; i++) {
-            // 基于 target 生成
-            lir_operand_t *item_target = indirect_addr_operand(m, array_type.array->element_type, target,
-                                                               i * element_size);
-
-            if (array_type.array->element_type.storage_kind == STORAGE_KIND_IND) {
-                item_target = lea_operand_pointer(m, item_target);
-            }
-
-            linear_default_operand(m, array_type.array->element_type, item_target);
-        }
-    } else {
-        linear_default_empty_stack(m, target, 0, array_type.storage_size);
-    }
-    return target;
-}
-
 static lir_operand_t *linear_default_map(module_t *m, type_t t, lir_operand_t *target) {
     if (!target) {
         target = temp_var_operand_with_alloc(m, t);
@@ -802,9 +746,9 @@ static lir_operand_t *linear_default_set(module_t *m, type_t t, lir_operand_t *t
     return target;
 }
 
-// a struct larger than this fills the zero defaults in runs of words, a smaller one field by field, which keeps the
-// fields whole for the scalar replacement of src/agg_opt.c (it takes at most 16 fields of at most 8 bytes)
-#define STRUCT_ZERO_FILL_MIN 128
+// a struct or array larger than this fills the zero defaults in runs of words, a smaller one field by field, which keeps
+// the fields whole for the scalar replacement of src/agg_opt.c (it takes at most 16 fields of at most 8 bytes)
+#define ZERO_FILL_MIN 128
 
 typedef enum {
     ZERO_BYTE_FREE = 0, // padding: may be written or not
@@ -853,10 +797,19 @@ static void linear_default_bytes(module_t *m, type_t t, lir_operand_t *target, i
     linear_default_operand(m, t, dst);
 }
 
+// one op clears [target + offset, + size), see lir_zero_calls
+static void linear_zero_call(module_t *m, lir_operand_t *target, int64_t offset, int64_t size) {
+    type_t bytes = type_array_new(TYPE_UINT8, size);
+    bytes.storage_kind = STORAGE_KIND_IND;
+    bytes.storage_size = size;
+    OP_PUSH(lir_op_new(LIR_OPCODE_CLV, NULL, NULL, indirect_addr_operand(m, bytes, target, offset)));
+}
+
 /**
  * Clears the runs of zero bytes, a word at a time where the run allows: [target + offset] the struct (aligned to
  * align) takes. A run takes the padding around it too, never a byte that is kept: the struct is then written
- * whole, which src/agg_opt.c needs to merge a copy of it. riscv64 only writes a word that is aligned to it.
+ * whole, which src/agg_opt.c needs to merge a copy of it. riscv64 only writes a word that is aligned to it. A run
+ * larger than LIR_ZERO_INLINE_MAX is one op, see lir_zero_calls.
  */
 static void linear_zero_runs(module_t *m, lir_operand_t *target, uint8_t *bytes, int64_t size, int64_t align) {
     int64_t widest = BUILD_ARCH == ARCH_RISCV64 ? (align < QWORD ? align : QWORD) : QWORD;
@@ -877,6 +830,10 @@ static void linear_zero_runs(module_t *m, lir_operand_t *target, uint8_t *bytes,
             i = end;
             continue;
         }
+        if (end - i > LIR_ZERO_INLINE_MAX) {
+            linear_zero_call(m, target, i, end - i);
+            i = end;
+        }
         while (i < end) {
             int64_t width = widest;
             while (width > 1 && (i % width != 0 || i + width > end)) {
@@ -887,6 +844,37 @@ static void linear_zero_runs(module_t *m, lir_operand_t *target, uint8_t *bytes,
             i += width;
         }
     }
+}
+
+// the elements of an array from `from` on get their default
+static void linear_default_elements(module_t *m, type_t array_type, lir_operand_t *target, int64_t from) {
+    type_t element = array_type.array->element_type;
+    if (array_type.storage_size > ZERO_FILL_MIN) {
+        uint8_t *bytes = malloc(array_type.storage_size);
+        memset(bytes, ZERO_BYTE_KEEP, from * element.storage_size);
+        for (int64_t i = from; i < array_type.array->length; ++i) {
+            linear_default_bytes(m, element, target, i * element.storage_size, bytes);
+        }
+        linear_zero_runs(m, target, bytes, array_type.storage_size, array_type.align);
+        free(bytes);
+        return;
+    }
+
+    for (int64_t i = from; i < array_type.array->length; ++i) {
+        lir_operand_t *dst = indirect_addr_operand(m, element, target, i * element.storage_size);
+        if (element.storage_kind == STORAGE_KIND_IND) {
+            dst = lea_operand_pointer(m, dst);
+        }
+        linear_default_operand(m, element, dst);
+    }
+}
+
+static lir_operand_t *linear_default_arr(module_t *m, type_t array_type, lir_operand_t *target) {
+    if (!target) {
+        target = temp_var_operand_with_alloc(m, array_type);
+    }
+    linear_default_elements(m, array_type, target, 0);
+    return target;
 }
 
 /**
@@ -903,7 +891,7 @@ static lir_operand_t *linear_struct_fill_default(module_t *m, type_t t, lir_oper
     //    assert(target->assert_type == LIR_OPERAND_VAR);
     assert(t.kind == TYPE_STRUCT);
 
-    if (target->assert_type == LIR_OPERAND_VAR && t.storage_size > STRUCT_ZERO_FILL_MIN) {
+    if (target->assert_type == LIR_OPERAND_VAR && t.storage_size > ZERO_FILL_MIN) {
         uint8_t *bytes = calloc(t.storage_size, 1);
         for (int i = 0; i < t.struct_->properties->length; ++i) {
             struct_property_t *p = ct_list_value(t.struct_->properties, i);
@@ -1186,7 +1174,7 @@ static lir_operand_t *linear_var_decl(module_t *m, ast_var_decl_t *var_decl) {
     ast_var_decl_t *symbol_var = s->ast_value;
 
     if (var_decl->type.storage_kind == STORAGE_KIND_IND) {
-        if (symbol_var->type.in_heap) {
+        if (lir_in_heap(m, symbol_var->type)) {
             uint64_t rtype_hash = type_hash_use(var->type);
             // 更新类型避免在 lower 被识别成 struct 进行 amd64 下的特殊值传递
             type_t temp_type = var->type;
@@ -3358,45 +3346,60 @@ static lir_operand_t *linear_array_new(module_t *m, ast_expr_t expr, lir_operand
         target = temp_var_operand_with_alloc(m, type_array);
     }
 
-    bool arr_in_heap = type_array.in_heap;
+    bool arr_in_heap = lir_in_heap(m, type_array);
     assert(target && target->assert_type == LIR_OPERAND_VAR);
-
-    uint64_t rtype_hash = type_hash(type_array);
 
     lir_operand_t *target_ref = temp_var_operand(m, type_refof(type_array));
     OP_PUSH(lir_op_move(target_ref, target));
 
-    int64_t offset = 0;
-    // 无论 array 分配在栈还是堆，都需要进行数据初始化，当然有一些例外情况可以进行优化
-    uint64_t initialize_length = type_array.array->length;
-    if (arr_in_heap && type_array.array->element_type.storage_kind == STORAGE_KIND_DIR) {
-        initialize_length = ast->elements->length;
-    }
-
-    for (uint64_t i = 0; i < initialize_length; ++i) {
-        type_t element_type = type_array.array->element_type;
+    type_t element_type = type_array.array->element_type;
+    for (uint64_t i = 0; i < ast->elements->length; ++i) {
         lir_operand_t *item_target = linear_inline_arr_element_addr_not_check(
                 m, target_ref, int_operand(i), type_array,
                 element_type.storage_kind != STORAGE_KIND_IND ? &element_type : NULL);
 
-        if (i < ast->elements->length) {
-            ast_expr_t *item_expr = ct_list_value(ast->elements, i);
-            if (early && early[i]) {
-                linear_store(m, type_array.array->element_type, item_target, early[i]);
-            } else if (arr_in_heap) {
-                lir_operand_t *item_src = linear_expr(m, *item_expr, NULL);
-                linear_store(m, type_array.array->element_type, item_target, item_src);
-            } else {
-                linear_expr(m, *item_expr, item_target);
-            }
+        ast_expr_t *item_expr = ct_list_value(ast->elements, i);
+        if (early && early[i]) {
+            linear_store(m, element_type, item_target, early[i]);
+        } else if (arr_in_heap) {
+            lir_operand_t *item_src = linear_expr(m, *item_expr, NULL);
+            linear_store(m, element_type, item_target, item_src);
         } else {
-            linear_default_operand(m, type_array.array->element_type, item_target);
+            linear_expr(m, *item_expr, item_target);
         }
+    }
+
+    // the gc gives memory that is zero
+    if (!arr_in_heap || element_type.storage_kind != STORAGE_KIND_DIR) {
+        linear_default_elements(m, type_array, target_ref, ast->elements->length);
     }
 
     return target;
 }
 
+static void linear_array_repeat_element(module_t *m, type_t type_array, lir_operand_t *target_ref, lir_operand_t *index,
+                                        lir_operand_t *value) {
+    type_t element_type = type_array.array->element_type;
+    lir_operand_t *item_target = linear_inline_arr_element_addr_not_check(
+            m, target_ref, index, type_array, element_type.storage_kind != STORAGE_KIND_IND ? &element_type : NULL);
+    if (lir_in_heap(m, type_array)) {
+        linear_store(m, element_type, item_target, value);
+    } else {
+        linear_super_move(m, element_type, item_target, value);
+    }
+}
+
+/**
+ * [value; length]: a store for each element, and for a large array as Rust does it: bytes and zeros are a memset, the
+ * others a loop
+ *
+ *  index = 0
+ * start:
+ *  target[index] = value
+ *  index += 1
+ *  if index < length goto start
+ * end:
+ */
 static lir_operand_t *linear_array_repeat_new(module_t *m, ast_expr_t expr, lir_operand_t *target) {
     ast_array_repeat_new_t *ast = expr.value;
     type_t type_array = expr.type;
@@ -3407,26 +3410,39 @@ static lir_operand_t *linear_array_repeat_new(module_t *m, ast_expr_t expr, lir_
 
     assert(target && target->assert_type == LIR_OPERAND_VAR);
 
-    uint64_t rtype_hash = type_hash(type_array);
-
     lir_operand_t *target_ref = temp_var_operand(m, type_refof(type_array));
     OP_PUSH(lir_op_move(target_ref, target));
 
-    lir_operand_t *default_element_target = linear_expr(m, ast->default_element, NULL);
+    lir_operand_t *value = linear_expr(m, ast->default_element, NULL);
+    type_t element_type = type_array.array->element_type;
+    int64_t length = type_array.array->length;
 
-    int64_t offset = 0;
-    for (int i = 0; i < type_array.array->length; ++i) {
-        type_t element_type = type_array.array->element_type;
-        lir_operand_t *item_target = linear_inline_arr_element_addr_not_check(
-                m, target_ref, int_operand(i), type_array,
-                element_type.storage_kind != STORAGE_KIND_IND ? &element_type : NULL);
-
-        if (type_array.in_heap) {
-            linear_store(m, type_array.array->element_type, item_target, default_element_target);
-        } else {
-            linear_super_move(m, type_array.array->element_type, item_target, default_element_target);
+    if (type_array.storage_size <= LIR_ZERO_INLINE_MAX) {
+        for (int64_t i = 0; i < length; ++i) {
+            linear_array_repeat_element(m, type_array, target_ref, int_operand(i), value);
         }
+        return target;
     }
+
+    if (value->assert_type == LIR_OPERAND_IMM && ((lir_imm_t *) value->value)->uint_value == 0) {
+        linear_zero_call(m, target_ref, 0, type_array.storage_size);
+        return target;
+    }
+
+    if (element_type.storage_kind == STORAGE_KIND_DIR && element_type.storage_size == BYTE) {
+        push_rt_call(m, RT_CALL_MEMSET, NULL, 3, target_ref, value, int_operand(length));
+        return target;
+    }
+
+    char *start_ident = lir_label_ident(m->current_closure, ARRAY_REPEAT_IDENT);
+    lir_operand_t *index = temp_var_operand(m, type_kind_new(TYPE_INT));
+    OP_PUSH(lir_op_move(index, int_operand(0)));
+
+    OP_PUSH(lir_op_label(start_ident, true));
+    linear_array_repeat_element(m, type_array, target_ref, index, value);
+    OP_PUSH(lir_op_new(LIR_OPCODE_ADD, index, int_operand(1), index));
+    OP_PUSH(lir_op_new(LIR_OPCODE_BLT, index, int_operand(length), lir_label_operand(start_ident, true)));
+    OP_PUSH(lir_op_label(str_connect(start_ident, LABEL_END_SUFFIX), true));
 
     return target;
 }

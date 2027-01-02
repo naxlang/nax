@@ -1,0 +1,195 @@
+=== test_on_the_stack
+--- main.x
+// an array of a .x file is where it is declared whatever its size, there is no gc to take it from
+type page_t = struct {
+    int id
+    [u8;100000] data
+    string name = 'page'
+    int last = 9
+}
+
+// what the next call finds on the stack is not zero
+#inline never
+fn dirty(int k):int {
+    [u8;500000] a = [0xff;500000]
+    return a[k] as int + a[k + 400000] as int
+}
+
+fn sum(anyptr p, int n):int {
+    int total = 0
+    for i in 0..n {
+        total += *((p + i as anyptr) as ptr<u8>) as int
+    }
+    return total
+}
+
+#inline never
+fn bytes(int k):int {
+    [u8;70000] a = []
+    a[k] = 4
+    a[69999] = 5
+    return sum(&a[0] as anyptr, 70000)
+}
+
+#inline never
+fn words(int k):int {
+    [int;20000] a = [1, 2, 3]
+    a[k] = 40
+    int total = 0
+    for i in 0..20000 {
+        total += a[i]
+    }
+    return total
+}
+
+#inline never
+fn strings(int k):int {
+    [string;10000] a = ['one', 'two']
+    a[k] = 'three'
+    int total = 0
+    for i in 0..10000 {
+        total += a[i].len()
+    }
+    return total
+}
+
+#inline never
+fn fields(int k):int {
+    page_t p = page_t{id: 7}
+    p.data[k] = 1
+    return sum(&p.data[0] as anyptr, 100000) + p.id * 10 + p.name.len() * 100 + p.last * 1000
+}
+
+#inline never
+fn by_value(page_t p):int {
+    p.data[1] = 50
+    p.id = 3
+    return sum(&p.data[0] as anyptr, 100000) + p.id
+}
+
+#inline never
+fn make(int k):page_t {
+    page_t p = page_t{id: k}
+    p.data[99999] = 8
+    return p
+}
+
+#inline never
+fn nested(int k):int {
+    [[u8;1000];100] a = []
+    a[k][k] = 6
+    a[99][999] = 7
+    return sum(&a[0][0] as anyptr, 100000)
+}
+
+#inline never
+fn again():int {
+    int total = 0
+    for i in 0..3 {
+        [u8;80000] a = []
+        total += sum(&a[0] as anyptr, 80000)
+        a[i] = 9
+        a[79999] = 9
+    }
+    return total
+}
+
+fn main() {
+    println(dirty(5), bytes(100))
+    println(dirty(5), words(100))
+    println(dirty(5), strings(100))
+    println(dirty(5), fields(100))
+    println(dirty(5), nested(50))
+    println(dirty(5), again())
+
+    page_t p = make(2)
+    println(by_value(p), p.id, p.data[1], p.data[99999], p.name, p.last)
+    page_t q = p
+    q.data[99999] = 1
+    p = make(4)
+    println(p.id, p.data[99999], q.id, q.data[99999])
+}
+--- output.txt
+510 9
+510 46
+510 11
+510 9471
+510 13
+510 0
+61 2 0 8 page 9
+4 8 2 1
+
+=== test_repeated_element
+--- main.x
+type pair_t = struct {
+    int a
+    u8 b
+}
+
+int calls = 0
+
+fn next():int {
+    calls += 1
+    return calls
+}
+
+#inline never
+fn work(int k, u8 byte, f64 real):int {
+    [u8;70000] bytes = [byte;70000]
+    [bool;5000] flags = [true;5000]
+    [int;20000] zeros = [0;20000]
+    [int;20000] words = [next();20000]
+    [f64;5000] reals = [real;5000]
+    [pair_t;5000] pairs = [pair_t{a: next(), b: byte};5000]
+    [string;5000] names = ['ab';5000]
+    [[u8;3];5000] triples = [[1, 2, byte];5000]
+
+    pairs[1].a = 50
+    println(bytes[0], bytes[k], bytes[69999], flags[0], flags[4999], zeros[0], zeros[19999])
+    println(words[0], words[k], words[19999], calls, reals[0], reals[4999])
+    println(pairs[0].a, pairs[1].a, pairs[4999].a, pairs[k].b, names[0], names[4999], triples[0][2], triples[4999][1])
+
+    int total = 0
+    for i in 0..5000 {
+        total += pairs[i].a + names[i].len() + triples[i][0] as int
+    }
+    return total
+}
+
+fn main() {
+    println(work(100, 9, 1.5))
+}
+--- output.txt
+9 9 9 true true 0 0
+1 1 1 2 1.5 1.5
+2 50 2 9 ab ab 9 2
+25048
+
+=== test_called_from_n
+--- main.n
+import 'lib.x'
+
+fn main() {
+    println(lib.bytes(99999))
+
+    // the array of a .n file is taken from the gc
+    [u8;100000] a = [7;100000]
+    a[5] = 1
+    var b = a
+    a = []
+    println(a[5], a[99999], b[5], b[99999])
+
+    [string;10000] names = ['ab';10000]
+    names[1] = 'abc'
+    println(names[0], names[1], names[9999])
+}
+--- lib.x
+pub fn bytes(int k):int {
+    [u8;100000] a = []
+    a[k] = 7
+    return a[k] as int + a[0] as int
+}
+--- output.txt
+7
+0 0 1 7
+ab abc ab

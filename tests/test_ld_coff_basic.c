@@ -774,6 +774,69 @@ static void test_subsystem(const char *directory) {
     ld_options_deinit(&darwin);
 }
 
+static void write_resource_object(const char *path, const char *text) {
+    coff_object_t *object = coff_object_create_amd64("app.rc");
+    assert(object);
+    // windres makes one .rsrc, cvtres and zig rc a .rsrc$01 (the tree) and a .rsrc$02 (the data)
+    const char *names[] = {".rsrc$02", ".rsrc$01"};
+    const char *contents[] = {text, "tree"};
+    for (size_t i = 0; i < 2U; i++) {
+        coff_section_t *section = NULL;
+        assert(coff_object_add_section(
+                       object, names[i],
+                       LD_COFF_SCN_CNT_INITIALIZED_DATA | LD_COFF_SCN_MEM_READ,
+                       4U, &section) == COFF_WRITER_OK);
+        assert(coff_section_append(section, contents[i], 4U, 4U, NULL) ==
+               COFF_WRITER_OK);
+    }
+    uint8_t *bytes = NULL;
+    size_t size;
+    assert(coff_object_serialize(object, &bytes, &size) == COFF_WRITER_OK);
+    coff_object_destroy(object);
+    write_all(path, bytes, size);
+    free(bytes);
+}
+
+static void test_resources(const char *directory) {
+    char object[512], first[512], second[512], output[512];
+    snprintf(object, sizeof(object), "%s/resource-entry.obj", directory);
+    snprintf(first, sizeof(first), "%s/first-resource.obj", directory);
+    snprintf(second, sizeof(second), "%s/second-resource.obj", directory);
+    snprintf(output, sizeof(output), "%s/resource.exe", directory);
+    size_t size;
+    uint8_t *bytes = build_regular_import_override_object(&size);
+    write_all(object, bytes, size);
+    free(bytes);
+    write_resource_object(first, "icon");
+    write_resource_object(second, "logo");
+
+    diagnostic_capture_t capture = {{0}};
+    assert(link_inputs(object, first, output, NULL, &capture) == LD_OK);
+    bytes = read_all(output, &size);
+    ld_coff_view_t view = {bytes, size};
+    uint32_t rva, raw;
+    assert(pe_has_section(view, ".rsrc", &rva, &raw));
+    assert(pe_directory_rva(view, LD_PE_DIRECTORY_RESOURCE) == rva);
+    assert(pe_directory_size(view, LD_PE_DIRECTORY_RESOURCE) == 8U);
+    assert(memcmp(bytes + raw, "treeicon", 8U) == 0);
+    free(bytes);
+
+    char *inputs[] = {object, first, second};
+    ld_options_t options = {0};
+    options.os = LD_OS_WINDOWS;
+    options.arch = LD_ARCH_AMD64;
+    options.output_path = output;
+    options.entry_symbol = "entry";
+    options.inputs.items = inputs;
+    options.inputs.count = 3U;
+    options.inputs.capacity = 3U;
+    options.diagnostic = diagnostic;
+    options.diagnostic_context = &capture;
+    assert(ld_link(&options) == LD_INVALID_INPUT);
+    assert(strstr(capture.message, "second-resource.obj: more than one resource object"));
+    assert(strstr(capture.message, "first-resource.obj"));
+}
+
 static void test_base_relocation(const char *directory) {
     char object[512], import[512], output[512];
     snprintf(object, sizeof(object), "%s/baserel.obj", directory);
@@ -1240,6 +1303,7 @@ int main(void) {
     test_atomic_output_replace(directory);
     test_minimal_import_and_determinism(directory);
     test_subsystem(directory);
+    test_resources(directory);
     test_base_relocation(directory);
     test_object_definitions_override_earlier_import(directory);
     test_later_archive_does_not_override_weak_external(directory);

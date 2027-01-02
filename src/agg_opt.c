@@ -1581,7 +1581,7 @@ static bool copy_elim_one(copies_t *x, int m) {
     lir_var_t *src = memcpy_src(cp)->value;
     int dst_lea = agg_lea_index(x, memcpy_dst(cp));
     int src_lea = agg_lea_index(x, memcpy_src(cp));
-    if (dst_lea < 0 || src_lea < 0 || dst_lea == src_lea || table_exist(o->c->stack_pins, src->old) || size > 4096) {
+    if (dst_lea < 0 || src_lea < 0 || dst_lea == src_lea || table_exist(o->c->stack_pins, src->old)) {
         return false;
     }
 
@@ -1623,14 +1623,15 @@ static bool copy_elim_one(copies_t *x, int m) {
         }
         lir_op_t *op = o->ops[i];
         if (op->code == LIR_OPCODE_LABEL || lir_op_branch(op) || op->code == LIR_OPCODE_RETURN) {
+            free(bytes);
             return false;
         }
         covered_bytes(op, derived, size, bytes);
     }
-    for (int64_t i = 0; i < size; ++i) {
-        if (!bytes[i]) {
-            return false;
-        }
+    bool whole = memchr(bytes, false, size) == NULL;
+    free(bytes);
+    if (!whole) {
+        return false;
     }
 
     // dst and the vars that point into it: none used before the copy, none let go in a loop

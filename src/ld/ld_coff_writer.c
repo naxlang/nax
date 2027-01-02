@@ -598,6 +598,13 @@ static int ld_coff_collect_sections(ld_coff_context_t *ctx) {
             free(name);
             if (!output)
                 return ld_coff_fail(ctx, LD_IO_ERROR, "out of memory");
+            // .rsrc is one tree that starts with its root, two of them in a row are not a tree
+            if (output->input_count != 0U && output->inputs[0]->object != object &&
+                strcmp(output->name, ".rsrc") == 0)
+                return ld_coff_fail(ctx, LD_INVALID_INPUT,
+                                    "%s: more than one resource object, already got %s",
+                                    object->display_name,
+                                    output->inputs[0]->object->display_name);
             int status = ld_coff_output_add(ctx, output, section);
             if (status != LD_OK) return status;
         }
@@ -1621,6 +1628,11 @@ static int ld_coff_write_pe(ld_coff_context_t *ctx, uint8_t **result,
                                 LD_PE_DIRECTORY_IMPORT,
                                 idata->rva + import_start,
                                 import_end - import_start);
+    ld_coff_output_section_t *rsrc = ld_coff_output_named(ctx, ".rsrc");
+    if (rsrc && rsrc->virtual_size)
+        ld_coff_write_directory(image, (size_t) image_size,
+                                LD_PE_DIRECTORY_RESOURCE, rsrc->rva,
+                                rsrc->virtual_size);
     ld_coff_output_section_t *pdata = ld_coff_output_named(ctx, ".pdata");
     if (pdata && pdata->virtual_size)
         ld_coff_write_directory(image, (size_t) image_size,

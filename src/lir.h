@@ -40,6 +40,7 @@
 #define FOR_COND_IDENT ".FC"
 #define FOR_TRADITION_IDENT ".FT"
 #define FOR_ITERATOR_IDENT ".FI"
+#define ARRAY_REPEAT_IDENT ".REPEAT"
 #define IF_IDENT ".IF"
 #define IF_END_IDENT ".END"
 #define IF_ALTERNATE_IDENT ".ALTERNATE"
@@ -133,6 +134,7 @@
 
 #define RT_CALL_GC_MALLOC "gc_malloc"
 #define RT_CALL_MALLOC "malloc" // libc, memory the gc does not see
+#define RT_CALL_MEMSET "memset" // libc
 
 #define RT_CALL_RUNTIME_EVAL_GC "runtime_eval_gc"
 
@@ -1098,6 +1100,10 @@ static inline lir_op_t *lir_op_lea(lir_operand_t *dst, lir_operand_t *src) {
     return lir_op_new(LIR_OPCODE_LEA, src, NULL, dst);
 }
 
+// zeros up to this size are stores, more are one CLV of all the bytes, which lir_zero_calls makes a call of memset: it is
+// faster from here on
+#define LIR_ZERO_INLINE_MAX 1024
+
 // a MEMCPY up to this size is unrolled, a larger one is a loop that copies lir_memcpy_step() bytes a turn, as Go
 // copies a value of a known size in a loop of its own (LoweredMove of arm64) and calls no memmove: the copy of a
 // struct argument to the stack is made while the argument registers are being set, which a call would take
@@ -1308,6 +1314,11 @@ static inline lir_operand_t *temp_var_operand(module_t *m, type_t type) {
     return operand_new(LIR_OPERAND_VAR, lir_var_typed(var_unique_ident(m, TEMP_IDENT), type));
 }
 
+// whether a value of type t is made in the heap of the gc. .x code has no gc: all its values are on the stack
+static inline bool lir_in_heap(module_t *m, type_t t) {
+    return t.in_heap && !m->is_x;
+}
+
 /**
  * @param type
  * @return
@@ -1320,7 +1331,7 @@ static inline lir_operand_t *temp_var_operand_with_alloc(module_t *m, type_t typ
 
     // 如果 type 是一个 struct, 则为 struct 申请足够的空间
     if (type.storage_kind == STORAGE_KIND_IND) {
-        if (type.in_heap) {
+        if (lir_in_heap(m, type)) {
             lir_var->type = type_kind_new(TYPE_ANYPTR);
 
             OP_PUSH(lir_rtcall(RT_CALL_GC_MALLOC, target, 1, int_operand(type_hash_use(type))));
@@ -2104,5 +2115,11 @@ bool *lir_loop_spans(lir_op_t **ops, bool *dead, int n);
  * written 16 bytes at a time. For an architecture that has unaligned 16 byte stores, before its lowering.
  */
 void lir_merge_zero_stores(closure_t *c, basic_block_t *block);
+
+/**
+ * After the aggregate copies are merged (src/agg_opt.c), which need such a CLV as one write: a CLV of more than
+ * LIR_ZERO_INLINE_MAX bytes becomes a call of memset, as LLVM makes of a large zero
+ */
+void lir_zero_calls(closure_t *c);
 
 #endif // NAX_SRC_LIR_H_

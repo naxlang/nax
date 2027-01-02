@@ -1805,15 +1805,15 @@ nax-test/main.x:8:21: #naked asm 'two' has other registers than a call, it is ca
 === test_naked_result_abi_one
 --- main.x
 #naked
-asm one(): i64 R5 {
-    R5 = 1
+asm one(): i64 R3 {
+    R3 = 1
     RET
 }
 fn main() {
     println(one())
 }
 --- output.txt
-nax-test/main.x:7:16: #naked asm 'one' has other registers than a call, it is called as R5 = CALL one()
+nax-test/main.x:7:16: #naked asm 'one' has other registers than a call, it is called as R3 = CALL one()
 
 === test_naked_result_abi_three
 --- main.x

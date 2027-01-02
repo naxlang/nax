@@ -32,14 +32,19 @@ short import objects, and the controlled Nax Windows sysroot. It implements
 lazy archive extraction, strong/weak/common/import symbols, COMDAT and
 associative COMDAT selection, `$` subsection ordering, AMD64 and ARM64 relocations,
 imports/IAT/thunks, TLS, `.pdata`/`.xdata`, base relocations, DWARF section
-retention, and deterministic map output.
+retention, resources from a COFF object, and deterministic map output.
+
+The icon, the version and the manifest of a program are resources: compile the
+`.rc` file to a COFF object (`windres app.rc app.obj`, or
+`zig rc /:output-format coff /:target x64 app.rc app.obj`) and link it with
+`--ldflags "app.obj"`. There can be one such object. A `.res` file is not read.
 
 LLVM bitcode and COFF objects containing LTCG data are rejected with a
 diagnostic instructing the producer to rebuild with `-fno-lto`.
 
 The first release deliberately does not implement LTO/LTCG, PDB or CodeView
-type merging, incremental linking, DLL/export generation, resources,
-manifests, delay imports, CFG/load-config rewriting, Authenticode, ICF, PGO,
+type merging, incremental linking, DLL/export generation, `.res` files,
+delay imports, CFG/load-config rewriting, Authenticode, ICF, PGO,
 ARM64EC, 32-bit targets, or range extension thunks: an ARM64 branch that does
 not reach its target is an error.
 
@@ -64,7 +69,7 @@ The selectively translated semantic areas are:
 - `lld/COFF/MapFile.*`
 
 `LTO.*`, PDB/CodeView/MSF code, the full driver/options layer, ICF and
-call-graph sorting, DLL export/resource paths, and targets other than AMD64
+call-graph sorting, DLL export and `.res` paths, and targets other than AMD64
 and ARM64 are not translated. LLVM containers and class hierarchies are replaced with Nax's
 C containers, arenas, tagged unions, and explicit dispatch. Input parsing is
 performed through checked little-endian readers rather than casting untrusted

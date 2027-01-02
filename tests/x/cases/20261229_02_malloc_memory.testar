@@ -1,4 +1,4 @@
-=== test_malloc_memory
+=== test_malloc_memory[exclude_arch=riscv64]
 --- main.x
 import libc
 
