@@ -250,7 +250,7 @@ static inline int tls_init_ssl_context(inner_tls_conn_t *conn, n_string_t *serve
         mbedtls_ssl_conf_authmode(&conn->conf, MBEDTLS_SSL_VERIFY_NONE);
     } else {
         mbedtls_ssl_conf_authmode(&conn->conf, MBEDTLS_SSL_VERIFY_REQUIRED);
-        mbedtls_ssl_conf_ca_chain(&conn->conf, tls_system_roots(), NULL);
+        tls_conf_roots(&conn->conf, &conn->ssl);
     }
     // 设置随机数生成器
     mbedtls_ssl_conf_rng(&conn->conf, mbedtls_ctr_drbg_random, &conn->ctr_drbg);
