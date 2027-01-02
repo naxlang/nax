@@ -427,6 +427,13 @@ static int ld_parse_flag_token(ld_options_t *options, const char *token, const c
         options->no_exported_symbols = true;
         return LD_OK;
     }
+    if (strcmp(token, "--subsystem") == 0) {
+        if (options->os != LD_OS_WINDOWS) return LD_UNSUPPORTED;
+        options->subsystem_windows = strcmp(next, "windows") == 0;
+        if (!options->subsystem_windows && strcmp(next, "console") != 0) return LD_INVALID_ARGUMENT;
+        *consumed = true;
+        return LD_OK;
+    }
     if (strcmp(token, "-framework") == 0) {
         if (!next || !*next) {
             return LD_INVALID_ARGUMENT;
@@ -577,7 +584,7 @@ int ld_parse_flags(ld_options_t *options, const char *flags) {
             strcmp(token, "-weak_library") == 0 ||
             strcmp(token, "-weak-l") == 0 || strcmp(token, "-F") == 0 ||
             strcmp(token, "-L") == 0 || strcmp(token, "-l") == 0 ||
-            strcmp(token, "-rpath") == 0 || strcmp(token, "-u") == 0) {
+            strcmp(token, "-rpath") == 0 || strcmp(token, "-u") == 0 || strcmp(token, "--subsystem") == 0) {
             bool next_present = false;
             result = ld_shell_token(flags, length, &position, next, sizeof(next), &next_present);
             if (result != LD_OK) {

@@ -1577,7 +1577,7 @@ static int ld_coff_write_pe(ld_coff_context_t *ctx, uint8_t **result,
     ld_coff_write_u32(image, (size_t) image_size, optional + 60U,
                       ctx->size_of_headers);
     ld_coff_write_u16(image, (size_t) image_size, optional + 68U,
-                      LD_PE_SUBSYSTEM_WINDOWS_CUI);
+                      ctx->options->subsystem_windows ? LD_PE_SUBSYSTEM_WINDOWS_GUI : LD_PE_SUBSYSTEM_WINDOWS_CUI);
     uint16_t dll_characteristics = LD_PE_DLL_NX_COMPAT |
                                    LD_PE_DLL_TERMINAL_SERVER_AWARE;
     if (ctx->options->pie && has_base_relocations)
