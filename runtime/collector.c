@@ -440,7 +440,7 @@ static void scan_stack(n_processor_t *p, coroutine_t *co) {
     uint64_t size = save_stack.valid_sz;
     assert(size > 0);
 
-#ifdef __WINDOWS
+#if defined(__WINDOWS) && defined(__AMD64)
     // C frames do not chain there: rbp points into the frame, as the unwind tables want it, and not at the rbp that was
     // saved. A walk up from it reads what a slot happens to hold, and when that is an address in the stack, the frames
     // that are alive are passed over. So the whole stack is scanned.
@@ -648,7 +648,7 @@ static void scan_stack(n_processor_t *p, coroutine_t *co) {
     }
 
     DEBUGF("[runtime_gc.scan_stack] completed, p_index=%d, co=%p", p->index, co);
-#endif // __WINDOWS
+#endif // __WINDOWS && __AMD64
 }
 
 /**

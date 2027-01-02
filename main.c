@@ -66,7 +66,8 @@ void print_help() {
     printf("    - linux_riscv64  Linux on RISCV 64-bit architecture\n");
     printf("    - darwin_amd64   macOS on x86-64 architecture\n");
     printf("    - darwin_arm64   macOS on ARM 64-bit architecture (Apple Silicon)\n");
-    printf("    - windows_amd64  Windows on x86-64 architecture\n\n");
+    printf("    - windows_amd64  Windows on x86-64 architecture\n");
+    printf("    - windows_arm64  Windows on ARM 64-bit architecture\n\n");
 
     printf("Examples:\n");
     printf("  nax build main.n                         # Basic build\n");

@@ -212,6 +212,7 @@ struct ld_coff_context {
     uint32_t *base_relocations;
     size_t base_relocation_count;
     size_t base_relocation_capacity;
+    uint16_t machine;
     uint64_t image_base;
     uint32_t section_alignment;
     uint32_t file_alignment;
@@ -226,7 +227,7 @@ void ld_coff_context_init(ld_coff_context_t *ctx,
                           const ld_options_t *options);
 void ld_coff_context_deinit(ld_coff_context_t *ctx);
 int ld_coff_fail(ld_coff_context_t *ctx, int code, const char *format, ...);
-const char *ld_coff_relocation_name(uint16_t type);
+const char *ld_coff_relocation_name(uint16_t machine, uint16_t type);
 int ld_coff_relocation_fail(ld_coff_context_t *ctx, int code,
                             const ld_coff_object_t *object,
                             const ld_coff_section_t *section,

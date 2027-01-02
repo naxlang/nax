@@ -789,17 +789,81 @@ static slice_t *arm64_native_mov(closure_t *c, lir_op_t *op) {
 // the highest offset of a stp or ldp of two 8 byte registers
 #define ARM64_PAIR_REACH 504
 
+// the unwind codes of Windows, https://learn.microsoft.com/cpp/build/arm64-exception-handling#unwind-codes
+#define ARM64_UNWIND_SAVE_FPLR(offset) (0x40 | (offset) / 8) // stp x29, x30, [sp, #offset]
+#define ARM64_UNWIND_SAVE_FPLR_X 0x81 // stp x29, x30, [sp, #-16]!
+#define ARM64_UNWIND_SET_FP 0xe1 // mov x29, sp
+#define ARM64_UNWIND_ADD_FP(offset) (0xe200 | (offset) / 8) // add x29, sp, #offset
+#define ARM64_UNWIND_NOP 0xe3
+#define ARM64_UNWIND_END 0xe4
+
+// sp moves by size
+static uint32_t arm64_unwind_alloc(int64_t size) {
+    int64_t units = size / 16;
+    return units < 0x20 ? units : units < 0x800 ? 0xc000 | units
+                                                : 0xe0000000 | units;
+}
+
+// reg, or the pair reg and the register after it, at [sp, #offset]
+static uint32_t arm64_unwind_save(reg_t *reg, bool pair, int64_t offset) {
+    bool is_float = reg->flag & FLAG(LIR_FLAG_ALLOC_FLOAT);
+    uint32_t code = is_float ? (pair ? 0xd800 : 0xdc00) : (pair ? 0xc800 : 0xd000);
+    return code | (reg->index - (is_float ? 8 : 19)) << 6 | offset / 8;
+}
+
+// an instruction of the prologue with its unwind code, arm64_native_return makes those of the epilogue
+static arm64_asm_inst_t *arm64_frame_inst(arm64_asm_inst_t *inst, uint32_t unwind) {
+    if (BUILD_OS == OS_WINDOWS) {
+        inst->unwind = unwind;
+    }
+    return inst;
+}
+
+/**
+ * Moves sp by size: down with R_SUB, up with R_ADD
+ */
+static void arm64_frame_move(lir_op_t *op, slice_t *operations, arm64_asm_raw_opcode_t code, int64_t size,
+                             bool probe) {
+    int start = operations->count;
+    if (probe) {
+        // __chkstk takes the size in units of 16 bytes in x15 and keeps every register but x16 and x17
+        arm64_mov_imm(op, operations, ARM64_REG(x15), size / 16);
+        slice_push(operations, ARM64_INST(R_BL, ARM64_SYM("__chkstk", false, 0, 0)));
+        // 3 is lsl of the extended form, the one that takes sp
+        slice_push(operations, ARM64_INST(R_SUB, ARM64_REG(sp), ARM64_REG(sp), ARM64_REG(x15), ARM64_EXTEND(3, 4)));
+    } else {
+        arm64_asm_operand_t *amount = arm64_imm_through(op, operations, size, ARM64_FRAME_TMP);
+        slice_push(operations, ARM64_INST(code, ARM64_REG(sp), ARM64_REG(sp), amount));
+    }
+    for (int i = start; i < operations->count; ++i) {
+        arm64_frame_inst(operations->take[i],
+                         i == operations->count - 1 ? arm64_unwind_alloc(size) : ARM64_UNWIND_NOP);
+    }
+}
+
+// Windows grows the stack a page at a time, so __chkstk touches the pages of a large frame first
+static bool arm64_frame_probed(int64_t size) {
+    return BUILD_OS == OS_WINDOWS && size >= 4096;
+}
+
+/**
+ * The outgoing stack arguments, below the callee-saved registers, that sp moves past in an instruction of its own. An
+ * unwind code of Windows holds the slot of a register up to ARM64_PAIR_REACH above sp, however many arguments there are
+ */
+static int64_t arm64_split_outgoing(closure_t *c, int64_t frame_size) {
+    return BUILD_OS == OS_WINDOWS && frame_size > ARM64_PAIR_REACH ? c->call_stack_max_offset : 0;
+}
+
 /**
  * The slot of the i-th callee-saved register: above the outgoing stack arguments at sp, which a call
  * would overwrite, and below the locals
  */
-static int64_t arm64_callee_saved_offset(closure_t *c, int i) {
-    return c->call_stack_max_offset + (c->callee_saved->count - 1 - i) * QWORD;
+static int64_t arm64_callee_saved_offset(closure_t *c, int i, int64_t outgoing) {
+    return outgoing + (c->callee_saved->count - 1 - i) * QWORD;
 }
 
-static arm64_asm_operand_t *arm64_callee_saved_slot(closure_t *c, lir_op_t *op, slice_t *operations, int i) {
-    int64_t offset = arm64_callee_saved_offset(c, i);
-    if (offset <= 255) {
+static arm64_asm_operand_t *arm64_callee_saved_slot(lir_op_t *op, slice_t *operations, int64_t offset) {
+    if (offset <= ARM64_PAIR_REACH) {
         return ARM64_INDIRECT(sp, offset, 0, QWORD);
     }
 
@@ -812,24 +876,29 @@ static arm64_asm_operand_t *arm64_callee_saved_slot(closure_t *c, lir_op_t *op, 
  * Stores (STR/STP) or loads (LDR/LDP) the callee-saved registers. Register i+1 has the slot below register i, so two
  * neighbours of a kind within the reach of an stp offset go in one instruction
  */
-static void arm64_callee_saved_move(closure_t *c, lir_op_t *op, slice_t *operations, bool store) {
+static void arm64_callee_saved_move(closure_t *c, lir_op_t *op, slice_t *operations, bool store, int64_t outgoing) {
     slice_t *saved = c->callee_saved;
     for (int i = 0; i < saved->count;) {
         reg_t *reg = saved->take[i];
         if (i + 1 < saved->count) {
             reg_t *next = saved->take[i + 1];
             bool same_kind = (reg->flag & FLAG(LIR_FLAG_ALLOC_FLOAT)) == (next->flag & FLAG(LIR_FLAG_ALLOC_FLOAT));
-            int64_t low = arm64_callee_saved_offset(c, i + 1);
-            if (same_kind && low <= ARM64_PAIR_REACH) {
-                slice_push(operations, ARM64_INST(store ? R_STP : R_LDP, ARM64_REG(next), ARM64_REG(reg),
-                                                  ARM64_INDIRECT(sp, low, 0, OWORD)));
+            // an unwind code takes a pair of consecutive registers
+            bool pairs = same_kind && (BUILD_OS != OS_WINDOWS || next->index + 1 == reg->index);
+            int64_t low = arm64_callee_saved_offset(c, i + 1, outgoing);
+            if (pairs && low <= ARM64_PAIR_REACH) {
+                arm64_asm_inst_t *inst = ARM64_INST(store ? R_STP : R_LDP, ARM64_REG(next), ARM64_REG(reg),
+                                                    ARM64_INDIRECT(sp, low, 0, OWORD));
+                slice_push(operations, arm64_frame_inst(inst, arm64_unwind_save(next, true, low)));
                 i += 2;
                 continue;
             }
         }
 
-        arm64_asm_operand_t *slot = arm64_callee_saved_slot(c, op, operations, i);
-        slice_push(operations, ARM64_INST(store ? R_STR : R_LDR, ARM64_REG(reg), slot));
+        int64_t offset = arm64_callee_saved_offset(c, i, outgoing);
+        arm64_asm_operand_t *slot = arm64_callee_saved_slot(op, operations, offset);
+        arm64_asm_inst_t *inst = ARM64_INST(store ? R_STR : R_LDR, ARM64_REG(reg), slot);
+        slice_push(operations, arm64_frame_inst(inst, arm64_unwind_save(reg, false, offset)));
         i += 1;
     }
 }
@@ -857,21 +926,32 @@ static slice_t *arm64_native_return(closure_t *c, lir_op_t *op) {
     }
 
     // 恢复 callee-saved 寄存器
-    arm64_callee_saved_move(c, op, operations, false);
+    int64_t outgoing = arm64_split_outgoing(c, c->stack_offset);
+    if (outgoing) {
+        arm64_frame_move(op, operations, R_ADD, outgoing, false);
+    }
+    arm64_callee_saved_move(c, op, operations, false, c->call_stack_max_offset - outgoing);
 
     // 恢复 fp(x29) 和 lr(x30)
     if (c->stack_offset > ARM64_PAIR_REACH) {
         // fp points at the two saved registers: ldp x29, x30, [sp], #16, whatever the size of the frame
-        slice_push(operations, ARM64_INST(R_ADD, ARM64_REG(sp), ARM64_REG(fp), ARM64_IMM(0)));
-        slice_push(operations, ARM64_INST(R_LDP, ARM64_REG(fp), ARM64_REG(lr), ARM64_INDIRECT(sp, 16, 2, OWORD)));
+        slice_push(operations, arm64_frame_inst(ARM64_INST(R_ADD, ARM64_REG(sp), ARM64_REG(fp), ARM64_IMM(0)),
+                                                ARM64_UNWIND_SET_FP));
+        slice_push(operations, arm64_frame_inst(ARM64_INST(R_LDP, ARM64_REG(fp), ARM64_REG(lr),
+                                                           ARM64_INDIRECT(sp, 16, 2, OWORD)),
+                                                ARM64_UNWIND_SAVE_FPLR_X));
     } else {
-        slice_push(operations, ARM64_INST(R_LDP, ARM64_REG(fp), ARM64_REG(lr),
-                                          ARM64_INDIRECT(sp, c->stack_offset, 0, OWORD)));
-        slice_push(operations, ARM64_INST(R_ADD, ARM64_REG(sp), ARM64_REG(sp), ARM64_IMM(c->stack_offset + 16)));
+        slice_push(operations, arm64_frame_inst(ARM64_INST(R_LDP, ARM64_REG(fp), ARM64_REG(lr),
+                                                           ARM64_INDIRECT(sp, c->stack_offset, 0, OWORD)),
+                                                ARM64_UNWIND_SAVE_FPLR(c->stack_offset)));
+        arm64_frame_move(op, operations, R_ADD, c->stack_offset + 16, false);
     }
 
     // 返回
-    slice_push(operations, ARM64_INST(R_RET));
+    slice_push(operations, arm64_frame_inst(ARM64_INST(R_RET), ARM64_UNWIND_END));
+    SLICE_FOR(operations) {
+        ((arm64_asm_inst_t *) SLICE_VALUE(operations))->epilogue = true;
+    }
     return operations;
 }
 
@@ -1409,6 +1489,15 @@ static slice_t *arm64_native_safepoint(closure_t *c, lir_op_t *op) {
     return operations;
 }
 
+// the integer registers first, then the float ones, each from the highest down, so neighbours pair in stp/ldp
+static int arm64_callee_saved_order(const void *a, const void *b) {
+    reg_t *left = *(reg_t *const *) a;
+    reg_t *right = *(reg_t *const *) b;
+    bool left_float = left->flag & FLAG(LIR_FLAG_ALLOC_FLOAT);
+    bool right_float = right->flag & FLAG(LIR_FLAG_ALLOC_FLOAT);
+    return left_float != right_float ? left_float - right_float : right->index - left->index;
+}
+
 static slice_t *arm64_native_fn_begin(closure_t *c, lir_op_t *op) {
     slice_t *operations = slice_new();
     if (c->fndef->is_naked || c->frameless) {
@@ -1418,17 +1507,8 @@ static slice_t *arm64_native_fn_begin(closure_t *c, lir_op_t *op) {
     int64_t offset = c->stack_offset;
     offset += c->call_stack_max_offset;
 
-    // the integer registers first, then the float ones, so neighbours of a kind pair in stp/ldp. the returns, natived
-    // after fn_begin, read this order
-    slice_t *ints = slice_new();
-    slice_t *floats = slice_new();
-    SLICE_FOR(c->callee_saved) {
-        reg_t *reg = SLICE_VALUE(c->callee_saved);
-        slice_push(reg->flag & FLAG(LIR_FLAG_ALLOC_FLOAT) ? floats : ints, reg);
-    }
-    c->callee_saved->count = 0;
-    slice_concat(c->callee_saved, ints);
-    slice_concat(c->callee_saved, floats);
+    // the returns, natived after fn_begin, read this order
+    qsort(c->callee_saved->take, c->callee_saved->count, sizeof(void *), arm64_callee_saved_order);
 
     // callee-saved 寄存器占用的栈空间
     int64_t callee_saved_size = c->callee_saved->count * QWORD;
@@ -1437,21 +1517,30 @@ static slice_t *arm64_native_fn_begin(closure_t *c, lir_op_t *op) {
     // 进行最终的对齐, linux arm64 中栈一般都是是按 16byte 对齐的
     offset = align_up(offset, ARM64_STACK_ALIGN_SIZE);
 
+    int64_t outgoing = arm64_split_outgoing(c, offset);
     if (offset > ARM64_PAIR_REACH) {
         // stp x29, x30, [sp, #-16]!; mov x29, sp; sub sp, sp, #offset
-        slice_push(operations, ARM64_INST(R_STP, ARM64_REG(fp), ARM64_REG(lr), ARM64_INDIRECT(sp, -16, 1, OWORD)));
-        slice_push(operations, ARM64_INST(R_ADD, ARM64_REG(fp), ARM64_REG(sp), ARM64_IMM(0)));
-        arm64_asm_operand_t *offset_operand = arm64_imm_through(op, operations, offset, ARM64_FRAME_TMP);
-        slice_push(operations, ARM64_INST(R_SUB, ARM64_REG(sp), ARM64_REG(sp), offset_operand));
+        slice_push(operations, arm64_frame_inst(ARM64_INST(R_STP, ARM64_REG(fp), ARM64_REG(lr),
+                                                           ARM64_INDIRECT(sp, -16, 1, OWORD)),
+                                                ARM64_UNWIND_SAVE_FPLR_X));
+        slice_push(operations, arm64_frame_inst(ARM64_INST(R_ADD, ARM64_REG(fp), ARM64_REG(sp), ARM64_IMM(0)),
+                                                ARM64_UNWIND_SET_FP));
+        arm64_frame_move(op, operations, R_SUB, offset - outgoing, arm64_frame_probed(offset));
     } else {
         // sp moves once, a call takes longer when it moves twice. +16: fp and lr
-        slice_push(operations, ARM64_INST(R_SUB, ARM64_REG(sp), ARM64_REG(sp), ARM64_IMM(offset + 16)));
-        slice_push(operations, ARM64_INST(R_STP, ARM64_REG(fp), ARM64_REG(lr), ARM64_INDIRECT(sp, offset, 0, OWORD)));
-        slice_push(operations, ARM64_INST(R_ADD, ARM64_REG(fp), ARM64_REG(sp), ARM64_IMM(offset)));
+        arm64_frame_move(op, operations, R_SUB, offset + 16, false);
+        slice_push(operations, arm64_frame_inst(ARM64_INST(R_STP, ARM64_REG(fp), ARM64_REG(lr),
+                                                           ARM64_INDIRECT(sp, offset, 0, OWORD)),
+                                                ARM64_UNWIND_SAVE_FPLR(offset)));
+        slice_push(operations, arm64_frame_inst(ARM64_INST(R_ADD, ARM64_REG(fp), ARM64_REG(sp), ARM64_IMM(offset)),
+                                                ARM64_UNWIND_ADD_FP(offset)));
     }
 
     // 保存 callee-saved 寄存器
-    arm64_callee_saved_move(c, op, operations, true);
+    arm64_callee_saved_move(c, op, operations, true, c->call_stack_max_offset - outgoing);
+    if (outgoing) {
+        arm64_frame_move(op, operations, R_SUB, outgoing, arm64_frame_probed(outgoing));
+    }
 
     // gc_bits 补 0
     if (c->call_stack_max_offset) {
@@ -1474,7 +1563,8 @@ static slice_t *arm64_native_lea(closure_t *c, lir_op_t *op) {
     arm64_asm_operand_t *result = lir_operand_trans_arm64(c, op, op->output, operations);
 
     if (op->first->assert_type == LIR_OPERAND_SYMBOL_LABEL || op->first->assert_type == LIR_OPERAND_SYMBOL_VAR) {
-        if (!first->symbol.is_local) {
+        // the addresses of a COFF image are all its own, an import is one of a thunk in it
+        if (!first->symbol.is_local && BUILD_OS != OS_WINDOWS) {
             // External symbol addresses are loaded through the GOT so imports
             // can be resolved by dyld instead of requiring a link-time address.
             arm64_asm_operand_t *got_page = ARM64_SYM(first->symbol.name, first->symbol.is_local,
@@ -1918,7 +2008,8 @@ static void arm64_native_blocks(closure_t *c) {
 
 // a LDR/STR of an x, w, d or s register at [base, #offset], no writeback: its operands, else false
 static bool arm64_pairable(arm64_asm_inst_t *inst, arm64_asm_operand_t **reg, arm64_asm_operand_t **mem) {
-    if ((inst->raw_opcode != R_STR && inst->raw_opcode != R_LDR) || inst->count != 2) {
+    // an unwind code is of one instruction
+    if ((inst->raw_opcode != R_STR && inst->raw_opcode != R_LDR) || inst->count != 2 || inst->unwind) {
         return false;
     }
     arm64_asm_operand_t *r = inst->operands[0];

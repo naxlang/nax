@@ -3,4 +3,4 @@ version = "0.1.0"
 type = "bin"
 
 [links]
-abi_fixture = { windows_amd64 = "abi_fixture.obj" }
+abi_fixture = { windows_amd64 = "abi_fixture.obj", windows_arm64 = "abi_fixture.obj" }

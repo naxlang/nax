@@ -67,6 +67,10 @@
 #define ACO_REG_IDX_BP 12
 #define ACO_REG_IDX_FPU 15
 #define ACO_REG_IDX_CURRENT_CO 10 // x27
+#ifdef __WINDOWS
+#define ACO_REG_IDX_STACK_BASE 24 // after d15
+#define ACO_REG_IDX_STACK_LIMIT 25
+#endif
 #elif defined(__riscv) && (__riscv_xlen == 64)
 #define ACO_REG_IDX_RETADDR 12 // ra 寄存器在索引 12 (偏移量 96)
 #define ACO_REG_IDX_SP 13 // sp 寄存器在索引 13 (偏移量 104)
@@ -125,7 +129,11 @@ struct aco_s {
     void *reg[9]; // amd64 使用
 #endif
 #elif defined(__ARM64)
+#ifdef __WINDOWS
+    void *reg[26]; // d8-d15 from slot 16, then the StackBase and StackLimit of the TEB
+#else
     void *reg[24]; // d8-d15 from slot 16
+#endif
 #elif defined(__RISCV64)
     void *reg[28]; // fs0-fs11 from slot 16
 #else
@@ -155,6 +163,13 @@ _Static_assert(offsetof(aco_t, reg) + ACO_REG_IDX_STACK_BASE * sizeof(void *) ==
                "Win64 aco StackBase offset must match acosw.S");
 _Static_assert(offsetof(aco_t, reg) + ACO_REG_IDX_STACK_LIMIT * sizeof(void *) == 0x108,
                "Win64 aco StackLimit offset must match acosw.S");
+#endif
+
+#if defined(__ARM64) && defined(__WINDOWS)
+_Static_assert(offsetof(aco_t, reg) + ACO_REG_IDX_STACK_BASE * sizeof(void *) == 0xc0,
+               "aco StackBase offset must match acosw.S");
+_Static_assert(offsetof(aco_t, reg) + ACO_REG_IDX_STACK_LIMIT * sizeof(void *) == 0xc8,
+               "aco StackLimit offset must match acosw.S");
 #endif
 
 #define aco_likely(x) (__builtin_expect(!!(x), 1))

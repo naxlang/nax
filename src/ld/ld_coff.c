@@ -53,35 +53,44 @@ int ld_coff_fail(ld_coff_context_t *ctx, int code, const char *format, ...) {
     return code;
 }
 
-const char *ld_coff_relocation_name(uint16_t type) {
-    switch (type) {
-        case LD_COFF_REL_AMD64_ABSOLUTE:
-            return "ABSOLUTE";
-        case LD_COFF_REL_AMD64_ADDR64:
-            return "ADDR64";
-        case LD_COFF_REL_AMD64_ADDR32:
-            return "ADDR32";
-        case LD_COFF_REL_AMD64_ADDR32NB:
-            return "ADDR32NB";
-        case LD_COFF_REL_AMD64_REL32:
-            return "REL32";
-        case LD_COFF_REL_AMD64_REL32_1:
-            return "REL32_1";
-        case LD_COFF_REL_AMD64_REL32_2:
-            return "REL32_2";
-        case LD_COFF_REL_AMD64_REL32_3:
-            return "REL32_3";
-        case LD_COFF_REL_AMD64_REL32_4:
-            return "REL32_4";
-        case LD_COFF_REL_AMD64_REL32_5:
-            return "REL32_5";
-        case LD_COFF_REL_AMD64_SECTION:
-            return "SECTION";
-        case LD_COFF_REL_AMD64_SECREL:
-            return "SECREL";
-        default:
-            return "UNKNOWN";
-    }
+const char *ld_coff_relocation_name(uint16_t machine, uint16_t type) {
+    static const char *const amd64[] = {
+            [LD_COFF_REL_AMD64_ABSOLUTE] = "ABSOLUTE",
+            [LD_COFF_REL_AMD64_ADDR64] = "ADDR64",
+            [LD_COFF_REL_AMD64_ADDR32] = "ADDR32",
+            [LD_COFF_REL_AMD64_ADDR32NB] = "ADDR32NB",
+            [LD_COFF_REL_AMD64_REL32] = "REL32",
+            [LD_COFF_REL_AMD64_REL32_1] = "REL32_1",
+            [LD_COFF_REL_AMD64_REL32_2] = "REL32_2",
+            [LD_COFF_REL_AMD64_REL32_3] = "REL32_3",
+            [LD_COFF_REL_AMD64_REL32_4] = "REL32_4",
+            [LD_COFF_REL_AMD64_REL32_5] = "REL32_5",
+            [LD_COFF_REL_AMD64_SECTION] = "SECTION",
+            [LD_COFF_REL_AMD64_SECREL] = "SECREL",
+    };
+    static const char *const arm64[] = {
+            [LD_COFF_REL_ARM64_ABSOLUTE] = "ABSOLUTE",
+            [LD_COFF_REL_ARM64_ADDR32] = "ADDR32",
+            [LD_COFF_REL_ARM64_ADDR32NB] = "ADDR32NB",
+            [LD_COFF_REL_ARM64_BRANCH26] = "BRANCH26",
+            [LD_COFF_REL_ARM64_PAGEBASE_REL21] = "PAGEBASE_REL21",
+            [LD_COFF_REL_ARM64_REL21] = "REL21",
+            [LD_COFF_REL_ARM64_PAGEOFFSET_12A] = "PAGEOFFSET_12A",
+            [LD_COFF_REL_ARM64_PAGEOFFSET_12L] = "PAGEOFFSET_12L",
+            [LD_COFF_REL_ARM64_SECREL] = "SECREL",
+            [LD_COFF_REL_ARM64_SECREL_LOW12A] = "SECREL_LOW12A",
+            [LD_COFF_REL_ARM64_SECREL_HIGH12A] = "SECREL_HIGH12A",
+            [LD_COFF_REL_ARM64_SECREL_LOW12L] = "SECREL_LOW12L",
+            [LD_COFF_REL_ARM64_SECTION] = "SECTION",
+            [LD_COFF_REL_ARM64_ADDR64] = "ADDR64",
+            [LD_COFF_REL_ARM64_BRANCH19] = "BRANCH19",
+            [LD_COFF_REL_ARM64_BRANCH14] = "BRANCH14",
+            [LD_COFF_REL_ARM64_REL32] = "REL32",
+    };
+    bool is_arm64 = machine == LD_COFF_MACHINE_ARM64;
+    size_t count = is_arm64 ? sizeof(arm64) / sizeof(*arm64) : sizeof(amd64) / sizeof(*amd64);
+    const char *name = type < count ? (is_arm64 ? arm64 : amd64)[type] : NULL;
+    return name ? name : "UNKNOWN";
 }
 
 int ld_coff_relocation_fail(ld_coff_context_t *ctx, int code,
@@ -112,7 +121,7 @@ int ld_coff_relocation_fail(ld_coff_context_t *ctx, int code,
             "offset=0x%08x, symbol='%s', type=%s(0x%04x): %s",
             object_name, member_name, section_name, offset,
             symbol_name ? symbol_name : "<unknown>",
-            ld_coff_relocation_name(type), type, detail);
+            ld_coff_relocation_name(ctx->machine, type), type, detail);
 }
 
 void ld_coff_context_init(ld_coff_context_t *ctx,
@@ -120,6 +129,8 @@ void ld_coff_context_init(ld_coff_context_t *ctx,
     if (!ctx) return;
     memset(ctx, 0, sizeof(*ctx));
     ctx->options = options;
+    ctx->machine = options->arch == LD_ARCH_ARM64 ? LD_COFF_MACHINE_ARM64
+                                                  : LD_COFF_MACHINE_AMD64;
     ctx->image_base = LD_PE_IMAGE_BASE64;
     ctx->section_alignment = LD_PE_SECTION_ALIGNMENT;
     ctx->file_alignment = LD_PE_FILE_ALIGNMENT;
@@ -793,10 +804,10 @@ int ld_link_coff(const ld_options_t *options) {
     if (!options || !options->output_path || !*options->output_path ||
         options->os != LD_OS_WINDOWS)
         return LD_INVALID_ARGUMENT;
-    if (options->arch != LD_ARCH_AMD64) {
+    if (options->arch != LD_ARCH_AMD64 && options->arch != LD_ARCH_ARM64) {
         if (options->diagnostic)
             options->diagnostic(options->diagnostic_context, LD_DIAG_ERROR,
-                                "the COFF linker supports windows/amd64 only");
+                                "the COFF linker supports windows/amd64 and windows/arm64 only");
         return LD_UNSUPPORTED;
     }
     if (options->inputs.count == 0U) {

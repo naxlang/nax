@@ -1,0 +1,34 @@
+=== test_sleep_beside_a_busy_coroutine
+--- main.n
+import co
+
+bool busy = true
+
+// sleeps first, so its processor has waited for events before it computes without a pause
+fn compute():int {
+    for int i = 0; i < 10; i += 1 {
+        co.sleep(1)
+    }
+
+    int rounds = 0
+    for busy {
+        rounds += 1
+    }
+    return rounds
+}
+
+fn main() {
+    for int i = 0; i < 5; i += 1 {
+        busy = true
+        var computing = go compute()
+        for int k = 0; k < 20; k += 1 {
+            co.sleep(1)
+        }
+        busy = false
+        computing.await()
+    }
+    println('ok')
+}
+
+--- output.txt
+ok

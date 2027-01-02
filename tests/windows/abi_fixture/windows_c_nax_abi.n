@@ -12,6 +12,16 @@ type pair64_t = struct {
     i64 b
 }
 
+type point_t = struct {
+    f64 x
+    f64 y
+    f64 z
+}
+
+type large_t = struct {
+    [i64;5] a
+}
+
 #linkid c_mixed_slots
 fn c_mixed_slots(i64 a, f64 b, i64 c, f64 d, i64 e, f64 f, i64 g, f64 h):i64
 
@@ -24,11 +34,39 @@ fn c_pair64(pair64_t value):i64
 #linkid c_make_pair64
 fn c_make_pair64(i64 a, i64 b):pair64_t
 
+#linkid c_point
+fn c_point(point_t value, f64 scale):i64
+
+#linkid c_make_point
+fn c_make_point(f64 x, f64 y, f64 z):point_t
+
+#linkid c_large
+fn c_large(i64 before, large_t value, i64 after):i64
+
+#linkid c_make_large
+fn c_make_large(i64 first):large_t
+
+#linkid c_stack_args
+fn c_stack_args(i64 a, i64 b, i64 c, i64 d, i64 e, i64 f, i64 g, i64 h, i8 i, i16 j, i32 k, f32 l, f64 m):i64
+
 #linkid c_call_nax
 fn c_call_nax(anyptr callback):i64
 
 #linkid c_check_xmm_nonvolatile
 fn c_check_xmm_nonvolatile(anyptr callback):i64
+
+// A frame of several pages, which has to be touched a page at a time.
+fn big_frame(i64 n):i64 {
+    [i64;3000] values = [0;3000]
+    for int i = 0; i < 3000; i += 1 {
+        values[i] = n
+    }
+    i64 sum = n
+    for int i = 0; i < 3000; i += 2 {
+        sum += values[i]
+    }
+    return sum
+}
 
 fn main() {
     assert(c_mixed_slots(1, 2.0, 3, 4.0, 5, 6.0, 7, 8.0) == 36)
@@ -40,6 +78,19 @@ fn main() {
     assert(c_pair64(large) == 56078)
     var returned = c_make_pair64(91, 23)
     assert(returned.a == 91 && returned.b == 23)
+
+    assert(c_point(point_t{x: 1.0, y: 2.0, z: 3.0}, 2.0) == 246)
+    var point = c_make_point(4.0, 5.0, 6.0)
+    assert(point.x == 4.0 && point.y == 5.0 && point.z == 6.0)
+
+    var many = large_t{a: [1, 2, 3, 4, 5]}
+    assert(c_large(7, many, 8) == 7023)
+    assert(many.a[0] == 1)
+    var made = c_make_large(40)
+    assert(made.a[0] == 40 && made.a[4] == 44)
+
+    assert(c_stack_args(1, 2, 3, 4, 5, 6, 7, 8, -1, 2, 3, 0.5, 0.25) == 3256)
+    assert(big_frame(3) == 4503)
 
     var callback = callbacks.mixed_to_c()
     assert(c_call_nax(callback) == 36)

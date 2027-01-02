@@ -13,7 +13,7 @@
 #include "src/binary/arch/amd64.h"
 #include "src/binary/arch/arm64.h"
 #include "src/binary/arch/riscv64.h"
-#include "src/binary/coff/coff_amd64.h"
+#include "src/binary/coff/coff_adapter.h"
 #include "src/binary/coff/coff_writer.h"
 #include "src/binary/mach/mach.h"
 #include "src/build/archive.h"
@@ -77,13 +77,16 @@ static int build_path_compare(const void *left, const void *right) {
  * base on ${NAX_ROOT}/lib/${BUILD_OS}_${BUILD_ARCH} + file
  * @return
  */
-static char *lib_file_path(char *file) {
+static char *lib_dir_path() {
     char *_os_arch = str_connect(os_to_string(BUILD_OS), "_");
     _os_arch = str_connect(_os_arch, arch_to_string(BUILD_ARCH));
 
     char *dir = path_join(NAX_ROOT, "lib");
-    dir = path_join(dir, _os_arch);
-    return path_join(dir, file);
+    return path_join(dir, _os_arch);
+}
+
+static char *lib_file_path(char *file) {
+    return path_join(lib_dir_path(), file);
 }
 
 static char *custom_link_object_path() {
@@ -376,7 +379,7 @@ static void coff_add_data_relocation(coff_object_t *object,
                                      uint32_t offset,
                                      const char *target,
                                      uint16_t target_type,
-                                     uint16_t relocation_type,
+                                     coff_data_relocation_t relocation,
                                      int64_t addend) {
     uint32_t symbol_index = 0U;
     coff_require(object,
@@ -386,7 +389,7 @@ static void coff_add_data_relocation(coff_object_t *object,
     coff_require(object,
                  coff_section_add_relocation_with_addend(
                          section, offset, symbol_index,
-                         relocation_type, addend),
+                         coff_data_relocation_type(object, relocation), addend),
                  target);
 }
 
@@ -409,7 +412,7 @@ static void coff_relocate_fndefs(coff_object_t *object,
         coff_add_data_relocation(object, section, (uint32_t) relocation,
                                  closure->linkident,
                                  COFF_SYMBOL_TYPE_FUNCTION,
-                                 LD_COFF_REL_AMD64_REL32,
+                                 COFF_DATA_REL32,
                                  (int64_t) (relocation - section_offset) + 4);
         index++;
     }
@@ -432,8 +435,7 @@ static void coff_relocate_symdefs(coff_object_t *object,
         assertf(relocation <= UINT32_MAX,
                 "COFF symdef relocation offset overflows");
         coff_add_data_relocation(object, section, (uint32_t) relocation,
-                                 var_decl->ident, 0U,
-                                 LD_COFF_REL_AMD64_ADDR64, 0);
+                                 var_decl->ident, 0U, COFF_DATA_ADDR64, 0);
         index++;
     }
     assertf(index == ct_symdef_count,
@@ -442,9 +444,8 @@ static void coff_relocate_symdefs(coff_object_t *object,
 }
 
 static void coff_custom_links() {
-    assertf(BUILD_OS == OS_WINDOWS && BUILD_ARCH == ARCH_AMD64,
-            "COFF metadata is only available for windows_amd64");
-    coff_object_t *object = coff_object_create_amd64("custom_links.n");
+    coff_object_t *object = BUILD_ARCH == ARCH_ARM64 ? coff_object_create_arm64("custom_links.n")
+                                                     : coff_object_create_amd64("custom_links.n");
     assertf(object, "cannot create Windows COFF metadata object");
 
     /* `$` suffixes preserve the Nax table grouping/order while allowing
@@ -509,7 +510,7 @@ static void coff_custom_links() {
     uint64_t run_main = 0;
     uint32_t run_main_offset = coff_put_metadata(object, globals, SYMBOL_RUN_MAIN, &run_main, sizeof(run_main));
     coff_add_data_relocation(object, globals, run_main_offset, build_run_main(), COFF_SYMBOL_TYPE_FUNCTION,
-                             LD_COFF_REL_AMD64_ADDR64, 0);
+                             COFF_DATA_ADDR64, 0);
 
     coff_put_metadata(object, ndata, SYMBOL_DATA, ct_data, ct_data_len);
     coff_put_metadata(object, nstrtable, SYMBOL_STRTABLE_DATA,
@@ -672,8 +673,6 @@ static void mach_assembler_module(module_t *m, char *object_file_name) {
 }
 
 static void coff_assembler_module_windows(module_t *m, char *object_file_name) {
-    assertf(BUILD_OS == OS_WINDOWS && BUILD_ARCH == ARCH_AMD64,
-            "COFF assembler is only available for windows_amd64");
     char *object_with_suffix = str_connect(object_file_name, ".obj");
     char *output = path_join(TEMP_DIR, object_with_suffix);
     char error[1024] = {0};
@@ -787,9 +786,9 @@ static void ld_windows_add_sysroot_input(ld_options_t *options,
         if (required) {
             dump_global_errorf(
                     BUILD_ENTRY, 1, 1,
-                    "windows_amd64 sysroot is incomplete: required file '%s' "
+                    "windows_%s sysroot is incomplete: required file '%s' "
                     "is missing (expected '%s')",
-                    file, path);
+                    arch_to_string(BUILD_ARCH), file, path);
         }
         return;
     }
@@ -802,13 +801,10 @@ static void ld_windows_add_sysroot_input(ld_options_t *options,
 }
 
 static void ld_windows_exe(slice_t *modules, char *ldflags) {
-    assertf(BUILD_OS == OS_WINDOWS && BUILD_ARCH == ARCH_AMD64,
-            "internal COFF linker only supports windows_amd64");
-
     ld_options_t options;
     ld_options_init(&options);
     options.os = LD_OS_WINDOWS;
-    options.arch = LD_ARCH_AMD64;
+    options.arch = BUILD_ARCH == ARCH_ARM64 ? LD_ARCH_ARM64 : LD_ARCH_AMD64;
     options.output_path = BUILD_OUTPUT;
     options.entry_symbol = "mainCRTStartup";
     options.pie = true;
@@ -834,13 +830,7 @@ static void ld_windows_exe(slice_t *modules, char *ldflags) {
     }
     options.map_path = map_path;
 
-    char library_dir[PATH_MAX];
-    int library_dir_length = snprintf(
-            library_dir, sizeof(library_dir), "%s/lib/windows_amd64",
-            NAX_ROOT);
-    assertf(library_dir_length > 0 &&
-                    (size_t) library_dir_length < sizeof(library_dir),
-            "Nax windows_amd64 sysroot path is too long");
+    char *library_dir = lib_dir_path();
     options.sysroot = library_dir;
     int add_result = ld_add_library_path(&options, library_dir);
     if (add_result != LD_OK) {
@@ -1280,8 +1270,6 @@ static void custom_ld_mach_exe(slice_t *modules, const char *use_ld,
 
 static void custom_ld_windows_exe(slice_t *modules, const char *use_ld,
                                   char *ldflags) {
-    assertf(BUILD_OS == OS_WINDOWS && BUILD_ARCH == ARCH_AMD64,
-            "external COFF fallback only supports windows_amd64");
     assertf(use_ld && *use_ld, "Windows external linker is empty");
     assertf(build_command_exists(use_ld),
             "'%s' command not found. Please ensure it is installed and in "
@@ -1294,8 +1282,8 @@ static void custom_ld_windows_exe(slice_t *modules, const char *use_ld,
             response_path);
     fprintf(response,
             "/nologo\n/subsystem:console\n/entry:mainCRTStartup\n"
-            "/out:\"%s\"\n/libpath:\"%s/lib/windows_amd64\"\n",
-            BUILD_OUTPUT, NAX_ROOT);
+            "/out:\"%s\"\n/libpath:\"%s\"\n",
+            BUILD_OUTPUT, lib_dir_path());
     if (ldflags && *ldflags) fprintf(response, "%s\n", ldflags);
     fprintf(response, "\"%s\"\n", lib_file_path("crt2.obj"));
     for (int i = 0; i < modules->count; i++) {
@@ -1306,12 +1294,7 @@ static void custom_ld_windows_exe(slice_t *modules, const char *use_ld,
     fprintf(response, "\"%s\"\n", custom_link_object_path());
     for (int i = 0; i < linker_libs->count; i++)
         fprintf(response, "\"%s\"\n", (char *) linker_libs->take[i]);
-    char sysroot[PATH_MAX];
-    int sysroot_length = snprintf(sysroot, sizeof(sysroot),
-                                  "%s/lib/windows_amd64", NAX_ROOT);
-    assertf(sysroot_length > 0 && (size_t) sysroot_length < sizeof(sysroot),
-            "Nax windows_amd64 sysroot path is too long");
-    assertf(windows_linker_write_default_libraries(response, sysroot),
+    assertf(windows_linker_write_default_libraries(response, lib_dir_path()),
             "cannot write Windows linker response file '%s'", response_path);
     assertf(fclose(response) == 0,
             "cannot finish Windows linker response file '%s'",

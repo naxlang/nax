@@ -13,7 +13,7 @@
 
 /*
  * COFF object, archive, short-import, and directive decoding follows the
- * ordinary Windows AMD64 paths in lld/COFF/InputFiles.cpp and Driver.cpp.
+ * ordinary Windows paths in lld/COFF/InputFiles.cpp and Driver.cpp.
  * Upstream commit: c58ba1cf51d2886994da7e667a05c1bfe4f4396b
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
@@ -127,13 +127,14 @@ static bool ld_coff_has_import_payload(ld_coff_view_t view) {
     return remaining > 1U && memchr(first_end + 1U, '\0', remaining) != NULL;
 }
 
-static bool ld_coff_is_short_import(ld_coff_view_t view) {
+static bool ld_coff_is_short_import(const ld_coff_context_t *ctx,
+                                    ld_coff_view_t view) {
     uint16_t version, machine;
     if (!ld_coff_has_anonymous_signature(view) ||
         !ld_coff_range_ok(view, 0U, LD_COFF_IMPORT_HEADER_SIZE) ||
         !ld_coff_read_u16(view, 4U, &version) ||
         !ld_coff_read_u16(view, 6U, &machine) ||
-        machine != LD_COFF_MACHINE_AMD64 || ld_coff_is_bigobj(view) ||
+        machine != ctx->machine || ld_coff_is_bigobj(view) ||
         ld_coff_is_msvc_ltcg(view))
         return false;
 
@@ -321,10 +322,11 @@ static int ld_coff_parse_object(ld_coff_context_t *ctx, ld_coff_file_t *file,
         section_table_offset = LD_COFF_HEADER_SIZE + optional_size;
         symbol_size = LD_COFF_SYMBOL_SIZE;
     }
-    if (machine != LD_COFF_MACHINE_AMD64)
+    if (machine != ctx->machine)
         return ld_coff_fail(ctx, LD_UNSUPPORTED,
-                            "%s: unsupported COFF machine 0x%04x; expected AMD64",
-                            display_name, machine);
+                            "%s: unsupported COFF machine 0x%04x; expected %s",
+                            display_name, machine,
+                            ctx->machine == LD_COFF_MACHINE_ARM64 ? "ARM64" : "AMD64");
     if (optional_size != 0U)
         return ld_coff_fail(ctx, LD_INVALID_INPUT,
                             "%s: executable PE input is not accepted as an object",
@@ -717,7 +719,7 @@ static int ld_coff_parse_member(ld_coff_context_t *ctx, ld_coff_file_t *file,
                 display_name);
     ld_coff_object_t *object = NULL;
     int status;
-    if (ld_coff_is_short_import(view)) {
+    if (ld_coff_is_short_import(ctx, view)) {
         status = ld_coff_parse_import(ctx, file, bytes, size, display_name,
                                       member_name, lazy, archive_member,
                                       &object);

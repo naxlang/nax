@@ -149,6 +149,11 @@ acosw:
      stp    d10, d11, [x0, 0x90]
      stp    d12, d13, [x0, 0xa0]
      stp    d14, d15, [x0, 0xb0]
+ #ifdef __WINDOWS
+     // StackBase and StackLimit of the TEB, which is x18 of the thread in every coroutine
+     ldp     x3,  x4,  [x18, 0x08]
+     stp     x3,  x4,  [x0, 0xc0]
+ #endif
  #ifndef ACO_CONFIG_SHARE_FPU_MXCSR_ENV
      mrs     x5,  fpcr
      str     x5,  [x1, 0x78]
@@ -167,6 +172,10 @@ acosw:
      ldp    d10, d11, [x1, 0x90]
      ldp    d12, d13, [x1, 0xa0]
      ldp    d14, d15, [x1, 0xb0]
+ #ifdef __WINDOWS
+     ldp     x3,  x4,  [x1, 0xc0]
+     stp     x3,  x4,  [x18, 0x08]
+ #endif
  #ifndef ACO_CONFIG_SHARE_FPU_MXCSR_ENV
      ldr     x3,  [x1, 0x78]
      msr     fpcr,x3
@@ -268,7 +277,7 @@ acosw:
 _assist_preempt_yield:
 #else
 .globl assist_preempt_yield
-#if defined(__WINDOWS) && defined(__AMD64)
+#if defined(__WINDOWS)
 .seh_proc assist_preempt_yield
 #endif
 #if !defined(__WINDOWS)
@@ -452,7 +461,14 @@ assist_preempt_yield:
 #elif defined(__ARM64)
     // 保存所有通用寄存器
     stp x29, x30, [sp, #-16]!
+#ifdef __WINDOWS
+    .seh_save_fplr_x 16
+#endif
     mov x29, sp
+#ifdef __WINDOWS
+    .seh_set_fp
+    .seh_endprologue
+#endif
     sub sp, sp, #(32 * 8)      // 为通用寄存器分配空间
 
     // 保存通用寄存器
@@ -518,7 +534,11 @@ assist_preempt_yield:
     ldp x24, x25, [sp, #192]
     ldp x22, x23, [sp, #176]
     ldp x20, x21, [sp, #160]
+#ifdef __WINDOWS
+    ldr x19, [sp, #152] // x18 is the TEB of the thread, which may be another one now
+#else
     ldp x18, x19, [sp, #144]
+#endif
     ldp x16, x17, [sp, #128]
     ldp x14, x15, [sp, #112]
     ldp x12, x13, [sp, #96]
@@ -529,10 +549,21 @@ assist_preempt_yield:
     ldp x2, x3, [sp, #16]
     ldp x0, x1, [sp, #0]
 
+#ifdef __WINDOWS
+    .seh_startepilogue
+    mov sp, x29
+    .seh_set_fp
+    ldp x29, x30, [sp], #16
+    .seh_save_fplr_x 16
+    .seh_endepilogue
+    ret
+    .seh_endproc
+#else
     mov sp, x29
     ldp x29, x30, [sp], #16
     // add sp, sp, #1032          // 恢复栈指针
     ret                        // 返回到被中断的位置, 基于 x30 中的值进行返回
+#endif
 
 #elif defined(__RISCV64)
     // 保存栈帧

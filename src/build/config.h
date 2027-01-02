@@ -238,13 +238,9 @@ static inline void env_init() {
                 "unsupported architecture. set BUILD_ARCH=amd64 or BUILD_ARCH=arm64 env to compile.");
     }
 
-    // ARCH_RISCV64 不支持 darwin 平台
-    if (BUILD_ARCH == ARCH_RISCV64 && BUILD_OS == OS_DARWIN) {
-        assertf(false, "riscv64 unsupported darwin platform");
-    }
-
-    if (BUILD_OS == OS_WINDOWS && BUILD_ARCH != ARCH_AMD64) {
-        assertf(false, "only windows_amd64 is supported");
+    // ARCH_RISCV64 只支持 linux 平台
+    if (BUILD_ARCH == ARCH_RISCV64 && BUILD_OS != OS_LINUX) {
+        assertf(false, "riscv64 unsupported %s platform", os_to_string(BUILD_OS));
     }
 
     char *root = getenv("NAX_ROOT");

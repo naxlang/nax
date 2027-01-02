@@ -1036,7 +1036,7 @@ void co_migrate(aco_t *aco, aco_share_stack_t *new_st) {
                                          ((addr_t) old_st->align_retptr - (addr_t) aco->reg[ACO_REG_IDX_BP]));
     aco->reg[ACO_REG_IDX_SP] = (void *) ((addr_t) new_st->align_retptr -
                                          ((addr_t) old_st->align_retptr - (addr_t) aco->reg[ACO_REG_IDX_SP]));
-#if defined(__AMD64) && defined(__WINDOWS)
+#ifdef __WINDOWS
     aco->reg[ACO_REG_IDX_STACK_BASE] = (void *) ((addr_t) new_st->real_ptr + new_st->real_sz);
     aco->reg[ACO_REG_IDX_STACK_LIMIT] = new_st->ptr;
 #endif
@@ -1236,6 +1236,14 @@ static void init_async_handle_freelist() {
 // global async queue
 void global_loop_init() {
     uv_loop_init(&global_loop);
+#ifdef __WINDOWS
+    // The processors take turns to run the loop. A completion port wakes no more threads than its limit, and counts a
+    // thread that has waited on it for as long as the thread runs. The limit of libuv is 1, so a coroutine that computes
+    // on a processor which has run the loop kept all events from the other processors. Go sets no limit either.
+    CloseHandle(global_loop.iocp);
+    global_loop.iocp = CreateIoCompletionPort(INVALID_HANDLE_VALUE, NULL, 0, MAXDWORD);
+    assertf(global_loop.iocp, "CreateIoCompletionPort failed: %lu", GetLastError());
+#endif
 
     global.async_queue = NULL;
     pthread_mutex_init(&global.async_lock, NULL);

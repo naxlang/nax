@@ -481,11 +481,6 @@ void aco_create_init(aco_t *aco, aco_t *main_co, aco_share_stack_t *share_stack,
         aco->reg[ACO_REG_IDX_RETADDR] = (void *) fp;
         aco->reg[ACO_REG_IDX_SP] = aco->share_stack->align_retptr;
         aco->reg[ACO_REG_IDX_FPU] = uv_key_get(&aco_gtls_fpucw_mxcsr);
-#ifdef __WINDOWS
-        aco->reg[ACO_REG_IDX_STACK_BASE] =
-                (void *) ((uintptr_t) aco->share_stack->real_ptr + aco->share_stack->real_sz);
-        aco->reg[ACO_REG_IDX_STACK_LIMIT] = aco->share_stack->ptr;
-#endif
 
 #elif defined(__aarch64__)
         aco->reg[ACO_REG_IDX_RETADDR] = (void *) fp;
@@ -496,6 +491,11 @@ void aco_create_init(aco_t *aco, aco_t *main_co, aco_share_stack_t *share_stack,
         aco->reg[ACO_REG_IDX_SP] = aco->share_stack->align_retptr;
 #else
 #error "platform no support yet"
+#endif
+#ifdef __WINDOWS
+        aco->reg[ACO_REG_IDX_STACK_BASE] =
+                (void *) ((uintptr_t) aco->share_stack->real_ptr + aco->share_stack->real_sz);
+        aco->reg[ACO_REG_IDX_STACK_LIMIT] = aco->share_stack->ptr;
 #endif
         aco->main_co = main_co;
         aco->arg = arg;

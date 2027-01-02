@@ -14,13 +14,13 @@
 
 #include "coff_amd64.h"
 
+#include "coff_adapter.h"
+
 #include "src/binary/encoding/amd64/opcode.h"
 #include "src/lir.h"
-#include "src/macro/expand.h"
 #include "src/register/arch/amd64.h"
 #include "utils/custom_links.h"
 
-#include <stdarg.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -61,7 +61,7 @@ typedef struct {
     bool matched;
 } coff_amd64_unwind_action_t;
 
-typedef struct {
+typedef struct coff_amd64_unwind_plan {
     const char *function_name;
     uint32_t frame_size;
     uint32_t outgoing_size;
@@ -70,45 +70,7 @@ typedef struct {
     uint16_t action_count;
     coff_amd64_unwind_action_t *actions;
     uint16_t matched_count;
-    bool emitted;
 } coff_amd64_unwind_plan_t;
-
-typedef struct {
-    coff_object_t *object;
-    module_t *module;
-    coff_section_t *text;
-    coff_section_t *data;
-    coff_amd64_unwind_plan_t *unwind_plans;
-    size_t unwind_plan_count;
-    char *error;
-    size_t error_capacity;
-} coff_amd64_context_t;
-
-static coff_writer_status_t coff_amd64_fail(
-        coff_amd64_context_t *context, coff_writer_status_t status,
-        const char *format, ...) {
-    if (context && context->error && context->error_capacity != 0U) {
-        va_list arguments;
-        va_start(arguments, format);
-        vsnprintf(context->error, context->error_capacity, format, arguments);
-        va_end(arguments);
-    }
-    return status;
-}
-
-static coff_writer_status_t coff_amd64_writer_status(
-        coff_amd64_context_t *context, coff_writer_status_t status) {
-    if (status == COFF_WRITER_OK || !context || !context->error ||
-        context->error_capacity == 0U)
-        return status;
-    const char *message = coff_object_last_error(context->object);
-    if (message && *message)
-        snprintf(context->error, context->error_capacity, "%s", message);
-    else
-        snprintf(context->error, context->error_capacity, "%s",
-                 coff_writer_status_string(status));
-    return status;
-}
 
 static uint16_t coff_amd64_read_u16(const uint8_t *bytes) {
     return (uint16_t) bytes[0] | (uint16_t) ((uint16_t) bytes[1] << 8U);
@@ -137,19 +99,7 @@ static bool coff_amd64_is_unwind_plan_name(const char *name) {
                    COFF_AMD64_UNWIND_PLAN_PREFIX_SIZE) == 0;
 }
 
-static char *coff_amd64_join_name(const char *prefix, const char *name) {
-    if (!prefix || !name) return NULL;
-    const size_t prefix_size = strlen(prefix);
-    const size_t name_size = strlen(name);
-    if (name_size > SIZE_MAX - prefix_size - 1U) return NULL;
-    char *result = malloc(prefix_size + name_size + 1U);
-    if (!result) return NULL;
-    memcpy(result, prefix, prefix_size);
-    memcpy(result + prefix_size, name, name_size + 1U);
-    return result;
-}
-
-static void coff_amd64_unwind_plans_deinit(coff_amd64_context_t *context) {
+static void coff_amd64_unwind_plans_deinit(coff_adapter_t *context) {
     if (!context) return;
     for (size_t i = 0U; i < context->unwind_plan_count; i++)
         free(context->unwind_plans[i].actions);
@@ -159,7 +109,7 @@ static void coff_amd64_unwind_plans_deinit(coff_amd64_context_t *context) {
 }
 
 static coff_amd64_unwind_plan_t *coff_amd64_find_unwind_plan(
-        coff_amd64_context_t *context, const char *function_name) {
+        coff_adapter_t *context, const char *function_name) {
     if (!context || !function_name) return NULL;
     for (size_t i = 0U; i < context->unwind_plan_count; i++) {
         if (strcmp(context->unwind_plans[i].function_name, function_name) ==
@@ -170,11 +120,11 @@ static coff_amd64_unwind_plan_t *coff_amd64_find_unwind_plan(
 }
 
 static coff_writer_status_t coff_amd64_validate_unwind_action(
-        coff_amd64_context_t *context, const char *function_name,
+        coff_adapter_t *context, const char *function_name,
         coff_amd64_unwind_plan_t *plan,
         coff_amd64_unwind_action_t *action, uint16_t action_index) {
     if (action->reg > 15U) {
-        return coff_amd64_fail(
+        return coff_adapter_fail(
                 context, COFF_WRITER_INVALID_ARGUMENT,
                 "unwind plan for '%s' action %u has invalid register %u",
                 function_name, action_index, action->reg);
@@ -213,17 +163,17 @@ static coff_writer_status_t coff_amd64_validate_unwind_action(
     return COFF_WRITER_OK;
 
 invalid_action:
-    return coff_amd64_fail(
+    return coff_adapter_fail(
             context, COFF_WRITER_INVALID_ARGUMENT,
             "unwind plan for '%s' has invalid action %u", function_name,
             action_index);
 }
 
 static coff_writer_status_t coff_amd64_parse_unwind_plan(
-        coff_amd64_context_t *context, const asm_global_symbol_t *symbol,
+        coff_adapter_t *context, const asm_global_symbol_t *symbol,
         coff_amd64_unwind_plan_t *plan) {
     if (!symbol->value || symbol->size < COFF_AMD64_UNWIND_PLAN_HEADER_SIZE) {
-        return coff_amd64_fail(context, COFF_WRITER_INVALID_ARGUMENT,
+        return coff_adapter_fail(context, COFF_WRITER_INVALID_ARGUMENT,
                                "unwind plan '%s' is truncated", symbol->name);
     }
     const uint8_t *bytes = symbol->value;
@@ -239,12 +189,12 @@ static coff_writer_status_t coff_amd64_parse_unwind_plan(
         symbol->size != header_size + actions_size || action_count == 0U ||
         coff_amd64_read_u16(bytes + 18U) != 0U || bytes[16] > 15U ||
         (bytes[17] & ~UINT8_C(1)) != 0U) {
-        return coff_amd64_fail(context, COFF_WRITER_INVALID_ARGUMENT,
+        return coff_adapter_fail(context, COFF_WRITER_INVALID_ARGUMENT,
                                "unwind plan '%s' has an invalid header",
                                symbol->name);
     }
     if (coff_amd64_find_unwind_plan(context, function_name)) {
-        return coff_amd64_fail(context, COFF_WRITER_DUPLICATE,
+        return coff_adapter_fail(context, COFF_WRITER_DUPLICATE,
                                "duplicate unwind plan for '%s'",
                                function_name);
     }
@@ -257,13 +207,13 @@ static coff_writer_status_t coff_amd64_parse_unwind_plan(
     plan->flags = bytes[17];
     if ((plan->frame_size & 7U) != 0U ||
         plan->outgoing_size > plan->frame_size) {
-        return coff_amd64_fail(context, COFF_WRITER_INVALID_ARGUMENT,
+        return coff_adapter_fail(context, COFF_WRITER_INVALID_ARGUMENT,
                                "unwind plan for '%s' has invalid frame sizes",
                                function_name);
     }
     plan->actions = calloc(action_count, sizeof(*plan->actions));
     if (!plan->actions) {
-        return coff_amd64_fail(context, COFF_WRITER_OUT_OF_MEMORY,
+        return coff_adapter_fail(context, COFF_WRITER_OUT_OF_MEMORY,
                                "out of memory parsing unwind plan for '%s'",
                                function_name);
     }
@@ -284,7 +234,7 @@ static coff_writer_status_t coff_amd64_parse_unwind_plan(
         plan->actions[1].kind != COFF_AMD64_PLAN_ALLOC ||
         plan->actions[2].kind != COFF_AMD64_PLAN_SET_FPREG ||
         (plan->actions[1].flags & 1U) != (plan->flags & 1U)) {
-        return coff_amd64_fail(
+        return coff_adapter_fail(
                 context, COFF_WRITER_INVALID_ARGUMENT,
                 "unwind plan for '%s' has an invalid prologue prefix",
                 function_name);
@@ -293,7 +243,7 @@ static coff_writer_status_t coff_amd64_parse_unwind_plan(
 }
 
 static coff_writer_status_t coff_amd64_collect_unwind_plans(
-        coff_amd64_context_t *context) {
+        coff_adapter_t *context) {
     size_t count = 0U;
     for (int i = 0; i < context->module->asm_global_symbols->count; i++) {
         const asm_global_symbol_t *symbol =
@@ -303,7 +253,7 @@ static coff_writer_status_t coff_amd64_collect_unwind_plans(
     if (count == 0U) return COFF_WRITER_OK;
     context->unwind_plans = calloc(count, sizeof(*context->unwind_plans));
     if (!context->unwind_plans) {
-        return coff_amd64_fail(context, COFF_WRITER_OUT_OF_MEMORY,
+        return coff_adapter_fail(context, COFF_WRITER_OUT_OF_MEMORY,
                                "out of memory collecting AMD64 unwind plans");
     }
     for (int i = 0; i < context->module->asm_global_symbols->count; i++) {
@@ -373,10 +323,10 @@ static bool coff_amd64_is_immediate_operand(
 }
 
 static coff_writer_status_t coff_amd64_force_rel32(
-        coff_amd64_context_t *context, amd64_asm_operand_t *operand) {
+        coff_adapter_t *context, amd64_asm_operand_t *operand) {
     asm_uint32_t *relative = calloc(1U, sizeof(*relative));
     if (!relative)
-        return coff_amd64_fail(context, COFF_WRITER_OUT_OF_MEMORY,
+        return coff_adapter_fail(context, COFF_WRITER_OUT_OF_MEMORY,
                                "out of memory lowering AMD64 rel32 operand");
     operand->type = AMD64_ASM_OPERAND_TYPE_UINT32;
     operand->size = 4U;
@@ -385,10 +335,10 @@ static coff_writer_status_t coff_amd64_force_rel32(
 }
 
 static coff_writer_status_t coff_amd64_force_rip_relative(
-        coff_amd64_context_t *context, amd64_asm_operand_t *operand) {
+        coff_adapter_t *context, amd64_asm_operand_t *operand) {
     asm_rip_relative_t *relative = calloc(1U, sizeof(*relative));
     if (!relative)
-        return coff_amd64_fail(
+        return coff_adapter_fail(
                 context, COFF_WRITER_OUT_OF_MEMORY,
                 "out of memory lowering AMD64 RIP-relative operand");
     operand->type = AMD64_ASM_OPERAND_TYPE_RIP_RELATIVE;
@@ -397,22 +347,22 @@ static coff_writer_status_t coff_amd64_force_rip_relative(
 }
 
 static coff_writer_status_t coff_amd64_preflight(
-        coff_amd64_context_t *context) {
+        coff_adapter_t *context) {
     if (!context || !context->module || !context->module->closures ||
         !context->module->asm_global_symbols) {
-        return coff_amd64_fail(context, COFF_WRITER_INVALID_ARGUMENT,
+        return coff_adapter_fail(context, COFF_WRITER_INVALID_ARGUMENT,
                                "AMD64 COFF module is not initialized");
     }
     for (int i = 0; i < context->module->asm_global_symbols->count; i++) {
         const asm_global_symbol_t *symbol =
                 context->module->asm_global_symbols->take[i];
         if (!symbol || !symbol->name || !*symbol->name) {
-            return coff_amd64_fail(
+            return coff_adapter_fail(
                     context, COFF_WRITER_INVALID_ARGUMENT,
                     "AMD64 COFF module contains an invalid global symbol");
         }
         if (symbol->size > UINT32_MAX) {
-            return coff_amd64_fail(
+            return coff_adapter_fail(
                     context, COFF_WRITER_OVERFLOW,
                     "AMD64 COFF global symbol '%s' exceeds 4 GiB",
                     symbol->name);
@@ -424,7 +374,7 @@ static coff_writer_status_t coff_amd64_preflight(
     for (int i = 0; i < context->module->closures->count; i++) {
         const closure_t *closure = context->module->closures->take[i];
         if (!closure || !closure->asm_operations) {
-            return coff_amd64_fail(
+            return coff_adapter_fail(
                     context, COFF_WRITER_INVALID_ARGUMENT,
                     "AMD64 COFF module contains an invalid closure");
         }
@@ -432,7 +382,7 @@ static coff_writer_status_t coff_amd64_preflight(
             const amd64_asm_inst_t *operation =
                     closure->asm_operations->take[j];
             if (!operation || !operation->name || !*operation->name) {
-                return coff_amd64_fail(
+                return coff_adapter_fail(
                         context, COFF_WRITER_INVALID_ARGUMENT,
                         "AMD64 COFF closure contains an invalid instruction");
             }
@@ -440,7 +390,7 @@ static coff_writer_status_t coff_amd64_preflight(
                     coff_amd64_find_symbol_operand(operation);
             if (!operand) {
                 if (coff_amd64_is_label(operation->name)) {
-                    return coff_amd64_fail(
+                    return coff_adapter_fail(
                             context, COFF_WRITER_INVALID_ARGUMENT,
                             "AMD64 label instruction has no symbol operand");
                 }
@@ -448,7 +398,7 @@ static coff_writer_status_t coff_amd64_preflight(
             }
             const asm_symbol_t *symbol = operand->value;
             if (!symbol || !symbol->name || !*symbol->name) {
-                return coff_amd64_fail(
+                return coff_adapter_fail(
                         context, COFF_WRITER_INVALID_ARGUMENT,
                         "AMD64 instruction has an invalid symbol operand");
             }
@@ -457,68 +407,8 @@ static coff_writer_status_t coff_amd64_preflight(
     return COFF_WRITER_OK;
 }
 
-static coff_writer_status_t coff_amd64_emit_globals(
-        coff_amd64_context_t *context) {
-    for (int i = 0; i < context->module->asm_global_symbols->count; i++) {
-        const asm_global_symbol_t *symbol =
-                context->module->asm_global_symbols->take[i];
-        if (coff_amd64_is_unwind_plan_name(symbol->name)) continue;
-        uint32_t offset = 0U;
-        uint32_t alignment = symbol->alignment ? symbol->alignment : 1U;
-        bool zero = asm_global_symbol_is_zero(symbol);
-        coff_section_t *section = zero ? coff_object_bss(context->object) : context->data;
-        coff_writer_status_t status = coff_section_append(
-                section, zero ? NULL : symbol->value, symbol->size, alignment, &offset);
-        if (status != COFF_WRITER_OK)
-            return coff_amd64_writer_status(context, status);
-        status = coff_object_define_symbol(
-                context->object, symbol->name, section, offset, 0U,
-                LD_COFF_STORAGE_CLASS_EXTERNAL, NULL);
-        if (status != COFF_WRITER_OK)
-            return coff_amd64_writer_status(context, status);
-
-        // the addresses in the symbol, such as a vtable's. a fn defined later in the module turns the
-        // reference into its definition
-        for (int j = 0; symbol->relocs && j < symbol->relocs->count; j++) {
-            const asm_global_reloc_t *reloc = symbol->relocs->take[j];
-            uint32_t symbol_index = 0U;
-            status = coff_object_get_or_add_symbol_reference(
-                    context->object, reloc->name, true,
-                    reloc->is_fn ? COFF_SYMBOL_TYPE_FUNCTION : 0U,
-                    &symbol_index);
-            if (status != COFF_WRITER_OK)
-                return coff_amd64_writer_status(context, status);
-            status = coff_section_add_relocation_with_addend(
-                    context->data, offset + (uint32_t) reloc->offset,
-                    symbol_index, LD_COFF_REL_AMD64_ADDR64, reloc->addend);
-            if (status != COFF_WRITER_OK)
-                return coff_amd64_writer_status(context, status);
-        }
-    }
-    return COFF_WRITER_OK;
-}
-
-static coff_writer_status_t coff_amd64_define_label(
-        coff_amd64_context_t *context, amd64_asm_inst_t *operation) {
-    amd64_asm_operand_t *operand =
-            coff_amd64_find_symbol_operand(operation);
-    asm_symbol_t *symbol = operand ? operand->value : NULL;
-    if (!symbol) {
-        return coff_amd64_fail(context, COFF_WRITER_INVALID_ARGUMENT,
-                               "AMD64 label has no symbol");
-    }
-    const uint8_t storage_class = symbol->is_local
-                                          ? LD_COFF_STORAGE_CLASS_STATIC
-                                          : LD_COFF_STORAGE_CLASS_EXTERNAL;
-    coff_writer_status_t status = coff_object_define_symbol(
-            context->object, symbol->name, context->text,
-            coff_section_size(context->text), COFF_SYMBOL_TYPE_FUNCTION,
-            storage_class, NULL);
-    return coff_amd64_writer_status(context, status);
-}
-
 static coff_writer_status_t coff_amd64_relocation_type(
-        coff_amd64_context_t *context, const amd64_asm_inst_t *operation,
+        coff_adapter_t *context, const amd64_asm_inst_t *operation,
         uint8_t encoded_size, bool control_transfer, uint32_t *field_offset,
         uint16_t *relocation_type) {
     uint32_t trailing = 0U;
@@ -528,7 +418,7 @@ static coff_writer_status_t coff_amd64_relocation_type(
         if (coff_amd64_is_immediate_operand(last)) trailing = last->size;
     }
     if (trailing > 5U || encoded_size < 4U + trailing) {
-        return coff_amd64_fail(
+        return coff_adapter_fail(
                 context, COFF_WRITER_UNSUPPORTED,
                 "AMD64 RIP relocation for '%s' has %u trailing bytes; COFF "
                 "supports at most five",
@@ -617,7 +507,7 @@ static bool coff_amd64_instruction_matches_action(
 }
 
 static coff_writer_status_t coff_amd64_note_unwind_instruction(
-        coff_amd64_context_t *context, coff_amd64_unwind_plan_t *plan,
+        coff_adapter_t *context, coff_amd64_unwind_plan_t *plan,
         const amd64_asm_inst_t *operation, uint64_t instruction_end) {
     if (!plan || plan->matched_count == plan->action_count)
         return COFF_WRITER_OK;
@@ -629,13 +519,13 @@ static coff_writer_status_t coff_amd64_note_unwind_instruction(
             (strcmp(operation->name, "mov") == 0 ||
              strcmp(operation->name, "call") == 0))
             return COFF_WRITER_OK;
-        return coff_amd64_fail(
+        return coff_adapter_fail(
                 context, COFF_WRITER_INVALID_STATE,
                 "instruction '%s' does not match unwind action %u for '%s'",
                 operation->name, plan->matched_count, plan->function_name);
     }
     if (instruction_end > UINT8_MAX) {
-        return coff_amd64_fail(
+        return coff_adapter_fail(
                 context, COFF_WRITER_UNSUPPORTED,
                 "prologue for '%s' exceeds the Windows 255-byte unwind limit",
                 plan->function_name);
@@ -647,7 +537,7 @@ static coff_writer_status_t coff_amd64_note_unwind_instruction(
 }
 
 static coff_writer_status_t coff_amd64_emit_encoded_instruction(
-        coff_amd64_context_t *context, closure_t *closure,
+        coff_adapter_t *context, closure_t *closure,
         amd64_asm_inst_t *operation, uint64_t *closure_size,
         coff_amd64_unwind_plan_t *unwind_plan,
         uint32_t *instruction_offset_out, uint8_t *encoded_size_out) {
@@ -657,7 +547,7 @@ static coff_writer_status_t coff_amd64_emit_encoded_instruction(
             *operation, encoded, &encoded_size, closure);
     if (!matched || encoded_size == 0U ||
         encoded_size > COFF_AMD64_MAX_INSTRUCTION_SIZE) {
-        return coff_amd64_fail(
+        return coff_adapter_fail(
                 context, COFF_WRITER_INVALID_STATE,
                 "cannot encode AMD64 instruction '%s' for COFF",
                 operation->name);
@@ -666,9 +556,9 @@ static coff_writer_status_t coff_amd64_emit_encoded_instruction(
     coff_writer_status_t status = coff_section_append(
             context->text, encoded, encoded_size, 1U, &instruction_offset);
     if (status != COFF_WRITER_OK)
-        return coff_amd64_writer_status(context, status);
+        return coff_adapter_status(context, status);
     if (*closure_size > UINT64_MAX - encoded_size) {
-        return coff_amd64_fail(context, COFF_WRITER_OVERFLOW,
+        return coff_adapter_fail(context, COFF_WRITER_OVERFLOW,
                                "AMD64 closure size overflows");
     }
     *closure_size += encoded_size;
@@ -749,18 +639,18 @@ static amd64_asm_operand_t coff_amd64_sib_operand(
 }
 
 static coff_writer_status_t coff_amd64_emit_instruction(
-        coff_amd64_context_t *context, closure_t *closure,
+        coff_adapter_t *context, closure_t *closure,
         amd64_asm_inst_t *operation, uint64_t *closure_size,
         coff_amd64_unwind_plan_t *unwind_plan);
 
 static coff_writer_status_t coff_amd64_emit_tls_instruction(
-        coff_amd64_context_t *context, closure_t *closure,
+        coff_adapter_t *context, closure_t *closure,
         amd64_asm_inst_t *operation, amd64_asm_operand_t *tls_operand,
         const asm_symbol_t *tls_symbol, uint64_t *closure_size,
         coff_amd64_unwind_plan_t *unwind_plan) {
     uint32_t scratch_offset = 0U;
     if (!coff_amd64_tls_scratch_offset(unwind_plan, &scratch_offset)) {
-        return coff_amd64_fail(
+        return coff_adapter_fail(
                 context, COFF_WRITER_INVALID_STATE,
                 "Windows AMD64 TLS access to '%s' requires a fixed scratch "
                 "slot in the unwind plan",
@@ -790,7 +680,7 @@ static coff_writer_status_t coff_amd64_emit_tls_instruction(
         break;
     }
     if (!base || !index || !index32) {
-        return coff_amd64_fail(
+        return coff_adapter_fail(
                 context, COFF_WRITER_UNSUPPORTED,
                 "Windows AMD64 TLS access to '%s' leaves fewer than two "
                 "scratch registers",
@@ -912,7 +802,7 @@ static coff_writer_status_t coff_amd64_emit_tls_instruction(
     if (add_instruction_size < 4U ||
         add_instruction_offset >
                 UINT32_MAX - (uint32_t) (add_instruction_size - 4U)) {
-        return coff_amd64_fail(context, COFF_WRITER_OVERFLOW,
+        return coff_adapter_fail(context, COFF_WRITER_OVERFLOW,
                                "AMD64 COFF TLS relocation offset overflows");
     }
     uint32_t tls_symbol_index = COFF_SYMBOL_INDEX_NONE;
@@ -920,13 +810,13 @@ static coff_writer_status_t coff_amd64_emit_tls_instruction(
             context->object, tls_symbol->name, !tls_symbol->is_local, 0U,
             &tls_symbol_index);
     if (status != COFF_WRITER_OK)
-        return coff_amd64_writer_status(context, status);
+        return coff_adapter_status(context, status);
     status = coff_section_add_relocation_with_addend(
             context->text,
             add_instruction_offset + add_instruction_size - 4U,
             tls_symbol_index, LD_COFF_REL_AMD64_SECREL, 0);
     if (status != COFF_WRITER_OK)
-        return coff_amd64_writer_status(context, status);
+        return coff_adapter_status(context, status);
 
     asm_indirect_reg_t indirect = {.reg = index};
     amd64_asm_operand_type original_type = tls_operand->type;
@@ -960,7 +850,7 @@ static coff_writer_status_t coff_amd64_emit_tls_instruction(
 }
 
 static coff_writer_status_t coff_amd64_emit_instruction(
-        coff_amd64_context_t *context, closure_t *closure,
+        coff_adapter_t *context, closure_t *closure,
         amd64_asm_inst_t *operation, uint64_t *closure_size,
         coff_amd64_unwind_plan_t *unwind_plan) {
     amd64_asm_operand_t *operand =
@@ -982,7 +872,7 @@ static coff_writer_status_t coff_amd64_emit_instruction(
                 control_transfer ? COFF_SYMBOL_TYPE_FUNCTION : 0U,
                 &symbol_index);
         if (status != COFF_WRITER_OK)
-            return coff_amd64_writer_status(context, status);
+            return coff_adapter_status(context, status);
         status = control_transfer
                          ? coff_amd64_force_rel32(context, operand)
                          : coff_amd64_force_rip_relative(context, operand);
@@ -1005,7 +895,7 @@ static coff_writer_status_t coff_amd64_emit_instruction(
             &field_in_instruction, &relocation_type);
     if (status != COFF_WRITER_OK) return status;
     if (field_in_instruction > UINT32_MAX - instruction_offset) {
-        return coff_amd64_fail(context, COFF_WRITER_OVERFLOW,
+        return coff_adapter_fail(context, COFF_WRITER_OVERFLOW,
                                "AMD64 COFF relocation offset overflows");
     }
     status = coff_section_add_relocation_with_addend(
@@ -1013,7 +903,7 @@ static coff_writer_status_t coff_amd64_emit_instruction(
             symbol_index, relocation_type, 0);
     return status == COFF_WRITER_OK
                    ? COFF_WRITER_OK
-                   : coff_amd64_writer_status(context, status);
+                   : coff_adapter_status(context, status);
 }
 
 static bool coff_amd64_use_frame_register(
@@ -1047,12 +937,12 @@ static size_t coff_amd64_unwind_action_slots(
 }
 
 static coff_writer_status_t coff_amd64_encode_unwind_info(
-        coff_amd64_context_t *context, coff_amd64_unwind_plan_t *plan,
+        coff_adapter_t *context, coff_amd64_unwind_plan_t *plan,
         uint8_t **result, size_t *result_size) {
     *result = NULL;
     *result_size = 0U;
     if (plan->matched_count != plan->action_count) {
-        return coff_amd64_fail(
+        return coff_adapter_fail(
                 context, COFF_WRITER_INVALID_STATE,
                 "unwind plan for '%s' matched %u of %u actions",
                 plan->function_name, plan->matched_count, plan->action_count);
@@ -1064,7 +954,7 @@ static coff_writer_status_t coff_amd64_encode_unwind_info(
     for (uint16_t i = 0U; i < plan->action_count; i++) {
         const coff_amd64_unwind_action_t *action = &plan->actions[i];
         if (!action->matched || action->code_offset < previous_offset) {
-            return coff_amd64_fail(
+            return coff_adapter_fail(
                     context, COFF_WRITER_INVALID_STATE,
                     "unwind action offsets for '%s' are not monotonic",
                     plan->function_name);
@@ -1073,7 +963,7 @@ static coff_writer_status_t coff_amd64_encode_unwind_info(
         const size_t action_slots =
                 coff_amd64_unwind_action_slots(action, use_frame_register);
         if (action_slots > UINT8_MAX - slot_count) {
-            return coff_amd64_fail(
+            return coff_adapter_fail(
                     context, COFF_WRITER_UNSUPPORTED,
                     "unwind codes for '%s' exceed the Windows 255-slot limit",
                     plan->function_name);
@@ -1082,13 +972,13 @@ static coff_writer_status_t coff_amd64_encode_unwind_info(
     }
     const size_t padded_slot_count = (slot_count + 1U) & ~(size_t) 1U;
     if (padded_slot_count > (SIZE_MAX - 4U) / 2U) {
-        return coff_amd64_fail(context, COFF_WRITER_OVERFLOW,
+        return coff_adapter_fail(context, COFF_WRITER_OVERFLOW,
                                "unwind info size overflows");
     }
     const size_t size = 4U + padded_slot_count * 2U;
     uint8_t *bytes = calloc(1U, size);
     if (!bytes) {
-        return coff_amd64_fail(context, COFF_WRITER_OUT_OF_MEMORY,
+        return coff_adapter_fail(context, COFF_WRITER_OUT_OF_MEMORY,
                                "out of memory encoding unwind info for '%s'",
                                plan->function_name);
     }
@@ -1143,7 +1033,7 @@ static coff_writer_status_t coff_amd64_encode_unwind_info(
                 break;
             default:
                 free(bytes);
-                return coff_amd64_fail(
+                return coff_adapter_fail(
                         context, COFF_WRITER_INVALID_STATE,
                         "unknown unwind action while encoding '%s'",
                         plan->function_name);
@@ -1184,7 +1074,7 @@ static coff_writer_status_t coff_amd64_encode_unwind_info(
     }
     if (cursor != slot_count) {
         free(bytes);
-        return coff_amd64_fail(context, COFF_WRITER_INVALID_STATE,
+        return coff_adapter_fail(context, COFF_WRITER_INVALID_STATE,
                                "unwind slot count mismatch for '%s'",
                                plan->function_name);
     }
@@ -1193,149 +1083,17 @@ static coff_writer_status_t coff_amd64_encode_unwind_info(
     return COFF_WRITER_OK;
 }
 
-static coff_writer_status_t coff_amd64_emit_unwind_sections(
-        coff_amd64_context_t *context, coff_amd64_unwind_plan_t *plan) {
-    uint8_t *unwind_info = NULL;
-    size_t unwind_info_size = 0U;
-    coff_writer_status_t status = coff_amd64_encode_unwind_info(
-            context, plan, &unwind_info, &unwind_info_size);
-    if (status != COFF_WRITER_OK) return status;
-
-    char *pdata_name = coff_amd64_join_name(".pdata$", plan->function_name);
-    char *xdata_name = coff_amd64_join_name(".xdata$", plan->function_name);
-    char *end_name =
-            coff_amd64_join_name("__nax_unwind_end$", plan->function_name);
-    char *xdata_symbol = coff_amd64_join_name(
-            "__nax_unwind_info$", plan->function_name);
-    char *pdata_leader =
-            coff_amd64_join_name("__nax_pdata$", plan->function_name);
-    if (!pdata_name || !xdata_name || !end_name || !xdata_symbol ||
-        !pdata_leader) {
-        status = coff_amd64_fail(
-                context, COFF_WRITER_OUT_OF_MEMORY,
-                "out of memory naming unwind sections for '%s'",
-                plan->function_name);
-        goto cleanup;
-    }
-
-    coff_section_t *pdata = NULL;
-    coff_section_t *xdata = NULL;
-    const uint32_t characteristics =
-            LD_COFF_SCN_CNT_INITIALIZED_DATA | LD_COFF_SCN_MEM_READ;
-    status = coff_object_add_section(context->object, pdata_name,
-                                     characteristics, 4U, &pdata);
-    if (status != COFF_WRITER_OK) goto writer_failure;
-    status = coff_object_add_section(context->object, xdata_name,
-                                     characteristics, 4U, &xdata);
-    if (status != COFF_WRITER_OK) goto writer_failure;
-    uint32_t xdata_offset = 0U;
-    status = coff_section_append(xdata, unwind_info, unwind_info_size, 4U,
-                                 &xdata_offset);
-    if (status != COFF_WRITER_OK) goto writer_failure;
-    uint32_t pdata_offset = 0U;
-    status = coff_section_append_zeros(pdata, 12U, 4U, &pdata_offset);
-    if (status != COFF_WRITER_OK) goto writer_failure;
-    if (xdata_offset != 0U || pdata_offset != 0U) {
-        status = coff_amd64_fail(context, COFF_WRITER_INVALID_STATE,
-                                 "new unwind sections are not empty");
-        goto cleanup;
-    }
-
-    uint32_t function_index = COFF_SYMBOL_INDEX_NONE;
-    uint32_t end_index = COFF_SYMBOL_INDEX_NONE;
-    uint32_t xdata_index = COFF_SYMBOL_INDEX_NONE;
-    status = coff_object_get_or_add_symbol_reference(
-            context->object, plan->function_name, true,
-            COFF_SYMBOL_TYPE_FUNCTION, &function_index);
-    if (status != COFF_WRITER_OK) goto writer_failure;
-    status = coff_object_define_symbol(
-            context->object, end_name, context->text,
-            coff_section_size(context->text), COFF_SYMBOL_TYPE_FUNCTION,
-            LD_COFF_STORAGE_CLASS_STATIC, &end_index);
-    if (status != COFF_WRITER_OK) goto writer_failure;
-    status = coff_object_add_defined_symbol(
-            context->object, xdata_symbol, xdata, 0U, 0U,
-            LD_COFF_STORAGE_CLASS_STATIC, &xdata_index);
-    if (status != COFF_WRITER_OK) goto writer_failure;
-    status = coff_section_add_relocation_with_addend(
-            pdata, 0U, function_index, LD_COFF_REL_AMD64_ADDR32NB, 0);
-    if (status != COFF_WRITER_OK) goto writer_failure;
-    status = coff_section_add_relocation_with_addend(
-            pdata, 4U, end_index, LD_COFF_REL_AMD64_ADDR32NB, 0);
-    if (status != COFF_WRITER_OK) goto writer_failure;
-    status = coff_section_add_relocation_with_addend(
-            pdata, 8U, xdata_index, LD_COFF_REL_AMD64_ADDR32NB, 0);
-    if (status != COFF_WRITER_OK) goto writer_failure;
-
-    status = coff_object_mark_comdat(
-            context->object, pdata, LD_COFF_COMDAT_ANY, NULL, pdata_leader,
-            0U, NULL, NULL);
-    if (status != COFF_WRITER_OK) goto writer_failure;
-    status = coff_object_mark_comdat(
-            context->object, xdata, LD_COFF_COMDAT_ASSOCIATIVE, pdata, NULL,
-            0U, NULL, NULL);
-    if (status != COFF_WRITER_OK) goto writer_failure;
-    plan->emitted = true;
-    goto cleanup;
-
-writer_failure:
-    status = coff_amd64_writer_status(context, status);
-
-cleanup:
-    free(unwind_info);
-    free(pdata_name);
-    free(xdata_name);
-    free(end_name);
-    free(xdata_symbol);
-    free(pdata_leader);
-    return status;
-}
-
-// an inst that takes a label, encoded again once its label is placed
-typedef struct {
-    lir_op_t *op;
-    uint32_t offset;
-    uint64_t count;
-} coff_amd64_raw_fixup_t;
-
-/**
- * The machine code of an inst. One that takes a label is first run with label offset 0,
- * which fixes its length, and patched once every label is placed
- */
-static coff_writer_status_t coff_amd64_emit_raw(
-        coff_amd64_context_t *context, amd64_asm_inst_t *operation,
-        uint64_t *closure_size, slice_t *fixups) {
-    lir_op_t *op = operation->raw;
-    uint64_t count = 0;
-    uint8_t *bytes = macro_encode(op, 0, &count);
-    uint32_t offset = 0U;
-    coff_writer_status_t status = coff_section_append(context->text, bytes, count, 1U, &offset);
-    if (status != COFF_WRITER_OK) return coff_amd64_writer_status(context, status);
-    *closure_size += count;
-
-    if (lir_op_raw_label(op)) {
-        coff_amd64_raw_fixup_t *fixup = NEW(coff_amd64_raw_fixup_t);
-        fixup->op = op;
-        fixup->offset = offset;
-        fixup->count = count;
-        slice_push(fixups, fixup);
-    }
-    return COFF_WRITER_OK;
-}
-
-static coff_writer_status_t coff_amd64_emit_align(coff_amd64_context_t *context, uint64_t *closure_size) {
+static coff_writer_status_t coff_amd64_emit_align(coff_adapter_t *context, uint64_t *closure_size) {
     uint64_t count = 0;
     uint8_t *bytes = amd64_align_nops(coff_section_size(context->text), &count);
     uint32_t offset = 0U;
     coff_writer_status_t status = coff_section_append(context->text, bytes, count, 1U, &offset);
     *closure_size += count;
-    return status == COFF_WRITER_OK ? status : coff_amd64_writer_status(context, status);
+    return status == COFF_WRITER_OK ? status : coff_adapter_status(context, status);
 }
 
 static coff_writer_status_t coff_amd64_emit_text(
-        coff_amd64_context_t *context) {
-    table_t *label_offsets = table_new(); // label -> uint64_t*, its offset in .text
-    slice_t *raw_fixups = slice_new();
+        coff_adapter_t *context) {
     for (int i = 0; i < context->module->closures->count; i++) {
         closure_t *closure = context->module->closures->take[i];
         coff_amd64_unwind_plan_t *unwind_plan =
@@ -1352,15 +1110,12 @@ static coff_writer_status_t coff_amd64_emit_text(
                     closure->asm_operations->take[j];
             coff_writer_status_t status;
             if (operation->raw) {
-                status = coff_amd64_emit_raw(context, operation, &closure_size, raw_fixups);
+                status = coff_adapter_emit_raw(context, operation->raw, &closure_size);
             } else if (strcmp(operation->name, "align") == 0) {
                 status = coff_amd64_emit_align(context, &closure_size);
             } else if (coff_amd64_is_label(operation->name)) {
                 asm_symbol_t *symbol = operation->operands[0]->value;
-                uint64_t *offset = NEW(uint64_t);
-                *offset = coff_section_size(context->text);
-                table_set(label_offsets, symbol->name, offset);
-                status = coff_amd64_define_label(context, operation);
+                status = coff_adapter_define_label(context, symbol->name, symbol->is_local);
             } else
                 status = coff_amd64_emit_instruction(
                         context, closure, operation, &closure_size,
@@ -1369,42 +1124,29 @@ static coff_writer_status_t coff_amd64_emit_text(
         }
         closure->text_count = closure_size;
         if (unwind_plan) {
-            coff_writer_status_t status =
-                    coff_amd64_emit_unwind_sections(context, unwind_plan);
+            uint8_t *unwind_info = NULL;
+            size_t unwind_info_size = 0U;
+            coff_writer_status_t status = coff_amd64_encode_unwind_info(
+                    context, unwind_plan, &unwind_info, &unwind_info_size);
+            if (status == COFF_WRITER_OK)
+                status = coff_adapter_emit_unwind(context, unwind_plan->function_name,
+                                                  unwind_info, unwind_info_size);
+            free(unwind_info);
             if (status != COFF_WRITER_OK) return status;
         }
     }
 
-    for (int i = 0; i < raw_fixups->count; i++) {
-        coff_amd64_raw_fixup_t *fixup = raw_fixups->take[i];
-        uint64_t *label_offset = table_get(label_offsets, lir_op_raw_label(fixup->op));
-        assert(label_offset);
-        uint8_t *bytes = macro_encode(fixup->op, (int64_t) *label_offset - (int64_t) fixup->offset, &fixup->count);
-        coff_writer_status_t status = coff_section_write(context->text, fixup->offset, bytes, fixup->count);
-        if (status != COFF_WRITER_OK) return coff_amd64_writer_status(context, status);
-    }
-    return COFF_WRITER_OK;
+    return coff_adapter_patch_raw(context);
 }
 
 coff_writer_status_t coff_encode_amd64_module_ex(
         coff_object_t *object, module_t *module, char *error,
         size_t error_capacity) {
-    if (error && error_capacity != 0U) error[0] = '\0';
-    coff_amd64_context_t context = {
-            .object = object,
-            .module = module,
-            .text = coff_object_text(object),
-            .data = coff_object_data(object),
-            .error = error,
-            .error_capacity = error_capacity,
-    };
-    if (!object || !module || !context.text || !context.data) {
-        return coff_amd64_fail(
-                &context, COFF_WRITER_INVALID_ARGUMENT,
-                "AMD64 COFF adapter requires an object with .text and .data");
-    }
-    coff_writer_status_t status = coff_amd64_preflight(&context);
-    if (status == COFF_WRITER_OK) status = coff_amd64_emit_globals(&context);
+    coff_adapter_t context;
+    coff_writer_status_t status = coff_adapter_init(&context, object, module, error, error_capacity);
+    if (status != COFF_WRITER_OK) return status;
+    status = coff_amd64_preflight(&context);
+    if (status == COFF_WRITER_OK) status = coff_adapter_emit_globals(&context, coff_amd64_is_unwind_plan_name);
     if (status == COFF_WRITER_OK) status = coff_amd64_emit_text(&context);
     coff_amd64_unwind_plans_deinit(&context);
     return status;
@@ -1413,47 +1155,4 @@ coff_writer_status_t coff_encode_amd64_module_ex(
 coff_writer_status_t coff_encode_amd64_module(coff_object_t *object,
                                               module_t *module) {
     return coff_encode_amd64_module_ex(object, module, NULL, 0U);
-}
-
-coff_writer_status_t coff_assembler_module(module_t *module,
-                                           const char *output_path,
-                                           char *error,
-                                           size_t error_capacity) {
-    if (error && error_capacity != 0U) error[0] = '\0';
-    if (!module || !output_path || !*output_path) {
-        if (error && error_capacity != 0U)
-            snprintf(error, error_capacity,
-                     "COFF module or output path is invalid");
-        return COFF_WRITER_INVALID_ARGUMENT;
-    }
-    coff_object_t *object = coff_object_create_amd64(module->source_path);
-    if (!object) {
-        if (error && error_capacity != 0U)
-            snprintf(error, error_capacity,
-                     "out of memory creating AMD64 COFF object");
-        return COFF_WRITER_OUT_OF_MEMORY;
-    }
-    coff_writer_status_t status = coff_encode_amd64_module_ex(
-            object, module, error, error_capacity);
-    if (status == COFF_WRITER_OK) {
-        status = coff_object_write_file(object, output_path);
-        if (status != COFF_WRITER_OK && error && error_capacity != 0U)
-            snprintf(error, error_capacity, "%s",
-                     coff_object_last_error(object));
-    }
-    if (status == COFF_WRITER_OK) {
-        const size_t length = strlen(output_path);
-        char *copy = malloc(length + 1U);
-        if (!copy) {
-            status = COFF_WRITER_OUT_OF_MEMORY;
-            if (error && error_capacity != 0U)
-                snprintf(error, error_capacity,
-                         "out of memory recording COFF object path");
-        } else {
-            memcpy(copy, output_path, length + 1U);
-            module->object_file = copy;
-        }
-    }
-    coff_object_destroy(object);
-    return status;
 }

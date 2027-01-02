@@ -3,7 +3,7 @@
 
 #include "ld.h"
 
-/* Pure-C Windows AMD64 COFF/PE backend entry point. */
+/* Pure-C Windows COFF/PE backend entry point. */
 int ld_link_coff(const ld_options_t *options);
 
 #endif

@@ -675,7 +675,7 @@ static void test_minimal_import_and_determinism(const char *directory) {
         char *inputs[] = {object};
         ld_options_t unsupported = {0};
         unsupported.os = LD_OS_WINDOWS;
-        unsupported.arch = LD_ARCH_ARM64;
+        unsupported.arch = LD_ARCH_RISCV64;
         unsupported.output_path = first_output;
         unsupported.entry_symbol = "entry";
         unsupported.inputs.items = inputs;

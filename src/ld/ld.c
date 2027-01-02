@@ -272,14 +272,26 @@ int ld_write_file_atomic(const ld_options_t *options, const char *path,
                                         strerror(saved));
     }
 #ifdef __WINDOWS
-    if (status == LD_OK &&
-        !MoveFileExA(temporary, output,
-                     MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-        DWORD saved = GetLastError();
-        status = ld_report_option_error(
-                options, LD_OUTPUT_ERROR,
-                "cannot replace output '%s': Windows error %lu", output,
-                (unsigned long) saved);
+    if (status == LD_OK) {
+        // The system opens a program that has run, to scan it or, on arm64, to translate its amd64 code, and does not
+        // let an open file be replaced. It closes the file in less than 0.1 s. Go waits for two seconds as well, see
+        // robustio in cmd/go.
+        const ULONGLONG deadline = GetTickCount64() + 2000U;
+        DWORD error;
+        while (true) {
+            error = MoveFileExA(temporary, output,
+                                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)
+                            ? ERROR_SUCCESS
+                            : GetLastError();
+            if (error != ERROR_ACCESS_DENIED || GetTickCount64() >= deadline)
+                break;
+            Sleep(5);
+        }
+        if (error != ERROR_SUCCESS)
+            status = ld_report_option_error(
+                    options, LD_OUTPUT_ERROR,
+                    "cannot replace output '%s': Windows error %lu", output,
+                    (unsigned long) error);
     }
 #else
     if (status == LD_OK && rename(temporary, output) != 0) {
@@ -673,12 +685,7 @@ int ld_link(const ld_options_t *options) {
         return ld_link_elf(options);
     }
     if (options->os == LD_OS_WINDOWS) {
-        if (options->arch == LD_ARCH_AMD64) {
-            return ld_link_coff(options);
-        }
-        return ld_report_option_error(
-                options, LD_UNSUPPORTED,
-                "the COFF linker currently supports windows/amd64 only");
+        return ld_link_coff(options);
     }
     if (options->os != LD_OS_DARWIN || options->arch != LD_ARCH_ARM64) {
         if (options->diagnostic) {
