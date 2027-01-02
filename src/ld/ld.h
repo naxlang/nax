@@ -80,6 +80,8 @@ typedef struct {
     ld_string_list_t required_symbols;
     /* -no_exported_symbols, as in ld64: nothing the program defines is found by dlsym. */
     bool no_exported_symbols;
+    /* --subsystem windows, as in GNU ld: Windows opens no console for the program. */
+    bool subsystem_windows;
 
     ld_string_list_t inputs;
     ld_string_list_t library_paths;

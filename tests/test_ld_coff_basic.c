@@ -729,6 +729,51 @@ static void test_minimal_import_and_determinism(const char *directory) {
     free(second_map_bytes);
 }
 
+static void test_subsystem(const char *directory) {
+    const struct {
+        const char *flags;
+        int result;
+        uint16_t subsystem;
+    } cases[] = {
+            {"", LD_OK, LD_PE_SUBSYSTEM_WINDOWS_CUI},
+            {"--subsystem console", LD_OK, LD_PE_SUBSYSTEM_WINDOWS_CUI},
+            {"--subsystem windows", LD_OK, LD_PE_SUBSYSTEM_WINDOWS_GUI},
+            {"--subsystem native", LD_INVALID_ARGUMENT, 0},
+            {"--subsystem", LD_INVALID_ARGUMENT, 0},
+    };
+    char object[512], output[512];
+    snprintf(object, sizeof(object), "%s/subsystem.obj", directory);
+    snprintf(output, sizeof(output), "%s/subsystem.exe", directory);
+    size_t size;
+    uint8_t *bytes = build_regular_import_override_object(&size);
+    write_all(object, bytes, size);
+    free(bytes);
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        ld_options_t options;
+        ld_options_init(&options);
+        options.os = LD_OS_WINDOWS;
+        options.arch = LD_ARCH_AMD64;
+        options.output_path = output;
+        options.entry_symbol = "entry";
+        assert(ld_add_input(&options, object) == LD_OK);
+        assert(ld_parse_flags(&options, cases[i].flags) == cases[i].result);
+        if (cases[i].result == LD_OK) {
+            assert(ld_link(&options) == LD_OK);
+            bytes = read_all(output, &size);
+            ld_coff_view_t view = {bytes, size};
+            assert(read16(view, pe_optional_offset(view) + 68U) == cases[i].subsystem);
+            free(bytes);
+        }
+        ld_options_deinit(&options);
+    }
+
+    ld_options_t darwin;
+    ld_options_init(&darwin);
+    darwin.os = LD_OS_DARWIN;
+    assert(ld_parse_flags(&darwin, "--subsystem windows") == LD_UNSUPPORTED);
+    ld_options_deinit(&darwin);
+}
+
 static void test_base_relocation(const char *directory) {
     char object[512], import[512], output[512];
     snprintf(object, sizeof(object), "%s/baserel.obj", directory);
@@ -1194,6 +1239,7 @@ int main(void) {
     assert(mkdtemp(directory));
     test_atomic_output_replace(directory);
     test_minimal_import_and_determinism(directory);
+    test_subsystem(directory);
     test_base_relocation(directory);
     test_object_definitions_override_earlier_import(directory);
     test_later_archive_does_not_override_weak_external(directory);
