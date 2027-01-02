@@ -185,7 +185,7 @@ jobs:
     strategy:
       matrix:
         include:
-          - targets: linux-amd64 linux-riscv64 windows-amd64
+          - targets: linux-amd64 linux-riscv64 windows-amd64 windows-arm64
             runs_on: ubuntu-24.04
             egress_policy: block
             zig: true
@@ -259,7 +259,7 @@ jobs:
       - name: Install Zig for the targets Ubuntu has no compiler for
         if: matrix.zig
         shell: bash
-        # The version that made the libraries in lib/windows_amd64.
+        # The version that made the libraries in lib/windows_amd64 and lib/windows_arm64.
         env:
           ZIG: zig-x86_64-linux-0.14.1
           ZIG_SHA256: 24aeeec8af16c381934a6cd7d95c807a8cb2cf7df9fa40d359aa884195c4716c

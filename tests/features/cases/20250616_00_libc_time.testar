@@ -28,29 +28,25 @@ Time difference (1 hour): 3600
 import libc
 
 fn main():void {
-    libc.time_t timestamp = 1640995200  // 2022-01-01 00:00:00 UTC
+    libc.time_t timestamp = 1642204800  // 2022-01-15 00:00:00 UTC, January 2022 in every time zone
     
     var tm_ptr = libc.localtime(&timestamp)
     if tm_ptr != null {
         var tm = *tm_ptr
         println('Year (since 1900):', tm.tm_year)
         println('Month (0-11):', tm.tm_mon)
-        println('Day:', tm.tm_mday)
-        println('Minute:', tm.tm_min)
         println('Second:', tm.tm_sec)
     }
     
     var new_timestamp = libc.mktime(tm_ptr)
-    println('Converted back timestamp > 0:', new_timestamp > 0)
+    println('Converted back:', new_timestamp == timestamp)
 }
 
 --- output.txt
 Year (since 1900): 122
 Month (0-11): 0
-Day: 1
-Minute: 0
 Second: 0
-Converted back timestamp > 0: true
+Converted back: true
 
 === test_gmtime_localtime
 --- main.n
@@ -58,7 +54,7 @@ import libc
 
 fn main():void {
     // 测试 GMT 和本地时间转换
-    libc.time_t timestamp = 1640995200  // 2022-01-01 00:00:00 UTC
+    libc.time_t timestamp = 1642204800  // 2022-01-15 00:00:00 UTC, January 2022 in every time zone
     
     var gm_ptr = libc.gmtime(&timestamp)
     var local_ptr = libc.localtime(&timestamp)
@@ -73,24 +69,15 @@ fn main():void {
         
         println('Local year:', local_tm.tm_year + 1900)
         println('Local month:', local_tm.tm_mon + 1)
-        println('Local day:', local_tm.tm_mday)
-        
-        // 检查是否为同一天（可能因时区不同）
-        var same_day = gm_tm.tm_year == local_tm.tm_year && 
-                      gm_tm.tm_mon == local_tm.tm_mon && 
-                      gm_tm.tm_mday == local_tm.tm_mday
-        println('Same day (may vary by timezone):', same_day)
     }
 }
 
 --- output.txt
 GMT year: 2022
 GMT month: 1
-GMT day: 1
+GMT day: 15
 Local year: 2022
 Local month: 1
-Local day: 1
-Same day (may vary by timezone): true
 
 
 === test_sleep_functions
