@@ -1765,6 +1765,8 @@ static void backend_passes(void *ctx, closure_t *c) {
 
     // inline_modules made the ssa of an #inline always asm
     if (!c->entry) {
+        lir_zero_calls(c);
+
         // 构造 cfg
         cfg(c);
 

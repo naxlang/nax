@@ -550,3 +550,25 @@ bool *lir_loop_spans(lir_op_t **ops, bool *dead, int n) {
     table_free(pos);
     return marks;
 }
+
+void lir_zero_calls(closure_t *c) {
+    LINKED_FOR(c->operations) {
+        lir_op_t *op = LINKED_VALUE();
+        if (op->code != LIR_OPCODE_CLV || op->output->assert_type != LIR_OPERAND_INDIRECT_ADDR) {
+            continue;
+        }
+        int64_t size = ((lir_indirect_addr_t *) op->output->value)->type.storage_size;
+        if (size <= LIR_ZERO_INLINE_MAX) {
+            continue;
+        }
+        lir_operand_t *start = temp_var_operand(c->module, type_kind_new(TYPE_ANYPTR));
+        lir_op_t *lea = lir_op_lea(start, op->output);
+        lea->line = op->line;
+        lea->column = op->column;
+        linked_insert_before(c->operations, node, lea);
+        lir_op_t *call = lir_rtcall(RT_CALL_MEMSET, NULL, 3, start, int_operand(0), int_operand(size));
+        call->line = op->line;
+        call->column = op->column;
+        node->value = call;
+    }
+}
